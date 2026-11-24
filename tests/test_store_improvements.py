@@ -3,8 +3,8 @@ import subprocess
 import sys
 import unittest
 
-from project_memory.catalog import classify
-from project_memory.policy import ucb_action
+from pebbletrail.catalog import classify
+from pebbletrail.policy import ucb_action
 from test_store import ProjectFixture
 
 
@@ -27,7 +27,7 @@ class StoreImprovementTests(ProjectFixture):
             [
                 sys.executable,
                 "-m",
-                "project_memory.cli",
+                "pebbletrail.cli",
                 "--project",
                 str(self.root),
                 *args,
@@ -45,7 +45,7 @@ class StoreImprovementTests(ProjectFixture):
         command = [
             sys.executable,
             "-m",
-            "project_memory.cli",
+            "pebbletrail.cli",
             "hook",
         ]
         result = subprocess.run(

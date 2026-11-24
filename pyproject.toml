@@ -15,13 +15,13 @@ dependencies = ["mcp>=1.12,<2", "sqlite-vec>=0.1.9,<0.2"]
 embeddings = ["torch>=2.15,<3", "transformers>=5.23,<6"]
 
 [project.scripts]
-pebbletrail = "project_memory.cli:main"
+pebbletrail = "pebbletrail.cli:main"
 # The short name. install --link-command links both names.
-pbt = "project_memory.cli:main"
+pbt = "pebbletrail.cli:main"
 
 [tool.poetry]
 requires-poetry = ">=2.5.1,<3"
-packages = [{ include = "project_memory", from = "src" }]
+packages = [{ include = "pebbletrail", from = "src" }]
 
 [dependency-groups]
 dev = ["mypy>=2.3,<3", "pre-commit>=4.7,<5", "ruff>=0.17.6,<1"]
@@ -30,7 +30,7 @@ dev = ["mypy>=2.3,<3", "pre-commit>=4.7,<5", "ruff>=0.17.6,<1"]
 select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
-files = ["src/project_memory"]
+files = ["src/pebbletrail"]
 python_version = "3.11"
 
 [[tool.mypy.overrides]]

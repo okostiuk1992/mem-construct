@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_memory import codex
+from pebbletrail import codex
 
 
 class IsolatedHomeTests(unittest.TestCase):

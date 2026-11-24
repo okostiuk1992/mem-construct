@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_memory.catalog import (
+from pebbletrail.catalog import (
     EMBEDDER,
     EMBEDDER_ID,
     EMBEDDER_REV,
@@ -25,9 +25,9 @@ from project_memory.catalog import (
     module_scopes,
     parse_embedding_reply,
 )
-from project_memory.cli import hook
-from project_memory.cli import main as cli_main
-from project_memory.store import Store, vector_min_similarity
+from pebbletrail.cli import hook
+from pebbletrail.cli import main as cli_main
+from pebbletrail.store import Store, vector_min_similarity
 
 try:
     import sqlite_vec  # noqa: F401
@@ -261,8 +261,8 @@ class HybridStoreTests(Repositories):
             return available[0]
 
         with (
-            patch("project_memory.store.ucb_action", choose),
-            patch("project_memory.catalog.socket.socket") as sock,
+            patch("pebbletrail.store.ucb_action", choose),
+            patch("pebbletrail.catalog.socket.socket") as sock,
         ):
             labels = self.store.start("unset", "fix billing invoices")
             self.store.recall("unset", "fix billing invoices", "initial")

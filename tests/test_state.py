@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_memory.catalog import worker_socket
-from project_memory.state import default_state_root, state_warnings
-from project_memory.store import Store, store_folder
+from pebbletrail.catalog import worker_socket
+from pebbletrail.state import default_state_root, state_warnings
+from pebbletrail.store import Store, store_folder
 
 
 class StateFolderTests(unittest.TestCase):
@@ -90,7 +90,7 @@ class StateFolderTests(unittest.TestCase):
 
     def cli(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [sys.executable, "-m", "project_memory.cli", "--project", str(self.repo)]
+            [sys.executable, "-m", "pebbletrail.cli", "--project", str(self.repo)]
             + list(args),
             capture_output=True,
             text=True,

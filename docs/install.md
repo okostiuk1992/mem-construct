@@ -153,5 +153,5 @@ The installer does not approve these items for you.
 ## Update or remove
 
 - To update, pull pebbletrail, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
-- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path. Run the step 5 command again to rename the MCP server from `project_memory` to `pebbletrail`, and approve the server again in each agent.
+- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path. Run the step 5 command again. It replaces the entries, blocks, and Git hooks of 0.1.0, and it renames the MCP server from `project_memory` to `pebbletrail`. Then approve the server and trust the hooks again in each agent.
 - To remove the integration, run `pbt uninstall --link-command --git-hooks`. The store and its settings file stay.

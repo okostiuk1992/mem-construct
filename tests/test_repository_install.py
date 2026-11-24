@@ -16,8 +16,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
-from project_memory.catalog import catalog_overlaps, read_catalog
-from project_memory.store import (
+from pebbletrail.catalog import catalog_overlaps, read_catalog
+from pebbletrail.install import HOOK_MARKER
+from pebbletrail.store import (
     FIXED_SETTINGS,
     SETTINGS_FILE,
     Store,
@@ -64,7 +65,7 @@ class RepositoryFixture(unittest.TestCase):
 
     def cli(self, cwd: Path, *args: str, stdin: str | None = None, env=None):
         return subprocess.run(
-            [sys.executable, "-m", "project_memory.cli", "--project", str(cwd), *args],
+            [sys.executable, "-m", "pebbletrail.cli", "--project", str(cwd), *args],
             input=stdin,
             capture_output=True,
             text=True,
@@ -259,7 +260,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(groups[0], {"hooks": [other_hook]})
         self.assertTrue(
             groups[1]["hooks"][0]["command"].endswith(
-                "project_memory.cli hook --host claude"
+                "pebbletrail.cli hook --host claude"
             )
         )
         servers = json.loads((self.linked / ".mcp.json").read_text())["mcpServers"]
@@ -268,10 +269,10 @@ class RepositoryInstallTests(RepositoryFixture):
             servers["pebbletrail"],
             {
                 "command": sys.executable,
-                "args": ["-m", "project_memory.cli", "mcp"],
+                "args": ["-m", "pebbletrail.cli", "mcp"],
                 "env": {
                     "MEMORY_STATE": "${MEMORY_STATE:-}",
-                    "PROJECT_MEMORY_INSTALL": "managed",
+                    "PEBBLETRAIL_INSTALL": "managed",
                 },
             },
         )
@@ -305,7 +306,7 @@ class RepositoryInstallTests(RepositoryFixture):
             "mcpServers": {
                 "pebbletrail": {
                     "command": "python3",
-                    "args": ["-m", "project_memory.cli", "mcp"],
+                    "args": ["-m", "pebbletrail.cli", "mcp"],
                     "env": {"MEMORY_STATE": "/team/state"},
                 }
             }
@@ -526,6 +527,97 @@ class RepositoryInstallTests(RepositoryFixture):
             [w["codex"] for w in json.loads(run.stdout)["worktrees"]], [False, False]
         )
 
+    def legacy_install(self) -> dict[str, Path]:
+        """Write the agent files, exclude block, and Git hooks of version 0.1.0."""
+        old = "/old/venv/bin/python -m project_memory.cli"
+        codex_dir = self.main / ".codex"
+        codex_dir.mkdir()
+        files = {
+            "config": codex_dir / "config.toml",
+            "codex_hooks": codex_dir / "hooks.json",
+            "claude": self.main / ".claude/settings.local.json",
+            "mcp": self.main / ".mcp.json",
+            "exclude": self.main / ".git/info/exclude",
+            "post-merge": self.main / ".git/hooks/post-merge",
+        }
+        files["config"].write_text(
+            '[mcp_servers.docs]\ncommand = "d"\n\n# BEGIN project-memory\n'
+            '[mcp_servers.project_memory]\ncommand = "/old/venv/bin/python"\n'
+            "# END project-memory\n"
+        )
+        prompt = {
+            "type": "command",
+            "command": old + " hook",
+            "statusMessage": HOOK_MARKER,
+            "timeout": 15,
+        }
+        hooks = {"hooks": {"UserPromptSubmit": [{"hooks": [prompt]}]}}
+        files["codex_hooks"].write_text(json.dumps(hooks))
+        files["claude"].parent.mkdir()
+        claude = {**prompt, "command": old + " hook --host claude"}
+        files["claude"].write_text(
+            json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [claude]}]}})
+        )
+        server = {
+            "command": "/old/venv/bin/python",
+            "args": ["-m", "project_memory.cli", "mcp"],
+        }
+        server["env"] = {"PROJECT_MEMORY_INSTALL": "managed"}
+        files["mcp"].write_text(json.dumps({"mcpServers": {"project_memory": server}}))
+        files["exclude"].write_text(
+            "# BEGIN project-memory\n/.codex/config.toml\n/.codex/hooks.json\n"
+            "/.claude/settings.local.json\n/.mcp.json\n/my-notes.txt\n"
+            "# END project-memory\n"
+        )
+        for name in ("post-merge", "post-checkout"):
+            hook = self.main / ".git/hooks" / name
+            hook.write_text(
+                "#!/bin/sh\n# project-memory reminder hook. Remove it with uninstall.\n"
+                + old
+                + " remind || true\n"
+            )
+        return files
+
+    def test_install_replaces_every_mark_of_version_0_1_0(self):
+        files = self.legacy_install()
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
+        self.assertEqual((doctor["codex"], doctor["claude"]), (False, False))
+
+        run = self.cli(self.main, "install", "--agent", "all", "--git-hooks")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for path in files.values():
+            text = path.read_text()
+            self.assertNotIn("project-memory", text, path)
+            self.assertNotIn("project_memory", text, path)
+            self.assertNotIn("PROJECT_MEMORY", text, path)
+        self.assertIn("[mcp_servers.docs]", files["config"].read_text())
+        # A line that the user added to the old block stays in the new block.
+        exclude = files["exclude"].read_text()
+        self.assertIn("/my-notes.txt\n", exclude)
+        self.assertEqual(exclude.count("# BEGIN pebbletrail"), 1)
+        for name in ("codex_hooks", "claude"):
+            prompts = json.loads(files[name].read_text())["hooks"]["UserPromptSubmit"]
+            self.assertEqual(len(prompts), 1)
+        self.assertIn("# pebbletrail reminder hook", files["post-merge"].read_text())
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
+        self.assertEqual((doctor["codex"], doctor["claude"]), (True, True))
+
+    def test_uninstall_removes_an_install_of_version_0_1_0(self):
+        files = self.legacy_install()
+        run = self.cli(self.main, "uninstall", "--git-hooks")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            # The blank line before the block stays, as for a current install.
+            files["config"].read_text(),
+            '[mcp_servers.docs]\ncommand = "d"\n\n',
+        )
+        for name in ("codex_hooks", "claude", "mcp", "post-merge"):
+            self.assertFalse(files[name].exists(), name)
+        self.assertEqual(
+            files["exclude"].read_text(),
+            "# BEGIN pebbletrail\n/my-notes.txt\n# END pebbletrail\n",
+        )
+
     def test_block_without_end_names_the_file(self):
         (self.main / ".codex").mkdir()
         config = self.main / ".codex/config.toml"
@@ -549,7 +641,7 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install")
         self.assertEqual(run.returncode, 0, run.stderr)
         text = config.read_text()
-        self.assertEqual(text.count("# BEGIN project-memory"), 1)
+        self.assertEqual(text.count("# BEGIN pebbletrail"), 1)
         self.assertLess(text.index("[a]"), text.index("# BEGIN"))
         self.assertLess(text.index("# BEGIN"), text.index("[b]"))
 
@@ -570,8 +662,8 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertNotIn("not_ignored", json.loads(run.stdout))
         self.assertTrue(exclude.read_text().startswith(original))
         self.assertIn(
-            "# BEGIN project-memory\n/.claude/settings.local.json\n/.codex/config.toml\n"
-            "/.codex/hooks.json\n/.mcp.json\n# END project-memory\n",
+            "# BEGIN pebbletrail\n/.claude/settings.local.json\n/.codex/config.toml\n"
+            "/.codex/hooks.json\n/.mcp.json\n# END pebbletrail\n",
             exclude.read_text(),
         )
         for root in (self.main, self.linked):
@@ -605,9 +697,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall")
         self.assertEqual(self.status(self.linked), "")
         self.cli(self.linked, "uninstall")
-        self.assertNotIn(
-            "project-memory", (self.main / ".git/info/exclude").read_text()
-        )
+        self.assertNotIn("pebbletrail", (self.main / ".git/info/exclude").read_text())
 
     def test_exclude_keeps_user_lines_and_the_file(self):
         exclude = self.main / ".git/info/exclude"
@@ -624,8 +714,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall")
         self.assertEqual(
             exclude.read_text(),
-            "# BEGIN project-memory\n/build/*\n!/build/keep\n# note\n"
-            "# END project-memory\n",
+            "# BEGIN pebbletrail\n/build/*\n!/build/keep\n# note\n# END pebbletrail\n",
         )
 
         exclude.write_text("")
@@ -861,7 +950,7 @@ class AliasProposalTests(RepositoryFixture):
         async def exercise():
             server = StdioServerParameters(
                 command=sys.executable,
-                args=["-m", "project_memory.cli", "--project", str(self.main), "mcp"],
+                args=["-m", "pebbletrail.cli", "--project", str(self.main), "mcp"],
                 env=self.env,
             )
             async with (

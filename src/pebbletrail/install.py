@@ -33,7 +33,11 @@ from .store import (
 # The MCP process needs the same memory settings as the hook, because follow-up
 # searches and verifications run there.
 FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
-BEGIN, END = "# BEGIN project-memory\n", "# END project-memory\n"
+BEGIN, END = "# BEGIN pebbletrail\n", "# END pebbletrail\n"
+# Version 0.1.0 marked its blocks with this name. Install replaces such a block with
+# a block of its own, and uninstall removes it.
+LEGACY_MARKERS = ("# BEGIN project-memory\n", "# END project-memory\n")
+MARKERS = ((BEGIN, END), LEGACY_MARKERS)
 HOOK_MARKER = "Recall verified project memory"
 STOP_MARKER = "Check for project memory to submit"
 # The hook entries that install owns, by event. Each status message marks its entry.
@@ -43,13 +47,18 @@ SERVER = "pebbletrail"
 # Version 0.1.0 named the server project_memory. Install replaces such an entry when it
 # has the install marker, and keeps it otherwise.
 LEGACY_SERVER = "project_memory"
-MCP_ARGS = ["-m", "project_memory.cli", "mcp"]
+MCP_ARGS = ["-m", "pebbletrail.cli", "mcp"]
 # Claude Code may start the server without the parent environment. The marker names
 # the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
 CLAUDE_SERVER_ENV = {
     "MEMORY_STATE": "${MEMORY_STATE:-}",
-    "PROJECT_MEMORY_INSTALL": "managed",
+    "PEBBLETRAIL_INSTALL": "managed",
 }
+# Each environment variable that marks the .mcp.json entry of an install. Version 0.1.0
+# used the second one.
+INSTALL_MARKS = ("PEBBLETRAIL_INSTALL", "PROJECT_MEMORY_INSTALL")
+# The hook command contains one of these. Version 0.1.0 ran the module project_memory.
+HOOK_COMMANDS = ("pebbletrail.cli hook", "project_memory.cli hook")
 
 
 def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
@@ -57,13 +66,13 @@ def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
         isinstance(entry, dict)
         and entry.get("statusMessage") == HOOK_MARKERS[event]
         and isinstance(entry.get("command"), str)
-        and "project_memory.cli hook" in entry["command"]
+        and any(command in entry["command"] for command in HOOK_COMMANDS)
     )
 
 
 def is_managed_server(entry: object) -> bool:
     env = entry.get("env") if isinstance(entry, dict) else None
-    return isinstance(env, dict) and env.get("PROJECT_MEMORY_INSTALL") == "managed"
+    return isinstance(env, dict) and any(env.get(m) == "managed" for m in INSTALL_MARKS)
 
 
 def json_object(path: Path) -> dict:
@@ -83,17 +92,24 @@ def json_text(doc: dict) -> str | None:
     return json.dumps(doc, indent=2) + "\n" if doc else None
 
 
-def marked_blocks(path: Path, text: str) -> list[tuple[int, int]]:
-    """Return the start and stop of each block that install wrote."""
+def marked_blocks(path: Path, text: str) -> list[tuple[int, int, str]]:
+    """Return the start, the stop, and the inner text of each block that install wrote.
+
+    A block of version 0.1.0 counts too, so install can replace it and uninstall can
+    remove it. The blocks are in the order of the file.
+    """
     blocks = []
-    start = text.find(BEGIN)
-    while start >= 0:
-        stop = text.find(END, start)
-        if stop < 0:
-            raise ValueError(f"{path} has '{BEGIN.strip()}' without '{END.strip()}'.")
-        blocks.append((start, stop + len(END)))
-        start = text.find(BEGIN, stop)
-    return blocks
+    for begin, end in MARKERS:
+        start = text.find(begin)
+        while start >= 0:
+            stop = text.find(end, start)
+            if stop < 0:
+                raise ValueError(
+                    f"{path} has '{begin.strip()}' without '{end.strip()}'."
+                )
+            blocks.append((start, stop + len(end), text[start + len(begin) : stop]))
+            start = text.find(begin, stop)
+    return sorted(blocks)
 
 
 def codex_server_text(path: Path, remove: bool) -> str | None:
@@ -102,7 +118,7 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
     if remove and not blocks:
         return current_text(path)
     rest = text
-    for begin, stop in reversed(blocks):
+    for begin, stop, _ in reversed(blocks):
         rest = rest[:begin] + rest[stop:]
     servers = tomllib.loads(rest).get("mcp_servers", {})
     if not isinstance(servers, dict):
@@ -190,7 +206,7 @@ AGENTS = tuple(AGENT_FILES)
 
 
 def memory_hook(agent: str, event: str) -> dict[str, object]:
-    command = [sys.executable, "-m", "project_memory.cli", "hook"]
+    command = [sys.executable, "-m", "pebbletrail.cli", "hook"]
     return {
         "type": "command",
         "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
@@ -350,16 +366,12 @@ def exclude_text(path: Path, add: set[str], drop: set[str]) -> str | None:
     blocks = marked_blocks(path, text)
     if not blocks and not add:
         return current_text(path)
-    inner = [
-        line
-        for begin, stop in blocks
-        for line in text[begin + len(BEGIN) : stop - len(END)].splitlines()
-    ]
+    inner = [line for _, _, block in blocks for line in block.splitlines()]
     kept = [line for line in inner if line.strip() not in drop]
     present = {line.strip() for line in kept}
     lines = kept + [p for p in sorted(add) if p not in present]
     rest = text
-    for begin, stop in reversed(blocks):
+    for begin, stop, _ in reversed(blocks):
         rest = rest[:begin] + rest[stop:]
     block = BEGIN + "".join(line + "\n" for line in lines) + END if lines else ""
     if blocks:
@@ -457,7 +469,7 @@ def cli_command() -> str:
     script = Path(sys.executable).parent / COMMAND_NAMES[0]
     if script.exists():
         return str(script)
-    return shlex.join([sys.executable, "-m", "project_memory.cli"])
+    return shlex.join([sys.executable, "-m", "pebbletrail.cli"])
 
 
 def command_link(name: str) -> Path:
@@ -579,7 +591,9 @@ def command_state(agents: tuple[str, ...]) -> dict[str, object]:
 
 # The reminder hook prints what waits for the user after a pull or a branch change.
 # It reads the store and the catalog only. It never runs a check.
-HOOK_SIGNATURE = "# project-memory reminder hook"
+HOOK_SIGNATURE = "# pebbletrail reminder hook"
+# Version 0.1.0 signed its Git hooks with this line. Install replaces such a hook.
+LEGACY_HOOK_SIGNATURE = "# project-memory reminder hook"
 GIT_HOOKS = ("post-merge", "post-checkout")
 
 
@@ -602,7 +616,7 @@ def hooks_folder(project: str | Path) -> Path:
 def hook_script(name: str) -> str:
     # post-checkout gets 1 as its third argument for a branch change, 0 for files.
     guard = '[ "$3" = "1" ] || exit 0\n' if name == "post-checkout" else ""
-    command = shlex.join([sys.executable, "-m", "project_memory.cli"])
+    command = shlex.join([sys.executable, "-m", "pebbletrail.cli"])
     return (
         "#!/bin/sh\n"
         f"{HOOK_SIGNATURE}. `pebbletrail uninstall --git-hooks` removes it.\n"
@@ -617,7 +631,8 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
     writes: list[tuple[Path, str | None]] = []
     for name in GIT_HOOKS:
         path = folder / name
-        owned = path.is_file() and HOOK_SIGNATURE in path.read_text(errors="replace")
+        current = path.read_text(errors="replace") if path.is_file() else ""
+        owned = HOOK_SIGNATURE in current or LEGACY_HOOK_SIGNATURE in current
         if path.exists() and not owned:
             if remove:
                 continue

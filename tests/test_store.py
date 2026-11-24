@@ -8,20 +8,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from project_memory.catalog import (
+from pebbletrail.catalog import (
     catalog_overlaps,
     checked_catalog,
     classify,
     rule_labels,
 )
-from project_memory.cli import context, hook
-from project_memory.install import install_repository
-from project_memory.codex import (
+from pebbletrail.cli import context, hook
+from pebbletrail.install import install_repository
+from pebbletrail.codex import (
     host_uncached_tokens,
     trace_uncached_tokens,
     uncached_tokens,
 )
-from project_memory.store import Store
+from pebbletrail.store import Store
 
 
 class ProjectFixture(unittest.TestCase):
@@ -172,7 +172,7 @@ class MemoryTests(ProjectFixture):
         prefix = [
             sys.executable,
             "-m",
-            "project_memory.cli",
+            "pebbletrail.cli",
             "--project",
             str(self.root),
         ]
@@ -476,7 +476,7 @@ class ReportTests(ProjectFixture):
             [
                 sys.executable,
                 "-m",
-                "project_memory.cli",
+                "pebbletrail.cli",
                 "--project",
                 str(self.root),
                 *args,

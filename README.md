@@ -21,7 +21,7 @@ make test
 `make setup` selects Homebrew `python@3.15` first, then pyenv, then `python3`. It stops if the interpreter cannot load SQLite extensions. To use another interpreter, pass the path to its Python 3.15.2 executable as `PYTHON`.
 Poetry installs dependencies from `poetry.lock` in `.venv`.
 The package installs the command `pebbletrail` and its short name `pbt`. Both names run the same program. The old name `project-memory` is gone.
-The import package `project_memory`, the `MEMORY_*` settings, and the install markers keep the old name. Existing stores and installs continue to work.
+The import package is `pebbletrail`. The settings keep their `MEMORY_*` names. Version 0.1.0 used the package `project_memory` and the marker `project-memory` in agent files, the Git exclude file, and Git hooks. `install` replaces each entry, block, and hook of 0.1.0 that has such a marker, and `uninstall` removes it.
 The stores and the worker socket are in `~/.local/state/pebbletrail`. Versions up to 0.1.0 used `~/.local/state/project-memory`. When pebbletrail first finds that folder and no new folder, it moves the folder to the new path. It leaves a link at the old path, so a running worker and earlier installs reach the same stores. If the move fails, pebbletrail continues to use the old folder. `MEMORY_STATE` turns off the move. If both folders exist, pebbletrail uses the new folder, and `doctor` reports the old one in `warnings`.
 The worker computes the embeddings of the frozen configuration. Install it and start it with these commands.
 
@@ -143,7 +143,7 @@ For Claude Code, the installer writes two files in each worktree:
 - The prompt hook and the stop hook go into `.claude/settings.local.json`, the personal settings file.
 - The MCP server goes into `.mcp.json`.
 
-The installer keeps the other entries in both files. It owns only the `pebbletrail` server entry that has its `PROJECT_MEMORY_INSTALL` marker. It refuses to replace a different `pebbletrail` entry, and `uninstall` keeps that entry. Version 0.1.0 named the server `project_memory`. `install` replaces such an entry when it has the marker, and `uninstall` removes it. A `project_memory` entry without the marker stays. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `pebbletrail` entry out of your commits.
+The installer keeps the other entries in both files. It owns only the `pebbletrail` server entry that has its `PEBBLETRAIL_INSTALL` marker. It refuses to replace a different `pebbletrail` entry, and `uninstall` keeps that entry. Version 0.1.0 named the server `project_memory`. `install` replaces such an entry when it has the `PROJECT_MEMORY_INSTALL` marker of 0.1.0, and `uninstall` removes it. A `project_memory` entry without the marker stays. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `pebbletrail` entry out of your commits.
 
 Claude Code reloads the hook when the settings file changes. It asks you to approve the `pebbletrail` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. After an update from 0.1.0, approve the server again, because its name changed. Permission rules for the tools use the new name, for example `mcp__pebbletrail__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. The `outcome` command reads token costs only from Codex transcripts. For a Claude Code task, give `--uncached-input-tokens`.
 
@@ -231,7 +231,7 @@ Set `MEMORY_STATE` to change the database directory or `MEMORY_SOCKET` to change
 
 ## Frozen configuration
 
-pebbletrail runs only the configuration in `src/project_memory/frozen-config.json`, `harness-filenames+minilm-l6-guarded`. The file is the only source of these values. Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected the configuration, and [memory-harness](https://github.com/okostiuk1992/memory-harness) has its evidence.
+pebbletrail runs only the configuration in `src/pebbletrail/frozen-config.json`, `harness-filenames+minilm-l6-guarded`. The file is the only source of these values. Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected the configuration, and [memory-harness](https://github.com/okostiuk1992/memory-harness) has its evidence.
 
 | Setting | Value |
 |---|---|
@@ -275,4 +275,4 @@ The image build downloads dependencies. The container runs the tests without net
 
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
 
-`src/project_memory/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.
+`src/pebbletrail/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.

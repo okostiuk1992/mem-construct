@@ -9,8 +9,8 @@ from unittest.mock import patch
 
 from test_repository_install import RepositoryFixture, git
 
-from project_memory.review import reminder
-from project_memory.store import Store, apply_settings
+from pebbletrail.review import reminder
+from pebbletrail.store import Store, apply_settings
 
 
 class ReminderTests(RepositoryFixture):
@@ -74,7 +74,7 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         for name in ("post-merge", "post-checkout"):
             hook = self.hooks / name
-            self.assertIn("project-memory reminder hook", hook.read_text())
+            self.assertIn("pebbletrail reminder hook", hook.read_text())
             self.assertTrue(os.access(hook, os.X_OK))
         self.cli(self.main, "uninstall", "--git-hooks")
         self.assertFalse((self.hooks / "post-merge").exists())

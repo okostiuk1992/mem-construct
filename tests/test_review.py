@@ -11,8 +11,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_store import ProjectFixture
 
-from project_memory.review import review
-from project_memory.store import Store
+from pebbletrail.review import review
+from pebbletrail.store import Store
 
 PASS = [sys.executable, "-c", "pass"]
 FAIL = [sys.executable, "-c", "raise SystemExit(3)"]
@@ -24,7 +24,7 @@ class ReviewTests(ProjectFixture):
             [
                 sys.executable,
                 "-m",
-                "project_memory.cli",
+                "pebbletrail.cli",
                 "--project",
                 str(self.root),
                 *args,
@@ -175,7 +175,7 @@ class ReviewTests(ProjectFixture):
         async def exercise():
             server = StdioServerParameters(
                 command=sys.executable,
-                args=["-m", "project_memory.cli", "--project", str(self.root), "mcp"],
+                args=["-m", "pebbletrail.cli", "--project", str(self.root), "mcp"],
                 env={key: os.environ[key] for key in ("MEMORY_STATE", "MEMORY_SOCKET")},
             )
             async with (

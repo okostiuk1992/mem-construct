@@ -1,11 +1,12 @@
 """The stop hook that asks the agent once per task to submit what it proved."""
 
 import json
-import subprocess
+import sqlite3
+from contextlib import closing
 
 from test_repository_install import RepositoryFixture, git
 
-from project_memory.install import HOOK_MARKER, STOP_MARKER
+from pebbletrail.install import HOOK_MARKER, STOP_MARKER
 
 
 class StopHookTests(RepositoryFixture):
@@ -134,7 +135,9 @@ class StopHookTests(RepositoryFixture):
     def test_a_store_of_an_earlier_version_gets_the_table(self):
         self.prompt()
         db = self.folder / "store.sqlite3"
-        subprocess.run(["sqlite3", str(db), "DROP TABLE submit_reminders"], check=True)
+        # The Python module, not the sqlite3 command: the Linux test image has no command.
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("DROP TABLE submit_reminders")
         self.change()
         self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
 
@@ -157,7 +160,7 @@ class StopHookInstallTests(RepositoryFixture):
             self.assertEqual(prompt["statusMessage"], HOOK_MARKER)
             self.assertEqual(stop["statusMessage"], STOP_MARKER)
             self.assertEqual(stop["command"], prompt["command"])
-            self.assertTrue(stop["command"].endswith("project_memory.cli hook" + args))
+            self.assertTrue(stop["command"].endswith("pebbletrail.cli hook" + args))
         self.cli(self.main, "uninstall")
         self.assertFalse((self.main / ".codex/hooks.json").exists())
         self.assertFalse((self.main / ".claude/settings.local.json").exists())

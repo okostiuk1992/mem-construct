@@ -23,9 +23,10 @@ Confirm each finding against the source. Rerun affected checks after a fix.
 - Name constants and configuration fields for the project concept they represent. Trace producers and consumers before changing a field.
 - Keep verification and persistence rules in `Store`. Keep CLI, hook, and MCP input validation at their existing boundaries.
 - Use one authoritative source for each stored fact. Preserve compatibility with existing SQLite stores, tool payloads, and benchmark reports.
-- Keep the import package `project_memory`, the `MEMORY_*` settings, and the install markers. Existing stores and installs use them.
+- Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
+- Keep the recognition of 0.1.0 markers in `install.py`, so `install` and `uninstall` can clean up an install of 0.1.0.
 - Keep the move of `~/.local/state/project-memory` to `~/.local/state/pebbletrail` in `state.py`. Stores of 0.1.0 depend on it.
-- Run only the frozen configuration. `src/project_memory/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
+- Run only the frozen configuration. `src/pebbletrail/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
 - Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
 - Add type annotations to new interfaces. Validate external data before narrowing its type.
 - Keep imports at module scope. Explain a local import when it avoids a cycle or defers an optional dependency.

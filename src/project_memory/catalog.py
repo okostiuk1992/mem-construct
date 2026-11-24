@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any, cast
 
+from .state import default_state_root
+
 # Phase 2 selected this embedder. The worker loads this revision from the local cache.
 EMBEDDER = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDER_REV = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
@@ -408,11 +410,9 @@ def classify(
 
 def worker_socket():
     # The name comes from the earlier Laya worker. Settings and running workers use it.
-    return Path(
-        os.environ.get(
-            "MEMORY_SOCKET", str(Path.home() / ".local/state/project-memory/laya.sock")
-        )
-    )
+    if socket_path := os.environ.get("MEMORY_SOCKET"):
+        return Path(socket_path)
+    return default_state_root() / "laya.sock"
 
 
 def parse_embedding_reply(value: object, count: int) -> list[list[float]]:

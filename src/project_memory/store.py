@@ -16,6 +16,7 @@ from importlib import resources
 from typing import Any, NotRequired, TypedDict
 
 from .policy import ucb_action
+from .state import default_state_root
 
 from .catalog import (
     EMBED_BATCH,
@@ -234,11 +235,7 @@ def store_folder(cwd: str | Path = ".", state: str | Path | None = None) -> Path
     """Return the store folder of a repository. Linked worktrees share one folder."""
     common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     digest = hashlib.sha256(os.fsencode(Path(common).resolve())).hexdigest()
-    base = Path(
-        state
-        or os.getenv("MEMORY_STATE")
-        or Path.home() / ".local/state/project-memory"
-    )
+    base = Path(state or os.getenv("MEMORY_STATE") or default_state_root())
     return base / digest
 
 

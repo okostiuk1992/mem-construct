@@ -8,7 +8,7 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | Component | What it does |
 |---|---|
 | `pebbletrail` command (short name `pbt`) | The CLI. It installs the integration, reviews records, runs checks, and prints reports. |
-| Store | One SQLite database for each Git repository, in `~/.local/state/project-memory/`. Linked worktrees share it. It holds tasks, records, checks, and the event history. |
+| Store | One SQLite database for each Git repository, in `~/.local/state/pebbletrail/`. Linked worktrees share it. It holds tasks, records, checks, and the event history. |
 | Full-text index | An SQLite FTS5 index in the store. It finds records by their words. |
 | Vector index | A sqlite-vec table in the store. It holds one embedding for each active record. |
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
@@ -27,7 +27,7 @@ flowchart LR
         catalog[".memory/domains.json (or a private catalog)"]
         githooks[".git/hooks: post-merge, post-checkout"]
     end
-    subgraph state["~/.local/state/project-memory/REPOSITORY-ID/"]
+    subgraph state["~/.local/state/pebbletrail/REPOSITORY-ID/"]
         db[("store.sqlite3: records, FTS5, sqlite-vec")]
         settings["settings.json"]
     end
@@ -161,4 +161,5 @@ This command installs `project-notes` and `project-commits` for both agents in t
 ## Update or remove
 
 - To update, pull pebbletrail, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
+- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path.
 - To remove the integration, run `pbt uninstall --link-command --git-hooks`. The store and its settings file stay.

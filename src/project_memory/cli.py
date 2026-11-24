@@ -25,6 +25,7 @@ from .catalog import (
 )
 from . import notes
 from .review import reminder, review, run_check
+from .state import state_warnings
 from .install import (
     AGENTS,
     COMMAND_NAMES,
@@ -760,7 +761,7 @@ def main():
                 tuple(agent for agent in AGENTS if installed(s.root, agent))
             ),
             "problems": profile_problems(effective, s.root),
-            "warnings": catalog_warnings(effective, s.root),
+            "warnings": catalog_warnings(effective, s.root) + state_warnings(),
             "pending_aliases": len(s.alias_proposals()),
             "worktrees": [worktree_state(root) for root in worktrees(a.project)],
         }

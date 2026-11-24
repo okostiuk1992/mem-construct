@@ -21,7 +21,8 @@ make test
 `make setup` selects Homebrew `python@3.15` first, then pyenv, then `python3`. It stops if the interpreter cannot load SQLite extensions. To use another interpreter, pass the path to its Python 3.15.2 executable as `PYTHON`.
 Poetry installs dependencies from `poetry.lock` in `.venv`.
 The package installs the command `pebbletrail` and its short name `pbt`. Both names run the same program. The old name `project-memory` is gone.
-The import package `project_memory`, the `MEMORY_*` settings, the state folder `~/.local/state/project-memory`, and the install markers keep the old name. Existing stores and installs continue to work.
+The import package `project_memory`, the `MEMORY_*` settings, and the install markers keep the old name. Existing stores and installs continue to work.
+The stores and the worker socket are in `~/.local/state/pebbletrail`. Versions up to 0.1.0 used `~/.local/state/project-memory`. When pebbletrail first finds that folder and no new folder, it moves the folder to the new path. It leaves a link at the old path, so a running worker and earlier installs reach the same stores. If the move fails, pebbletrail continues to use the old folder. `MEMORY_STATE` turns off the move. If both folders exist, pebbletrail uses the new folder, and `doctor` reports the old one in `warnings`.
 The worker computes the embeddings of the frozen configuration. Install it and start it with these commands.
 
 ```sh

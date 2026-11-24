@@ -27,7 +27,7 @@
   "models": {
     "embedder": "sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
     "worker_checkpoint": "convaiinnovations/laya-typed-decisions@3903ff997712bd73ccb2dc879262dac8f0d443bb",
-    "worker_checkpoint_note": "The classifier setting uses keywords and module names, not Laya. The worker still loads this checkpoint at start, and the embedder runs in the worker.",
+    "worker_checkpoint_note": "The classifier setting uses keywords and module names, not Laya. During the freeze, the worker loaded this checkpoint at start, and the embedder ran in the worker. The runtime extras record that installation. Since pebbletrail commit afffd7e, the worker loads only the embedder and needs the embeddings extra. The replays of the frozen arm deliver the same records with that worker.",
     "codex_model": "gpt-6.2-sol"
   },
   "runtime": {

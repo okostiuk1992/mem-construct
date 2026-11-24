@@ -24,8 +24,6 @@ Confirm each finding against the source. Rerun affected checks after a fix.
 - Keep verification and persistence rules in `Store`. Keep CLI, hook, and MCP input validation at their existing boundaries.
 - Use one authoritative source for each stored fact. Preserve compatibility with existing SQLite stores, tool payloads, and benchmark reports.
 - Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
-- Keep the recognition of the `pebbletrail` and 0.1.0 markers in `install.py`, so `install` and `uninstall` can clean up an earlier install.
-- Keep the move of `~/.local/state/pebbletrail` and `~/.local/state/project-memory` to `~/.local/state/mem-construct` in `state.py`. Earlier stores depend on it.
 - Run only the frozen configuration. `src/mem_construct/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
 - Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
 - Add type annotations to new interfaces. Validate external data before narrowing its type.

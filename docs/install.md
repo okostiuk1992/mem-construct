@@ -153,5 +153,4 @@ The installer does not approve these items for you.
 ## Update or remove
 
 - To update, pull MemConstruct, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
-- An update from an earlier version moves `~/.local/state/pebbletrail` or `~/.local/state/project-memory` to `~/.local/state/mem-construct` at the first use. A link stays at the old path. Run the step 5 command again. It replaces the entries, blocks, and Git hooks of earlier versions, and it renames the MCP server from `pebbletrail` or `project_memory` to `mem-construct`. Then approve the server and trust the hooks again in each agent.
 - To remove the integration, run `memc uninstall --link-command --git-hooks`. The store and its settings file stay.

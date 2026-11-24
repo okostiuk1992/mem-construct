@@ -287,7 +287,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>CLI, hooks, MCP server</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands, the prompt and stop hooks, and the MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
           <tr><td>Installer</td><td><code>install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
           <tr><td>Review</td><td><code>review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
-          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/mem-construct</code> and moves the folder of an earlier version once.</td></tr>
+          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/mem-construct</code>, the folder of the stores and the worker socket.</td></tr>
           <tr><td>Headless runner</td><td><code>codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
           <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
         </tbody>

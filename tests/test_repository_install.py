@@ -17,7 +17,6 @@ from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
 from mem_construct.catalog import catalog_overlaps, read_catalog
-from mem_construct.install import HOOK_MARKER
 from mem_construct.store import (
     FIXED_SETTINGS,
     SETTINGS_FILE,
@@ -321,74 +320,6 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads((self.main / ".mcp.json").read_text()), team)
 
-    def test_install_renames_the_server_of_version_0_1_0(self):
-        # Version 0.1.0 named the server project_memory, inside the same markers.
-        config = self.main / ".codex/config.toml"
-        config.parent.mkdir()
-        config.write_text(
-            '[mcp_servers.docs]\ncommand = "docs-server"\n\n'
-            "# BEGIN project-memory\n[mcp_servers.project_memory]\n"
-            'command = "old-python"\nargs = []\n# END project-memory\n'
-        )
-        managed = {
-            "command": "old-python",
-            "args": ["-m", "project_memory.cli", "mcp"],
-            "env": {
-                "MEMORY_STATE": "${MEMORY_STATE:-}",
-                "PROJECT_MEMORY_INSTALL": "managed",
-            },
-        }
-        mcp = self.main / ".mcp.json"
-        servers = {"docs": {"command": "docs-server"}, "project_memory": managed}
-        servers["zeta"] = {"command": "zeta-server"}
-        mcp.write_text(json.dumps({"mcpServers": servers}))
-        before = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
-        self.assertEqual((before["codex"], before["claude"]), (False, False))
-
-        run = self.cli(self.main, "install", "--agent", "all")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        text = config.read_text()
-        self.assertIn("[mcp_servers.mem-construct]", text)
-        self.assertNotIn("project_memory]", text)
-        self.assertTrue(
-            text.startswith('[mcp_servers.docs]\ncommand = "docs-server"\n')
-        )
-        servers = json.loads(mcp.read_text())["mcpServers"]
-        # The new entry takes the place of the old one.
-        self.assertEqual(list(servers), ["docs", "mem-construct", "zeta"])
-        self.assertEqual(servers["mem-construct"]["command"], sys.executable)
-        after = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
-        self.assertEqual((after["codex"], after["claude"]), (True, True))
-
-    def test_uninstall_removes_the_server_of_version_0_1_0(self):
-        managed = {
-            "command": "old-python",
-            "env": {"PROJECT_MEMORY_INSTALL": "managed"},
-        }
-        mcp = self.main / ".mcp.json"
-        mcp.write_text(
-            json.dumps(
-                {"mcpServers": {"project_memory": managed, "docs": {"command": "d"}}}
-            )
-        )
-        run = self.cli(self.main, "uninstall", "--agent", "claude")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(
-            json.loads(mcp.read_text()), {"mcpServers": {"docs": {"command": "d"}}}
-        )
-
-    def test_an_old_server_name_without_the_marker_stays(self):
-        team = {"mcpServers": {"project_memory": {"command": "team-server"}}}
-        mcp = self.main / ".mcp.json"
-        mcp.write_text(json.dumps(team))
-        run = self.cli(self.main, "install", "--agent", "claude")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        servers = json.loads(mcp.read_text())["mcpServers"]
-        self.assertEqual(list(servers), ["project_memory", "mem-construct"])
-        self.assertEqual(servers["project_memory"], {"command": "team-server"})
-        self.cli(self.main, "uninstall", "--agent", "claude")
-        self.assertEqual(json.loads(mcp.read_text()), team)
-
     def test_tracked_mcp_file_is_reported(self):
         (self.main / ".gitignore").write_text(".claude/settings.local.json\n")
         (self.main / ".mcp.json").write_text(json.dumps({"mcpServers": {}}))
@@ -527,126 +458,14 @@ class RepositoryInstallTests(RepositoryFixture):
             [w["codex"] for w in json.loads(run.stdout)["worktrees"]], [False, False]
         )
 
-    # The names that earlier versions wrote: the module, the block marker, the MCP server
-    # entry, and its install marker.
-    GENERATIONS = {
-        "0.1.0": ("project_memory", "project-memory", "PROJECT_MEMORY_INSTALL"),
-        "pebbletrail": ("pebbletrail", "pebbletrail", "PEBBLETRAIL_INSTALL"),
-    }
-
-    def legacy_install(self, generation: str) -> dict[str, Path]:
-        """Write the agent files, exclude block, and Git hooks of an earlier version."""
-        module, marker, mark = self.GENERATIONS[generation]
-        server_name = module
-        old = f"/old/venv/bin/python -m {module}.cli"
-        codex_dir = self.main / ".codex"
-        codex_dir.mkdir()
-        files = {
-            "config": codex_dir / "config.toml",
-            "codex_hooks": codex_dir / "hooks.json",
-            "claude": self.main / ".claude/settings.local.json",
-            "mcp": self.main / ".mcp.json",
-            "exclude": self.main / ".git/info/exclude",
-            "post-merge": self.main / ".git/hooks/post-merge",
-        }
-        files["config"].write_text(
-            f'[mcp_servers.docs]\ncommand = "d"\n\n# BEGIN {marker}\n'
-            f'[mcp_servers.{server_name}]\ncommand = "/old/venv/bin/python"\n'
-            f"# END {marker}\n"
-        )
-        prompt = {
-            "type": "command",
-            "command": old + " hook",
-            "statusMessage": HOOK_MARKER,
-            "timeout": 15,
-        }
-        hooks = {"hooks": {"UserPromptSubmit": [{"hooks": [prompt]}]}}
-        files["codex_hooks"].write_text(json.dumps(hooks))
-        files["claude"].parent.mkdir()
-        claude = {**prompt, "command": old + " hook --host claude"}
-        files["claude"].write_text(
-            json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [claude]}]}})
-        )
-        server = {
-            "command": "/old/venv/bin/python",
-            "args": ["-m", f"{module}.cli", "mcp"],
-            "env": {mark: "managed"},
-        }
-        files["mcp"].write_text(json.dumps({"mcpServers": {server_name: server}}))
-        files["exclude"].write_text(
-            f"# BEGIN {marker}\n/.codex/config.toml\n/.codex/hooks.json\n"
-            "/.claude/settings.local.json\n/.mcp.json\n/my-notes.txt\n"
-            f"# END {marker}\n"
-        )
-        for name in ("post-merge", "post-checkout"):
-            hook = self.main / ".git/hooks" / name
-            hook.write_text(
-                f"#!/bin/sh\n# {marker} reminder hook. Remove it with uninstall.\n"
-                + old
-                + " remind || true\n"
-            )
-        return files
-
-    def check_install_replaces(self, generation: str) -> None:
-        files = self.legacy_install(generation)
-        doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
-        self.assertEqual((doctor["codex"], doctor["claude"]), (False, False))
-
-        run = self.cli(self.main, "install", "--agent", "all", "--git-hooks")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        for path in files.values():
-            # The path of this Python can contain any folder name, so leave it out.
-            text = path.read_text().replace(sys.executable, "")
-            for old in (*self.GENERATIONS[generation], "PROJECT_MEMORY"):
-                self.assertNotIn(old, text, path)
-        self.assertIn("[mcp_servers.docs]", files["config"].read_text())
-        # A line that the user added to the old block stays in the new block.
-        exclude = files["exclude"].read_text()
-        self.assertIn("/my-notes.txt\n", exclude)
-        self.assertEqual(exclude.count("# BEGIN mem-construct"), 1)
-        for name in ("codex_hooks", "claude"):
-            prompts = json.loads(files[name].read_text())["hooks"]["UserPromptSubmit"]
-            self.assertEqual(len(prompts), 1)
-        self.assertIn("# mem-construct reminder hook", files["post-merge"].read_text())
-        doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
-        self.assertEqual((doctor["codex"], doctor["claude"]), (True, True))
-
-    def check_uninstall_removes(self, generation: str) -> None:
-        files = self.legacy_install(generation)
-        run = self.cli(self.main, "uninstall", "--git-hooks")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(
-            # The blank line before the block stays, as for a current install.
-            files["config"].read_text(),
-            '[mcp_servers.docs]\ncommand = "d"\n\n',
-        )
-        for name in ("codex_hooks", "claude", "mcp", "post-merge"):
-            self.assertFalse(files[name].exists(), name)
-        self.assertEqual(
-            files["exclude"].read_text(),
-            "# BEGIN mem-construct\n/my-notes.txt\n# END mem-construct\n",
-        )
-
-    def test_install_replaces_every_mark_of_version_0_1_0(self):
-        self.check_install_replaces("0.1.0")
-
-    def test_install_replaces_every_mark_of_pebbletrail(self):
-        self.check_install_replaces("pebbletrail")
-
-    def test_uninstall_removes_an_install_of_version_0_1_0(self):
-        self.check_uninstall_removes("0.1.0")
-
-    def test_uninstall_removes_an_install_of_pebbletrail(self):
-        self.check_uninstall_removes("pebbletrail")
-
     def test_block_without_end_names_the_file(self):
         (self.main / ".codex").mkdir()
         config = self.main / ".codex/config.toml"
-        config.write_text('# BEGIN project-memory\n[mcp_servers.x]\ncommand = "x"\n')
+        config.write_text('# BEGIN mem-construct\n[mcp_servers.x]\ncommand = "x"\n')
         run = self.cli(self.main, "uninstall", "--agent", "codex")
         self.assertEqual(run.returncode, 1)
         self.assertIn(str(config.name), run.stderr)
-        self.assertIn("without '# END project-memory'", run.stderr)
+        self.assertIn("without '# END mem-construct'", run.stderr)
 
     def test_rewrite_keeps_file_mode_and_merges_two_blocks(self):
         mcp = self.main / ".mcp.json"
@@ -928,7 +747,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.folder.mkdir(parents=True)
         (self.folder / SETTINGS_FILE).write_text("{not json")
         (self.main / ".codex").mkdir()
-        (self.main / ".codex/config.toml").write_text("# BEGIN project-memory\n")
+        (self.main / ".codex/config.toml").write_text("# BEGIN mem-construct\n")
         (self.main / ".codex/hooks.json").write_text("[]")
         run = self.cli(self.main, "doctor")
         self.assertEqual(run.returncode, 0, run.stderr)

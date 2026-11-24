@@ -85,26 +85,6 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual(run.returncode, 1)
         self.assertIn("core.hooksPath points to", run.stderr)
 
-    def test_link_command_removes_the_retired_link_of_this_install(self):
-        folder = self.link.parent
-        folder.mkdir(parents=True)
-        retired = folder / "project-memory"
-        # An earlier version linked this name. Its script is gone from the venv.
-        retired.symlink_to(Path(sys.executable).parent / "project-memory")
-        run = self.cli(self.main, "install", "--link-command")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout)["removed_links"], [str(retired)])
-        self.assertFalse(retired.is_symlink())
-        # A retired link of another installation stays.
-        other = self.base / "other-venv/bin/project-memory"
-        other.parent.mkdir(parents=True)
-        other.write_text("#!/bin/sh\n")
-        retired.symlink_to(other)
-        run = self.cli(self.main, "install", "--link-command")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertNotIn("removed_links", json.loads(run.stdout))
-        self.assertEqual(Path(os.readlink(retired)), other)
-
     def test_link_of_another_install_and_a_blocked_folder(self):
         other = self.base / "other/bin/mem-construct"
         other.parent.mkdir(parents=True)

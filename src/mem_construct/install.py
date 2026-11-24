@@ -34,43 +34,19 @@ from .store import (
 # searches and verifications run there.
 FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
 BEGIN, END = "# BEGIN mem-construct\n", "# END mem-construct\n"
-# Earlier versions marked their blocks with these names. Install replaces such a block
-# with a block of its own, and uninstall removes it.
-LEGACY_MARKERS = (
-    ("# BEGIN pebbletrail\n", "# END pebbletrail\n"),
-    ("# BEGIN project-memory\n", "# END project-memory\n"),
-)
-MARKERS = ((BEGIN, END), *LEGACY_MARKERS)
 HOOK_MARKER = "Recall verified project memory"
 STOP_MARKER = "Check for project memory to submit"
 # The hook entries that install owns, by event. Each status message marks its entry.
 HOOK_MARKERS = {"UserPromptSubmit": HOOK_MARKER, "Stop": STOP_MARKER}
 # The name of the MCP server in the agent configuration. Agents show its tools under it.
 SERVER = "mem-construct"
-# Earlier versions named the server pebbletrail, and 0.1.0 named it project_memory.
-# Install replaces such an entry when it has an install marker, and keeps it otherwise.
-LEGACY_SERVERS = ("pebbletrail", "project_memory")
 MCP_ARGS = ["-m", "mem_construct.cli", "mcp"]
 # Claude Code may start the server without the parent environment. The marker names
 # the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
-CLAUDE_SERVER_ENV = {
-    "MEMORY_STATE": "${MEMORY_STATE:-}",
-    "MEM_CONSTRUCT_INSTALL": "managed",
-}
-# Each environment variable that marks the .mcp.json entry of an install. The second
-# and third are those of earlier versions.
-INSTALL_MARKS = (
-    "MEM_CONSTRUCT_INSTALL",
-    "PEBBLETRAIL_INSTALL",
-    "PROJECT_MEMORY_INSTALL",
-)
-# The hook command contains one of these. Earlier versions ran the module pebbletrail,
-# and 0.1.0 ran project_memory.
-HOOK_COMMANDS = (
-    "mem_construct.cli hook",
-    "pebbletrail.cli hook",
-    "project_memory.cli hook",
-)
+INSTALL_MARK = "MEM_CONSTRUCT_INSTALL"
+CLAUDE_SERVER_ENV = {"MEMORY_STATE": "${MEMORY_STATE:-}", INSTALL_MARK: "managed"}
+# The command of every hook that install writes contains this text.
+HOOK_COMMAND = "mem_construct.cli hook"
 
 
 def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
@@ -78,13 +54,13 @@ def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
         isinstance(entry, dict)
         and entry.get("statusMessage") == HOOK_MARKERS[event]
         and isinstance(entry.get("command"), str)
-        and any(command in entry["command"] for command in HOOK_COMMANDS)
+        and HOOK_COMMAND in entry["command"]
     )
 
 
 def is_managed_server(entry: object) -> bool:
     env = entry.get("env") if isinstance(entry, dict) else None
-    return isinstance(env, dict) and any(env.get(m) == "managed" for m in INSTALL_MARKS)
+    return isinstance(env, dict) and env.get(INSTALL_MARK) == "managed"
 
 
 def json_object(path: Path) -> dict:
@@ -107,21 +83,17 @@ def json_text(doc: dict) -> str | None:
 def marked_blocks(path: Path, text: str) -> list[tuple[int, int, str]]:
     """Return the start, the stop, and the inner text of each block that install wrote.
 
-    A block of version 0.1.0 counts too, so install can replace it and uninstall can
-    remove it. The blocks are in the order of the file.
+    The blocks are in the order of the file.
     """
     blocks = []
-    for begin, end in MARKERS:
-        start = text.find(begin)
-        while start >= 0:
-            stop = text.find(end, start)
-            if stop < 0:
-                raise ValueError(
-                    f"{path} has '{begin.strip()}' without '{end.strip()}'."
-                )
-            blocks.append((start, stop + len(end), text[start + len(begin) : stop]))
-            start = text.find(begin, stop)
-    return sorted(blocks)
+    start = text.find(BEGIN)
+    while start >= 0:
+        stop = text.find(END, start)
+        if stop < 0:
+            raise ValueError(f"{path} has '{BEGIN.strip()}' without '{END.strip()}'.")
+        blocks.append((start, stop + len(END), text[start + len(BEGIN) : stop]))
+        start = text.find(BEGIN, stop)
+    return blocks
 
 
 def codex_server_text(path: Path, remove: bool) -> str | None:
@@ -167,11 +139,7 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
     servers = doc.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError(f"{path} has an invalid mcpServers object.")
-    owned = [
-        name
-        for name in (SERVER, *LEGACY_SERVERS)
-        if is_managed_server(servers.get(name))
-    ]
+    owned = [name for name in (SERVER,) if is_managed_server(servers.get(name))]
     if remove and not owned:
         return current_text(path)
     if SERVER in servers and SERVER not in owned:
@@ -341,7 +309,7 @@ def owns_file(path: Path) -> bool:
     if path.name == ".mcp.json":
         servers = doc.get("mcpServers")
         return isinstance(servers, dict) and any(
-            is_managed_server(servers.get(name)) for name in (SERVER, *LEGACY_SERVERS)
+            is_managed_server(servers.get(name)) for name in (SERVER,)
         )
     return any(owns_event(doc, event) for event in HOOK_MARKERS)
 
@@ -473,9 +441,6 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
 # The console scripts that --link-command links: the full name and the short name.
 # The first name is the "link" result field.
 COMMAND_NAMES = ("mem-construct", "memc")
-# Earlier versions linked these names. --link-command removes such a link when it
-# points into this installation, where the script no longer exists.
-RETIRED_COMMAND_NAMES = ("pebbletrail", "pbt", "project-memory")
 
 
 def cli_command() -> str:
@@ -511,28 +476,7 @@ def link_problem(name: str) -> str | None:
     return None
 
 
-def retired_link_of_this_install(name: str) -> bool:
-    """Whether the link of a retired name points to this installation's bin folder.
-
-    The script is gone, so compare the stored target instead of resolving it.
-    """
-    link = command_link(name)
-    if not link.is_symlink():
-        return False
-    stored = Path(os.readlink(link))
-    if not stored.is_absolute():
-        stored = link.parent / stored
-    return os.path.normpath(stored) == os.path.normpath(link_target(name))
-
-
 def update_links(remove: bool) -> dict[str, object]:
-    retired = [
-        str(command_link(name))
-        for name in RETIRED_COMMAND_NAMES
-        if retired_link_of_this_install(name)
-    ]
-    for path in retired:
-        Path(path).unlink()
     links = [command_link(name) for name in COMMAND_NAMES]
     for name, link in zip(COMMAND_NAMES, links):
         target = link_target(name)
@@ -549,8 +493,6 @@ def update_links(remove: bool) -> dict[str, object]:
         "links": [str(link) for link in links],
         "linked": any(link.is_symlink() for link in links),
     }
-    if retired:
-        result["removed_links"] = retired
     if not remove:
         folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
         result["on_path"] = any(
@@ -606,11 +548,6 @@ def command_state(agents: tuple[str, ...]) -> dict[str, object]:
 # The reminder hook prints what waits for the user after a pull or a branch change.
 # It reads the store and the catalog only. It never runs a check.
 HOOK_SIGNATURE = "# mem-construct reminder hook"
-# Version 0.1.0 signed its Git hooks with this line. Install replaces such a hook.
-LEGACY_HOOK_SIGNATURES = (
-    "# pebbletrail reminder hook",
-    "# project-memory reminder hook",
-)
 GIT_HOOKS = ("post-merge", "post-checkout")
 
 
@@ -649,10 +586,7 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
     for name in GIT_HOOKS:
         path = folder / name
         current = path.read_text(errors="replace") if path.is_file() else ""
-        owned = any(
-            signature in current
-            for signature in (HOOK_SIGNATURE, *LEGACY_HOOK_SIGNATURES)
-        )
+        owned = HOOK_SIGNATURE in current
         if path.exists() and not owned:
             if remove:
                 continue

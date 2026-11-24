@@ -412,8 +412,7 @@ def worker_socket():
     # The name comes from the earlier Laya worker. Settings and running workers use it.
     if socket_path := os.environ.get("MEMORY_SOCKET"):
         return Path(socket_path)
-    # MEMORY_STATE turns off the move of an earlier state folder, also for the socket.
-    return default_state_root(move=not os.getenv("MEMORY_STATE")) / "laya.sock"
+    return default_state_root() / "laya.sock"
 
 
 def parse_embedding_reply(value: object, count: int) -> list[list[float]]:

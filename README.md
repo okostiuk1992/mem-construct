@@ -136,43 +136,6 @@ Claude Code reloads the hook when the settings file changes. It asks you to appr
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect`. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 
-## Project notes
-
-`pebbletrail notes` prints short notes about recent work in a Git repository. It reads the first-parent history before `HEAD`. It prefers the latest commits that change a file that the task names, and fills with the latest commits. It groups the commit titles by top-level folder, newest first, within 2,048 bytes. It writes nothing and needs no store.
-
-```sh
-pebbletrail notes --task "Fix the rounding in billing.py"
-```
-
-To use the notes in any repository, install the command once for your user. The command needs Python 3.11 or later. The notes and the skill do not need SQLite extensions.
-
-```sh
-uv tool install "git+ssh://git@github.com/okostiuk1992/pebbletrail.git"
-```
-
-`pipx install` accepts the same address.
-
-The package holds two skills for Codex and Claude Code:
-
-- `project-notes` tells the agent to run `pebbletrail notes` at the start of a coding task.
-- `project-commits` tells the agent to write commit messages that `@commitlint/config-conventional` accepts, such as `fix(billing): round invoice totals to cents`. The summary names the behavior, rule, or value. The body uses ASD-STE100 sentences. The rules of a repository, such as a commitlint configuration or `AGENTS.md`, come first.
-
-Commit titles in this format make the notes useful, because the notes show the commit titles. Install the skills for your user, or for one repository.
-
-```sh
-pebbletrail skill install --global
-pebbletrail skill install --project
-```
-
-| Option | Codex | Claude Code |
-|---|---|---|
-| `--global` | `$CODEX_HOME/skills/<skill>`, default `~/.codex` | `~/.claude/skills/<skill>` |
-| `--project` | `<repository>/.agents/skills/<skill>` | `<repository>/.claude/skills/<skill>` |
-
-`--project` is the default. Use `--agent codex` or `--agent claude` for one agent, and `--skill project-notes` or `--skill project-commits` for one skill. `pebbletrail skill uninstall` removes the skills. The installer does not replace or remove a skill file that differs from the packaged one. It treats an unchanged copy from an earlier version as its own. It checks all files before it writes, so a refusal changes nothing. Use `--force` to replace or remove a changed file.
-
-Phase 9 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) measures whether the notes help Codex. Until that phase ends, treat the skill as an experiment.
-
 ## Verify and correct knowledge
 
 A candidate stays outside recall until a project verifier or user confirms its claim. Select the check that proves the specific claim. For example, these commands verify memory 4 and record the task outcome separately.

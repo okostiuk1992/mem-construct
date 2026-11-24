@@ -17,7 +17,6 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | MCP server `project_memory` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | Optional `post-merge` and `post-checkout` hooks. They print one line when records or catalog work wait for you. |
-| Skills | Optional agent skills: `project-notes` and `project-commits`. |
 
 ```mermaid
 flowchart LR
@@ -149,14 +148,6 @@ Make sure that `problems` is empty. Each worktree must show `codex` and `claude`
 - **Claude Code:** Open a new interactive session. Approve the `project_memory` server from `.mcp.json`.
 
 The installer does not approve these items for you.
-
-## Optional: install the skills
-
-```sh
-pbt skill install --project
-```
-
-This command installs `project-notes` and `project-commits` for both agents in the repository. Use `--global` to install them for your user.
 
 ## Update or remove
 

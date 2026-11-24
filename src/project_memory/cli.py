@@ -1,7 +1,6 @@
 """Local CLI, Codex prompt hook and stdio MCP adapter."""
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -9,7 +8,6 @@ import shlex
 import sqlite3
 import subprocess
 import sys
-from importlib import resources
 from pathlib import Path
 from typing import TypedDict
 
@@ -23,7 +21,6 @@ from .catalog import (
     shared_modules,
     worker,
 )
-from . import notes
 from .review import reminder, review, run_check
 from .state import state_warnings
 from .install import (
@@ -221,76 +218,6 @@ def mcp(project):
     server.run(transport="stdio")
 
 
-SKILLS = ("project-notes", "project-commits")
-SKILL_AGENTS = ("codex", "claude")
-# SHA-256 digests of skill files that earlier versions installed. The installer
-# replaces or removes such a file like its own, because the user did not change it.
-EARLIER_SKILL_DIGESTS = {
-    # 0.1.0 ran `project-memory notes`.
-    "project-notes": {
-        "22ebcbd2869942c0d0cf1533dd8633b3b3e7257d69be1c59d4e9b3a72bc1e5f7"
-    },
-}
-
-
-def skill_targets(scope, agent, project, name):
-    """Return the folder of one skill for each agent: global, or inside the repository."""
-    agents = SKILL_AGENTS if agent == "all" else (agent,)
-    if scope == "global":
-        homes = {
-            "codex": Path(os.getenv("CODEX_HOME") or Path.home() / ".codex"),
-            "claude": Path(os.getenv("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"),
-        }
-        folders = {each: homes[each] / "skills" for each in agents}
-    else:
-        root = Path(git(project, "rev-parse", "--show-toplevel"))
-        # Codex reads repository skills from .agents/skills, Claude Code from .claude/skills.
-        roots = {"codex": root / ".agents", "claude": root / ".claude"}
-        folders = {each: roots[each] / "skills" for each in agents}
-    return {each: folder.expanduser() / name for each, folder in folders.items()}
-
-
-def skill(action, scope, agent, project, force=False, names=SKILLS):
-    """Install or remove the packaged skills. Keep a skill file that the user changed.
-
-    Check every target before the first write, so a refusal changes nothing.
-    """
-    plan = []
-    for name in names:
-        packaged = (
-            resources.files("project_memory") / "skills" / name / "SKILL.md"
-        ).read_text()
-        for agent_name, folder in skill_targets(scope, agent, project, name).items():
-            target = folder / "SKILL.md"
-            current = target.read_text() if target.is_file() else None
-            earlier = current is not None and hashlib.sha256(
-                current.encode()
-            ).hexdigest() in EARLIER_SKILL_DIGESTS.get(name, set())
-            if current not in (None, packaged) and not earlier and not force:
-                verb = "replace" if action == "install" else "remove"
-                raise ValueError(
-                    f"{target} differs from the packaged skill. Use --force to {verb} it."
-                )
-            plan.append((f"{agent_name}:{name}", folder, target, current, packaged))
-    results = {}
-    for key, folder, target, current, packaged in plan:
-        if action == "install":
-            if current == packaged:
-                results[key] = {"path": str(target), "status": "already installed"}
-                continue
-            folder.mkdir(parents=True, exist_ok=True)
-            target.write_text(packaged)
-            results[key] = {"path": str(target), "status": "installed"}
-        elif current is None:
-            results[key] = {"path": str(target), "status": "not installed"}
-        else:
-            target.unlink()
-            if not any(folder.iterdir()):
-                folder.rmdir()
-            results[key] = {"path": str(target), "status": "removed"}
-    return results
-
-
 def worktree_state(root: Path) -> dict[str, object]:
     """Report each agent, and the files of installed agents that Git would commit."""
     state: dict[str, object] = {"path": str(root)}
@@ -406,39 +333,6 @@ def main():
             p.add_argument("task")
             p.add_argument("prompt")
             p.add_argument("--scope", action="append")
-    p = sub.add_parser(
-        "notes",
-        description="Print notes about recent work from the git history, for a task.",
-    )
-    p.add_argument("--task", default="", help="The task text. Named files come first.")
-    p.add_argument("--limit", type=int, default=notes.LIMIT)
-    p.add_argument("--bytes", type=int, default=notes.NOTES_BYTES)
-    p = sub.add_parser(
-        "skill",
-        description="Install or remove the packaged skills for Codex and Claude Code.",
-    )
-    p.add_argument("action", choices=("install", "uninstall"))
-    where = p.add_mutually_exclusive_group()
-    where.add_argument(
-        "--global",
-        dest="scope",
-        action="store_const",
-        const="global",
-        help="Use the user folders: ~/.codex/skills and ~/.claude/skills.",
-    )
-    where.add_argument(
-        "--project",
-        dest="scope",
-        action="store_const",
-        const="project",
-        help="Use the repository folders: .agents/skills and .claude/skills (default).",
-    )
-    p.set_defaults(scope="project")
-    p.add_argument("--agent", choices=("all", *SKILL_AGENTS), default="all")
-    p.add_argument("--skill", choices=("all", *SKILLS), default="all")
-    p.add_argument(
-        "--force", action="store_true", help="Replace or remove a changed skill file."
-    )
     p = sub.add_parser("recall")
     p.add_argument("task")
     p.add_argument("query")
@@ -537,21 +431,6 @@ def main():
         return
     if a.op == "mcp":
         return mcp(a.project)
-    if a.op == "skill":
-        try:
-            names = SKILLS if a.skill == "all" else (a.skill,)
-            result = skill(a.action, a.scope, a.agent, a.project, a.force, names)
-        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"pebbletrail skill: {exc}", file=sys.stderr)
-            raise SystemExit(1) from exc
-        print(json.dumps(result, ensure_ascii=False))
-        return
-    if a.op == "notes":
-        # Notes read the git history only, so they need no store.
-        text = notes.project_notes(a.project, a.task, a.limit, a.bytes)
-        if text:
-            print(text)
-        return
     if a.op == "remind":
         # A hook must be fast and must never fail the Git operation.
         try:

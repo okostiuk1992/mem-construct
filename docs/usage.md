@@ -145,14 +145,6 @@ pbt outcome TASK pass 'All settlement checks passed.'
 - `stats` shows the pass rate of the judged tasks that received each record. A low rate can show an old or out-of-scope record.
 - `outcome` records the verdict of a task. Agents do not record verdicts, so `stats` and the `outcomes` section of `report` need this command.
 
-## Get project notes
-
-```sh
-pbt notes --task "Fix the rounding in billing.py"
-```
-
-`notes` prints short notes about recent commits. It needs no store. The `project-notes` skill tells the agent to run it at the start of a task.
-
 ## Troubleshoot
 
 | Symptom | Action |

@@ -315,3 +315,5 @@ The image build downloads dependencies. The container runs the tests without net
 ## Results
 
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
+
+`src/project_memory/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is not the default. The `guarded` profile writes the same values for the settings that both set. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.

@@ -24,8 +24,10 @@ def legacy_folder() -> Path | None:
     return None
 
 
-def default_state_root() -> Path:
+def default_state_root(*, move: bool = True) -> Path:
     """Return the default state folder. Move the folder of an earlier version into it once.
+
+    With move=False, return the folder that holds the stores now, and move nothing.
 
     A move keeps one copy of each store, so no process can write to a stale copy. A link
     at the earlier path sends earlier installs and running processes to the new folder.
@@ -36,6 +38,8 @@ def default_state_root() -> Path:
     legacy = None if root.exists() else legacy_folder()
     if legacy is None:
         return root
+    if not move:
+        return legacy
     try:
         os.rename(legacy, root)
     except OSError:

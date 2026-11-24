@@ -69,6 +69,10 @@ class StateFolderTests(unittest.TestCase):
         self.legacy_store()
         os.environ["MEMORY_STATE"] = str(self.base / "state")
         self.assertEqual(store_folder(self.repo).parent, self.base / "state")
+        # The default socket stays in the earlier folder, which still holds the stores.
+        with patch.dict(os.environ):
+            del os.environ["MEMORY_SOCKET"]
+            self.assertEqual(worker_socket(), self.legacy / "laya.sock")
         self.assertFalse(self.legacy.is_symlink())
         self.assertFalse(self.root.exists())
         self.assertEqual(state_warnings(), [])

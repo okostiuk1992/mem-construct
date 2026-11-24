@@ -86,6 +86,24 @@ memc review
 
 Read each proposed check before you press `c`. It runs with your permissions.
 
+## Use the web UI
+
+```sh
+memc ui
+```
+
+`memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`.
+
+1. Select a project on the **Projects** page or in the header.
+2. On **Review**, decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
+3. On **Records**, filter the records. Select a row to verify, pin, change the domains, forget, restore, or recheck the record.
+4. On **Aliases**, select one or more proposals. Then accept or reject them.
+5. On **Metrics**, read the counts of the store and the pass rate of each record.
+
+Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
+
+A store from an earlier version shows its digest in place of the repository name. The next task in that repository, or `memc install`, records the name and the path. The server listens on `127.0.0.1` only. Its address contains a token for the session, so keep the address private. The [README](../README.md#web-ui) gives the details.
+
 ## Verify from the command line
 
 Use these commands when you do not use `review`.

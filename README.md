@@ -211,6 +211,32 @@ If Codex retries a prompt event, the hook follows any verified replacement and o
 
 When you record a verdict, the CLI reads token counts for that task's completed turns from the local Codex transcript, when available. It stores only the usage total and turn references. For a headless run, pass its JSONL trace with `outcome TASK pass 'evidence' --usage-jsonl PATH`. Alternatively, supply the measured task total with `--uncached-input-tokens N`. Missing usage stays unknown. A corrected verdict retains the recorded usage unless you supply a replacement.
 
+## Web UI
+
+`memc ui` starts a local web server and opens a page in your browser. The page manages the stores of all repositories on this machine.
+
+```sh
+memc ui
+memc ui --no-browser --port 8765
+memc ui --benchmark-report ~/memory-harness/runs/report/index.html
+```
+
+| Page | Contents |
+|---|---|
+| Projects | Each store, with the repository name, the path, and the record and candidate counts. Select a project here or in the header. |
+| Review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
+| Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
+| Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
+| Metrics | The data of `report` and `stats`, and the pass rate of the tasks that received each record. A pass rate shows association only. |
+
+Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
+
+The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
+
+A check runs a command with your permissions. Before a check runs, the page shows the folder and each argument of the command. The command runs only after you select **Run the command**, and each confirmation is good for one run. A proposed check that passes makes the candidate active, and the store keeps the check. A saved check that you run from **Records** changes no record. Like `recheck`, it shows the exit code and the output.
+
+The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
+
 ## Domain catalog
 
 Create `.memory/domains.json` in the target repository, or point `MEMORY_CATALOG` at an existing file with this schema. Keep IDs stable when names change.

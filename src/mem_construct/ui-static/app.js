@@ -1,0 +1,856 @@
+// The MemConstruct UI. Each change goes to the local server, which calls the Store.
+// Agents write the record text, so the page inserts it only as text, never as HTML.
+"use strict";
+
+const VIEWS = ["projects", "review", "records", "aliases", "metrics"];
+const STATUSES = ["candidate", "active", "superseded", "forgotten"];
+const HARNESS = "https://github.com/okostiuk1992/memory-harness";
+const THEMES = ["auto", "light", "dark"];
+
+const state = {
+  projects: [],
+  digest: null,
+  view: "projects",
+  catalog: null,
+  skipped: new Set(),
+  openRecord: null,
+  filters: { status: "", kind: "", domain: "", q: "" },
+  renderCount: 0,
+};
+
+const $ = (selector, root = document) => root.querySelector(selector);
+
+function h(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === "class") node.className = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "value") node.value = value;
+    else if (key === "checked") node.checked = Boolean(value);
+    else node.setAttribute(key, value === true ? "" : String(value));
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child === null || child === undefined || child === false) continue;
+    node.append(child instanceof Node ? child : String(child));
+  }
+  return node;
+}
+
+// The server and its errors.
+
+async function api(path, options = {}) {
+  const init = { method: "GET", headers: {} };
+  if (options.body !== undefined) {
+    init.method = "POST";
+    init.headers["Content-Type"] = "application/json";
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await fetch("api/" + path, init);
+  let data;
+  try {
+    data = await response.json();
+  } catch (error) {
+    throw new Error(`The server sent status ${response.status} without data.`);
+  }
+  if (!response.ok) {
+    throw new Error(data && data.error ? data.error : `The server sent status ${response.status}.`);
+  }
+  return data;
+}
+
+function projectApi(path, options) {
+  return api(`projects/${state.digest}/${path}`, options);
+}
+
+let statusTimer;
+function say(message, error = false) {
+  const line = $("#status");
+  line.textContent = message;
+  line.classList.toggle("error", error);
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { line.textContent = ""; }, error ? 9000 : 4000);
+}
+
+// Disable the button while the request runs. Show a refusal of the server.
+async function act(button, work) {
+  button.disabled = true;
+  try {
+    return await work();
+  } catch (error) {
+    say(error.message, true);
+    return undefined;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// Small parts.
+
+function domains(record) {
+  try {
+    return JSON.parse(record.scopes);
+  } catch (error) {
+    return [];
+  }
+}
+
+function tag(text, kind) {
+  return h("span", { class: kind ? `tag ${kind}` : "tag" }, text);
+}
+
+function domainName(id) {
+  const found = state.catalog && state.catalog.domains.find((d) => d.id === id);
+  return found && found.name !== id ? `${id} (${found.name})` : id;
+}
+
+function domainTags(record) {
+  return h("span", { class: "tags" }, domains(record).map((id) => tag(domainName(id))));
+}
+
+function commandList(command) {
+  if (!command || !command.length) return h("span", { class: "muted" }, "None");
+  return h("ol", { class: "args" }, command.map((part) => h("li", {}, h("code", {}, part))));
+}
+
+function facts(rows) {
+  return h(
+    "dl",
+    { class: "facts" },
+    rows.filter(Boolean).map(([label, value]) => [h("dt", {}, label), h("dd", {}, value)]),
+  );
+}
+
+function optional(text) {
+  return text ? text : h("span", { class: "muted" }, "None");
+}
+
+function empty(message, ...extra) {
+  return h("div", { class: "empty" }, h("p", {}, message), extra);
+}
+
+function percent(rate) {
+  return rate === null || rate === undefined ? "—" : `${Math.round(rate * 1000) / 10}%`;
+}
+
+function ratio(part, whole) {
+  return whole ? percent(part / whole) : "—";
+}
+
+function textField(label, value, attrs = {}) {
+  const input = attrs.multiline
+    ? h("textarea", { rows: attrs.rows || 3 })
+    : h("input", { type: attrs.type || "text", inputmode: attrs.inputmode });
+  input.value = value || "";
+  if (attrs.placeholder) input.placeholder = attrs.placeholder;
+  return { input, label: h("label", {}, h("span", {}, label), input) };
+}
+
+// Domain IDs come from the catalog. "project" and "unknown" stand alone.
+function domainPicker(selected) {
+  const ids = [...state.catalog.domains.map((d) => d.id), "project", "unknown"];
+  const boxes = ids.map((id) => {
+    const box = h("input", { type: "checkbox", value: id, checked: selected.includes(id) });
+    return { id, box, label: h("label", {}, box, domainName(id)) };
+  });
+  return {
+    node: h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label)),
+    values: () => boxes.filter((b) => b.box.checked).map((b) => b.id),
+  };
+}
+
+function checkResult(result) {
+  let headline;
+  if (result.timed_out) headline = "The check stopped. It ran for too long.";
+  else if (result.exit_code === null) headline = "The command did not start.";
+  else headline = `Exit code ${result.exit_code}`;
+  const passed = result.exit_code === 0;
+  const notes = [];
+  if (result.purpose === "proposed") {
+    notes.push(result.verified
+      ? "The check passed. The record is active, and the store keeps the check."
+      : "The record did not change.");
+  } else if (passed) {
+    notes.push("The saved check still passes.");
+  } else {
+    notes.push("The saved check failed. The record did not change. Forget or replace it if its claim is no longer true.");
+  }
+  if (result.error) notes.push(result.error);
+  return h(
+    "div",
+    { class: `result ${passed ? "pass" : "fail"}`, role: "status" },
+    h("strong", {}, headline),
+    notes.map((n) => h("p", {}, n)),
+    result.current_revision
+      ? h("p", { class: "muted" }, `Saved at ${String(result.verified_revision).slice(0, 12)}. Ran at ${result.current_revision.slice(0, 12)}.`)
+      : null,
+    h("pre", { class: "output" }, result.output || "(no output)"),
+  );
+}
+
+// Show the exact argument list, and run the check only when the user confirms it.
+function confirmCheck(preview) {
+  const dialog = $("#check-dialog");
+  $("#check-cwd").textContent = preview.cwd;
+  $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
+  $("#check-line").textContent = preview.shell;
+  $("#check-effect").textContent = preview.purpose === "proposed"
+    ? "If the command exits with code 0, the candidate becomes active, and the store keeps the command for recheck."
+    : "The record does not change. A failed check shows that the claim can be out of date.";
+  return new Promise((resolve) => {
+    let answered = false;
+    const answer = (value) => {
+      if (answered) return;
+      answered = true;
+      $("#check-run").onclick = null;
+      $("#check-cancel").onclick = null;
+      dialog.onclose = null;
+      if (dialog.open) dialog.close();
+      resolve(value);
+    };
+    $("#check-run").onclick = () => answer(true);
+    $("#check-cancel").onclick = () => answer(false);
+    dialog.onclose = () => answer(false);
+    dialog.showModal();
+    $("#check-cancel").focus();
+  });
+}
+
+async function runCheck(memory, purpose, example) {
+  const preview = await projectApi(`records/${memory}/check?purpose=${purpose}`);
+  if (!(await confirmCheck(preview))) {
+    say("The command did not run.");
+    return null;
+  }
+  say("The command runs. Wait for its result.");
+  const result = await projectApi(`records/${memory}/check`, {
+    body: { purpose, command: preview.command, confirmation: preview.confirmation, example: example || null },
+  });
+  if (result.exit_code === 0) say(result.verified ? `The check passed. Record ${memory} is active.` : "The check passed.");
+  else say(result.exit_code === null ? "The command did not complete." : `The check failed with exit code ${result.exit_code}.`, true);
+  return result;
+}
+
+// Data that several views use.
+
+async function loadProjects() {
+  state.projects = await api("projects");
+}
+
+async function loadCatalog() {
+  if (!state.catalog) state.catalog = await projectApi("catalog");
+  return state.catalog;
+}
+
+function currentProject() {
+  return state.projects.find((p) => p.digest === state.digest) || null;
+}
+
+function projectLabel(project) {
+  return project.name || `Store ${project.digest.slice(0, 12)}`;
+}
+
+// The header, the project switcher, and the tabs.
+
+function updateChrome() {
+  const select = $("#project-select");
+  const options = state.projects.map((p) =>
+    h("option", { value: p.digest, disabled: !p.available }, projectLabel(p) + (p.available ? "" : " (no record)")));
+  select.replaceChildren(h("option", { value: "" }, "Select a project"), ...options);
+  select.value = state.digest || "";
+  const project = currentProject();
+  $("#project-title").textContent = project ? projectLabel(project) : "Projects";
+  document.title = project ? `${projectLabel(project)} · MemConstruct` : "MemConstruct";
+  for (const link of document.querySelectorAll(".tabs a")) {
+    const view = link.dataset.view;
+    if (view !== "projects") {
+      if (project && project.available) {
+        link.href = `#/${project.digest}/${view}`;
+        link.removeAttribute("aria-disabled");
+      } else {
+        link.removeAttribute("href");
+        link.setAttribute("aria-disabled", "true");
+      }
+    }
+    if (view === state.view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  const counts = { review: project ? project.records.candidate : 0, aliases: project ? project.pending_aliases : 0 };
+  for (const badge of document.querySelectorAll("[data-count]")) {
+    const n = counts[badge.dataset.count];
+    badge.textContent = n ? String(n) : "";
+  }
+}
+
+// The page remembers the last project for this browser only. Storage can be unavailable.
+function rememberProject(digest) {
+  try {
+    localStorage.setItem("memc-project", digest);
+  } catch (error) {
+    // The project list then opens without a selection.
+  }
+}
+
+function lastProject() {
+  try {
+    const digest = localStorage.getItem("memc-project");
+    return digest && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function parseHash() {
+  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
+  if (parts[0] && /^[0-9a-f]{64}$/.test(parts[0])) {
+    return { digest: parts[0], view: VIEWS.includes(parts[1]) ? parts[1] : "review" };
+  }
+  return { digest: null, view: "projects" };
+}
+
+async function render() {
+  const run = ++state.renderCount;
+  const route = parseHash();
+  if (route.digest) rememberProject(route.digest);
+  else if (!state.digest) state.digest = lastProject();
+  if (route.digest && route.digest !== state.digest) {
+    state.digest = route.digest;
+    state.catalog = null;
+    state.skipped = new Set();
+    state.openRecord = null;
+  }
+  state.view = route.view;
+  const view = $("#view");
+  view.setAttribute("aria-busy", "true");
+  try {
+    await loadProjects();
+    if (run !== state.renderCount) return;
+    updateChrome();
+    const project = currentProject();
+    if (state.view !== "projects" && (!project || !project.available)) {
+      view.replaceChildren(empty(project ? project.problem : "This project does not exist.",
+        h("a", { href: "#/projects" }, "Show the projects")));
+      return;
+    }
+    const content = await RENDERERS[state.view]();
+    if (run === state.renderCount) view.replaceChildren(content);
+  } catch (error) {
+    if (run === state.renderCount) {
+      view.replaceChildren(h("div", { class: "callout" }, h("strong", {}, "The page could not load."), h("p", {}, error.message)));
+    }
+  } finally {
+    if (run === state.renderCount) view.removeAttribute("aria-busy");
+  }
+}
+
+// Refresh the counts of the header after a change, without a new page.
+async function refreshChrome() {
+  try {
+    await loadProjects();
+    updateChrome();
+  } catch (error) {
+    say(error.message, true);
+  }
+}
+
+// Projects.
+
+function projectsView() {
+  const section = h(
+    "section",
+    {},
+    h("h1", {}, "Projects"),
+    h("p", { class: "muted" }, "Each Git repository has one store. Linked worktrees share it. A store records its repository when a task starts or when memc install runs."),
+  );
+  if (!state.projects.length) {
+    section.append(empty("The state folder has no stores. Install MemConstruct in a repository, and start a task."));
+    return section;
+  }
+  for (const p of state.projects) {
+    const r = p.records;
+    const open = (view) => () => { location.hash = `#/${p.digest}/${view}`; };
+    section.append(h(
+      "article",
+      { class: ["card", p.digest === state.digest ? "current" : "", p.available ? "" : "unavailable"].join(" ") },
+      h("div", { class: "card-head" },
+        h("h2", {}, p.name || "Store without a project record"),
+        p.digest === state.digest ? tag("Selected", "pinned") : null),
+      facts([
+        ["Path", p.root ? h("code", {}, p.root) : h("span", { class: "muted" }, "Not recorded")],
+        ["Store", h("code", {}, p.digest)],
+      ]),
+      h("div", { class: "counts" },
+        h("span", {}, h("b", {}, r.active), " active"),
+        h("span", {}, h("b", {}, r.candidate), " candidates"),
+        h("span", {}, h("b", {}, r.superseded), " superseded"),
+        h("span", {}, h("b", {}, r.forgotten), " forgotten"),
+        h("span", {}, h("b", {}, p.pending_aliases), " alias proposals")),
+      p.problem ? h("p", { class: "muted" }, p.problem) : null,
+      p.available
+        ? h("div", { class: "actions" },
+          h("button", { class: "primary", type: "button", onclick: open("review") }, "Review the candidates"),
+          h("button", { type: "button", onclick: open("records") }, "Records"),
+          h("button", { type: "button", onclick: open("metrics") }, "Metrics"))
+        : null,
+    ));
+  }
+  return section;
+}
+
+// Review queue.
+
+async function reviewView() {
+  const [candidates] = await Promise.all([projectApi("candidates"), loadCatalog()]);
+  const section = h("section", {});
+  const waiting = candidates.filter((c) => !state.skipped.has(c.id));
+  const head = h("div", { class: "card-head" }, h("h1", {}, "Review queue"));
+  section.append(head);
+  if (!candidates.length) {
+    section.append(empty("No candidates wait for review."));
+    return section;
+  }
+  if (!waiting.length) {
+    section.append(empty(
+      candidates.length === 1 ? "You skipped the only candidate." : `You skipped all ${candidates.length} candidates.`,
+      h("button", { type: "button", onclick: () => { state.skipped.clear(); render(); } }, "Show the skipped candidates again"),
+    ));
+    return section;
+  }
+  const record = waiting[0];
+  head.append(h("span", { class: "muted" },
+    `Candidate ${candidates.indexOf(record) + 1} of ${candidates.length}` + (state.skipped.size ? ` · ${state.skipped.size} skipped` : "")));
+  section.append(h("p", { class: "muted" }, "A candidate enters retrieval only when you accept it with a proof, or when its check passes."));
+  section.append(candidateCard(record));
+  return section;
+}
+
+function candidateCard(record) {
+  const card = h("article", { class: "card" });
+  const results = h("div", { class: "results" });
+  const example = textField("Example", record.proposed_example, {
+    multiline: true,
+    rows: 2,
+    placeholder: record.kind === "rule" ? "A rule needs one concrete input and its expected result." : "Optional",
+  });
+  const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
+  const picker = domainPicker(domains(record));
+  const exampleValue = () => example.input.value.trim();
+  const needsExample = () => record.kind === "rule" && !exampleValue();
+
+  const finish = (message) => {
+    say(message);
+    refreshChrome();
+    render();
+  };
+
+  const buttons = [];
+  if (record.proposed_check) {
+    buttons.push(h("button", {
+      type: "button",
+      class: "primary",
+      onclick: (event) => act(event.currentTarget, async () => {
+        if (needsExample()) throw new Error("A rule needs an example before its check can verify it.");
+        const result = await runCheck(record.id, "proposed", exampleValue());
+        if (!result) return;
+        results.replaceChildren(checkResult(result));
+        if (result.verified) {
+          refreshChrome();
+          results.append(h("div", { class: "actions" },
+            h("button", { type: "button", class: "primary", onclick: () => render() }, "Next candidate")));
+          for (const b of buttons) b.disabled = true;
+        }
+      }),
+    }, "Run the proposed check"));
+  }
+  const accept = h("button", {
+    type: "button",
+    class: record.proposed_check ? "" : "primary",
+    onclick: (event) => act(event.currentTarget, async () => {
+      if (!proof.input.value.trim()) throw new Error("Write your proof first: what you checked.");
+      if (needsExample()) throw new Error("A rule needs an example.");
+      await projectApi(`records/${record.id}/verify`, {
+        body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate" },
+      });
+      finish(`Record ${record.id} is active.`);
+    }),
+  }, "Accept with this proof");
+  const saveDomains = h("button", {
+    type: "button",
+    onclick: (event) => act(event.currentTarget, async () => {
+      const changed = await projectApi(`records/${record.id}/scope`, {
+        body: { scopes: picker.values(), expect: "candidate" },
+      });
+      say(`Domains: ${domains(changed).join(", ")}`);
+      domainCell.replaceChildren(domainTags(changed));
+    }),
+  }, "Save the domains");
+  const reject = h("button", {
+    type: "button",
+    class: "danger",
+    onclick: (event) => act(event.currentTarget, async () => {
+      await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate" } });
+      finish(`Record ${record.id} is rejected. Restore it on the Records page if you change your mind.`);
+    }),
+  }, "Reject");
+  const skip = h("button", {
+    type: "button",
+    class: "quiet",
+    onclick: () => { state.skipped.add(record.id); render(); },
+  }, "Skip");
+  buttons.push(accept, saveDomains, reject, skip);
+
+  const domainCell = h("span", {}, domainTags(record));
+  card.append(
+    h("div", { class: "card-head" },
+      h("span", { class: "tags" }, tag(`#${record.id}`), tag(record.kind), tag("candidate", "candidate")),
+      h("span", { class: "muted" }, `Task ${record.task} · revision ${String(record.revision).slice(0, 12)}`)),
+    h("p", { class: "claim" }, record.text),
+    facts([
+      ["Evidence", record.evidence],
+      ["Kind", record.kind],
+      ["Domains", domainCell],
+      ["Proposed example", optional(record.proposed_example)],
+      ["Proposed check", commandList(record.proposed_check)],
+    ]),
+    results,
+    h("div", { class: "grid2" },
+      h("div", { class: "card-body" }, example.label,
+        h("p", { class: "muted" }, "Review uses this example when you accept the record or run its check.")),
+      h("div", {}, proof.label)),
+    h("div", {}, h("span", { class: "eyebrow" }, "Domains"), picker.node),
+    h("div", { class: "actions" }, buttons),
+  );
+  return card;
+}
+
+// Record table.
+
+async function recordsView() {
+  const catalog = await loadCatalog();
+  const section = h("section", {}, h("h1", {}, "Records"));
+  const table = h("div", {});
+  const select = (label, key, options) => {
+    const node = h("select", {}, h("option", { value: "" }, "All"), options.map(([value, text]) => h("option", { value }, text)));
+    node.value = state.filters[key];
+    node.addEventListener("change", () => { state.filters[key] = node.value; loadTable(); });
+    return h("label", {}, h("span", {}, label), node);
+  };
+  const search = h("input", { type: "search", placeholder: "Claim, evidence, proof, or example" });
+  search.value = state.filters.q;
+  let timer;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { state.filters.q = search.value.trim(); loadTable(); }, 250);
+  });
+  const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
+  section.append(h("div", { class: "filters" },
+    select("Status", "status", STATUSES.map((s) => [s, s])),
+    select("Kind", "kind", catalog.kinds.map((k) => [k, k])),
+    select("Domain", "domain", domainOptions),
+    h("label", {}, h("span", {}, "Search"), search)));
+  section.append(table);
+
+  async function loadTable() {
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(state.filters)) if (value) params.set(key, value);
+    let records;
+    try {
+      records = await projectApi(`records?${params}`);
+    } catch (error) {
+      table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message)));
+      return;
+    }
+    table.replaceChildren(recordTable(records, loadTable));
+  }
+  await loadTable();
+  return section;
+}
+
+function recordTable(records, reload) {
+  if (!records.length) return empty("No record matches the filters.");
+  const body = h("tbody", {});
+  for (const record of records) {
+    const isOpen = state.openRecord === record.id;
+    const row = h("tr", {
+      class: isOpen ? "selectable open" : "selectable",
+      tabindex: "0",
+      "aria-expanded": isOpen ? "true" : "false",
+    },
+    h("td", { class: "n", "data-label": "ID" }, `#${record.id}`),
+    h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(record.status, record.status), record.pinned ? tag("pinned", "pinned") : null)),
+    h("td", { "data-label": "Kind" }, record.kind),
+    h("td", { "data-label": "Domains" }, domainTags(record)),
+    h("td", { "data-label": "Claim" }, record.text),
+    h("td", { "data-label": "Check" }, record.saved_check ? "Saved" : record.proposed_check ? "Proposed" : "None"));
+    const toggle = () => {
+      state.openRecord = isOpen ? null : record.id;
+      reload();
+    };
+    row.addEventListener("click", toggle);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+    });
+    body.append(row);
+    if (isOpen) body.append(h("tr", { class: "detail" }, h("td", { colspan: "6" }, recordDetail(record, reload))));
+  }
+  return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+    h("caption", {}, `${records.length} records. Select a row to show its details and actions.`),
+    h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Domains", "Claim", "Check"].map((t) => h("th", { scope: "col" }, t)))),
+    body));
+}
+
+function recordDetail(record, reload) {
+  const box = h("div", { class: "card" });
+  const results = h("div", {});
+  const changed = (message) => { say(message); refreshChrome(); reload(); };
+  const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body });
+  const actions = h("div", { class: "actions" });
+  const forms = h("div", { class: "grid2" });
+
+  if (record.status === "candidate" || record.status === "active") {
+    const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
+    const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
+    const replaces = textField("Replaces active record ID (optional)", "", { type: "text", inputmode: "numeric" });
+    forms.append(h("div", { class: "card" },
+      h("h3", {}, record.status === "active" ? "Verify again" : "Verify"),
+      proof.label, example.label, replaces.label,
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        class: "primary",
+        onclick: (event) => act(event.currentTarget, async () => {
+          const old = replaces.input.value.trim();
+          if (old && !/^[1-9][0-9]*$/.test(old)) throw new Error("Give the ID of the record to replace as a number.");
+          await post("verify", {
+            proof: proof.input.value,
+            example: example.input.value.trim() || null,
+            replaces: old ? Number(old) : null,
+            expect: record.status,
+          });
+          changed(`Record ${record.id} is verified.`);
+        }),
+      }, "Verify"))));
+  }
+  const picker = domainPicker(domains(record));
+  forms.append(h("div", { class: "card" }, h("h3", {}, "Domains"), picker.node,
+    h("div", { class: "actions" }, h("button", {
+      type: "button",
+      onclick: (event) => act(event.currentTarget, async () => {
+        await post("scope", { scopes: picker.values() });
+        changed(`The domains of record ${record.id} changed.`);
+      }),
+    }, "Save the domains"))));
+
+  const button = (label, cls, work) => h("button", {
+    type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
+  }, label);
+  actions.append(record.pinned
+    ? button("Unpin", "", async () => { await post("unpin"); changed(`Record ${record.id} is not pinned.`); })
+    : button("Pin", "", async () => { await post("pin"); changed(`Record ${record.id} is pinned.`); }));
+  if (record.status === "active" || record.status === "candidate") {
+    actions.append(button("Forget", "danger", async () => {
+      await post("forget", { expect: record.status });
+      changed(`Record ${record.id} is forgotten. Restore puts it back.`);
+    }));
+  }
+  if (record.status === "forgotten") {
+    actions.append(button("Restore", "", async () => { await post("restore"); changed(`Record ${record.id} is restored.`); }));
+  }
+  if (record.status === "active" && record.saved_check) {
+    actions.append(button("Recheck", "warn", async () => {
+      const result = await runCheck(record.id, "saved", null);
+      if (result) results.replaceChildren(checkResult(result));
+    }));
+  }
+  if (record.status === "candidate" && record.proposed_check) {
+    actions.append(h("a", { href: `#/${state.digest}/review` }, "Run its proposed check in the review queue"));
+  }
+
+  box.append(
+    h("div", { class: "card-head" }, h("h3", {}, `Record #${record.id}`),
+      h("span", { class: "tags" }, tag(record.status, record.status), tag(record.kind), record.pinned ? tag("pinned", "pinned") : null)),
+    facts([
+      ["Claim", record.text],
+      ["Evidence", record.evidence],
+      ["Proof", optional(record.proof)],
+      ["Verified example", optional(record.example)],
+      ["Proposed example", optional(record.proposed_example)],
+      ["Domains", domainTags(record)],
+      ["Task", record.task || "—"],
+      ["Revision", h("code", {}, record.revision)],
+      record.previous ? ["Status before forget", record.previous] : null,
+      record.replaced_by ? ["Replaced by", `#${record.replaced_by}`] : null,
+      ["Proposed check", commandList(record.proposed_check)],
+      ["Saved check", record.saved_check
+        ? h("div", {}, commandList(record.saved_check), h("p", { class: "muted" }, `Saved at ${String(record.saved_check_revision).slice(0, 12)}`))
+        : optional(null)],
+    ]),
+    actions,
+    results,
+    forms,
+  );
+  return box;
+}
+
+// Alias proposals.
+
+async function aliasesView() {
+  const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
+  const section = h("section", {}, h("h1", {}, "Alias proposals"),
+    h("p", { class: "muted" }, `An accepted alias goes into the catalog ${catalog.catalog}. Commit the catalog to share it with the other worktrees. A proposal changes no retrieval until you accept it.`));
+  const outcome = h("div", {});
+  section.append(outcome);
+  if (!proposals.length) {
+    section.append(empty("No alias proposals wait."));
+    return section;
+  }
+  const boxes = proposals.map((p) => h("input", { type: "checkbox", value: String(p.id), "aria-label": `Select proposal ${p.id}` }));
+  const all = h("input", { type: "checkbox", "aria-label": "Select all proposals" });
+  all.addEventListener("change", () => { for (const b of boxes) b.checked = all.checked; });
+  const decide = (accept) => (event) => act(event.currentTarget, async () => {
+    const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+    if (!ids.length) throw new Error("Select one or more proposals.");
+    const results = await projectApi("aliases/decide", { body: { ids, accept } });
+    const failed = results.filter((r) => r.error);
+    say(`${results.length - failed.length} ${accept ? "accepted" : "rejected"}, ${failed.length} refused.`, failed.length > 0);
+    state.catalog = null;
+    await refreshChrome();
+    const fresh = await aliasesView();
+    fresh.querySelector("div").replaceChildren(h("ul", { class: "result plain-list" },
+      results.map((r) => h("li", {}, r.error ? `Proposal ${r.id}: ${r.error}` : `Proposal ${r.id}, "${r.alias}" for ${r.domain}: ${r.status}`))));
+    $("#view").replaceChildren(fresh);
+  });
+  section.append(
+    h("div", { class: "actions" },
+      h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept the selected"),
+      h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject the selected")),
+    h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, all), ["ID", "Domain", "Phrase", "Task"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, proposals.map((p, i) => h("tr", {},
+        h("td", { "data-label": "Select" }, boxes[i]),
+        h("td", { class: "n", "data-label": "ID" }, p.id),
+        h("td", { "data-label": "Domain" }, domainName(p.domain)),
+        h("td", { "data-label": "Phrase" }, h("code", {}, p.alias)),
+        h("td", { "data-label": "Task" }, p.task)))))));
+  return section;
+}
+
+// Metrics.
+
+function stat(label, big, note) {
+  return h("div", { class: "stat", role: "listitem" },
+    h("span", { class: "label" }, label), h("span", { class: "big" }, big), note ? h("span", { class: "note" }, note) : null);
+}
+
+function smallTable(title, rows) {
+  return h("div", {}, h("h3", {}, title), h("div", { class: "table-wrap" }, h("table", {},
+    h("tbody", {}, rows.length
+      ? rows.map(([key, value]) => h("tr", {}, h("td", {}, key), h("td", { class: "n" }, value)))
+      : h("tr", {}, h("td", { class: "muted" }, "None"))))));
+}
+
+async function metricsView() {
+  const data = await projectApi("metrics");
+  const r = data.report;
+  const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes;
+  const section = h("section", {}, h("h1", {}, "Metrics"),
+    h("p", { class: "muted" }, "These numbers come from this store only: the same data as memc report and memc stats."));
+  section.append(h("div", { class: "stats", role: "list" },
+    stat("Tasks", tasks.total, `${tasks.from_hook} from the prompt hook, ${tasks.prompts} prompts`),
+    stat("Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`, `${ratio(outcomes.judged, tasks.total)} of the tasks`),
+    stat("Lookups that delivered a record", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`, `${ratio(retrieval.hook_lookups_with_records, retrieval.hook_lookups)} of the hook lookups`),
+    stat("Agent searches", retrieval.agent_searches, `${retrieval.tasks_with_repeat_searches} tasks searched more than once`),
+    stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
+    stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
+    stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from memc outcome"),
+    stat("Records that no lookup delivered", retrieval.active_records_never_delivered, "Active records")));
+  if (!outcomes.judged) {
+    section.append(h("div", { class: "callout calm" },
+      h("p", {}, "No task has a verdict yet. Pass rates need verdicts. Record one with this command:"),
+      h("code", {}, "memc outcome TASK pass 'What you checked.'")));
+  }
+  section.append(h("div", { class: "grid2" },
+    smallTable("Records by status", Object.entries(records.by_status)),
+    smallTable("Tasks by domain", Object.entries(tasks.by_domain).map(([id, n]) => [id === "unknown" ? "unknown (no domain matched)" : domainName(id), n])),
+    smallTable("Alias proposals", Object.entries(r.aliases))));
+
+  const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
+  section.append(h("h2", {}, "Pass rate of the tasks that received each record"));
+  section.append(h("div", { class: "callout" },
+    h("strong", {}, "These pass rates are associations, not causes."),
+    h("p", {}, "A record goes to the tasks of its domains, and those tasks differ in difficulty. A high or low rate does not show that the record caused the verdict. A low rate can point to an old or out-of-scope record. Inspect it before you act.")));
+  section.append(used.length
+    ? h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+      h("caption", {}, "Only judged tasks count for the pass rate. A search after the verdict does not count."),
+      h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Claim", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, used.map((s) => h("tr", {},
+        h("td", { class: "n", "data-label": "ID" }, `#${s.id}`),
+        h("td", { "data-label": "Status" }, tag(s.status, s.status)),
+        h("td", { "data-label": "Kind" }, s.kind),
+        h("td", { "data-label": "Claim" }, s.text),
+        h("td", { class: "n", "data-label": "Tasks" }, s.tasks),
+        h("td", { class: "n", "data-label": "Passed" }, s.passed),
+        h("td", { class: "n", "data-label": "Failed" }, s.failed),
+        h("td", { class: "n", "data-label": "No verdict" }, s.unjudged),
+        h("td", { class: "n", "data-label": "Pass rate" }, percent(s.pass_rate)))))))
+    : empty("No lookup delivered a record yet."));
+
+  section.append(h("h2", {}, "Benchmark results"));
+  section.append(h("div", { class: "card" },
+    h("p", {}, "The benchmarks and the evaluations are in memory-harness. This page does not copy their data."),
+    data.benchmark_report
+      ? h("p", {}, h("a", { href: "benchmark-report", target: "_blank", rel: "noopener noreferrer" }, "Open the benchmark report"))
+      : h("p", { class: "muted" }, "To link the report here, run ", h("code", {}, "make final-report"),
+        " in memory-harness. Then start the UI again with ", h("code", {}, "memc ui --benchmark-report PATH"),
+        ", where PATH is the file runs/report/index.html."),
+    h("p", {}, h("a", { href: HARNESS, target: "_blank", rel: "noopener noreferrer" }, "memory-harness on GitHub"))));
+  return section;
+}
+
+const RENDERERS = {
+  projects: async () => projectsView(),
+  review: reviewView,
+  records: recordsView,
+  aliases: aliasesView,
+  metrics: metricsView,
+};
+
+// The theme follows the system setting until the user selects one.
+
+function currentTheme() {
+  try {
+    return localStorage.getItem("memc-theme") || "auto";
+  } catch (error) {
+    return document.documentElement.dataset.theme || "auto";
+  }
+}
+
+function applyTheme(theme) {
+  if (theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("memc-theme", theme);
+  } catch (error) {
+    // The theme then lasts until the page closes.
+  }
+  $("#theme-button").textContent = `Theme: ${theme}`;
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  applyTheme(currentTheme());
+  $("#theme-button").addEventListener("click", () => {
+    const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
+    applyTheme(next);
+  });
+  $("#project-select").addEventListener("change", (event) => {
+    const digest = event.target.value;
+    if (!digest) {
+      location.hash = "#/projects";
+      return;
+    }
+    const view = state.view === "projects" ? "review" : state.view;
+    state.filters = { status: "", kind: "", domain: "", q: "" };
+    location.hash = `#/${digest}/${view}`;
+  });
+  window.addEventListener("hashchange", render);
+  render();
+});

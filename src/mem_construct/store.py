@@ -244,12 +244,126 @@ class RecallResult(TypedDict):
     vector_scores: NotRequired[dict[str, float]]
 
 
+def git_common_dir(cwd: str | Path) -> Path:
+    """Return the Git folder that all worktrees of the repository share."""
+    common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).resolve()
+
+
+def state_root(state: str | Path | None = None) -> Path:
+    """Return the folder that holds one store folder for each repository."""
+    return Path(state or os.getenv("MEMORY_STATE") or default_state_root())
+
+
+def store_digest(common: Path) -> str:
+    """Return the store folder name of a Git common folder."""
+    return hashlib.sha256(os.fsencode(common)).hexdigest()
+
+
 def store_folder(cwd: str | Path = ".", state: str | Path | None = None) -> Path:
     """Return the store folder of a repository. Linked worktrees share one folder."""
-    common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    digest = hashlib.sha256(os.fsencode(Path(common).resolve())).hexdigest()
-    base = Path(state or os.getenv("MEMORY_STATE") or default_state_root())
-    return base / digest
+    return state_root(state) / store_digest(git_common_dir(cwd))
+
+
+# The project file names the repository of a store, so a list of stores can show it.
+# Stores from earlier versions have no project file until their next task or install.
+PROJECT_FILE = "project.json"
+STORE_FILE = "store.sqlite3"
+STORE_DIGEST = re.compile(r"[0-9a-f]{64}")
+
+
+class ProjectRecord(TypedDict):
+    # The main worktree of the repository. Git lists it first.
+    root: str
+    # The folder name of the main worktree.
+    name: str
+    git_common_dir: str
+
+
+def main_worktree(cwd: str | Path) -> Path:
+    """Return the main worktree of the repository. Git lists it first."""
+    first = git(cwd, "worktree", "list", "--porcelain").split("\n", 1)[0]
+    if not first.startswith("worktree "):
+        raise ValueError("Git did not list the main worktree.")
+    return Path(first.removeprefix("worktree "))
+
+
+def read_project(folder: Path) -> ProjectRecord | None:
+    """Return the repository that a store folder records, or None if it has no record."""
+    path = folder / PROJECT_FILE
+    if not path.exists():
+        return None
+    data = json.loads(path.read_text())
+    fields = ("root", "name", "git_common_dir")
+    if (
+        not isinstance(data, dict)
+        or data.get("version") != 1
+        or not all(isinstance(data.get(key), str) and data[key] for key in fields)
+    ):
+        raise ValueError(f"{path} is not a version 1 project file.")
+    return ProjectRecord(
+        root=data["root"], name=data["name"], git_common_dir=data["git_common_dir"]
+    )
+
+
+def record_project(cwd: str | Path, folder: Path) -> ProjectRecord:
+    """Record the repository of the store folder. Write only when the record changed.
+
+    All worktrees write the same record, because it names the main worktree.
+    """
+    common = git_common_dir(cwd)
+    if store_digest(common) != folder.name:
+        raise ValueError(f"{folder} is not the store folder of {cwd}.")
+    root = main_worktree(cwd)
+    record = ProjectRecord(root=str(root), name=root.name, git_common_dir=str(common))
+    try:
+        current = read_project(folder)
+    except ValueError:
+        # A new record replaces a file that no version can read.
+        current = None
+    if current != record:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        text = json.dumps({"version": 1, **record}, indent=2, ensure_ascii=False)
+        atomic(folder / PROJECT_FILE, text + "\n")
+    return record
+
+
+class StoreSummary(TypedDict):
+    by_status: dict[str, int]
+    pending_aliases: int
+
+
+def store_summary(folder: Path) -> StoreSummary:
+    """Count the records of each status and the pending alias proposals.
+
+    Read without the Store class, because a store without a project record has no
+    known repository. The read creates no file.
+    """
+    summary = StoreSummary(
+        by_status={s: 0 for s in ("candidate", "active", "superseded", "forgotten")},
+        pending_aliases=0,
+    )
+    path = folder / STORE_FILE
+    if not path.exists():
+        return summary
+    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=15)
+    try:
+        tables = {
+            row[0]
+            for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if "memories" in tables:
+            for status, n in db.execute(
+                "SELECT status,count(*) FROM memories GROUP BY status"
+            ):
+                summary["by_status"][status] = n
+        if "alias_proposals" in tables:
+            summary["pending_aliases"] = db.execute(
+                "SELECT count(*) FROM alias_proposals WHERE status='pending'"
+            ).fetchone()[0]
+    finally:
+        db.close()
+    return summary
 
 
 def atomic(path: Path, content: str) -> None:
@@ -356,7 +470,7 @@ class Store:
         self.folder = folder
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.db = sqlite3.connect(
-            folder / "store.sqlite3", timeout=15, isolation_level="IMMEDIATE"
+            folder / STORE_FILE, timeout=15, isolation_level="IMMEDIATE"
         )
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -651,6 +765,24 @@ class Store:
             record["proposed_check"] = json.loads(record["proposed_check"])
         return record
 
+    def records(self) -> list[dict]:
+        """Return each record like inspect, with the check that verified it, oldest first."""
+        records = []
+        for row in self.db.execute(
+            """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            c.command AS proposed_check, k.command AS saved_check,
+            k.revision AS saved_check_revision FROM memories m
+            LEFT JOIN examples x ON x.memory=m.id
+            LEFT JOIN proposed_checks c ON c.memory=m.id
+            LEFT JOIN checks k ON k.memory=m.id ORDER BY m.id"""
+        ):
+            record = dict(row)
+            for key in ("proposed_check", "saved_check"):
+                if record[key]:
+                    record[key] = json.loads(record[key])
+            records.append(record)
+        return records
+
     def candidates(self) -> list[dict]:
         """Return the records that wait for review, oldest first."""
         ids = [
@@ -672,6 +804,11 @@ class Store:
                     "INSERT OR IGNORE INTO tasks VALUES(?,?,?)",
                     (task, json.dumps(labels), MODE),
                 )
+            try:
+                record_project(self.root, self.folder)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                # The record only names the store in the UI. Recall works without it.
+                pass
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )

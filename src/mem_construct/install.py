@@ -26,6 +26,7 @@ from .store import (
     atomic,
     git,
     read_settings,
+    record_project,
     settings_text,
     store_folder,
 )
@@ -697,6 +698,9 @@ def install_repository(
         result["profile"] = profile
         result["settings"] = settings
     write_or_restore(writes)
+    if not remove:
+        # The UI lists the stores by this record. Removal keeps it with the store.
+        record_project(project, folder)
     for path, text in hooks:
         if text is not None:
             path.chmod(0o755)

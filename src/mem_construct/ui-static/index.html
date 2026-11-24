@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>MemConstruct</title>
+<script src="theme.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="ui.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand">
+    <span class="eyebrow">MemConstruct</span>
+    <span id="project-title" class="project-title">Projects</span>
+  </div>
+  <label class="switcher">
+    <span class="eyebrow">Project</span>
+    <select id="project-select" aria-label="Select a project"></select>
+  </label>
+  <button id="theme-button" type="button" class="quiet">Theme: auto</button>
+</header>
+<nav class="tabs" aria-label="Pages">
+  <a href="#/projects" data-view="projects">Projects</a>
+  <a data-view="review">Review <span class="count" data-count="review"></span></a>
+  <a data-view="records">Records</a>
+  <a data-view="aliases">Aliases <span class="count" data-count="aliases"></span></a>
+  <a data-view="metrics">Metrics</a>
+</nav>
+<main id="view" tabindex="-1"></main>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+<dialog id="check-dialog" aria-labelledby="check-title">
+  <div class="dialog-body">
+    <h2 id="check-title">Run this command?</h2>
+    <p>The command runs with your permissions, without a shell. Read each argument before you run it.</p>
+    <dl class="facts">
+      <dt>Folder</dt><dd><code id="check-cwd"></code></dd>
+      <dt>Arguments</dt><dd><ol id="check-args" class="args"></ol></dd>
+      <dt>As one line</dt><dd><code id="check-line"></code></dd>
+    </dl>
+    <p id="check-effect" class="muted"></p>
+    <div class="actions">
+      <button type="button" id="check-cancel" class="quiet">Cancel</button>
+      <button type="button" id="check-run" class="primary">Run the command</button>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

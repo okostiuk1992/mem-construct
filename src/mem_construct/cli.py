@@ -47,6 +47,7 @@ from .store import (
     domain_proposals_setting,
     git,
     read_settings,
+    state_root,
     store_folder,
     submit_reminder_setting,
 )
@@ -374,6 +375,24 @@ def main():
         description="Run the stored verification command of active records again.",
     )
     p.add_argument("memory", type=int, nargs="*")
+    p = sub.add_parser(
+        "ui",
+        description="Start a local web UI to manage the stores of the repositories "
+        "on this machine.",
+    )
+    p.add_argument(
+        "--port", type=int, default=0, help="Use this port. Port 0 selects a free port."
+    )
+    p.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Print the address, and do not open a browser.",
+    )
+    p.add_argument(
+        "--benchmark-report",
+        type=Path,
+        help="Link this memory-harness report, for example runs/report/index.html.",
+    )
     sub.add_parser(
         "worker", description="Serve embeddings of the pinned embedder for the store."
     )
@@ -506,6 +525,31 @@ def main():
             return
         if line:
             print(line)
+        return
+    if a.op == "ui":
+        # The hooks run this module for each prompt. The HTTP server modules add about
+        # 25 ms to that start, so only the ui command imports them.
+        from .ui import serve
+
+        # The UI opens each store with the settings of its own repository.
+        if not 0 <= a.port <= 65535:
+            parser.error("Give a port from 0 to 65535.")
+        report = a.benchmark_report
+        if report is not None and not report.expanduser().is_file():
+            parser.error(f"The benchmark report {report} does not exist.")
+        try:
+            folder = store_folder(a.project)
+        except (OSError, subprocess.CalledProcessError):
+            folder = None
+        # Outside a repository with a store, the UI opens on the project list.
+        digest = folder.name if folder and folder.is_dir() else None
+        serve(
+            state_root(),
+            port=a.port,
+            open_browser=not a.no_browser,
+            benchmark_report=report.expanduser().resolve() if report else None,
+            digest=digest,
+        )
         return
     if a.op == "catalog-draft":
         root = Path(git(a.project, "rev-parse", "--show-toplevel"))

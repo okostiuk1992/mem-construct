@@ -40,7 +40,7 @@ pebbletrail install
 pebbletrail doctor
 ```
 
-Open a new Codex session. Use `/hooks` to review and trust the project memory hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `pebbletrail uninstall` to remove the integration.
+Open a new Codex session. Use `/hooks` to review and trust the two project memory hooks: the prompt hook and the stop hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `pebbletrail uninstall` to remove the integration.
 
 ### Repository settings and worktrees
 
@@ -73,7 +73,7 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 | Profile | Settings |
 |---|---|
 | `default` | None. The frozen configuration applies. |
-| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`. The frozen configuration applies. |
+| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on` and `MEMORY_SUBMIT_REMINDER=on`. The frozen configuration applies. |
 
 A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values.
 
@@ -117,6 +117,19 @@ pebbletrail aliases reject 4
 
 `accept` adds the alias to the catalog that is in effect. A catalog in the repository changes in the current worktree only, so commit it to share the alias. `doctor` shows the number of pending proposals in `pending_aliases`. The store keeps the lowercase words of each phrase. It skips a phrase of generic words and a phrase that the domain already has. It also skips a phrase that overlaps the name or an alias of another domain. Such a phrase would make the keyword rules label two domains. Set `MEMORY_DOMAIN_PROPOSALS` through the profile, not only in the shell. The MCP server reads the settings file when it starts, and it adds the `propose_aliases` tool only when the setting is on. A new setting changes the Codex MCP entry, so run `install` again after you update the harness. Aliases from commit subjects and class names gave many wrong terms on a real repository, so the harness does not generate them.
 
+### Submit reminders
+
+The installer adds a stop hook next to the prompt hook. The agent runs it when it is about to end a turn. With `MEMORY_SUBMIT_REMINDER=on`, the hook keeps the agent working once with a short request. The request asks the agent to submit a new convention, business rule, or failure cause that a test or command proved in this task. It asks for the test command as the check. If the agent has nothing to submit, it stops.
+
+The hook sends the request at most once for each task. It sends it only when all of these conditions are true:
+
+- The prompt hook started the task in the store.
+- The task submitted no record.
+- The worktree has changes. The agent files of the installer do not count, because Git ignores them.
+- The agent did not continue because of an earlier stop hook.
+
+A submission is a candidate, so it waits for `review` like other candidates. The setting is `off` by default. The `guarded` profile turns it on. With the setting `off`, the hook ends at once and sends nothing. The store keeps each sent request in the `submit_reminders` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
+
 ### Claude Code
 
 Use `--agent claude` for Claude Code, or `--agent all` for Claude Code and Codex. The default of `install` is `codex`. The default of `uninstall` is `all`, because removal changes only the entries that the installer owns.
@@ -127,7 +140,7 @@ pebbletrail install --all-worktrees --agent all --profile guarded --catalog ~/me
 
 For Claude Code, the installer writes two files in each worktree:
 
-- The prompt hook goes into `.claude/settings.local.json`, the personal settings file.
+- The prompt hook and the stop hook go into `.claude/settings.local.json`, the personal settings file.
 - The MCP server goes into `.mcp.json`.
 
 The installer keeps the other entries in both files. It owns only the `pebbletrail` server entry that has its `PROJECT_MEMORY_INSTALL` marker. It refuses to replace a different `pebbletrail` entry, and `uninstall` keeps that entry. Version 0.1.0 named the server `project_memory`. `install` replaces such an entry when it has the marker, and `uninstall` removes it. A `project_memory` entry without the marker stays. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `pebbletrail` entry out of your commits.

@@ -35,6 +35,9 @@ from .store import (
 FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
 BEGIN, END = "# BEGIN project-memory\n", "# END project-memory\n"
 HOOK_MARKER = "Recall verified project memory"
+STOP_MARKER = "Check for project memory to submit"
+# The hook entries that install owns, by event. Each status message marks its entry.
+HOOK_MARKERS = {"UserPromptSubmit": HOOK_MARKER, "Stop": STOP_MARKER}
 # The name of the MCP server in the agent configuration. Agents show its tools under it.
 SERVER = "pebbletrail"
 # Version 0.1.0 named the server project_memory. Install replaces such an entry when it
@@ -49,10 +52,10 @@ CLAUDE_SERVER_ENV = {
 }
 
 
-def is_memory_hook(entry: object) -> bool:
+def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
     return (
         isinstance(entry, dict)
-        and entry.get("statusMessage") == HOOK_MARKER
+        and entry.get("statusMessage") == HOOK_MARKERS[event]
         and isinstance(entry.get("command"), str)
         and "project_memory.cli hook" in entry["command"]
     )
@@ -186,58 +189,69 @@ AGENT_FILES = {
 AGENTS = tuple(AGENT_FILES)
 
 
-def memory_hook(agent: str) -> dict[str, object]:
+def memory_hook(agent: str, event: str) -> dict[str, object]:
     command = [sys.executable, "-m", "project_memory.cli", "hook"]
     return {
         "type": "command",
         "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
-        "statusMessage": HOOK_MARKER,
+        "statusMessage": HOOK_MARKERS[event],
         "timeout": 15,
     }
 
 
-def hook_text(path: Path, agent: str, remove: bool) -> str | None:
-    """Replace or remove the memory hook. Codex and Claude Code use the same schema."""
-    doc = json_object(path)
-    hooks = doc.get("hooks", {})
-    groups = hooks.get("UserPromptSubmit", []) if isinstance(hooks, dict) else []
-    owned = isinstance(groups, list) and any(
-        is_memory_hook(h)
+def owns_event(doc: dict, event: str) -> bool:
+    hooks = doc.get("hooks")
+    groups = hooks.get(event) if isinstance(hooks, dict) else None
+    return isinstance(groups, list) and any(
+        is_memory_hook(h, event)
         for g in groups
         if isinstance(g, dict) and isinstance(g.get("hooks"), list)
         for h in g["hooks"]
     )
-    if remove and not owned:
-        return current_text(path)
-    hooks = doc.setdefault("hooks", {})
-    groups = (
-        hooks.setdefault("UserPromptSubmit", []) if isinstance(hooks, dict) else None
-    )
+
+
+def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) -> None:
+    """Replace or remove the memory hook of one event in the hooks object."""
+    if remove and event not in hooks:
+        return
+    groups = hooks.setdefault(event, [])
     if not isinstance(groups, list) or not all(
         isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
     ):
-        raise ValueError(f"{path} has an invalid UserPromptSubmit hook list.")
+        raise ValueError(f"{path} has an invalid {event} hook list.")
     placed = remove
     for group in groups[:]:
-        if not any(is_memory_hook(h) for h in group.get("hooks", [])):
+        if not any(is_memory_hook(h, event) for h in group.get("hooks", [])):
             continue
         # Replace the first memory hook where it is, and drop any copy.
         kept = []
         for entry in group["hooks"]:
-            if not is_memory_hook(entry):
+            if not is_memory_hook(entry, event):
                 kept.append(entry)
             elif not placed:
-                kept.append(memory_hook(agent))
+                kept.append(memory_hook(agent, event))
                 placed = True
         group["hooks"] = kept
         if not kept:
             groups.remove(group)
     if not placed:
-        groups.append({"hooks": [memory_hook(agent)]})
+        groups.append({"hooks": [memory_hook(agent, event)]})
     if not groups:
-        del hooks["UserPromptSubmit"]
-        if not hooks:
-            del doc["hooks"]
+        del hooks[event]
+
+
+def hook_text(path: Path, agent: str, remove: bool) -> str | None:
+    """Replace or remove the memory hooks. Codex and Claude Code use the same schema."""
+    doc = json_object(path)
+    if remove and not any(owns_event(doc, event) for event in HOOK_MARKERS):
+        return current_text(path)
+    hooks = doc.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        raise ValueError(f"{path} has an invalid hooks object.")
+    for event in HOOK_MARKERS:
+        place_hook(path, hooks, event, agent, remove)
+    if not hooks:
+        del doc["hooks"]
     return json_text(doc)
 
 
@@ -299,14 +313,7 @@ def owns_file(path: Path) -> bool:
         return isinstance(servers, dict) and any(
             is_managed_server(servers.get(name)) for name in (SERVER, LEGACY_SERVER)
         )
-    hooks = doc.get("hooks")
-    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
-    return isinstance(groups, list) and any(
-        is_memory_hook(h)
-        for g in groups
-        if isinstance(g, dict) and isinstance(g.get("hooks"), list)
-        for h in g["hooks"]
-    )
+    return any(owns_event(doc, event) for event in HOOK_MARKERS)
 
 
 def agent_paths(root: Path, agents: tuple[str, ...]) -> list[Path]:

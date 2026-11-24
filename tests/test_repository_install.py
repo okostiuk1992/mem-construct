@@ -189,7 +189,8 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--profile", "guarded")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            json.loads(run.stdout)["settings"], {"MEMORY_DOMAIN_PROPOSALS": "on"}
+            json.loads(run.stdout)["settings"],
+            {"MEMORY_DOMAIN_PROPOSALS": "on", "MEMORY_SUBMIT_REMINDER": "on"},
         )
         doctor = json.loads(self.cli(self.linked, "doctor").stdout)
         self.assertEqual(doctor["problems"], [])

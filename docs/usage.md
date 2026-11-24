@@ -12,6 +12,7 @@ sequenceDiagram
     actor You
     participant Agent as Codex or Claude Code
     participant Hook as Prompt hook
+    participant Stop as Stop hook
     participant Store
     participant MCP as MCP server
 
@@ -23,7 +24,10 @@ sequenceDiagram
     Agent->>MCP: recall (when it needs more)
     MCP->>Store: Search
     Store-->>MCP: Records
-    Agent->>MCP: submit (a new claim with evidence)
+    Agent->>Stop: End of the turn
+    Stop->>Store: Task changed files and submitted nothing?
+    Stop-->>Agent: Once per task: submit what a test proved
+    Agent->>MCP: submit (a new claim with evidence and check)
     MCP->>Store: Save a candidate
     You->>Store: pbt review (accept, check, or reject)
 ```
@@ -53,7 +57,7 @@ Only active records go into recall. A forgotten record keeps its audit history. 
 
 1. Give the agent a task in the usual way. You do not need to start memory yourself. The prompt hook does it.
 2. To set the scope yourself, add a label to the prompt, for example `@domain(refunds)`.
-3. When the agent learns something that a test can prove, ask it to submit the claim with the test as its check.
+3. With the `guarded` profile, the stop hook asks the agent once per task to submit what a test proved. Without it, ask the agent yourself.
 4. Review the candidates when the reminder line tells you to.
 
 The reminder line comes after `git pull` or a branch change:

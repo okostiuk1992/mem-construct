@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES
  command TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
  domain TEXT NOT NULL, alias TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', UNIQUE(domain,alias));
+CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
 CREATE TRIGGER IF NOT EXISTS index_new_example AFTER INSERT ON examples WHEN new.verified IS NOT NULL BEGIN
@@ -131,6 +132,18 @@ def domain_proposals_setting() -> bool:
     value = os.getenv("MEMORY_DOMAIN_PROPOSALS", "off")
     if value not in ("off", "on"):
         raise ValueError("MEMORY_DOMAIN_PROPOSALS must be off or on.")
+    return value == "on"
+
+
+def submit_reminder_setting() -> bool:
+    """Whether the stop hook asks the agent once per task to submit what it proved.
+
+    A submission stays a candidate until the user or a check verifies it. The default
+    is "off".
+    """
+    value = os.getenv("MEMORY_SUBMIT_REMINDER", "off")
+    if value not in ("off", "on"):
+        raise ValueError("MEMORY_SUBMIT_REMINDER must be off or on.")
     return value == "on"
 
 
@@ -264,6 +277,7 @@ PROFILE_SETTINGS = (
     "MEMORY_INITIAL_SKIP",
     "MEMORY_LEARNED_WORDING",
     "MEMORY_DOMAIN_PROPOSALS",
+    "MEMORY_SUBMIT_REMINDER",
     "MEMORY_SOCKET",
 )
 # The settings of the frozen configuration stay valid in a settings file, with their
@@ -273,7 +287,7 @@ MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET")
 PROFILES: dict[str, dict[str, str]] = {
     "default": {},
     # The frozen configuration is always in effect. This profile also asks for aliases.
-    "guarded": {"MEMORY_DOMAIN_PROPOSALS": "on"},
+    "guarded": {"MEMORY_DOMAIN_PROPOSALS": "on", "MEMORY_SUBMIT_REMINDER": "on"},
 }
 
 
@@ -333,8 +347,8 @@ class Store:
     def __init__(self, cwd=".", state=None, *, vectors=True):
         """Open the store of the repository at cwd.
 
-        vectors=False skips the vector index. Use it only to read records, as the
-        reminder hook does.
+        vectors=False skips the vector index. Use it only when no record changes, as the
+        Git reminder hook and the stop hook do.
         """
         check_fixed_settings()
         self.root = Path(git(cwd, "rev-parse", "--show-toplevel"))
@@ -661,6 +675,27 @@ class Store:
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
+
+    def claim_submit_reminder(self, task: str) -> bool:
+        """Record one submit reminder for the task, and return whether to send it.
+
+        Send no reminder for an unknown task, for a task that submitted a record, or for
+        a task that already got one. A retry of the same stop event sends nothing.
+        """
+        with self.db:
+            if (
+                self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
+                is None
+            ):
+                return False
+            if self.db.execute(
+                "SELECT 1 FROM memories WHERE task=?", (task,)
+            ).fetchone():
+                return False
+            added = self.db.execute(
+                "INSERT OR IGNORE INTO submit_reminders(task) VALUES(?)", (task,)
+            )
+            return added.rowcount == 1
 
     def submit(
         self,

@@ -49,6 +49,7 @@ from .store import (
     git,
     read_settings,
     store_folder,
+    submit_reminder_setting,
 )
 
 RULE_USE = (
@@ -145,6 +146,61 @@ def hook(request: object, *, host: str = "codex") -> str:
         if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
             text += "\n" + alias_request(task, store.nodes)
     return text
+
+
+def submit_reminder(task: str) -> str:
+    """The reason that the stop hook gives the agent. The agent then continues once."""
+    return (
+        "Before you stop: did a test or command that you ran in this task prove a new "
+        "project convention, business rule, or cause of a failure? If so, submit it once "
+        f"with the {SERVER} submit tool. Give task {task}, the claim, the evidence, and the "
+        "test command as check. Use kind=rule and an example for a business rule. Do not "
+        "submit routine edits or records that memory already gave you. If you have "
+        "nothing to submit, stop without further work."
+    )
+
+
+def has_changes(root: Path) -> bool:
+    """Whether the worktree has changes. A task without changes has little to submit."""
+    status = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return status.returncode == 0 and bool(status.stdout.strip())
+
+
+def stop_hook(request: object, *, host: str = "codex") -> str | None:
+    """Return the reason to keep the agent working, or None to let it stop.
+
+    The hook asks once per task, and only when the task submitted nothing and changed
+    the worktree. It never asks again in a continuation that a stop hook started.
+    """
+    if not isinstance(request, dict):
+        raise ValueError("The hook request must be a JSON object.")
+    cwd, session_id = request.get("cwd"), request.get("session_id")
+    active = request.get("stop_hook_active", False)
+    if not isinstance(cwd, str) or not cwd.strip():
+        raise ValueError("The hook request needs a working directory.")
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise ValueError("The hook request needs a session ID.")
+    if not isinstance(active, bool):
+        raise ValueError("stop_hook_active must be true or false.")
+    if active:
+        return None
+    task = os.getenv("MEMORY_TASK") or session_id
+    project = (host == "claude" and os.getenv("CLAUDE_PROJECT_DIR")) or cwd
+    apply_settings(project)
+    if not submit_reminder_setting():
+        return None
+    if not (store_folder(project) / "store.sqlite3").exists():
+        # The prompt hook creates the store. Without it, there is no task.
+        return None
+    store = Store(project, vectors=False)
+    if not has_changes(store.root) or not store.claim_submit_reminder(task):
+        return None
+    return submit_reminder(task)
 
 
 def alias_request(task: str, nodes: dict) -> str:
@@ -406,7 +462,13 @@ def main():
         return
     if a.op == "hook":
         try:
-            extra = hook(json.load(sys.stdin), host=a.host)
+            request = json.load(sys.stdin)
+            if isinstance(request, dict) and request.get("hook_event_name") == "Stop":
+                reason = stop_hook(request, host=a.host)
+                if reason:
+                    print(json.dumps({"decision": "block", "reason": reason}))
+                return
+            extra = hook(request, host=a.host)
         except (
             ValueError,
             OSError,

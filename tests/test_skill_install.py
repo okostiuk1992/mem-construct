@@ -84,6 +84,21 @@ class SkillInstallTests(unittest.TestCase):
         self.cli("install", "--agent", "claude", "--force")
         self.assertEqual(notes.read_text(), NOTES)
 
+    def test_an_unchanged_skill_of_an_earlier_version_is_replaced(self):
+        # 0.1.0 installed the notes skill with the old command name.
+        earlier = NOTES.replace("pebbletrail notes", "project-memory notes")
+        self.assertNotEqual(earlier, NOTES)
+        notes = self.repo / ".claude/skills/project-notes/SKILL.md"
+        notes.parent.mkdir(parents=True)
+        notes.write_text(earlier)
+        result = json.loads(self.cli("install", "--agent", "claude").stdout)
+        self.assertEqual(result["claude:project-notes"]["status"], "installed")
+        self.assertEqual(notes.read_text(), NOTES)
+        # A change to the earlier text is the user's, so it needs --force.
+        notes.write_text(earlier + "My own line.\n")
+        refused = self.cli("install", "--agent", "claude", check=False)
+        self.assertEqual(refused.returncode, 1)
+
     def test_global_install_of_one_skill_and_uninstall_clean_up(self):
         self.cli(
             "install", "--global", "--agent", "codex", "--skill", "project-commits"
@@ -116,7 +131,7 @@ class SkillInstallTests(unittest.TestCase):
             env=self.env,
         )
         self.assertEqual(outside.returncode, 1)
-        self.assertIn("project-memory skill:", outside.stderr)
+        self.assertIn("pebbletrail skill:", outside.stderr)
         self.assertEqual(
             self.cli("install", "--global", "--project", check=False).returncode, 2
         )

@@ -16,8 +16,8 @@ embeddings = ["torch>=2.15,<3", "transformers>=5.23,<6"]
 
 [project.scripts]
 pebbletrail = "project_memory.cli:main"
-# The old command name. Remove it one release after 0.1.0.
-project-memory = "project_memory.cli:main"
+# The short name. install --link-command links both names.
+pbt = "project_memory.cli:main"
 
 [tool.poetry]
 requires-poetry = ">=2.5.1,<3"

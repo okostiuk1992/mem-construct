@@ -424,17 +424,19 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
     ]
 
 
-# The console scripts that --link-command links. project-memory is the old name.
-# Remove it one release after 0.1.0. The first name keeps the "link" result field.
-COMMAND_NAMES = ("project-memory", "pebbletrail")
+# The console scripts that --link-command links: the full name and the short name.
+# The first name is the "link" result field.
+COMMAND_NAMES = ("pebbletrail", "pbt")
+# Earlier versions linked these names. --link-command removes such a link when it
+# points into this installation, where the script no longer exists.
+RETIRED_COMMAND_NAMES = ("project-memory",)
 
 
 def cli_command() -> str:
     """Return the command that runs this harness, for the user to type."""
-    for name in reversed(COMMAND_NAMES):
-        script = Path(sys.executable).parent / name
-        if script.exists():
-            return str(script)
+    script = Path(sys.executable).parent / COMMAND_NAMES[0]
+    if script.exists():
+        return str(script)
     return shlex.join([sys.executable, "-m", "project_memory.cli"])
 
 
@@ -463,7 +465,28 @@ def link_problem(name: str) -> str | None:
     return None
 
 
+def retired_link_of_this_install(name: str) -> bool:
+    """Whether the link of a retired name points to this installation's bin folder.
+
+    The script is gone, so compare the stored target instead of resolving it.
+    """
+    link = command_link(name)
+    if not link.is_symlink():
+        return False
+    stored = Path(os.readlink(link))
+    if not stored.is_absolute():
+        stored = link.parent / stored
+    return os.path.normpath(stored) == os.path.normpath(link_target(name))
+
+
 def update_links(remove: bool) -> dict[str, object]:
+    retired = [
+        str(command_link(name))
+        for name in RETIRED_COMMAND_NAMES
+        if retired_link_of_this_install(name)
+    ]
+    for path in retired:
+        Path(path).unlink()
     links = [command_link(name) for name in COMMAND_NAMES]
     for name, link in zip(COMMAND_NAMES, links):
         target = link_target(name)
@@ -480,6 +503,8 @@ def update_links(remove: bool) -> dict[str, object]:
         "links": [str(link) for link in links],
         "linked": any(link.is_symlink() for link in links),
     }
+    if retired:
+        result["removed_links"] = retired
     if not remove:
         folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
         result["on_path"] = any(
@@ -560,7 +585,7 @@ def hook_script(name: str) -> str:
     command = shlex.join([sys.executable, "-m", "project_memory.cli"])
     return (
         "#!/bin/sh\n"
-        f"{HOOK_SIGNATURE}. `project-memory uninstall --git-hooks` removes it.\n"
+        f"{HOOK_SIGNATURE}. `pebbletrail uninstall --git-hooks` removes it.\n"
         + guard
         + f'{command} --project "$(git rev-parse --show-toplevel)" remind || true\n'
     )

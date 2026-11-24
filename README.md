@@ -18,7 +18,7 @@ make test
 
 `make setup` selects Homebrew `python@3.15` first, then pyenv, then `python3`. It stops if the interpreter cannot load SQLite extensions. To use another interpreter, pass the path to its Python 3.15.2 executable as `PYTHON`.
 Poetry installs dependencies from `poetry.lock` in `.venv`.
-The package installs the command `pebbletrail`. It also installs `project-memory`, the old name, for one release. Both names run the same program.
+The package installs the command `pebbletrail` and its short name `pbt`. Both names run the same program. The old name `project-memory` is gone.
 The import package `project_memory`, the `MEMORY_*` settings, the state folder `~/.local/state/project-memory`, and the install markers keep the old name. Existing stores and installs continue to work.
 The worker computes the embeddings of the frozen configuration. Install it and start it with these commands.
 
@@ -82,12 +82,12 @@ A settings file of an earlier version can also name the settings of the frozen c
 pebbletrail install --link-command --git-hooks
 ```
 
-`--link-command` adds the links `~/.local/bin/pebbletrail` and `~/.local/bin/project-memory` to the command of this installation. Most shells have this folder on the `PATH`. The result reports `on_path`. The installer refuses to replace a file, or a link to another installation. `uninstall --link-command` removes only the links to this installation. Later, `doctor` reports `command_on_path`: whether `pebbletrail` and `project-memory` on your `PATH` run the same installation as the hooks. If it does not, `command_hint` tells you what to do. For example, it names another installation that takes the name, or a missing `PATH` folder.
+`--link-command` adds the links `~/.local/bin/pebbletrail` and `~/.local/bin/pbt` to the command of this installation. It also removes a `~/.local/bin/project-memory` link of an earlier version when that link points into this installation. Most shells have this folder on the `PATH`. The result reports `on_path`. The installer refuses to replace a file, or a link to another installation. `uninstall --link-command` removes only the links to this installation. Later, `doctor` reports `command_on_path`: whether `pebbletrail` and `pbt` on your `PATH` run the same installation as the hooks. If it does not, `command_hint` tells you what to do. For example, it names another installation that takes the name, or a missing `PATH` folder.
 
 `--git-hooks` adds `post-merge` and `post-checkout` hooks to the shared Git hooks folder, so every worktree gets them. After a pull or a branch change, a hook runs `pebbletrail remind`. That command prints one line only when something waits for you:
 
 ```text
-project-memory: 3 candidates to review (project-memory review); 1 alias proposals (project-memory aliases list)
+pebbletrail: 3 candidates to review (pebbletrail review); 1 alias proposals (pebbletrail aliases list)
 ```
 
 The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
@@ -151,7 +151,7 @@ uv tool install "git+ssh://git@github.com/okostiuk1992/pebbletrail.git"
 
 The package holds two skills for Codex and Claude Code:
 
-- `project-notes` tells the agent to run `project-memory notes` at the start of a coding task.
+- `project-notes` tells the agent to run `pebbletrail notes` at the start of a coding task.
 - `project-commits` tells the agent to write commit messages that `@commitlint/config-conventional` accepts, such as `fix(billing): round invoice totals to cents`. The summary names the behavior, rule, or value. The body uses ASD-STE100 sentences. The rules of a repository, such as a commitlint configuration or `AGENTS.md`, come first.
 
 Commit titles in this format make the notes useful, because the notes show the commit titles. Install the skills for your user, or for one repository.
@@ -166,7 +166,7 @@ pebbletrail skill install --project
 | `--global` | `$CODEX_HOME/skills/<skill>`, default `~/.codex` | `~/.claude/skills/<skill>` |
 | `--project` | `<repository>/.agents/skills/<skill>` | `<repository>/.claude/skills/<skill>` |
 
-`--project` is the default. Use `--agent codex` or `--agent claude` for one agent, and `--skill project-notes` or `--skill project-commits` for one skill. `pebbletrail skill uninstall` removes the skills. The installer does not replace or remove a skill file that differs from the packaged one. It checks all files before it writes, so a refusal changes nothing. Use `--force` to replace or remove a changed file.
+`--project` is the default. Use `--agent codex` or `--agent claude` for one agent, and `--skill project-notes` or `--skill project-commits` for one skill. `pebbletrail skill uninstall` removes the skills. The installer does not replace or remove a skill file that differs from the packaged one. It treats an unchanged copy from an earlier version as its own. It checks all files before it writes, so a refusal changes nothing. Use `--force` to replace or remove a changed file.
 
 Phase 9 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) measures whether the notes help Codex. Until that phase ends, treat the skill as an experiment.
 

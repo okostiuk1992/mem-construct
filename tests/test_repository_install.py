@@ -758,7 +758,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual([w["codex"] for w in doctor["worktrees"]], [False, False])
         run = self.cli(self.main, "list")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("project-memory list:", run.stderr)
+        self.assertIn("pebbletrail list:", run.stderr)
 
 
 class AliasProposalTests(RepositoryFixture):
@@ -1202,7 +1202,7 @@ class CatalogCheckTests(RepositoryFixture):
         self.catalog.write_text(json.dumps({"version": 1, "domains": [{"id": "x"}]}))
         run = self.cli(self.main, "catalog-check")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("project-memory catalog-check: cannot open the store", run.stderr)
+        self.assertIn("pebbletrail catalog-check: cannot open the store", run.stderr)
         self.assertIn(f"{self.catalog} is not valid: Each domain needs", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         run = self.cli(self.main, "doctor")
@@ -1228,7 +1228,7 @@ class CatalogCheckTests(RepositoryFixture):
     def test_doctor_checks_the_command_on_path(self):
         home = self.base / "home"
         folder = home / ".local/bin"
-        link = folder / "project-memory"
+        link = folder / "pebbletrail"
         env = {**self.env, "HOME": str(home), "PATH": f"/usr/bin{os.pathsep}/bin"}
 
         def doctor():
@@ -1258,14 +1258,14 @@ class CatalogCheckTests(RepositoryFixture):
         self.assertNotIn("command_hint", state)
         self.assertEqual(
             json.loads(run.stdout)["links"],
-            [str(link), str(folder / "pebbletrail")],
+            [str(link), str(folder / "pbt")],
         )
         venv = Path(sys.executable).parent
-        for name in ("project-memory", "pebbletrail"):
+        for name in ("pebbletrail", "pbt"):
             self.assertEqual((folder / name).resolve(), (venv / name).resolve())
 
-        # Both names must run this install. The old link alone is not enough.
-        (folder / "pebbletrail").unlink()
+        # Both names must run this install. The full name alone is not enough.
+        (folder / "pbt").unlink()
         state = doctor()
         self.assertFalse(state["command_on_path"])
         self.assertIn("--link-command", state["command_hint"])
@@ -1276,11 +1276,11 @@ class CatalogCheckTests(RepositoryFixture):
         self.assertTrue(doctor()["command_on_path"])
 
         link.unlink()
-        link.symlink_to(self.base / "moved-venv/bin/project-memory")
+        link.symlink_to(self.base / "moved-venv/bin/pebbletrail")
         self.assertIn("is a broken link. Remove it", doctor()["command_hint"])
 
         link.unlink()
-        other = self.base / "other-venv/bin/project-memory"
+        other = self.base / "other-venv/bin/pebbletrail"
         other.parent.mkdir(parents=True)
         other.write_text("#!/bin/sh\n")
         other.chmod(0o755)

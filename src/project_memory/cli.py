@@ -1,6 +1,7 @@
 """Local CLI, Codex prompt hook and stdio MCP adapter."""
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -221,6 +222,14 @@ def mcp(project):
 
 SKILLS = ("project-notes", "project-commits")
 SKILL_AGENTS = ("codex", "claude")
+# SHA-256 digests of skill files that earlier versions installed. The installer
+# replaces or removes such a file like its own, because the user did not change it.
+EARLIER_SKILL_DIGESTS = {
+    # 0.1.0 ran `project-memory notes`.
+    "project-notes": {
+        "22ebcbd2869942c0d0cf1533dd8633b3b3e7257d69be1c59d4e9b3a72bc1e5f7"
+    },
+}
 
 
 def skill_targets(scope, agent, project, name):
@@ -253,7 +262,10 @@ def skill(action, scope, agent, project, force=False, names=SKILLS):
         for agent_name, folder in skill_targets(scope, agent, project, name).items():
             target = folder / "SKILL.md"
             current = target.read_text() if target.is_file() else None
-            if current not in (None, packaged) and not force:
+            earlier = current is not None and hashlib.sha256(
+                current.encode()
+            ).hexdigest() in EARLIER_SKILL_DIGESTS.get(name, set())
+            if current not in (None, packaged) and not earlier and not force:
                 verb = "replace" if action == "install" else "remove"
                 raise ValueError(
                     f"{target} differs from the packaged skill. Use --force to {verb} it."
@@ -318,7 +330,7 @@ def main():
             "--link-command",
             action="store_true",
             help="Add or remove the links ~/.local/bin/pebbletrail and "
-            "~/.local/bin/project-memory to this command.",
+            "~/.local/bin/pbt to this command.",
         )
         p.add_argument(
             "--git-hooks",
@@ -529,7 +541,7 @@ def main():
             names = SKILLS if a.skill == "all" else (a.skill,)
             result = skill(a.action, a.scope, a.agent, a.project, a.force, names)
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"project-memory skill: {exc}", file=sys.stderr)
+            print(f"pebbletrail skill: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         print(json.dumps(result, ensure_ascii=False))
         return
@@ -548,7 +560,7 @@ def main():
             apply_settings(a.project)
             line = reminder(Store(a.project, vectors=False))
         except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            print(f"project-memory: no reminder: {exc}", file=sys.stderr)
+            print(f"pebbletrail: no reminder: {exc}", file=sys.stderr)
             return
         if line:
             print(line)
@@ -578,7 +590,7 @@ def main():
                 git_hooks=a.git_hooks,
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"project-memory {a.op}: {exc}", file=sys.stderr)
+            print(f"pebbletrail {a.op}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         print(json.dumps(result, ensure_ascii=False))
         return
@@ -587,7 +599,7 @@ def main():
         applied = apply_settings(a.project)
     except ValueError as exc:
         if a.op != "doctor":
-            print(f"project-memory {a.op}: {exc}", file=sys.stderr)
+            print(f"pebbletrail {a.op}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         # doctor reports the problem and opens the store without the file.
         applied, settings_error = {}, str(exc)
@@ -600,7 +612,7 @@ def main():
                 json.dumps({"store_error": str(exc), "settings_error": settings_error})
             )
             return
-        print(f"project-memory {a.op}: cannot open the store: {exc}", file=sys.stderr)
+        print(f"pebbletrail {a.op}: cannot open the store: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if a.op == "start":
         result = s.start(a.task, a.prompt, scopes=a.scope)

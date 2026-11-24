@@ -175,10 +175,10 @@ def reminder(store: Store) -> str:
         "SELECT count(*) AS n FROM memories WHERE status='candidate'"
     )["n"]
     if candidates:
-        parts.append(f"{candidates} candidates to review (pebbletrail review)")
+        parts.append(f"{candidates} candidates to review (mem-construct review)")
     aliases = len(store.alias_proposals())
     if aliases:
-        parts.append(f"{aliases} alias proposals (pebbletrail aliases list)")
+        parts.append(f"{aliases} alias proposals (mem-construct aliases list)")
     if store.nodes:
         path = store.catalog_path()
         coverage = catalog_coverage(store.root, store.nodes, shared_modules(path))
@@ -186,7 +186,7 @@ def reminder(store: Store) -> str:
         if uncovered:
             parts.append(f"modules without a domain: {', '.join(uncovered[:3])}")
         if coverage["stale_module_aliases"] or coverage["stale_shared_modules"]:
-            parts.append("catalog names removed modules (pebbletrail catalog-check)")
+            parts.append("catalog names removed modules (mem-construct catalog-check)")
     checks = store.stored_checks()
     old = 0
     if checks:
@@ -208,6 +208,6 @@ def reminder(store: Store) -> str:
         old = sum(1 for check in checks if check["revision"] not in recent)
     if old:
         parts.append(
-            f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (pebbletrail recheck)"
+            f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (mem-construct recheck)"
         )
-    return "pebbletrail: " + "; ".join(parts) if parts else ""
+    return "mem-construct: " + "; ".join(parts) if parts else ""

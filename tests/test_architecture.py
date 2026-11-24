@@ -2,7 +2,7 @@ import ast
 import unittest
 from pathlib import Path
 
-from pebbletrail import store
+from mem_construct import store
 
 
 def imports(tree):
@@ -11,7 +11,7 @@ def imports(tree):
             for alias in node.names:
                 yield node, alias.name
         elif isinstance(node, ast.ImportFrom):
-            if node.module and node.module != "pebbletrail":
+            if node.module and node.module != "mem_construct":
                 yield node, node.module
             else:
                 for alias in node.names:
@@ -23,7 +23,7 @@ class ImportBoundaryTests(unittest.TestCase):
         for filename in ("store.py", "catalog.py"):
             source = Path(store.__file__).with_name(filename)
             for node, module in imports(ast.parse(source.read_text())):
-                root = module.removeprefix("pebbletrail.").split(".")[0]
+                root = module.removeprefix("mem_construct.").split(".")[0]
                 self.assertNotIn(
                     root, {"cli", "codex", "mcp"}, f"{filename}:{node.lineno}"
                 )

@@ -7,7 +7,7 @@ from importlib import resources
 from pathlib import Path
 from unittest.mock import patch
 
-from pebbletrail.store import (
+from mem_construct.store import (
     FIXED_SETTINGS,
     MODE,
     PROFILE_SETTINGS,
@@ -20,7 +20,9 @@ from pebbletrail.store import (
     store_folder,
 )
 
-FROZEN = json.loads((resources.files("pebbletrail") / "frozen-config.json").read_text())
+FROZEN = json.loads(
+    (resources.files("mem_construct") / "frozen-config.json").read_text()
+)
 
 
 class FrozenConfigTests(unittest.TestCase):

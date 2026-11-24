@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pebbletrail.catalog import (
+from mem_construct.catalog import (
     EMBEDDER,
     EMBEDDER_ID,
     EMBEDDER_REV,
@@ -25,9 +25,9 @@ from pebbletrail.catalog import (
     module_scopes,
     parse_embedding_reply,
 )
-from pebbletrail.cli import hook
-from pebbletrail.cli import main as cli_main
-from pebbletrail.store import Store, vector_min_similarity
+from mem_construct.cli import hook
+from mem_construct.cli import main as cli_main
+from mem_construct.store import Store, vector_min_similarity
 
 try:
     import sqlite_vec  # noqa: F401
@@ -261,8 +261,8 @@ class HybridStoreTests(Repositories):
             return available[0]
 
         with (
-            patch("pebbletrail.store.ucb_action", choose),
-            patch("pebbletrail.catalog.socket.socket") as sock,
+            patch("mem_construct.store.ucb_action", choose),
+            patch("mem_construct.catalog.socket.socket") as sock,
         ):
             labels = self.store.start("unset", "fix billing invoices")
             self.store.recall("unset", "fix billing invoices", "initial")
@@ -388,7 +388,7 @@ class DownloadModelTests(unittest.TestCase):
         calls = []
         hub = types.ModuleType("huggingface_hub")
         hub.snapshot_download = lambda repo, **kwargs: calls.append((repo, kwargs))
-        argv = ["pebbletrail", "download-model"]
+        argv = ["mem-construct", "download-model"]
         with (
             patch.dict(sys.modules, {"huggingface_hub": hub}),
             patch.object(sys, "argv", argv),

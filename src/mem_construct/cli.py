@@ -208,7 +208,7 @@ def alias_request(task: str, nodes: dict) -> str:
     return (
         "No catalog domain matched this prompt. Catalog domain IDs: "
         + ", ".join(sorted(nodes))
-        + ". If the work belongs to one of them, call pebbletrail.propose_aliases "
+        + ". If the work belongs to one of them, call mem_construct.propose_aliases "
         f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
         "prompt that name the domain. Do not propose generic words."
     )
@@ -291,7 +291,7 @@ def main():
     # The usage line names the command that ran. The hooks run the module.
     called = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(
-        prog=called if called in COMMAND_NAMES else "pebbletrail"
+        prog=called if called in COMMAND_NAMES else "mem-construct"
     )
     parser.add_argument("--project", default=".")
     sub = parser.add_subparsers(dest="op", required=True)
@@ -314,8 +314,8 @@ def main():
         p.add_argument(
             "--link-command",
             action="store_true",
-            help="Add or remove the links ~/.local/bin/pebbletrail and "
-            "~/.local/bin/pbt to this command.",
+            help="Add or remove the links ~/.local/bin/mem-construct and "
+            "~/.local/bin/memc to this command.",
         )
         p.add_argument(
             "--git-hooks",
@@ -503,7 +503,7 @@ def main():
             apply_settings(a.project)
             line = reminder(Store(a.project, vectors=False))
         except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            print(f"pebbletrail: no reminder: {exc}", file=sys.stderr)
+            print(f"mem-construct: no reminder: {exc}", file=sys.stderr)
             return
         if line:
             print(line)
@@ -533,7 +533,7 @@ def main():
                 git_hooks=a.git_hooks,
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"pebbletrail {a.op}: {exc}", file=sys.stderr)
+            print(f"mem-construct {a.op}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         print(json.dumps(result, ensure_ascii=False))
         return
@@ -542,7 +542,7 @@ def main():
         applied = apply_settings(a.project)
     except ValueError as exc:
         if a.op != "doctor":
-            print(f"pebbletrail {a.op}: {exc}", file=sys.stderr)
+            print(f"mem-construct {a.op}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc
         # doctor reports the problem and opens the store without the file.
         applied, settings_error = {}, str(exc)
@@ -555,7 +555,7 @@ def main():
                 json.dumps({"store_error": str(exc), "settings_error": settings_error})
             )
             return
-        print(f"pebbletrail {a.op}: cannot open the store: {exc}", file=sys.stderr)
+        print(f"mem-construct {a.op}: cannot open the store: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if a.op == "start":
         result = s.start(a.task, a.prompt, scopes=a.scope)

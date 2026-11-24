@@ -223,7 +223,7 @@ def task(cwd, prompt, task_id, *, trace):
     store = Store(cwd)
     labels = store.start(task_id, prompt)
     recalled = store.recall(task_id, prompt, "initial")
-    args = ["-m", "pebbletrail.cli", "--project", str(cwd), "mcp"]
+    args = ["-m", "mem_construct.cli", "--project", str(cwd), "mcp"]
     opts = [
         "-c",
         f"mcp_servers.{SERVER}.command=" + json.dumps(sys.executable),

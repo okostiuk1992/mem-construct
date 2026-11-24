@@ -110,7 +110,7 @@ def fixed_setting_problem(key: str, value: str) -> str | None:
     """Name the problem when a value differs from the frozen configuration."""
     if key in FIXED_SETTINGS and value != FIXED_SETTINGS[key]:
         return (
-            f"{key}={value} is not supported. pebbletrail runs only the frozen "
+            f"{key}={value} is not supported. mem-construct runs only the frozen "
             f"configuration, {key}={FIXED_SETTINGS[key]}."
         )
     return None
@@ -1130,7 +1130,7 @@ class Store:
             ).fetchone()
             if t["mode"] != MODE:
                 raise ValueError(
-                    f"Task {task} uses the {t['mode']} mode, which pebbletrail no longer "
+                    f"Task {task} uses the {t['mode']} mode, which mem-construct no longer "
                     "supports. Start a new task."
                 )
             if prior:

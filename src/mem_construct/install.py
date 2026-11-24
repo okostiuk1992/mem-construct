@@ -33,32 +33,44 @@ from .store import (
 # The MCP process needs the same memory settings as the hook, because follow-up
 # searches and verifications run there.
 FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
-BEGIN, END = "# BEGIN pebbletrail\n", "# END pebbletrail\n"
-# Version 0.1.0 marked its blocks with this name. Install replaces such a block with
-# a block of its own, and uninstall removes it.
-LEGACY_MARKERS = ("# BEGIN project-memory\n", "# END project-memory\n")
-MARKERS = ((BEGIN, END), LEGACY_MARKERS)
+BEGIN, END = "# BEGIN mem-construct\n", "# END mem-construct\n"
+# Earlier versions marked their blocks with these names. Install replaces such a block
+# with a block of its own, and uninstall removes it.
+LEGACY_MARKERS = (
+    ("# BEGIN pebbletrail\n", "# END pebbletrail\n"),
+    ("# BEGIN project-memory\n", "# END project-memory\n"),
+)
+MARKERS = ((BEGIN, END), *LEGACY_MARKERS)
 HOOK_MARKER = "Recall verified project memory"
 STOP_MARKER = "Check for project memory to submit"
 # The hook entries that install owns, by event. Each status message marks its entry.
 HOOK_MARKERS = {"UserPromptSubmit": HOOK_MARKER, "Stop": STOP_MARKER}
 # The name of the MCP server in the agent configuration. Agents show its tools under it.
-SERVER = "pebbletrail"
-# Version 0.1.0 named the server project_memory. Install replaces such an entry when it
-# has the install marker, and keeps it otherwise.
-LEGACY_SERVER = "project_memory"
-MCP_ARGS = ["-m", "pebbletrail.cli", "mcp"]
+SERVER = "mem-construct"
+# Earlier versions named the server pebbletrail, and 0.1.0 named it project_memory.
+# Install replaces such an entry when it has an install marker, and keeps it otherwise.
+LEGACY_SERVERS = ("pebbletrail", "project_memory")
+MCP_ARGS = ["-m", "mem_construct.cli", "mcp"]
 # Claude Code may start the server without the parent environment. The marker names
 # the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
 CLAUDE_SERVER_ENV = {
     "MEMORY_STATE": "${MEMORY_STATE:-}",
-    "PEBBLETRAIL_INSTALL": "managed",
+    "MEM_CONSTRUCT_INSTALL": "managed",
 }
-# Each environment variable that marks the .mcp.json entry of an install. Version 0.1.0
-# used the second one.
-INSTALL_MARKS = ("PEBBLETRAIL_INSTALL", "PROJECT_MEMORY_INSTALL")
-# The hook command contains one of these. Version 0.1.0 ran the module project_memory.
-HOOK_COMMANDS = ("pebbletrail.cli hook", "project_memory.cli hook")
+# Each environment variable that marks the .mcp.json entry of an install. The second
+# and third are those of earlier versions.
+INSTALL_MARKS = (
+    "MEM_CONSTRUCT_INSTALL",
+    "PEBBLETRAIL_INSTALL",
+    "PROJECT_MEMORY_INSTALL",
+)
+# The hook command contains one of these. Earlier versions ran the module pebbletrail,
+# and 0.1.0 ran project_memory.
+HOOK_COMMANDS = (
+    "mem_construct.cli hook",
+    "pebbletrail.cli hook",
+    "project_memory.cli hook",
+)
 
 
 def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
@@ -156,7 +168,9 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
     if not isinstance(servers, dict):
         raise ValueError(f"{path} has an invalid mcpServers object.")
     owned = [
-        name for name in (SERVER, LEGACY_SERVER) if is_managed_server(servers.get(name))
+        name
+        for name in (SERVER, *LEGACY_SERVERS)
+        if is_managed_server(servers.get(name))
     ]
     if remove and not owned:
         return current_text(path)
@@ -206,7 +220,7 @@ AGENTS = tuple(AGENT_FILES)
 
 
 def memory_hook(agent: str, event: str) -> dict[str, object]:
-    command = [sys.executable, "-m", "pebbletrail.cli", "hook"]
+    command = [sys.executable, "-m", "mem_construct.cli", "hook"]
     return {
         "type": "command",
         "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
@@ -327,7 +341,7 @@ def owns_file(path: Path) -> bool:
     if path.name == ".mcp.json":
         servers = doc.get("mcpServers")
         return isinstance(servers, dict) and any(
-            is_managed_server(servers.get(name)) for name in (SERVER, LEGACY_SERVER)
+            is_managed_server(servers.get(name)) for name in (SERVER, *LEGACY_SERVERS)
         )
     return any(owns_event(doc, event) for event in HOOK_MARKERS)
 
@@ -419,7 +433,7 @@ def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
     if embed(["Check the worker."], Path(socket) if socket else None) is None:
         problems.append(
             "The worker does not answer an embed request. Start it with "
-            "`pebbletrail worker`, with the embedder in the local cache."
+            "`mem-construct worker`, with the embedder in the local cache."
         )
     if "MEMORY_CATALOG" in settings:
         # The store reads a relative catalog path from the worktree root.
@@ -458,10 +472,10 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
 
 # The console scripts that --link-command links: the full name and the short name.
 # The first name is the "link" result field.
-COMMAND_NAMES = ("pebbletrail", "pbt")
+COMMAND_NAMES = ("mem-construct", "memc")
 # Earlier versions linked these names. --link-command removes such a link when it
 # points into this installation, where the script no longer exists.
-RETIRED_COMMAND_NAMES = ("project-memory",)
+RETIRED_COMMAND_NAMES = ("pebbletrail", "pbt", "project-memory")
 
 
 def cli_command() -> str:
@@ -469,7 +483,7 @@ def cli_command() -> str:
     script = Path(sys.executable).parent / COMMAND_NAMES[0]
     if script.exists():
         return str(script)
-    return shlex.join([sys.executable, "-m", "pebbletrail.cli"])
+    return shlex.join([sys.executable, "-m", "mem_construct.cli"])
 
 
 def command_link(name: str) -> Path:
@@ -591,9 +605,12 @@ def command_state(agents: tuple[str, ...]) -> dict[str, object]:
 
 # The reminder hook prints what waits for the user after a pull or a branch change.
 # It reads the store and the catalog only. It never runs a check.
-HOOK_SIGNATURE = "# pebbletrail reminder hook"
+HOOK_SIGNATURE = "# mem-construct reminder hook"
 # Version 0.1.0 signed its Git hooks with this line. Install replaces such a hook.
-LEGACY_HOOK_SIGNATURE = "# project-memory reminder hook"
+LEGACY_HOOK_SIGNATURES = (
+    "# pebbletrail reminder hook",
+    "# project-memory reminder hook",
+)
 GIT_HOOKS = ("post-merge", "post-checkout")
 
 
@@ -616,10 +633,10 @@ def hooks_folder(project: str | Path) -> Path:
 def hook_script(name: str) -> str:
     # post-checkout gets 1 as its third argument for a branch change, 0 for files.
     guard = '[ "$3" = "1" ] || exit 0\n' if name == "post-checkout" else ""
-    command = shlex.join([sys.executable, "-m", "pebbletrail.cli"])
+    command = shlex.join([sys.executable, "-m", "mem_construct.cli"])
     return (
         "#!/bin/sh\n"
-        f"{HOOK_SIGNATURE}. `pebbletrail uninstall --git-hooks` removes it.\n"
+        f"{HOOK_SIGNATURE}. `mem-construct uninstall --git-hooks` removes it.\n"
         + guard
         + f'{command} --project "$(git rev-parse --show-toplevel)" remind || true\n'
     )
@@ -632,7 +649,10 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
     for name in GIT_HOOKS:
         path = folder / name
         current = path.read_text(errors="replace") if path.is_file() else ""
-        owned = HOOK_SIGNATURE in current or LEGACY_HOOK_SIGNATURE in current
+        owned = any(
+            signature in current
+            for signature in (HOOK_SIGNATURE, *LEGACY_HOOK_SIGNATURES)
+        )
         if path.exists() and not owned:
             if remove:
                 continue

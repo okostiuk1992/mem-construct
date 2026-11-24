@@ -6,7 +6,7 @@ from contextlib import closing
 
 from test_repository_install import RepositoryFixture, git
 
-from pebbletrail.install import HOOK_MARKER, STOP_MARKER
+from mem_construct.install import HOOK_MARKER, STOP_MARKER
 
 
 class StopHookTests(RepositoryFixture):
@@ -55,7 +55,7 @@ class StopHookTests(RepositoryFixture):
         reply = json.loads(run.stdout)
         self.assertEqual(reply["decision"], "block")
         self.assertIn("Give task s1", reply["reason"])
-        self.assertIn("pebbletrail submit tool", reply["reason"])
+        self.assertIn("mem-construct submit tool", reply["reason"])
         # The continuation that the reminder started, and later stops, end normally.
         self.assertEqual(self.stop(active=True).stdout, "")
         self.assertEqual(self.stop().stdout, "")
@@ -160,7 +160,7 @@ class StopHookInstallTests(RepositoryFixture):
             self.assertEqual(prompt["statusMessage"], HOOK_MARKER)
             self.assertEqual(stop["statusMessage"], STOP_MARKER)
             self.assertEqual(stop["command"], prompt["command"])
-            self.assertTrue(stop["command"].endswith("pebbletrail.cli hook" + args))
+            self.assertTrue(stop["command"].endswith("mem_construct.cli hook" + args))
         self.cli(self.main, "uninstall")
         self.assertFalse((self.main / ".codex/hooks.json").exists())
         self.assertFalse((self.main / ".claude/settings.local.json").exists())

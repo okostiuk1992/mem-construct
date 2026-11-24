@@ -12,12 +12,12 @@
 <body>
 <main>
   <header class="hero">
-    <span class="eyebrow">frozen/guarded-2026-11-21 → frozen/guarded-2026-11-24 → pebbletrail 0.1.0</span>
+    <span class="eyebrow">frozen/guarded-2026-11-21 → frozen/guarded-2026-11-24 → MemConstruct 0.1.0</span>
     <h1>What changed between the two freezes</h1>
     <p class="lede">The second freeze changes one recall rule: the first lookup no longer skips a record that the ranking found. The code also gained one fix for tasks that name a parent and a child domain. Around the recall, the product changed much more. This page separates the three layers, so you can tell which results compare.</p>
     <nav class="docs" aria-label="Related documents">
       <a href="frozen-2026-11-21.html">The previous freeze</a>
-      <a href="how-it-works.html">How pebbletrail works now</a>
+      <a href="how-it-works.html">How MemConstruct works now</a>
     </nav>
     <div class="stats" role="list">
       <div class="stat" role="listitem"><span class="label">Frozen settings changed</span><span class="big">1 of 6</span><span class="note"><code>MEMORY_INITIAL_SKIP</code>: <del>learned</del> → <ins>empty</ins></span></div>
@@ -51,10 +51,10 @@
           <tr><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>learned</code></td><td><code>learned</code></td><td><span class="tag same">same</span></td></tr>
           <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td><code>ucb</code></td><td><span class="tag same">same</span></td></tr>
           <tr class="hl"><td><code>MEMORY_INITIAL_SKIP</code></td><td><del>unset, rule <code>learned</code></del></td><td><ins><code>empty</code></ins></td><td><span class="tag changed">changed</span></td></tr>
-          <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td>not in the code yet</td><td><code>off</code>, fixed by pebbletrail</td><td><span class="tag same">same behavior</span></td></tr>
+          <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td>not in the code yet</td><td><code>off</code>, fixed by MemConstruct</td><td><span class="tag same">same behavior</span></td></tr>
           <tr><td>Similarity floor and budget</td><td>0.35 · 2,048 bytes</td><td>0.35 · 2,048 bytes</td><td><span class="tag same">same</span></td></tr>
           <tr><td>Embedder and Codex model</td><td>MiniLM-L6 <code>1110a243</code> · <code>gpt-6.2-sol</code></td><td>the same</td><td><span class="tag same">same</span></td></tr>
-          <tr><td>Recorded runtime</td><td>Codex 0.171.0-alpha.13 · extras <code>laya</code>, <code>vectors</code></td><td>the same record. The worker note now says that pebbletrail loads only the embedder.</td><td><span class="tag changed">note</span></td></tr>
+          <tr><td>Recorded runtime</td><td>Codex 0.171.0-alpha.13 · extras <code>laya</code>, <code>vectors</code></td><td>the same record. The worker note now says that MemConstruct loads only the embedder.</td><td><span class="tag changed">note</span></td></tr>
           <tr><td>Code commit</td><td><code>cb444d9</code></td><td><code>6d123d7</code></td><td><span class="tag changed">changed</span></td></tr>
           <tr><td>Evidence</td><td>offline · live against learned · long run</td><td>the same three, plus the skip-rule comparison</td><td><span class="tag added">added</span></td></tr>
           <tr><td><code>previous</code> block</td><td>none</td><td>names the earlier tag and its rule</td><td><span class="tag added">added</span></td></tr>
@@ -181,9 +181,9 @@
 
         <rect class="d-zone" x="330" y="10" width="300" height="310" rx="8"/>
         <text class="d-z" x="346" y="34">CHANGED</text>
-        <rect class="d-gate" x="346" y="50" width="268" height="44" rx="6"/><text class="d-t" x="360" y="77">project_memory → pebbletrail</text>
+        <rect class="d-gate" x="346" y="50" width="268" height="44" rx="6"/><text class="d-t" x="360" y="77">project_memory → mem_construct</text>
         <rect class="d-gate" x="346" y="104" width="268" height="44" rx="6"/><text class="d-t" x="360" y="131">Settings: env → settings.json</text>
-        <rect class="d-gate" x="346" y="158" width="268" height="44" rx="6"/><text class="d-t" x="360" y="185">State: ~/.local/state/pebbletrail</text>
+        <rect class="d-gate" x="346" y="158" width="268" height="44" rx="6"/><text class="d-t" x="360" y="185">State: ~/.local/state/mem-construct</text>
         <rect class="d-gate" x="346" y="212" width="268" height="44" rx="6"/><text class="d-t" x="360" y="239">MCP server and markers renamed</text>
         <rect class="d-gate" x="346" y="266" width="268" height="44" rx="6"/><text class="d-t" x="360" y="293">Worker: embedder only</text>
 
@@ -193,15 +193,15 @@
         <rect class="d-add" x="666" y="104" width="268" height="44" rx="6"/><text class="d-t" x="680" y="131">Review queue, proposed checks</text>
         <rect class="d-add" x="666" y="158" width="268" height="44" rx="6"/><text class="d-t" x="680" y="185">Git reminders, stop hook</text>
         <rect class="d-add" x="666" y="212" width="268" height="44" rx="6"/><text class="d-t" x="680" y="239">Catalog tools, alias proposals</text>
-        <rect class="d-add" x="666" y="266" width="268" height="44" rx="6"/><text class="d-t" x="680" y="293">report, profiles, pbt command</text>
+        <rect class="d-add" x="666" y="266" width="268" height="44" rx="6"/><text class="d-t" x="680" y="293">report, profiles, memc command</text>
       </svg>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Area</th><th>At cb444d9, the first freeze</th><th>pebbletrail now</th></tr></thead>
+        <thead><tr><th>Area</th><th>At cb444d9, the first freeze</th><th>MemConstruct now</th></tr></thead>
         <tbody>
-          <tr><td>Repository</td><td>memory-harness, with the benchmarks</td><td><span class="tag changed">changed</span> pebbletrail. memory-harness installs it in develop mode.</td></tr>
-          <tr><td>Package and command</td><td><code>project_memory</code>, <code>project-memory</code></td><td><span class="tag changed">changed</span> <code>pebbletrail</code>, with the commands <code>pebbletrail</code> and <code>pbt</code></td></tr>
+          <tr><td>Repository</td><td>memory-harness, with the benchmarks</td><td><span class="tag changed">changed</span> MemConstruct. memory-harness installs it in develop mode.</td></tr>
+          <tr><td>Package and command</td><td><code>project_memory</code>, <code>project-memory</code></td><td><span class="tag changed">changed</span> <code>mem_construct</code>, with the commands <code>mem-construct</code> and <code>memc</code></td></tr>
           <tr><td>Behaviors</td><td>Many modes, classifiers, and policies behind settings</td><td><span class="tag removed">removed</span> Only the frozen configuration. The store refuses other values.</td></tr>
           <tr><td>Agents</td><td>Codex</td><td><span class="tag added">added</span> Codex and Claude Code, <code>--agent all</code></td></tr>
           <tr><td>Settings</td><td>Environment variables</td><td><span class="tag changed">changed</span> <code>settings.json</code> beside the store, written by profiles <code>default</code> and <code>guarded</code></td></tr>
@@ -210,7 +210,7 @@
           <tr><td>Catalog</td><td>Read the catalog file</td><td><span class="tag added">added</span> <code>catalog-draft</code>, <code>catalog-check</code>, background domains, and alias proposals</td></tr>
           <tr><td>Monitoring</td><td><code>stats</code></td><td><span class="tag added">added</span> <code>report</code></td></tr>
           <tr><td>Worker</td><td>Laya checkpoint and embedder. Extras <code>laya</code> and <code>vectors</code>.</td><td><span class="tag changed">changed</span> Embedder only, extra <code>embeddings</code>. sqlite-vec is a core dependency.</td></tr>
-          <tr><td>State and names</td><td><code>~/.local/state/project-memory</code>, server <code>project_memory</code></td><td><span class="tag changed">changed</span> <code>~/.local/state/pebbletrail</code>, server <code>pebbletrail</code>. Install and uninstall still clean up 0.1.0 entries.</td></tr>
+          <tr><td>State and names</td><td><code>~/.local/state/project-memory</code>, server <code>project_memory</code></td><td><span class="tag changed">changed</span> <code>~/.local/state/mem-construct</code>, server <code>mem-construct</code>. Install and uninstall still clean up entries of earlier versions.</td></tr>
           <tr><td>Generated notes and skills</td><td>Experiments of Phases 9 and 10</td><td><span class="tag removed">removed</span> Moved to git-notes-memory. Both phases failed their gates.</td></tr>
         </tbody>
       </table>
@@ -221,7 +221,7 @@
   </section>
 
   <footer>
-    <span>Sources: <code>results/frozen-config.json</code> at both tags, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/finalist-screens.md">results/finalist-screens.md</a>, and the commit messages named above, in memory-harness. The current record is <code>src/pebbletrail/frozen-config.json</code>.</span>
+    <span>Sources: <code>results/frozen-config.json</code> at both tags, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/finalist-screens.md">results/finalist-screens.md</a>, and the commit messages named above, in memory-harness. The current record is <code>src/mem_construct/frozen-config.json</code>.</span>
   </footer>
 </main>
 </body>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>How pebbletrail works</title>
+<title>How MemConstruct works</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
@@ -12,14 +12,14 @@
 <body>
 <main>
   <header class="hero">
-    <span class="eyebrow">pebbletrail · current implementation · frozen/guarded-2026-11-24</span>
-    <h1>How pebbletrail gives a coding agent verified project memory</h1>
-    <p class="lede">pebbletrail keeps checked knowledge about one Git repository. At the start of each task, it gives Codex or Claude Code a small, ranked slice of that knowledge. Agents can propose new knowledge, but only a passing check or a person makes it reusable.</p>
+    <span class="eyebrow">MemConstruct · current implementation · frozen/guarded-2026-11-24</span>
+    <h1>How MemConstruct gives a coding agent verified project memory</h1>
+    <p class="lede">MemConstruct keeps checked knowledge about one Git repository. At the start of each task, it gives Codex or Claude Code a small, ranked slice of that knowledge. Agents can propose new knowledge, but only a passing check or a person makes it reusable.</p>
     <nav class="docs" aria-label="Related documents">
       <a href="frozen-2026-11-21.html">The previous freeze, 2026-11-21</a>
       <a href="frozen-diff.html">What changed between the two</a>
-      <a href="https://github.com/okostiuk1992/pebbletrail/blob/main/docs/install.md">Install guide</a>
-      <a href="https://github.com/okostiuk1992/pebbletrail/blob/main/docs/usage.md">Usage guide</a>
+      <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md">Install guide</a>
+      <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md">Usage guide</a>
     </nav>
     <div class="stats" role="list">
       <div class="stat" role="listitem"><span class="label">Store</span><span class="big">1 file</span><span class="note">SQLite, one for each repository. Linked worktrees share it.</span></div>
@@ -33,7 +33,7 @@
     <span class="eyebrow">The whole system</span>
     <h2 id="system">One loop with a gate in the middle</h2>
     <p>Two agent hooks, one MCP server, and one local store do all the work. The prompt hook reads memory into the task. The MCP server lets the agent search again and propose records. The stop hook reminds the agent once to propose what a test proved. A person or a stored check decides what becomes active.</p>
-    <div class="figure diagram" role="img" aria-label="System diagram. A Codex or Claude Code session sends each prompt to the prompt hook. The hook labels the task with the domain catalog, and ranked recall returns verified records to the agent. During the task the agent calls the pebbletrail MCP server to recall, submit and inspect. At the end of a turn the stop hook can ask the agent once to submit what a test proved. All parts read and write one SQLite store. A local worker computes embeddings for the vector fallback. Candidates pass the verification gate before they become active. Git hooks and maintenance commands read the store.">
+    <div class="figure diagram" role="img" aria-label="System diagram. A Codex or Claude Code session sends each prompt to the prompt hook. The hook labels the task with the domain catalog, and ranked recall returns verified records to the agent. During the task the agent calls the mem-construct MCP server to recall, submit and inspect. At the end of a turn the stop hook can ask the agent once to submit what a test proved. All parts read and write one SQLite store. A local worker computes embeddings for the vector fallback. Candidates pass the verification gate before they become active. Git hooks and maintenance commands read the store.">
       <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -83,7 +83,7 @@
         <text class="d-s" x="214" y="176">recall · submit · inspect</text>
         <rect class="d-ours" x="390" y="150" width="170" height="64" rx="6"/>
         <text class="d-t" x="406" y="176">MCP server</text>
-        <text class="d-s" x="406" y="196">named pebbletrail</text>
+        <text class="d-s" x="406" y="196">named mem-construct</text>
 
         <!-- lane 3: stop hook -->
         <path class="d-line" d="M170 252 H198" marker-end="url(#ah)"/>
@@ -97,7 +97,7 @@
         <path class="d-line" d="M475 214 V358" marker-end="url(#ah)"/>
         <path class="d-line" d="M280 300 V358" marker-end="url(#ah)"/>
         <rect class="d-box" x="200" y="360" width="560" height="80" rx="6"/>
-        <text class="d-t" x="216" y="386">Store · ~/.local/state/pebbletrail/&lt;repository&gt;/store.sqlite3</text>
+        <text class="d-t" x="216" y="386">Store · ~/.local/state/mem-construct/&lt;repository&gt;/store.sqlite3</text>
         <text class="d-s" x="216" y="408">Records, examples and checks · FTS5 index · sqlite-vec vectors</text>
         <text class="d-s" x="216" y="426">Tasks, events, outcomes, UCB policy · settings.json beside it</text>
         <path class="d-line" d="M760 400 H870 V216" marker-end="url(#ah)"/>
@@ -140,8 +140,8 @@
       <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record.</p></div></li>
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the stop hook keeps the agent working once when the task changed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
-      <li><div><h3>A person or a check opens the gate</h3><p><code>pbt review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
-      <li><div><h3>The policy learns from the verdict</h3><p><code>pbt outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each depth that the task used.</p></div></li>
+      <li><div><h3>A person or a check opens the gate</h3><p><code>memc review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
+      <li><div><h3>The policy learns from the verdict</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each depth that the task used.</p></div></li>
     </ol>
   </section>
 
@@ -205,7 +205,7 @@
   <section aria-labelledby="policy">
     <span class="eyebrow">The learned choice</span>
     <h2 id="policy">How the policy picks the depth</h2>
-    <p>The first lookup chooses among three actions: send one, two, or three records. pebbletrail scores each action with the UCB rule of MemCon. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
+    <p>The first lookup chooses among three actions: send one, two, or three records. MemConstruct scores each action with the UCB rule of MemCon. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
     <div class="formula">score(a) = (1.5 × pass_rate(a) − 0.5)                 # +1 on pass, −0.5 on fail
          + 0.3 × max(0, 1 − tokens(a) / tokens_max)  # efficiency bonus
          + 1.4 × √( ln N / n(a) )                     # UCB exploration, c = 1.4
@@ -284,10 +284,10 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>Store</td><td><code>store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, the policy table, and the frozen settings.</td></tr>
           <tr><td>Classifier and catalog</td><td><code>catalog.py</code></td><td>Reads the domain catalog, labels a task with keyword rules and module names, and talks to the worker.</td></tr>
           <tr><td>Policy</td><td><code>policy.py</code></td><td>The UCB rule that selects the depth of the first lookup.</td></tr>
-          <tr><td>CLI, hooks, MCP server</td><td><code>cli.py</code></td><td>The <code>pebbletrail</code> and <code>pbt</code> commands, the prompt and stop hooks, and the MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
+          <tr><td>CLI, hooks, MCP server</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands, the prompt and stop hooks, and the MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
           <tr><td>Installer</td><td><code>install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
           <tr><td>Review</td><td><code>review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
-          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/pebbletrail</code> and moves the folder of version 0.1.0 once.</td></tr>
+          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/mem-construct</code> and moves the folder of an earlier version once.</td></tr>
           <tr><td>Headless runner</td><td><code>codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
           <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
         </tbody>
@@ -336,13 +336,13 @@ an action without a verdict scores +∞, so the policy tries it first</div>
       <li><b>SQLite FTS5</b>, <a href="https://www.sqlite.org/fts5.html">sqlite.org/fts5.html</a>: full-text index and BM25 rank.</li>
       <li><b>sqlite-vec</b>, <a href="https://github.com/asg017/sqlite-vec">asg017/sqlite-vec</a>: the vector table in the same database file.</li>
       <li><b>all-MiniLM-L6-v2</b>, <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2">sentence-transformers/all-MiniLM-L6-v2</a>, revision <code>1110a243</code>: 384-dimension embeddings in the worker, run with <a href="https://github.com/huggingface/transformers">Transformers</a> and <a href="https://pytorch.org">PyTorch</a>.</li>
-      <li><b>Model Context Protocol</b>, <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a>, through the <a href="https://github.com/modelcontextprotocol/python-sdk">Python SDK</a>: the <code>pebbletrail</code> server.</li>
+      <li><b>Model Context Protocol</b>, <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a>, through the <a href="https://github.com/modelcontextprotocol/python-sdk">Python SDK</a>: the <code>mem-construct</code> server.</li>
       <li><b>Codex CLI</b>, <a href="https://github.com/openai/codex">openai/codex</a>, and <b>Claude Code hooks</b>, <a href="https://docs.claude.com/en/docs/claude-code/hooks">docs.claude.com</a>: the <code>UserPromptSubmit</code> and <code>Stop</code> hook contracts. Codex 0.171 uses the same <code>Stop</code> contract as Claude Code.</li>
     </ol>
   </section>
 
   <footer>
-    <span>pebbletrail 0.1.0 · frozen configuration <code>harness-filenames+minilm-l6-guarded</code>, tag <code>frozen/guarded-2026-11-24</code>.</span>
+    <span>MemConstruct 0.1.0 · frozen configuration <code>harness-filenames+minilm-l6-guarded</code>, tag <code>frozen/guarded-2026-11-24</code>.</span>
     <span>Evidence, screens, and benchmark reports are in <a href="https://github.com/okostiuk1992/memory-harness">memory-harness</a>. The <a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md">related-work notes</a> list the gaps between the papers and this implementation.</span>
   </footer>
 </main>

@@ -10,10 +10,10 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from pebbletrail.cli import context, hook
-from pebbletrail.codex import trace_uncached_tokens
-from pebbletrail.codex import task as codex_task
-from pebbletrail.store import Store
+from mem_construct.cli import context, hook
+from mem_construct.codex import trace_uncached_tokens
+from mem_construct.codex import task as codex_task
+from mem_construct.store import Store
 from test_store import ProjectFixture
 
 
@@ -290,7 +290,7 @@ class IntegrationTests(ProjectFixture):
         mid = self.s.submit("old", claim, "Confirmed receipt.", ["s"], "rule")["id"]
         self.s.edit(mid, "verify", "Owner confirmed.", example=example)
         policy = []
-        with patch("pebbletrail.codex.run", return_value={}) as runner:
+        with patch("mem_construct.codex.run", return_value={}) as runner:
             for name, request, expected in (
                 ("empty-77", "Preserve the integer unchanged.", []),
                 ("ticket-42", "Resolve Hazel611.\nPreserve my second line.", [mid]),
@@ -325,7 +325,7 @@ class IntegrationTests(ProjectFixture):
         request = "Check the shipping contract."
         with (
             patch.dict(os.environ, {"CODEX_HOME": str(self.base)}),
-            patch("pebbletrail.codex.run", return_value={}) as runner,
+            patch("mem_construct.codex.run", return_value={}) as runner,
         ):
             codex_task(self.root, request, "task-domain", trace=self.base / "trace")
         original, _, data = runner.call_args.args[1].partition("\n\nProject memory:\n")
@@ -448,7 +448,7 @@ class IntegrationTests(ProjectFixture):
         async def exercise():
             server = StdioServerParameters(
                 command=sys.executable,
-                args=["-m", "pebbletrail.cli", "--project", str(self.root), "mcp"],
+                args=["-m", "mem_construct.cli", "--project", str(self.root), "mcp"],
                 env={key: os.environ[key] for key in ("MEMORY_STATE", "MEMORY_SOCKET")},
             )
             async with (
@@ -518,7 +518,7 @@ class IntegrationTests(ProjectFixture):
             [
                 sys.executable,
                 "-m",
-                "pebbletrail.cli",
+                "mem_construct.cli",
                 "--project",
                 str(self.root),
                 "check",

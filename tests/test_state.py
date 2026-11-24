@@ -9,9 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from pebbletrail.catalog import worker_socket
-from pebbletrail.state import default_state_root, state_warnings
-from pebbletrail.store import Store, store_folder
+from mem_construct.catalog import worker_socket
+from mem_construct.state import default_state_root, state_warnings
+from mem_construct.store import Store, store_folder
 
 
 class StateFolderTests(unittest.TestCase):
@@ -20,7 +20,7 @@ class StateFolderTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.home = self.base / "home"
-        self.root = self.home / ".local/state/pebbletrail"
+        self.root = self.home / ".local/state/mem-construct"
         self.legacy = self.home / ".local/state/project-memory"
         self.repo = self.base / "repo"
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
@@ -80,6 +80,19 @@ class StateFolderTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
         self.assertFalse(self.legacy.is_symlink())
 
+    def test_the_pebbletrail_folder_moves_and_older_links_still_reach_it(self):
+        # The state of a pebbletrail install: its folder, and the link of the 0.1.0 move.
+        pebbletrail = self.home / ".local/state/pebbletrail"
+        folder = self.legacy_store()
+        os.rename(self.legacy, pebbletrail)
+        self.legacy.symlink_to(pebbletrail, target_is_directory=True)
+        self.assertEqual(store_folder(self.repo), self.root / folder.name)
+        self.assertTrue(pebbletrail.is_symlink())
+        self.assertEqual(pebbletrail.resolve(), self.root.resolve())
+        # The 0.1.0 path still reaches the same store through both links.
+        self.assertTrue((self.legacy / folder.name / "store.sqlite3").exists())
+        self.assertEqual(state_warnings(), [])
+
     def test_both_folders_stay_and_the_old_one_is_reported(self):
         self.legacy_store()
         self.root.mkdir(parents=True)
@@ -90,7 +103,7 @@ class StateFolderTests(unittest.TestCase):
 
     def cli(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [sys.executable, "-m", "pebbletrail.cli", "--project", str(self.repo)]
+            [sys.executable, "-m", "mem_construct.cli", "--project", str(self.repo)]
             + list(args),
             capture_output=True,
             text=True,

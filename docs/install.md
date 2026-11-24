@@ -1,4 +1,4 @@
-# Install pebbletrail
+# Install MemConstruct
 
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
@@ -7,15 +7,15 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 
 | Component | What it does |
 |---|---|
-| `pebbletrail` command (short name `pbt`) | The CLI. It installs the integration, reviews records, runs checks, and prints reports. |
-| Store | One SQLite database for each Git repository, in `~/.local/state/pebbletrail/`. Linked worktrees share it. It holds tasks, records, checks, and the event history. |
+| `mem-construct` command (short name `memc`) | The CLI. It installs the integration, reviews records, runs checks, and prints reports. |
+| Store | One SQLite database for each Git repository, in `~/.local/state/mem-construct/`. Linked worktrees share it. It holds tasks, records, checks, and the event history. |
 | Full-text index | An SQLite FTS5 index in the store. It finds records by their words. |
 | Vector index | A sqlite-vec table in the store. It holds one embedding for each active record. |
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
 | Prompt hook | An agent hook that runs on each user prompt. It labels the task and gives the agent the verified records for it. |
 | Stop hook | An agent hook that runs when the agent ends a turn. With the `guarded` profile, it asks the agent once per task to submit what a test proved. |
-| MCP server `pebbletrail` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
+| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | Optional `post-merge` and `post-checkout` hooks. They print one line when records or catalog work wait for you. |
 
@@ -27,12 +27,12 @@ flowchart LR
         catalog[".memory/domains.json (or a private catalog)"]
         githooks[".git/hooks: post-merge, post-checkout"]
     end
-    subgraph state["~/.local/state/pebbletrail/REPOSITORY-ID/"]
+    subgraph state["~/.local/state/mem-construct/REPOSITORY-ID/"]
         db[("store.sqlite3: records, FTS5, sqlite-vec")]
         settings["settings.json"]
     end
-    subgraph venv["pebbletrail .venv"]
-        cli["pebbletrail / pbt"]
+    subgraph venv["mem-construct .venv"]
+        cli["mem-construct / memc"]
         worker["worker (embedder)"]
     end
     codex --> cli
@@ -65,7 +65,7 @@ flowchart TD
 
 ### 1. Install the package
 
-Run these commands in the pebbletrail checkout.
+Run these commands in the MemConstruct checkout.
 
 ```sh
 brew install python@3.15
@@ -78,8 +78,8 @@ make test
 ### 2. Install the embedder and start the worker
 
 ```sh
-poetry run pebbletrail download-model
-poetry run pebbletrail worker
+poetry run mem-construct download-model
+poetry run mem-construct worker
 ```
 
 `download-model` puts the pinned embedder in the local Hugging Face cache. Do this one time. The worker does not download files.
@@ -87,18 +87,18 @@ Keep the worker running while agents use memory. On macOS, a launchd agent with 
 
 ### 3. Put the command on your PATH
 
-Run this command in the target repository with the pebbletrail `.venv` active.
+Run this command in the target repository with the MemConstruct `.venv` active.
 
 ```sh
-pebbletrail install --link-command
+mem-construct install --link-command
 ```
 
-This command adds the links `~/.local/bin/pebbletrail` and `~/.local/bin/pbt`. Make sure that `~/.local/bin` is on your `PATH`.
+This command adds the links `~/.local/bin/mem-construct` and `~/.local/bin/memc`. Make sure that `~/.local/bin` is on your `PATH`.
 
 ### 4. Write the domain catalog
 
 ```sh
-pbt catalog-draft > ~/memory/my-repo-domains.json
+memc catalog-draft > ~/memory/my-repo-domains.json
 ```
 
 The draft has one domain for each tracked Python module. Edit it:
@@ -110,7 +110,7 @@ The draft has one domain for each tracked Python module. Edit it:
 Check the catalog:
 
 ```sh
-pbt catalog-check --prompt "Fix the refund rounding."
+memc catalog-check --prompt "Fix the refund rounding."
 ```
 
 Fix each entry in `overlaps`, `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
@@ -121,7 +121,7 @@ A committed `.memory/domains.json` is the best place for the catalog, because th
 Run this command in the target repository.
 
 ```sh
-pbt install --all-worktrees --agent all --profile guarded \
+memc install --all-worktrees --agent all --profile guarded \
   --catalog ~/memory/my-repo-domains.json --git-hooks
 ```
 
@@ -138,7 +138,7 @@ The installer checks the catalog, sqlite-vec, and the worker before it writes. I
 ### 6. Check the install
 
 ```sh
-pbt doctor
+memc doctor
 ```
 
 Make sure that `problems` is empty. Each worktree must show `codex` and `claude`, and `not_ignored` must be empty.
@@ -146,12 +146,12 @@ Make sure that `problems` is empty. Each worktree must show `codex` and `claude`
 ### 7. Approve the hook and the MCP server in each agent
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook and the stop hook. Trust the project, so that Codex loads its MCP configuration.
-- **Claude Code:** Open a new interactive session. Approve the `pebbletrail` server from `.mcp.json`.
+- **Claude Code:** Open a new interactive session. Approve the `mem-construct` server from `.mcp.json`.
 
 The installer does not approve these items for you.
 
 ## Update or remove
 
-- To update, pull pebbletrail, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
-- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path. Run the step 5 command again. It replaces the entries, blocks, and Git hooks of 0.1.0, and it renames the MCP server from `project_memory` to `pebbletrail`. Then approve the server and trust the hooks again in each agent.
-- To remove the integration, run `pbt uninstall --link-command --git-hooks`. The store and its settings file stay.
+- To update, pull MemConstruct, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
+- An update from an earlier version moves `~/.local/state/pebbletrail` or `~/.local/state/project-memory` to `~/.local/state/mem-construct` at the first use. A link stays at the old path. Run the step 5 command again. It replaces the entries, blocks, and Git hooks of earlier versions, and it renames the MCP server from `pebbletrail` or `project_memory` to `mem-construct`. Then approve the server and trust the hooks again in each agent.
+- To remove the integration, run `memc uninstall --link-command --git-hooks`. The store and its settings file stay.

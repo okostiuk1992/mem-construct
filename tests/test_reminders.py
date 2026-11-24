@@ -9,15 +9,15 @@ from unittest.mock import patch
 
 from test_repository_install import RepositoryFixture, git
 
-from pebbletrail.review import reminder
-from pebbletrail.store import Store, apply_settings
+from mem_construct.review import reminder
+from mem_construct.store import Store, apply_settings
 
 
 class ReminderTests(RepositoryFixture):
     def setUp(self):
         super().setUp()
         self.env["HOME"] = str(self.base / "home")
-        self.link = self.base / "home/.local/bin/pebbletrail"
+        self.link = self.base / "home/.local/bin/mem-construct"
         self.hooks = self.main / ".git/hooks"
 
     def store(self) -> Store:
@@ -29,11 +29,11 @@ class ReminderTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--link-command")
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
-        script = Path(sys.executable).parent / "pebbletrail"
-        new_link = self.link.with_name("pbt")
+        script = Path(sys.executable).parent / "mem-construct"
+        new_link = self.link.with_name("memc")
         self.assertEqual((result["linked"], result["on_path"]), (True, False))
         self.assertEqual(Path(os.readlink(self.link)), script)
-        self.assertEqual(Path(os.readlink(new_link)), script.with_name("pbt"))
+        self.assertEqual(Path(os.readlink(new_link)), script.with_name("memc"))
         self.assertEqual(self.cli(self.main, "install", "--link-command").returncode, 0)
 
         self.cli(self.main, "uninstall", "--link-command")
@@ -42,7 +42,7 @@ class ReminderTests(RepositoryFixture):
         self.link.write_text("#!/bin/sh\n")
         run = self.cli(self.main, "install", "--link-command")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("is not a link to this pebbletrail command", run.stderr)
+        self.assertIn("is not a link to this mem-construct command", run.stderr)
         # The refusal comes before the first write, so the other link stays absent.
         self.assertFalse(new_link.is_symlink())
         self.cli(self.main, "uninstall", "--link-command")
@@ -50,7 +50,7 @@ class ReminderTests(RepositoryFixture):
 
         # A link of another install blocks install, and uninstall keeps it.
         self.link.unlink()
-        other = self.base / "other-venv/bin/pebbletrail"
+        other = self.base / "other-venv/bin/mem-construct"
         other.parent.mkdir(parents=True)
         other.write_text("#!/bin/sh\n")
         self.link.symlink_to(other)
@@ -74,7 +74,7 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         for name in ("post-merge", "post-checkout"):
             hook = self.hooks / name
-            self.assertIn("pebbletrail reminder hook", hook.read_text())
+            self.assertIn("mem-construct reminder hook", hook.read_text())
             self.assertTrue(os.access(hook, os.X_OK))
         self.cli(self.main, "uninstall", "--git-hooks")
         self.assertFalse((self.hooks / "post-merge").exists())
@@ -106,7 +106,7 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual(Path(os.readlink(retired)), other)
 
     def test_link_of_another_install_and_a_blocked_folder(self):
-        other = self.base / "other/bin/pebbletrail"
+        other = self.base / "other/bin/mem-construct"
         other.parent.mkdir(parents=True)
         other.write_text("#!/bin/sh\n")
         self.link.parent.mkdir(parents=True)
@@ -175,7 +175,7 @@ class ReminderTests(RepositoryFixture):
         store.db.commit()
         store.submit("t", "New rule.", "Seen.", ["billing"])
         line = self.cli(self.main, "remind").stdout
-        self.assertTrue(line.startswith("pebbletrail: 1 candidates to review"), line)
+        self.assertTrue(line.startswith("mem-construct: 1 candidates to review"), line)
         self.assertIn("modules without a domain: pkg/ledger.py", line)
         self.assertIn("1 saved checks ran 20+ commits ago", line)
         self.assertEqual(line.count("\n"), 1)

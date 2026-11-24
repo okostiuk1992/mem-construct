@@ -16,9 +16,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
-from pebbletrail.catalog import catalog_overlaps, read_catalog
-from pebbletrail.install import HOOK_MARKER
-from pebbletrail.store import (
+from mem_construct.catalog import catalog_overlaps, read_catalog
+from mem_construct.install import HOOK_MARKER
+from mem_construct.store import (
     FIXED_SETTINGS,
     SETTINGS_FILE,
     Store,
@@ -65,7 +65,7 @@ class RepositoryFixture(unittest.TestCase):
 
     def cli(self, cwd: Path, *args: str, stdin: str | None = None, env=None):
         return subprocess.run(
-            [sys.executable, "-m", "pebbletrail.cli", "--project", str(cwd), *args],
+            [sys.executable, "-m", "mem_construct.cli", "--project", str(cwd), *args],
             input=stdin,
             capture_output=True,
             text=True,
@@ -205,12 +205,12 @@ class RepositoryInstallTests(RepositoryFixture):
     def test_conflict_in_one_worktree_writes_no_worktree(self):
         (self.linked / ".codex").mkdir()
         (self.linked / ".codex/config.toml").write_text(
-            '[mcp_servers.pebbletrail]\ncommand = "other"\n'
+            '[mcp_servers.mem-construct]\ncommand = "other"\n'
         )
         before = self.codex_files(self.linked)
         run = self.cli(self.main, "install", "--all-worktrees", "--profile", "default")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("has another pebbletrail MCP server", run.stderr)
+        self.assertIn("has another mem-construct MCP server", run.stderr)
         self.assertFalse((self.main / ".codex").exists())
         self.assertEqual(self.codex_files(self.linked), before)
         self.assertFalse((self.folder / SETTINGS_FILE).exists())
@@ -260,19 +260,19 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(groups[0], {"hooks": [other_hook]})
         self.assertTrue(
             groups[1]["hooks"][0]["command"].endswith(
-                "pebbletrail.cli hook --host claude"
+                "mem_construct.cli hook --host claude"
             )
         )
         servers = json.loads((self.linked / ".mcp.json").read_text())["mcpServers"]
-        self.assertEqual(list(servers), ["docs", "pebbletrail"])
+        self.assertEqual(list(servers), ["docs", "mem-construct"])
         self.assertEqual(
-            servers["pebbletrail"],
+            servers["mem-construct"],
             {
                 "command": sys.executable,
-                "args": ["-m", "pebbletrail.cli", "mcp"],
+                "args": ["-m", "mem_construct.cli", "mcp"],
                 "env": {
                     "MEMORY_STATE": "${MEMORY_STATE:-}",
-                    "PEBBLETRAIL_INSTALL": "managed",
+                    "MEM_CONSTRUCT_INSTALL": "managed",
                 },
             },
         )
@@ -304,9 +304,9 @@ class RepositoryInstallTests(RepositoryFixture):
     def test_team_mcp_entry_is_never_claimed(self):
         team = {
             "mcpServers": {
-                "pebbletrail": {
+                "mem-construct": {
                     "command": "python3",
-                    "args": ["-m", "pebbletrail.cli", "mcp"],
+                    "args": ["-m", "mem_construct.cli", "mcp"],
                     "env": {"MEMORY_STATE": "/team/state"},
                 }
             }
@@ -316,7 +316,7 @@ class RepositoryInstallTests(RepositoryFixture):
         git("-C", str(self.main), "commit", "-q", "-m", "Team server")
         run = self.cli(self.main, "install", "--agent", "claude")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("has another pebbletrail MCP server", run.stderr)
+        self.assertIn("has another mem-construct MCP server", run.stderr)
         run = self.cli(self.main, "uninstall", "--agent", "claude")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads((self.main / ".mcp.json").read_text()), team)
@@ -348,15 +348,15 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--agent", "all")
         self.assertEqual(run.returncode, 0, run.stderr)
         text = config.read_text()
-        self.assertIn("[mcp_servers.pebbletrail]", text)
+        self.assertIn("[mcp_servers.mem-construct]", text)
         self.assertNotIn("project_memory]", text)
         self.assertTrue(
             text.startswith('[mcp_servers.docs]\ncommand = "docs-server"\n')
         )
         servers = json.loads(mcp.read_text())["mcpServers"]
         # The new entry takes the place of the old one.
-        self.assertEqual(list(servers), ["docs", "pebbletrail", "zeta"])
-        self.assertEqual(servers["pebbletrail"]["command"], sys.executable)
+        self.assertEqual(list(servers), ["docs", "mem-construct", "zeta"])
+        self.assertEqual(servers["mem-construct"]["command"], sys.executable)
         after = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
         self.assertEqual((after["codex"], after["claude"]), (True, True))
 
@@ -384,7 +384,7 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--agent", "claude")
         self.assertEqual(run.returncode, 0, run.stderr)
         servers = json.loads(mcp.read_text())["mcpServers"]
-        self.assertEqual(list(servers), ["project_memory", "pebbletrail"])
+        self.assertEqual(list(servers), ["project_memory", "mem-construct"])
         self.assertEqual(servers["project_memory"], {"command": "team-server"})
         self.cli(self.main, "uninstall", "--agent", "claude")
         self.assertEqual(json.loads(mcp.read_text()), team)
@@ -444,7 +444,7 @@ class RepositoryInstallTests(RepositoryFixture):
             [empty_group],
         )
         self.assertIn("[mcp_servers.other]", config.read_text())
-        self.assertNotIn("mcp_servers.pebbletrail", config.read_text())
+        self.assertNotIn("mcp_servers.mem-construct", config.read_text())
 
     def test_reinstall_updates_entries_in_place(self):
         self.cli(self.main, "install", "--agent", "all")
@@ -527,9 +527,18 @@ class RepositoryInstallTests(RepositoryFixture):
             [w["codex"] for w in json.loads(run.stdout)["worktrees"]], [False, False]
         )
 
-    def legacy_install(self) -> dict[str, Path]:
-        """Write the agent files, exclude block, and Git hooks of version 0.1.0."""
-        old = "/old/venv/bin/python -m project_memory.cli"
+    # The names that earlier versions wrote: the module, the block marker, the MCP server
+    # entry, and its install marker.
+    GENERATIONS = {
+        "0.1.0": ("project_memory", "project-memory", "PROJECT_MEMORY_INSTALL"),
+        "pebbletrail": ("pebbletrail", "pebbletrail", "PEBBLETRAIL_INSTALL"),
+    }
+
+    def legacy_install(self, generation: str) -> dict[str, Path]:
+        """Write the agent files, exclude block, and Git hooks of an earlier version."""
+        module, marker, mark = self.GENERATIONS[generation]
+        server_name = module
+        old = f"/old/venv/bin/python -m {module}.cli"
         codex_dir = self.main / ".codex"
         codex_dir.mkdir()
         files = {
@@ -541,9 +550,9 @@ class RepositoryInstallTests(RepositoryFixture):
             "post-merge": self.main / ".git/hooks/post-merge",
         }
         files["config"].write_text(
-            '[mcp_servers.docs]\ncommand = "d"\n\n# BEGIN project-memory\n'
-            '[mcp_servers.project_memory]\ncommand = "/old/venv/bin/python"\n'
-            "# END project-memory\n"
+            f'[mcp_servers.docs]\ncommand = "d"\n\n# BEGIN {marker}\n'
+            f'[mcp_servers.{server_name}]\ncommand = "/old/venv/bin/python"\n'
+            f"# END {marker}\n"
         )
         prompt = {
             "type": "command",
@@ -560,50 +569,50 @@ class RepositoryInstallTests(RepositoryFixture):
         )
         server = {
             "command": "/old/venv/bin/python",
-            "args": ["-m", "project_memory.cli", "mcp"],
+            "args": ["-m", f"{module}.cli", "mcp"],
+            "env": {mark: "managed"},
         }
-        server["env"] = {"PROJECT_MEMORY_INSTALL": "managed"}
-        files["mcp"].write_text(json.dumps({"mcpServers": {"project_memory": server}}))
+        files["mcp"].write_text(json.dumps({"mcpServers": {server_name: server}}))
         files["exclude"].write_text(
-            "# BEGIN project-memory\n/.codex/config.toml\n/.codex/hooks.json\n"
+            f"# BEGIN {marker}\n/.codex/config.toml\n/.codex/hooks.json\n"
             "/.claude/settings.local.json\n/.mcp.json\n/my-notes.txt\n"
-            "# END project-memory\n"
+            f"# END {marker}\n"
         )
         for name in ("post-merge", "post-checkout"):
             hook = self.main / ".git/hooks" / name
             hook.write_text(
-                "#!/bin/sh\n# project-memory reminder hook. Remove it with uninstall.\n"
+                f"#!/bin/sh\n# {marker} reminder hook. Remove it with uninstall.\n"
                 + old
                 + " remind || true\n"
             )
         return files
 
-    def test_install_replaces_every_mark_of_version_0_1_0(self):
-        files = self.legacy_install()
+    def check_install_replaces(self, generation: str) -> None:
+        files = self.legacy_install(generation)
         doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
         self.assertEqual((doctor["codex"], doctor["claude"]), (False, False))
 
         run = self.cli(self.main, "install", "--agent", "all", "--git-hooks")
         self.assertEqual(run.returncode, 0, run.stderr)
         for path in files.values():
-            text = path.read_text()
-            self.assertNotIn("project-memory", text, path)
-            self.assertNotIn("project_memory", text, path)
-            self.assertNotIn("PROJECT_MEMORY", text, path)
+            # The path of this Python can contain any folder name, so leave it out.
+            text = path.read_text().replace(sys.executable, "")
+            for old in (*self.GENERATIONS[generation], "PROJECT_MEMORY"):
+                self.assertNotIn(old, text, path)
         self.assertIn("[mcp_servers.docs]", files["config"].read_text())
         # A line that the user added to the old block stays in the new block.
         exclude = files["exclude"].read_text()
         self.assertIn("/my-notes.txt\n", exclude)
-        self.assertEqual(exclude.count("# BEGIN pebbletrail"), 1)
+        self.assertEqual(exclude.count("# BEGIN mem-construct"), 1)
         for name in ("codex_hooks", "claude"):
             prompts = json.loads(files[name].read_text())["hooks"]["UserPromptSubmit"]
             self.assertEqual(len(prompts), 1)
-        self.assertIn("# pebbletrail reminder hook", files["post-merge"].read_text())
+        self.assertIn("# mem-construct reminder hook", files["post-merge"].read_text())
         doctor = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
         self.assertEqual((doctor["codex"], doctor["claude"]), (True, True))
 
-    def test_uninstall_removes_an_install_of_version_0_1_0(self):
-        files = self.legacy_install()
+    def check_uninstall_removes(self, generation: str) -> None:
+        files = self.legacy_install(generation)
         run = self.cli(self.main, "uninstall", "--git-hooks")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
@@ -615,8 +624,20 @@ class RepositoryInstallTests(RepositoryFixture):
             self.assertFalse(files[name].exists(), name)
         self.assertEqual(
             files["exclude"].read_text(),
-            "# BEGIN pebbletrail\n/my-notes.txt\n# END pebbletrail\n",
+            "# BEGIN mem-construct\n/my-notes.txt\n# END mem-construct\n",
         )
+
+    def test_install_replaces_every_mark_of_version_0_1_0(self):
+        self.check_install_replaces("0.1.0")
+
+    def test_install_replaces_every_mark_of_pebbletrail(self):
+        self.check_install_replaces("pebbletrail")
+
+    def test_uninstall_removes_an_install_of_version_0_1_0(self):
+        self.check_uninstall_removes("0.1.0")
+
+    def test_uninstall_removes_an_install_of_pebbletrail(self):
+        self.check_uninstall_removes("pebbletrail")
 
     def test_block_without_end_names_the_file(self):
         (self.main / ".codex").mkdir()
@@ -641,7 +662,7 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install")
         self.assertEqual(run.returncode, 0, run.stderr)
         text = config.read_text()
-        self.assertEqual(text.count("# BEGIN pebbletrail"), 1)
+        self.assertEqual(text.count("# BEGIN mem-construct"), 1)
         self.assertLess(text.index("[a]"), text.index("# BEGIN"))
         self.assertLess(text.index("# BEGIN"), text.index("[b]"))
 
@@ -662,8 +683,8 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertNotIn("not_ignored", json.loads(run.stdout))
         self.assertTrue(exclude.read_text().startswith(original))
         self.assertIn(
-            "# BEGIN pebbletrail\n/.claude/settings.local.json\n/.codex/config.toml\n"
-            "/.codex/hooks.json\n/.mcp.json\n# END pebbletrail\n",
+            "# BEGIN mem-construct\n/.claude/settings.local.json\n/.codex/config.toml\n"
+            "/.codex/hooks.json\n/.mcp.json\n# END mem-construct\n",
             exclude.read_text(),
         )
         for root in (self.main, self.linked):
@@ -697,7 +718,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall")
         self.assertEqual(self.status(self.linked), "")
         self.cli(self.linked, "uninstall")
-        self.assertNotIn("pebbletrail", (self.main / ".git/info/exclude").read_text())
+        self.assertNotIn("mem-construct", (self.main / ".git/info/exclude").read_text())
 
     def test_exclude_keeps_user_lines_and_the_file(self):
         exclude = self.main / ".git/info/exclude"
@@ -714,7 +735,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall")
         self.assertEqual(
             exclude.read_text(),
-            "# BEGIN pebbletrail\n/build/*\n!/build/keep\n# note\n# END pebbletrail\n",
+            "# BEGIN mem-construct\n/build/*\n!/build/keep\n# note\n# END mem-construct\n",
         )
 
         exclude.write_text("")
@@ -742,11 +763,11 @@ class RepositoryInstallTests(RepositoryFixture):
 
     def test_claude_conflict_writes_nothing(self):
         (self.linked / ".mcp.json").write_text(
-            json.dumps({"mcpServers": {"pebbletrail": {"command": "other"}}})
+            json.dumps({"mcpServers": {"mem-construct": {"command": "other"}}})
         )
         run = self.cli(self.main, "install", "--all-worktrees", "--agent", "all")
         self.assertEqual(run.returncode, 1)
-        self.assertIn(".mcp.json has another pebbletrail MCP server", run.stderr)
+        self.assertIn(".mcp.json has another mem-construct MCP server", run.stderr)
         self.assertFalse((self.main / ".mcp.json").exists())
         self.assertFalse((self.main / ".claude").exists())
         self.assertFalse((self.main / ".codex").exists())
@@ -916,7 +937,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual([w["codex"] for w in doctor["worktrees"]], [False, False])
         run = self.cli(self.main, "list")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("pebbletrail list:", run.stderr)
+        self.assertIn("mem-construct list:", run.stderr)
 
 
 class AliasProposalTests(RepositoryFixture):
@@ -950,7 +971,7 @@ class AliasProposalTests(RepositoryFixture):
         async def exercise():
             server = StdioServerParameters(
                 command=sys.executable,
-                args=["-m", "pebbletrail.cli", "--project", str(self.main), "mcp"],
+                args=["-m", "mem_construct.cli", "--project", str(self.main), "mcp"],
                 env=self.env,
             )
             async with (
@@ -1360,7 +1381,7 @@ class CatalogCheckTests(RepositoryFixture):
         self.catalog.write_text(json.dumps({"version": 1, "domains": [{"id": "x"}]}))
         run = self.cli(self.main, "catalog-check")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("pebbletrail catalog-check: cannot open the store", run.stderr)
+        self.assertIn("mem-construct catalog-check: cannot open the store", run.stderr)
         self.assertIn(f"{self.catalog} is not valid: Each domain needs", run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         run = self.cli(self.main, "doctor")
@@ -1386,7 +1407,7 @@ class CatalogCheckTests(RepositoryFixture):
     def test_doctor_checks_the_command_on_path(self):
         home = self.base / "home"
         folder = home / ".local/bin"
-        link = folder / "pebbletrail"
+        link = folder / "mem-construct"
         env = {**self.env, "HOME": str(home), "PATH": f"/usr/bin{os.pathsep}/bin"}
 
         def doctor():
@@ -1416,14 +1437,14 @@ class CatalogCheckTests(RepositoryFixture):
         self.assertNotIn("command_hint", state)
         self.assertEqual(
             json.loads(run.stdout)["links"],
-            [str(link), str(folder / "pbt")],
+            [str(link), str(folder / "memc")],
         )
         venv = Path(sys.executable).parent
-        for name in ("pebbletrail", "pbt"):
+        for name in ("mem-construct", "memc"):
             self.assertEqual((folder / name).resolve(), (venv / name).resolve())
 
         # Both names must run this install. The full name alone is not enough.
-        (folder / "pbt").unlink()
+        (folder / "memc").unlink()
         state = doctor()
         self.assertFalse(state["command_on_path"])
         self.assertIn("--link-command", state["command_hint"])
@@ -1434,11 +1455,11 @@ class CatalogCheckTests(RepositoryFixture):
         self.assertTrue(doctor()["command_on_path"])
 
         link.unlink()
-        link.symlink_to(self.base / "moved-venv/bin/pebbletrail")
+        link.symlink_to(self.base / "moved-venv/bin/mem-construct")
         self.assertIn("is a broken link. Remove it", doctor()["command_hint"])
 
         link.unlink()
-        other = self.base / "other-venv/bin/pebbletrail"
+        other = self.base / "other-venv/bin/mem-construct"
         other.parent.mkdir(parents=True)
         other.write_text("#!/bin/sh\n")
         other.chmod(0o755)

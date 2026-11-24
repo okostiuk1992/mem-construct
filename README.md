@@ -1,11 +1,11 @@
-# pebbletrail
+# MemConstruct
 
-pebbletrail: verified project memory for coding agents.
+MemConstruct: verified project memory for coding agents.
 
-The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. pebbletrail runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
+The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
 For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
-[How pebbletrail works](docs/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](docs/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](docs/frozen-diff.html) shows what changed.
+[How MemConstruct works](docs/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](docs/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](docs/frozen-diff.html) shows what changed.
 
 ## Install
 
@@ -21,15 +21,15 @@ make test
 
 `make setup` selects Homebrew `python@3.15` first, then pyenv, then `python3`. It stops if the interpreter cannot load SQLite extensions. To use another interpreter, pass the path to its Python 3.15.2 executable as `PYTHON`.
 Poetry installs dependencies from `poetry.lock` in `.venv`.
-The package installs the command `pebbletrail` and its short name `pbt`. Both names run the same program. The old name `project-memory` is gone.
-The import package is `pebbletrail`. The settings keep their `MEMORY_*` names. Version 0.1.0 used the package `project_memory` and the marker `project-memory` in agent files, the Git exclude file, and Git hooks. `install` replaces each entry, block, and hook of 0.1.0 that has such a marker, and `uninstall` removes it.
-The stores and the worker socket are in `~/.local/state/pebbletrail`. Versions up to 0.1.0 used `~/.local/state/project-memory`. When pebbletrail first finds that folder and no new folder, it moves the folder to the new path. It leaves a link at the old path, so a running worker and earlier installs reach the same stores. If the move fails, pebbletrail continues to use the old folder. `MEMORY_STATE` turns off the move. If both folders exist, pebbletrail uses the new folder, and `doctor` reports the old one in `warnings`.
+The package installs the command `mem-construct` and its short name `memc`. Both names run the same program. The earlier names `pebbletrail`, `pbt`, and `project-memory` are gone.
+The import package is `mem_construct`. The settings keep their `MEMORY_*` names. Before the rename to MemConstruct, the package was `pebbletrail`, and version 0.1.0 used `project_memory`. Both earlier names marked the agent files, the Git exclude file, and the Git hooks. `install` replaces each entry, block, and hook with an earlier marker, and `uninstall` removes it.
+The stores and the worker socket are in `~/.local/state/mem-construct`. Earlier versions used `~/.local/state/pebbletrail`, and versions up to 0.1.0 used `~/.local/state/project-memory`. When MemConstruct finds such a folder and no new folder, it moves the newest one to the new path. It leaves a link at the old path, so a running worker and earlier installs reach the same stores. If the move fails, MemConstruct continues to use the old folder. `MEMORY_STATE` turns off the move. If both folders exist, MemConstruct uses the new folder, and `doctor` reports the old one in `warnings`.
 The worker computes the embeddings of the frozen configuration. Install it and start it with these commands.
 
 ```sh
 make setup EXTRAS=embeddings
-poetry run pebbletrail download-model
-poetry run pebbletrail worker
+poetry run mem-construct download-model
+poetry run mem-construct worker
 ```
 
 `download-model` puts the pinned embedder, `sentence-transformers/all-MiniLM-L6-v2`, in the local Hugging Face cache. The worker does not download files. Keep the worker running while Codex uses memory. The worker serves local requests through a private Unix socket. Model inference works offline after download. If the worker is unavailable, the store uses full-text search only.
@@ -37,20 +37,20 @@ poetry run pebbletrail worker
 Activate `.venv/bin/activate` from this package directory in another terminal. In the target Git repository, run the following commands.
 
 ```sh
-pebbletrail install
-pebbletrail doctor
+mem-construct install
+mem-construct doctor
 ```
 
-Open a new Codex session. Use `/hooks` to review and trust the two project memory hooks: the prompt hook and the stop hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `pebbletrail uninstall` to remove the integration.
+Open a new Codex session. Use `/hooks` to review and trust the two project memory hooks: the prompt hook and the stop hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `mem-construct uninstall` to remove the integration.
 
 ### Repository settings and worktrees
 
 Linked worktrees share one store, but Codex reads `.codex/` in each worktree. Use `--all-worktrees` to install into every worktree of the repository.
 
 ```sh
-pebbletrail catalog-draft > ~/memory/platform-domains.json
-pebbletrail install --all-worktrees --profile guarded --catalog ~/memory/platform-domains.json
-pebbletrail doctor
+mem-construct catalog-draft > ~/memory/platform-domains.json
+mem-construct install --all-worktrees --profile guarded --catalog ~/memory/platform-domains.json
+mem-construct doctor
 ```
 
 `catalog-draft` prints one domain for each Python module that Git tracks. A module in a subpackage gets the subpackage as its parent domain. The draft leaves out tests, migrations, and private modules. Add descriptions and aliases in the words that your tasks use before you install the catalog. The `source` field is a note, and the classifier does not read it. A draft works when each module holds one business area. When a few large modules hold many areas, use the draft only as a list of module names. Write business domains yourself, and keep each module name as an alias of its domain.
@@ -58,7 +58,7 @@ pebbletrail doctor
 Check the catalog after each change:
 
 ```sh
-pebbletrail catalog-check --prompt "Fix the refund rounding."
+mem-construct catalog-check --prompt "Fix the refund rounding."
 ```
 
 The report names each ID, name, or alias that also labels another domain. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
@@ -83,15 +83,15 @@ A settings file of an earlier version can also name the settings of the frozen c
 ### Command link and reminders
 
 ```sh
-pebbletrail install --link-command --git-hooks
+mem-construct install --link-command --git-hooks
 ```
 
-`--link-command` adds the links `~/.local/bin/pebbletrail` and `~/.local/bin/pbt` to the command of this installation. It also removes a `~/.local/bin/project-memory` link of an earlier version when that link points into this installation. Most shells have this folder on the `PATH`. The result reports `on_path`. The installer refuses to replace a file, or a link to another installation. `uninstall --link-command` removes only the links to this installation. Later, `doctor` reports `command_on_path`: whether `pebbletrail` and `pbt` on your `PATH` run the same installation as the hooks. If it does not, `command_hint` tells you what to do. For example, it names another installation that takes the name, or a missing `PATH` folder.
+`--link-command` adds the links `~/.local/bin/mem-construct` and `~/.local/bin/memc` to the command of this installation. It also removes a `pebbletrail`, `pbt`, or `project-memory` link of an earlier version when that link points into this installation. Most shells have this folder on the `PATH`. The result reports `on_path`. The installer refuses to replace a file, or a link to another installation. `uninstall --link-command` removes only the links to this installation. Later, `doctor` reports `command_on_path`: whether `mem-construct` and `memc` on your `PATH` run the same installation as the hooks. If it does not, `command_hint` tells you what to do. For example, it names another installation that takes the name, or a missing `PATH` folder.
 
-`--git-hooks` adds `post-merge` and `post-checkout` hooks to the shared Git hooks folder, so every worktree gets them. After a pull or a branch change, a hook runs `pebbletrail remind`. That command prints one line only when something waits for you:
+`--git-hooks` adds `post-merge` and `post-checkout` hooks to the shared Git hooks folder, so every worktree gets them. After a pull or a branch change, a hook runs `mem-construct remind`. That command prints one line only when something waits for you:
 
 ```text
-pebbletrail: 3 candidates to review (pebbletrail review); 1 alias proposals (pebbletrail aliases list)
+mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)
 ```
 
 The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
@@ -100,10 +100,10 @@ The line can also name modules without a domain, catalog entries for removed mod
 
 Do these steps when a reminder names them, or when you change modules:
 
-1. For candidates to review, run `pebbletrail review`.
-2. For alias proposals, run `pebbletrail aliases list`. Accept or reject each proposal.
-3. For modules without a domain, or catalog entries for removed modules, run `pebbletrail catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
-4. After you edit the catalog, run `pebbletrail catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
+1. For candidates to review, run `mem-construct review`.
+2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
+3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
+4. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
 5. Commit the catalog changes through a pull request.
 
 ### Domain aliases from tasks
@@ -111,9 +111,9 @@ Do these steps when a reminder names them, or when you change modules:
 The keyword rules label a task with a domain when the prompt contains all words of the domain name or of one of its aliases. A draft catalog has no aliases. With `MEMORY_DOMAIN_PROPOSALS=on`, the prompt hook adds a request when no domain matched. The request lists the domain IDs. It asks the agent to call the MCP tool `propose_aliases` with 1 to 3 phrases from the prompt, if the work belongs to a domain. A proposal changes no retrieval until you accept it.
 
 ```sh
-pebbletrail aliases list
-pebbletrail aliases accept 3 5
-pebbletrail aliases reject 4
+mem-construct aliases list
+mem-construct aliases accept 3 5
+mem-construct aliases reject 4
 ```
 
 `accept` adds the alias to the catalog that is in effect. A catalog in the repository changes in the current worktree only, so commit it to share the alias. `doctor` shows the number of pending proposals in `pending_aliases`. The store keeps the lowercase words of each phrase. It skips a phrase of generic words and a phrase that the domain already has. It also skips a phrase that overlaps the name or an alias of another domain. Such a phrase would make the keyword rules label two domains. Set `MEMORY_DOMAIN_PROPOSALS` through the profile, not only in the shell. The MCP server reads the settings file when it starts, and it adds the `propose_aliases` tool only when the setting is on. A new setting changes the Codex MCP entry, so run `install` again after you update the harness. Aliases from commit subjects and class names gave many wrong terms on a real repository, so the harness does not generate them.
@@ -136,7 +136,7 @@ A submission is a candidate, so it waits for `review` like other candidates. The
 Use `--agent claude` for Claude Code, or `--agent all` for Claude Code and Codex. The default of `install` is `codex`. The default of `uninstall` is `all`, because removal changes only the entries that the installer owns.
 
 ```sh
-pebbletrail install --all-worktrees --agent all --profile guarded --catalog ~/memory/platform-domains.json
+mem-construct install --all-worktrees --agent all --profile guarded --catalog ~/memory/platform-domains.json
 ```
 
 For Claude Code, the installer writes two files in each worktree:
@@ -144,25 +144,25 @@ For Claude Code, the installer writes two files in each worktree:
 - The prompt hook and the stop hook go into `.claude/settings.local.json`, the personal settings file.
 - The MCP server goes into `.mcp.json`.
 
-The installer keeps the other entries in both files. It owns only the `pebbletrail` server entry that has its `PEBBLETRAIL_INSTALL` marker. It refuses to replace a different `pebbletrail` entry, and `uninstall` keeps that entry. Version 0.1.0 named the server `project_memory`. `install` replaces such an entry when it has the `PROJECT_MEMORY_INSTALL` marker of 0.1.0, and `uninstall` removes it. A `project_memory` entry without the marker stays. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `pebbletrail` entry out of your commits.
+The installer keeps the other entries in both files. It owns only the `mem-construct` server entry that has its `MEM_CONSTRUCT_INSTALL` marker. It refuses to replace a different `mem-construct` entry, and `uninstall` keeps that entry. Earlier versions named the server `pebbletrail`, and 0.1.0 named it `project_memory`. `install` replaces such an entry when it has the `PEBBLETRAIL_INSTALL` or `PROJECT_MEMORY_INSTALL` marker, and `uninstall` removes it. An entry with an earlier name and without a marker stays. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `mem-construct` entry out of your commits.
 
-Claude Code reloads the hook when the settings file changes. It asks you to approve the `pebbletrail` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. After an update from 0.1.0, approve the server again, because its name changed. Permission rules for the tools use the new name, for example `mcp__pebbletrail__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. The `outcome` command reads token costs only from Codex transcripts. For a Claude Code task, give `--uncached-input-tokens`.
+Claude Code reloads the hook when the settings file changes. It asks you to approve the `mem-construct` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. After an update from an earlier version, approve the server again, because its name changed. Permission rules for the tools use the new name, for example `mcp__mem-construct__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. The `outcome` command reads token costs only from Codex transcripts. For a Claude Code task, give `--uncached-input-tokens`.
 
-The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `pebbletrail` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
+The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 
 ## Verify and correct knowledge
 
 A candidate stays outside recall until a project verifier or user confirms its claim. Select the check that proves the specific claim. For example, these commands verify memory 4 and record the task outcome separately.
 
 ```sh
-pebbletrail list
-pebbletrail check 4 -- python -m unittest tests.test_refunds
-pebbletrail outcome settlement pass 'All settlement acceptance checks passed.'
+mem-construct list
+mem-construct check 4 -- python -m unittest tests.test_refunds
+mem-construct outcome settlement pass 'All settlement acceptance checks passed.'
 ```
 
 ```sh
-pebbletrail recheck
-pebbletrail stats
+mem-construct recheck
+mem-construct stats
 ```
 
 The `check` command stores its command when the check passes. The `recheck` command runs the stored command again for each active record, or for the IDs that you supply. It runs in the repository root and writes command output to standard error. It prints one JSON result per record and exits with status 1 when a check fails. A failed recheck does not change the record. Forget or replace the record after you review the failure. Run `recheck` after a contract change or before a release. Each stored command runs with your permissions, so review it with `inspect` first.
@@ -172,7 +172,7 @@ The `stats` command shows the judged tasks that received each record before thei
 The `report` command summarizes the use of the store from its first task. Run it during a pilot to monitor use and review quality:
 
 ```sh
-pebbletrail report
+mem-construct report
 ```
 
 | Section | Contents |
@@ -190,7 +190,7 @@ Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID`
 Use `review` to decide on the candidates one by one:
 
 ```sh
-pebbletrail review
+mem-construct review
 ```
 
 For each candidate, `review` shows the claim, the evidence, the proposed example, and the proposed check. Press `c` to run the proposed check. If the check passes, the record becomes active and the harness keeps the check for `recheck`. Press `a` to accept the record with your own proof. Press `e` to change the example, `d` to change the domains, `r` to reject the record, `s` to skip it, or `q` to stop. A business rule becomes active only with an example that you accept.
@@ -202,7 +202,7 @@ Submit a verified failure cause with `--kind pitfall`. For example, a fresh chec
 Submit business rules with `--kind rule`. An agent can propose an input and expected result with `--example`. A verifier must confirm the example before Codex can retrieve the rule. Review the proposed example with `inspect ID`. Supply the example that the verifier actually checked.
 
 ```sh
-pebbletrail check --example '18 refund cents settle to 17 cents.' 4 -- python -m unittest tests.test_refund_boundary
+mem-construct check --example '18 refund cents settle to 17 cents.' 4 -- python -m unittest tests.test_refund_boundary
 ```
 
 Search matches the verified claim and its confirmed example. An exact reference in a confirmed example takes priority over general wording and inferred scope. The reference must contain a letter and a digit and have at least four characters. Matching ignores letter case and preserves embedded hyphens and underscores. Repeated copies of the same evidence occupy one retrieval slot. Distinct confirmed examples remain eligible. The harness indexes existing verified examples when it next opens the store. If you correct an example, the next search uses the correction.
@@ -232,7 +232,7 @@ Set `MEMORY_STATE` to change the database directory or `MEMORY_SOCKET` to change
 
 ## Frozen configuration
 
-pebbletrail runs only the configuration in `src/pebbletrail/frozen-config.json`, `harness-filenames+minilm-l6-guarded`. The file is the only source of these values. Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected the configuration, and [memory-harness](https://github.com/okostiuk1992/memory-harness) has its evidence.
+MemConstruct runs only the configuration in `src/mem_construct/frozen-config.json`, `harness-filenames+minilm-l6-guarded`. The file is the only source of these values. Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected the configuration, and [memory-harness](https://github.com/okostiuk1992/memory-harness) has its evidence.
 
 | Setting | Value |
 |---|---|
@@ -276,4 +276,4 @@ The image build downloads dependencies. The container runs the tests without net
 
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
 
-`src/pebbletrail/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.
+`src/mem_construct/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.

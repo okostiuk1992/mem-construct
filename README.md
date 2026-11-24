@@ -4,6 +4,8 @@ pebbletrail: verified project memory for coding agents.
 
 The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. pebbletrail runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
+For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
+
 ## Install
 
 Use Python 3.15.2 from `.python-version` and Poetry 2.5.1. The interpreter must support SQLite FTS5 and load SQLite extensions. On macOS, use Homebrew Python. The python.org and pyenv builds cannot load SQLite extensions, so the sqlite-vec index fails there.

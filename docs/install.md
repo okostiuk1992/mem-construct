@@ -1,0 +1,164 @@
+# Install pebbletrail
+
+This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
+The [usage guide](usage.md) tells you how to use the system after you install it.
+
+## Components
+
+| Component | What it does |
+|---|---|
+| `pebbletrail` command (short name `pbt`) | The CLI. It installs the integration, reviews records, runs checks, and prints reports. |
+| Store | One SQLite database for each Git repository, in `~/.local/state/project-memory/`. Linked worktrees share it. It holds tasks, records, checks, and the event history. |
+| Full-text index | An SQLite FTS5 index in the store. It finds records by their words. |
+| Vector index | A sqlite-vec table in the store. It holds one embedding for each active record. |
+| Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
+| Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
+| Prompt hook | An agent hook that runs on each user prompt. It labels the task and gives the agent the verified records for it. |
+| MCP server `project_memory` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
+| Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
+| Git reminder hooks | Optional `post-merge` and `post-checkout` hooks. They print one line when records or catalog work wait for you. |
+| Skills | Optional agent skills: `project-notes` and `project-commits`. |
+
+```mermaid
+flowchart LR
+    subgraph repo["Git repository (each worktree)"]
+        codex[".codex/ hooks and MCP config"]
+        claude[".claude/settings.local.json and .mcp.json"]
+        catalog[".memory/domains.json (or a private catalog)"]
+        githooks[".git/hooks: post-merge, post-checkout"]
+    end
+    subgraph state["~/.local/state/project-memory/REPOSITORY-ID/"]
+        db[("store.sqlite3: records, FTS5, sqlite-vec")]
+        settings["settings.json"]
+    end
+    subgraph venv["pebbletrail .venv"]
+        cli["pebbletrail / pbt"]
+        worker["worker (embedder)"]
+    end
+    codex --> cli
+    claude --> cli
+    githooks --> cli
+    cli --> db
+    cli --> settings
+    settings --> catalog
+    cli <-->|"Unix socket"| worker
+```
+
+## Requirements
+
+- macOS or Linux with Git.
+- Python 3.15.2. The interpreter must support SQLite FTS5 and load SQLite extensions. On macOS, use Homebrew Python.
+- Poetry 2.5.1. If Poetry is absent, install it with `pipx install 'poetry==2.5.1'`.
+- Codex, Claude Code, or both.
+
+## Steps
+
+```mermaid
+flowchart TD
+    A["Step 1: Install the package"] --> B["Step 2: Install the embedder and start the worker"]
+    B --> C["Step 3: Put the command on your PATH"]
+    C --> D["Step 4: Write the domain catalog"]
+    D --> E["Step 5: Install into the repository"]
+    E --> F["Step 6: Check the install"]
+    F --> G["Step 7: Approve the hook and the MCP server in each agent"]
+```
+
+### 1. Install the package
+
+Run these commands in the pebbletrail checkout.
+
+```sh
+brew install python@3.15
+make setup EXTRAS=embeddings
+make test
+```
+
+`make setup` creates `.venv` from `poetry.lock`. The `embeddings` extra adds the packages that the worker needs.
+
+### 2. Install the embedder and start the worker
+
+```sh
+poetry run pebbletrail download-model
+poetry run pebbletrail worker
+```
+
+`download-model` puts the pinned embedder in the local Hugging Face cache. Do this one time. The worker does not download files.
+Keep the worker running while agents use memory. On macOS, a launchd agent with `KeepAlive` can start it at login.
+
+### 3. Put the command on your PATH
+
+Run this command in the target repository with the pebbletrail `.venv` active.
+
+```sh
+pebbletrail install --link-command
+```
+
+This command adds the links `~/.local/bin/pebbletrail` and `~/.local/bin/pbt`. Make sure that `~/.local/bin` is on your `PATH`.
+
+### 4. Write the domain catalog
+
+```sh
+pbt catalog-draft > ~/memory/my-repo-domains.json
+```
+
+The draft has one domain for each tracked Python module. Edit it:
+
+1. Add a description and aliases to each domain, in the words that your tasks use.
+2. Mark a domain that most tasks mention with `"background": true`, for example `users` or `api`.
+3. Put large shared modules in the top-level `shared_modules` array.
+
+Check the catalog:
+
+```sh
+pbt catalog-check --prompt "Fix the refund rounding."
+```
+
+Fix each entry in `overlaps`, `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
+A committed `.memory/domains.json` is the best place for the catalog, because the team reviews it. Keep a private catalog outside the repository.
+
+### 5. Install into the repository
+
+Run this command in the target repository.
+
+```sh
+pbt install --all-worktrees --agent all --profile guarded \
+  --catalog ~/memory/my-repo-domains.json --git-hooks
+```
+
+| Option | Effect |
+|---|---|
+| `--all-worktrees` | Installs into every worktree of the repository. |
+| `--agent all` | Installs for Codex and Claude Code. Use `codex` or `claude` for one agent. |
+| `--profile guarded` | Turns on alias proposals from the agent. |
+| `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
+| `--git-hooks` | Adds the reminder hooks. |
+
+The installer checks the catalog, sqlite-vec, and the worker before it writes. If a check fails, it changes no file. It adds its agent files to `info/exclude`, so Git does not commit them.
+
+### 6. Check the install
+
+```sh
+pbt doctor
+```
+
+Make sure that `problems` is empty. Each worktree must show `codex` and `claude`, and `not_ignored` must be empty.
+
+### 7. Approve the hook and the MCP server in each agent
+
+- **Codex:** Open a new session. Use `/hooks` to review and trust the project memory hook. Trust the project, so that Codex loads its MCP configuration.
+- **Claude Code:** Open a new interactive session. Approve the `project_memory` server from `.mcp.json`.
+
+The installer does not approve these items for you.
+
+## Optional: install the skills
+
+```sh
+pbt skill install --project
+```
+
+This command installs `project-notes` and `project-commits` for both agents in the repository. Use `--global` to install them for your user.
+
+## Update or remove
+
+- To update, pull pebbletrail, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
+- To remove the integration, run `pbt uninstall --link-command --git-hooks`. The store and its settings file stay.

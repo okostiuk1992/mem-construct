@@ -127,6 +127,13 @@ class Repositories(unittest.TestCase):
 
 
 class ModuleNameTests(Repositories):
+    def setUp(self):
+        super().setUp()
+        # Module-name labels do not need the vector index or the vectors extra.
+        env = patch.dict(os.environ, {"MEMORY_RETRIEVAL": "lexical"})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_module_names_label_only_when_keywords_find_no_domain(self):
         store = Store(self.root)
         labels = store.start("t1", "Fix the total in shipping.py", "domain")

@@ -1,0 +1,12 @@
+**
+!.python-version
+!Makefile
+!pyproject.toml
+!poetry.lock
+!poetry.toml
+!src/
+!src/**
+!tests/
+!tests/**
+**/__pycache__/
+**/*.py[cod]

@@ -1,0 +1,16 @@
+.venv/
+.model/
+/.envrc
+/.env
+.idea/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.py[cod]
+/.claude/launch.json

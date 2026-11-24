@@ -1,0 +1,5 @@
+services:
+  harness:
+    build: .
+    network_mode: none
+    user: "${HARNESS_UID:-1000}:${HARNESS_GID:-1000}"

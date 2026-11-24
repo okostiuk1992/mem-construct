@@ -1,0 +1,690 @@
+"""Install the prompt hook and MCP server of Codex or Claude Code in each worktree.
+
+Each update replaces the entries that install owns where they are, and keeps the
+other entries of the file. A second install with the same Python changes nothing.
+"""
+
+import json
+import os
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from .catalog import embed, read_catalog
+from .store import (
+    MACHINE_SETTINGS,
+    PROFILE_SETTINGS,
+    PROFILES,
+    SETTINGS_FILE,
+    atomic,
+    git,
+    read_settings,
+    settings_text,
+    store_folder,
+)
+
+# The MCP process needs the same memory settings as the hook, because follow-up
+# searches and verifications run there.
+FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
+BEGIN, END = "# BEGIN project-memory\n", "# END project-memory\n"
+HOOK_MARKER = "Recall verified project memory"
+MCP_ARGS = ["-m", "project_memory.cli", "mcp"]
+# Claude Code may start the server without the parent environment. The marker names
+# the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
+CLAUDE_SERVER_ENV = {
+    "MEMORY_STATE": "${MEMORY_STATE:-}",
+    "PROJECT_MEMORY_INSTALL": "managed",
+}
+
+
+def is_memory_hook(entry: object) -> bool:
+    return (
+        isinstance(entry, dict)
+        and entry.get("statusMessage") == HOOK_MARKER
+        and isinstance(entry.get("command"), str)
+        and "project_memory.cli hook" in entry["command"]
+    )
+
+
+def is_managed_server(entry: object) -> bool:
+    env = entry.get("env") if isinstance(entry, dict) else None
+    return isinstance(env, dict) and env.get("PROJECT_MEMORY_INSTALL") == "managed"
+
+
+def json_object(path: Path) -> dict:
+    data = json.loads(path.read_text()) if path.exists() else {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object.")
+    return data
+
+
+def current_text(path: Path) -> str | None:
+    """Return the file as it is. Removal that finds no owned entry changes nothing."""
+    return path.read_text() if path.exists() else None
+
+
+def json_text(doc: dict) -> str | None:
+    """Return the file text, or None to remove a file that holds nothing."""
+    return json.dumps(doc, indent=2) + "\n" if doc else None
+
+
+def marked_blocks(path: Path, text: str) -> list[tuple[int, int]]:
+    """Return the start and stop of each block that install wrote."""
+    blocks = []
+    start = text.find(BEGIN)
+    while start >= 0:
+        stop = text.find(END, start)
+        if stop < 0:
+            raise ValueError(f"{path} has '{BEGIN.strip()}' without '{END.strip()}'.")
+        blocks.append((start, stop + len(END)))
+        start = text.find(BEGIN, stop)
+    return blocks
+
+
+def codex_server_text(path: Path, remove: bool) -> str | None:
+    text = path.read_text() if path.exists() else ""
+    blocks = marked_blocks(path, text)
+    if remove and not blocks:
+        return current_text(path)
+    rest = text
+    for begin, stop in reversed(blocks):
+        rest = rest[:begin] + rest[stop:]
+    servers = tomllib.loads(rest).get("mcp_servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"{path} has an invalid mcp_servers table.")
+    if not remove and "project_memory" in servers:
+        raise ValueError(f"{path} has another project_memory MCP server.")
+    block = ""
+    if not remove:
+        block = (
+            BEGIN
+            + "[mcp_servers.project_memory]\ncommand = "
+            + json.dumps(sys.executable)
+            + "\nargs = "
+            + json.dumps(MCP_ARGS)
+            + "\nenv_vars = "
+            + json.dumps(list(FORWARDED))
+            + "\n"
+            + END
+        )
+    if blocks:
+        # The first block keeps its place. A second block from a merge goes away.
+        first = blocks[0][0]
+        new = rest[:first] + block + rest[first:]
+    else:
+        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
+    tomllib.loads(new)
+    return new if new.strip() else None
+
+
+def claude_server_text(path: Path, remove: bool) -> str | None:
+    """Install owns only the entry with its marker. Another project_memory entry is a
+    conflict on install and stays on removal."""
+    doc = json_object(path)
+    servers = doc.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(f"{path} has an invalid mcpServers object.")
+    current = servers.get("project_memory")
+    if remove and not is_managed_server(current):
+        return current_text(path)
+    if current is not None and not is_managed_server(current):
+        raise ValueError(f"{path} has another project_memory MCP server.")
+    if not remove:
+        # An existing key keeps its place in the object.
+        servers["project_memory"] = {
+            "command": sys.executable,
+            "args": MCP_ARGS,
+            "env": dict(CLAUDE_SERVER_ENV),
+        }
+        doc["mcpServers"] = servers
+    else:
+        del servers["project_memory"]
+        if not servers:
+            del doc["mcpServers"]
+    return json_text(doc)
+
+
+@dataclass(frozen=True)
+class Agent:
+    hook_file: str
+    server_file: str
+    server_text: Callable[[Path, bool], str | None]
+    # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
+    # CLAUDE_PROJECT_DIR, the folder where the session started.
+    hook_args: tuple[str, ...] = ()
+
+
+AGENT_FILES = {
+    "codex": Agent(".codex/hooks.json", ".codex/config.toml", codex_server_text),
+    "claude": Agent(
+        ".claude/settings.local.json",
+        ".mcp.json",
+        claude_server_text,
+        ("--host", "claude"),
+    ),
+}
+AGENTS = tuple(AGENT_FILES)
+
+
+def memory_hook(agent: str) -> dict[str, object]:
+    command = [sys.executable, "-m", "project_memory.cli", "hook"]
+    return {
+        "type": "command",
+        "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
+        "statusMessage": HOOK_MARKER,
+        "timeout": 15,
+    }
+
+
+def hook_text(path: Path, agent: str, remove: bool) -> str | None:
+    """Replace or remove the memory hook. Codex and Claude Code use the same schema."""
+    doc = json_object(path)
+    hooks = doc.get("hooks", {})
+    groups = hooks.get("UserPromptSubmit", []) if isinstance(hooks, dict) else []
+    owned = isinstance(groups, list) and any(
+        is_memory_hook(h)
+        for g in groups
+        if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+        for h in g["hooks"]
+    )
+    if remove and not owned:
+        return current_text(path)
+    hooks = doc.setdefault("hooks", {})
+    groups = (
+        hooks.setdefault("UserPromptSubmit", []) if isinstance(hooks, dict) else None
+    )
+    if not isinstance(groups, list) or not all(
+        isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
+    ):
+        raise ValueError(f"{path} has an invalid UserPromptSubmit hook list.")
+    placed = remove
+    for group in groups[:]:
+        if not any(is_memory_hook(h) for h in group.get("hooks", [])):
+            continue
+        # Replace the first memory hook where it is, and drop any copy.
+        kept = []
+        for entry in group["hooks"]:
+            if not is_memory_hook(entry):
+                kept.append(entry)
+            elif not placed:
+                kept.append(memory_hook(agent))
+                placed = True
+        group["hooks"] = kept
+        if not kept:
+            groups.remove(group)
+    if not placed:
+        groups.append({"hooks": [memory_hook(agent)]})
+    if not groups:
+        del hooks["UserPromptSubmit"]
+        if not hooks:
+            del doc["hooks"]
+    return json_text(doc)
+
+
+def unchanged(path: Path, text: str | None) -> bool:
+    if not path.exists():
+        return text is None
+    if text is None:
+        return False
+    old = path.read_text()
+    if old == text or path.suffix != ".json":
+        return old == text
+    try:
+        return json.loads(old) == json.loads(text)
+    except ValueError:
+        return False
+
+
+def integration(
+    root: Path, remove: bool = False, agents: tuple[str, ...] = ("codex",)
+) -> dict[Path, str | None]:
+    """Return the agent files of one worktree that change. None removes a file.
+
+    Raise before any write on a conflict. A file with the same content is not written.
+    """
+    files: dict[Path, str | None] = {}
+    for name in agents:
+        agent = AGENT_FILES[name]
+        server, hooks = root / agent.server_file, root / agent.hook_file
+        files[server] = agent.server_text(server, remove)
+        files[hooks] = hook_text(hooks, name, remove)
+    return {path: text for path, text in files.items() if not unchanged(path, text)}
+
+
+def installed(root: Path, agent: str) -> bool:
+    """Whether install has nothing to change for the agent in this worktree."""
+    try:
+        return not integration(root, agents=(agent,))
+    except (ValueError, OSError):
+        # integration rejects a conflict, an unreadable file, and files that are not
+        # agent configuration.
+        return False
+
+
+def agent_files(agent: str) -> tuple[str, str]:
+    return AGENT_FILES[agent].hook_file, AGENT_FILES[agent].server_file
+
+
+def owns_file(path: Path) -> bool:
+    """Whether the agent file holds an entry that install wrote."""
+    try:
+        if path.suffix == ".toml":
+            return bool(marked_blocks(path, path.read_text()))
+        doc = json_object(path)
+    except (ValueError, OSError):
+        # Keep the file hidden when its owner is unclear.
+        return path.exists()
+    if path.name == ".mcp.json":
+        servers = doc.get("mcpServers")
+        return isinstance(servers, dict) and is_managed_server(
+            servers.get("project_memory")
+        )
+    hooks = doc.get("hooks")
+    groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None
+    return isinstance(groups, list) and any(
+        is_memory_hook(h)
+        for g in groups
+        if isinstance(g, dict) and isinstance(g.get("hooks"), list)
+        for h in g["hooks"]
+    )
+
+
+def agent_paths(root: Path, agents: tuple[str, ...]) -> list[Path]:
+    return [root / name for agent in agents for name in agent_files(agent)]
+
+
+def not_ignored(paths: list[Path]) -> list[str]:
+    """Return the files that Git does not ignore, tracked or not. They hold a machine path."""
+    shown = []
+    for path in paths:
+        ignored = subprocess.run(
+            ["git", "-C", str(path.parent), "check-ignore", "-q", str(path)],
+            capture_output=True,
+        )
+        if ignored.returncode != 0:
+            shown.append(str(path))
+    return shown
+
+
+def exclude_file(project: str | Path) -> Path:
+    """Return the exclude file of the repository. Every worktree reads it."""
+    common = git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common) / "info/exclude"
+
+
+def exclude_text(path: Path, add: set[str], drop: set[str]) -> str | None:
+    """Add and remove patterns in the block that install owns.
+
+    The agent files hold the path of this Python, so Git must not show them as
+    changes. Other lines in the block keep their order, because Git reads the rules
+    in order. The exclude file itself stays, even when the block goes away.
+    """
+    text = path.read_text() if path.exists() else ""
+    blocks = marked_blocks(path, text)
+    if not blocks and not add:
+        return current_text(path)
+    inner = [
+        line
+        for begin, stop in blocks
+        for line in text[begin + len(BEGIN) : stop - len(END)].splitlines()
+    ]
+    kept = [line for line in inner if line.strip() not in drop]
+    present = {line.strip() for line in kept}
+    lines = kept + [p for p in sorted(add) if p not in present]
+    rest = text
+    for begin, stop in reversed(blocks):
+        rest = rest[:begin] + rest[stop:]
+    block = BEGIN + "".join(line + "\n" for line in lines) + END if lines else ""
+    if blocks:
+        new = rest[: blocks[0][0]] + block + rest[blocks[0][0] :]
+    else:
+        new = text + ("\n" if text and not text.endswith("\n") else "") + block
+    return new if new or path.exists() else None
+
+
+def worktrees(project: str | Path) -> list[Path]:
+    """Return the checked-out worktrees of the repository. Skip bare and missing ones."""
+    roots = []
+    for block in git(project, "worktree", "list", "--porcelain").split("\n\n"):
+        lines = block.splitlines()
+        path = next(
+            (n.removeprefix("worktree ") for n in lines if n.startswith("worktree ")),
+            None,
+        )
+        stale = "bare" in lines or any(n.startswith("prunable") for n in lines)
+        if path and not stale and Path(path).is_dir():
+            roots.append(Path(path))
+    return roots
+
+
+def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
+    """Check that the settings can work on this machine. Return one message for each problem."""
+    problems = []
+    if settings.get("MEMORY_RETRIEVAL") == "hybrid":
+        try:
+            # The vectors extra is optional. Only hybrid retrieval needs it.
+            import sqlite_vec
+
+            with closing(sqlite3.connect(":memory:")) as db:
+                if not hasattr(db, "enable_load_extension"):
+                    problems.append(
+                        "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
+                    )
+                else:
+                    db.enable_load_extension(True)
+                    sqlite_vec.load(db)
+        except ImportError:
+            problems.append("Install the vectors extra to use hybrid retrieval.")
+        except sqlite3.Error as exc:
+            problems.append(f"sqlite-vec does not load: {exc}.")
+        socket = settings.get("MEMORY_SOCKET")
+        if embed(["Check the worker."], Path(socket) if socket else None) is None:
+            problems.append(
+                "The worker does not answer an embed request. Start it with "
+                "`project-memory worker MODEL_DIR`, with the embedder in the local cache."
+            )
+    if "MEMORY_CATALOG" in settings:
+        # The store reads a relative catalog path from the worktree root.
+        path = root / settings["MEMORY_CATALOG"]
+        try:
+            if not path.is_file():
+                problems.append(f"The catalog {path} does not exist.")
+            elif not read_catalog(path):
+                problems.append(f"The catalog {path} has no domains.")
+        except ValueError as exc:
+            problems.append(str(exc))
+    return problems
+
+
+def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
+    """Warn when a catalog setting hides the catalog that the repository tracks."""
+    setting = settings.get("MEMORY_CATALOG")
+    tracked = root / ".memory/domains.json"
+    chosen = root / setting if setting else None
+    # A tracked file that this worktree deleted cannot replace the setting.
+    if chosen is None or not tracked.is_file():
+        return []
+    if chosen.exists() and chosen.samefile(tracked):
+        return []
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--error-unmatch", ".memory/domains.json"],
+        capture_output=True,
+    )
+    if listed.returncode != 0:
+        return []
+    return [
+        f"MEMORY_CATALOG points to {setting}, so the store ignores the tracked "
+        f"catalog {tracked}. Run `install --profile PROFILE --no-catalog` to use it."
+    ]
+
+
+def cli_command() -> str:
+    """Return the command that runs this harness, for the user to type."""
+    script = Path(sys.executable).parent / "project-memory"
+    if script.exists():
+        return str(script)
+    return shlex.join([sys.executable, "-m", "project_memory.cli"])
+
+
+def command_link() -> Path:
+    """The link in the user command folder. Most shells put it on the PATH."""
+    return Path.home() / ".local/bin/project-memory"
+
+
+def link_target() -> Path:
+    return Path(sys.executable).parent / "project-memory"
+
+
+def link_problem(link: Path) -> str | None:
+    """Check the link before any write. Refuse a file or a link of another install."""
+    if not link_target().exists():
+        return f"{link_target()} does not exist. Install the package first."
+    if link.parent.exists() and not link.parent.is_dir():
+        return f"{link.parent} is not a folder."
+    if link.is_symlink():
+        if link.resolve() == link_target().resolve():
+            return None
+        return f"{link} links to another install, {os.readlink(link)}."
+    if link.exists():
+        return f"{link} exists and is not a link to this project-memory command."
+    return None
+
+
+def update_link(link: Path, remove: bool) -> dict[str, object]:
+    if remove:
+        # Remove only the link to this install.
+        if link.is_symlink() and link.resolve() == link_target().resolve():
+            link.unlink()
+        return {"link": str(link), "linked": link.is_symlink()}
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if not link.is_symlink():
+        link.symlink_to(link_target())
+    folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    on_path = any(
+        Path(p).expanduser().resolve() == link.parent.resolve() for p in folders
+    )
+    return {"link": str(link), "linked": True, "on_path": on_path}
+
+
+def command_state(agents: tuple[str, ...]) -> dict[str, object]:
+    """Report whether `project-memory` on PATH runs this install, and how to fix it.
+
+    The hooks run this install by its full path. Another install on PATH reads and
+    writes the same store with different code. agents are the agents that this
+    worktree has, so the suggested install command keeps them.
+    """
+    target = link_target()
+    found = shutil.which("project-memory")
+    if found and target.exists() and Path(found).resolve() == target.resolve():
+        return {"command_on_path": True}
+    link = command_link()
+    agent = "all" if set(agents) == set(AGENTS) else (agents[0] if agents else "codex")
+    relink = f"`{cli_command()} install --agent {agent} --link-command`"
+    entries = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if found:
+        hint = (
+            f"PATH runs {found}, which is a different installation. "
+            f"The hooks use {cli_command()}."
+        )
+    elif link.is_symlink() and not link.exists():
+        hint = f"{link} is a broken link. Remove it, then run {relink}."
+    elif link.is_symlink() and link.resolve() == target.resolve():
+        named = any(
+            Path(p).expanduser().resolve() == link.parent.resolve() for p in entries
+        )
+        hint = (
+            f"PATH names {link.parent} with a literal ~. zsh does not expand it. "
+            "Use the full path."
+            if named
+            else f"Add {link.parent} to PATH."
+        )
+    else:
+        hint = link_problem(link) or f"Run {relink} in this repository."
+    return {"command_on_path": False, "command_hint": hint}
+
+
+# The reminder hook prints what waits for the user after a pull or a branch change.
+# It reads the store and the catalog only. It never runs a check.
+HOOK_SIGNATURE = "# project-memory reminder hook"
+GIT_HOOKS = ("post-merge", "post-checkout")
+
+
+def hooks_folder(project: str | Path) -> Path:
+    folder = Path(
+        git(project, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+    )
+    common = Path(
+        git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    )
+    if not folder.resolve().is_relative_to(common.resolve()):
+        # core.hooksPath points into the worktree, where the hooks are team files,
+        # or to a folder that other repositories share.
+        raise ValueError(
+            f"core.hooksPath points to {folder}. Add the reminder there yourself."
+        )
+    return folder
+
+
+def hook_script(name: str) -> str:
+    # post-checkout gets 1 as its third argument for a branch change, 0 for files.
+    guard = '[ "$3" = "1" ] || exit 0\n' if name == "post-checkout" else ""
+    command = shlex.join([sys.executable, "-m", "project_memory.cli"])
+    return (
+        "#!/bin/sh\n"
+        f"{HOOK_SIGNATURE}. `project-memory uninstall --git-hooks` removes it.\n"
+        + guard
+        + f'{command} --project "$(git rev-parse --show-toplevel)" remind || true\n'
+    )
+
+
+def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | None]]:
+    """Plan the hook files. Refuse to replace a hook that install did not write."""
+    folder = hooks_folder(project)
+    writes: list[tuple[Path, str | None]] = []
+    for name in GIT_HOOKS:
+        path = folder / name
+        owned = path.is_file() and HOOK_SIGNATURE in path.read_text(errors="replace")
+        if path.exists() and not owned:
+            if remove:
+                continue
+            raise ValueError(f"{path} exists. Add the reminder to it yourself.")
+        text = None if remove else hook_script(name)
+        if not unchanged(path, text):
+            writes.append((path, text))
+    return writes
+
+
+def write_or_restore(writes: list[tuple[Path, str | None]]) -> None:
+    """Write or remove each file. If a step fails, restore the files already changed."""
+    done: list[tuple[Path, str | None, bool]] = []
+    try:
+        for path, content in writes:
+            old = path.read_text() if path.exists() else None
+            made = not path.parent.exists()
+            if content is None:
+                path.unlink()
+            else:
+                atomic(path, content)
+            done.append((path, old, made))
+    except OSError:
+        for path, old, made in reversed(done):
+            if old is None:
+                path.unlink(missing_ok=True)
+                if made and not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+            else:
+                atomic(path, old)
+        raise
+
+
+def install_repository(
+    project: str | Path,
+    *,
+    remove: bool = False,
+    every_worktree: bool = False,
+    profile: str | None = None,
+    catalog_path: str | None = None,
+    drop_catalog: bool = False,
+    agents: tuple[str, ...] = ("codex",),
+    git_exclude: bool = True,
+    link_command: bool = False,
+    git_hooks: bool = False,
+) -> dict[str, object]:
+    """Install or remove the integration, and write the repository settings.
+
+    Do all checks before the first write, so a refusal changes nothing. If a write
+    fails, restore the files already written. Removal keeps the settings file, because
+    it belongs to the store that the worktrees share. With git_exclude, the agent files
+    go into the exclude file of the repository. Removal always takes them out.
+    link_command adds or removes the user command link, and git_hooks the reminder
+    hooks of the repository.
+    """
+    root = Path(git(project, "rev-parse", "--show-toplevel"))
+    folder = store_folder(project)
+    roots = worktrees(project) if every_worktree else [root]
+    settings = None
+    if profile:
+        settings = dict(PROFILES[profile])
+        try:
+            current = read_settings(folder)
+        except ValueError:
+            # The new profile replaces a file that no store can read.
+            current = None
+        for key in MACHINE_SETTINGS:
+            if current and key in current["settings"]:
+                settings[key] = current["settings"][key]
+        if drop_catalog:
+            settings.pop("MEMORY_CATALOG", None)
+        if catalog_path:
+            # A path on the command line is relative to the current folder.
+            settings["MEMORY_CATALOG"] = str(Path(catalog_path).expanduser().resolve())
+        problems = profile_problems(settings, root)
+        if problems:
+            raise ValueError(" ".join(problems))
+    writes: list[tuple[Path, str | None]] = [
+        (path, text)
+        for each in roots
+        for path, text in integration(each, remove, agents).items()
+    ]
+    if git_exclude or remove:
+        exclude = exclude_file(project)
+        patterns = {"/" + name for agent in agents for name in agent_files(agent)}
+        add, drop = (set(), patterns) if remove else (patterns, set())
+        if remove:
+            # The exclude file is shared. Keep a pattern while another worktree holds
+            # an install entry in that file.
+            done = {each.resolve() for each in roots}
+            others = [w for w in worktrees(project) if w.resolve() not in done]
+            drop = {
+                p for p in patterns if not any(owns_file(w / p[1:]) for w in others)
+            }
+        text = exclude_text(exclude, add, drop)
+        if not unchanged(exclude, text):
+            writes.append((exclude, text))
+    hooks = hook_writes(project, remove) if git_hooks else []
+    writes += hooks
+    link = command_link()
+    if link_command and not remove and (problem := link_problem(link)):
+        raise ValueError(problem)
+    result: dict[str, object] = {}
+    if profile and settings is not None:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        writes.append((folder / SETTINGS_FILE, settings_text(profile, settings)))
+        result["profile"] = profile
+        result["settings"] = settings
+    write_or_restore(writes)
+    for path, text in hooks:
+        if text is not None:
+            path.chmod(0o755)
+    if git_hooks:
+        result["git_hooks"] = [str(hooks_folder(project) / name) for name in GIT_HOOKS]
+    if link_command:
+        result.update(update_link(link, remove))
+    result["command"] = cli_command()
+    if settings is None:
+        try:
+            found = read_settings(folder)
+        except ValueError:
+            found = None
+        settings = found["settings"] if found else {}
+    warnings = catalog_warnings(settings, root)
+    if warnings:
+        result["warnings"] = warnings
+    if (folder / SETTINGS_FILE).exists():
+        result["settings_file"] = str(folder / SETTINGS_FILE)
+    result["worktrees"] = [
+        {"worktree": str(each), "agents": list(agents), "installed": not remove}
+        for each in roots
+    ]
+    if not remove:
+        shown = not_ignored([p for each in roots for p in agent_paths(each, agents)])
+        if shown:
+            result["not_ignored"] = shown
+    return result

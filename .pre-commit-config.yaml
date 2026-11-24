@@ -1,0 +1,33 @@
+minimum_pre_commit_version: "4.7.0"
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-json
+      - id: check-toml
+      - id: check-yaml
+      - id: check-symlinks
+      - id: detect-private-key
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: poetry run ruff check
+        language: unsupported
+        types: [python]
+      - id: ruff-format
+        name: Ruff format check
+        entry: poetry run ruff format --check
+        language: unsupported
+        types: [python]
+      - id: poetry-check
+        name: Poetry lock check
+        entry: poetry check --lock
+        language: unsupported
+        files: '^(pyproject[.]toml|poetry[.]lock)$'
+        pass_filenames: false

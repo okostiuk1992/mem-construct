@@ -1,0 +1,47 @@
+POETRY ?= poetry
+PYTHON_VERSION := $(shell cat .python-version)
+PYTHON_MINOR := $(basename $(PYTHON_VERSION))
+# Prefer Homebrew Python. Its build loads SQLite extensions, which the sqlite-vec index needs.
+BREW_PYTHON = $(shell brew --prefix python@$(PYTHON_MINOR) 2>/dev/null)/bin/python$(PYTHON_MINOR)
+PYTHON ?= $(if $(wildcard $(BREW_PYTHON)),$(BREW_PYTHON),$(shell PYENV_VERSION=$(PYTHON_VERSION) pyenv which python 2>/dev/null || command -v python3))
+EXTRAS ?=
+CONTAINER_RUN = HARNESS_UID=$$(id -u) HARNESS_GID=$$(id -g) docker compose run --build --rm harness
+
+.DEFAULT_GOAL := test
+.PHONY: setup venv lock lint typecheck pre-commit install-hooks test_unit test build dist docker-test
+
+setup: venv
+
+venv:
+	"$(PYTHON)" -c 'from platform import python_version; expected = "$(PYTHON_VERSION)"; actual = python_version(); raise SystemExit(0 if actual == expected else f"Use Python {expected}. Found Python {actual}.")'
+	"$(PYTHON)" -c 'import sqlite3; raise SystemExit(0 if hasattr(sqlite3.Connection, "enable_load_extension") else "This Python cannot load SQLite extensions. Use Homebrew python@$(PYTHON_MINOR).")'
+	$(POETRY) env use "$(PYTHON)"
+	$(POETRY) sync --with dev $(if $(EXTRAS),--extras "$(EXTRAS)")
+
+lock:
+	$(POETRY) lock
+
+lint:
+	$(POETRY) run ruff check src tests
+
+pre-commit:
+	$(POETRY) run pre-commit run --all-files
+
+install-hooks:
+	$(POETRY) run pre-commit install --install-hooks
+
+test_unit:
+	$(POETRY) run python -m unittest discover -s tests -v
+
+typecheck:
+	$(POETRY) run mypy
+
+test: lint typecheck test_unit
+
+build: dist
+
+dist:
+	$(POETRY) build
+
+docker-test:
+	$(CONTAINER_RUN)

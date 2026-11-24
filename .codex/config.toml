@@ -1,0 +1,9 @@
+# Role profiles adapted from apolo-agent-harness at 78ad94dc310408cdc4e1a565d8767eb335b567b7.
+
+[agents.explorer]
+description = "Read-only repository and dependency investigator"
+config_file = "agents/explorer.toml"
+
+[agents.reviewer]
+description = "Independent read-only reviewer of code and contracts"
+config_file = "agents/reviewer.toml"

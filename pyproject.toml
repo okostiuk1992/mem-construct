@@ -1,0 +1,36 @@
+[build-system]
+requires = ["poetry-core>=2.5.0,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[project]
+name = "project-memory-harness"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.12,<2"]
+
+[project.optional-dependencies]
+laya = ["laya @ git+https://github.com/NandhaKishorM/laya.git@416dd9ed20da2d43fc40e23712e9adceefabf634"]
+# The vector index for MEMORY_RETRIEVAL=hybrid. It needs a Python that loads SQLite extensions.
+vectors = ["sqlite-vec>=0.1.9,<0.2"]
+
+[project.scripts]
+project-memory = "project_memory.cli:main"
+
+[tool.poetry]
+requires-poetry = ">=2.5.1,<3"
+packages = [{ include = "project_memory", from = "src" }]
+
+[dependency-groups]
+dev = ["mypy>=2.3,<3", "pre-commit>=4.7,<5", "ruff>=0.17.6,<1"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.mypy]
+files = ["src/project_memory"]
+python_version = "3.11"
+
+[[tool.mypy.overrides]]
+module = ["huggingface_hub", "laya", "sqlite_vec", "torch", "transformers"]
+ignore_missing_imports = true
+follow_imports = "skip"

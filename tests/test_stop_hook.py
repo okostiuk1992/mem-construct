@@ -39,7 +39,9 @@ class StopHookTests(RepositoryFixture):
             "transcript_path": None,
             **extra,
         }
-        return self.cli(self.main, "hook", stdin=json.dumps(request), env=env or self.on)
+        return self.cli(
+            self.main, "hook", stdin=json.dumps(request), env=env or self.on
+        )
 
     def change(self) -> None:
         (self.main / "billing.py").write_text("ROUND = 2\n")
@@ -83,7 +85,9 @@ class StopHookTests(RepositoryFixture):
         # The agent files of the install are excluded, so they are no change.
         self.assertEqual(self.stop(env=self.env).stdout, "")
         self.change()
-        self.assertEqual(json.loads(self.stop(env=self.env).stdout)["decision"], "block")
+        self.assertEqual(
+            json.loads(self.stop(env=self.env).stdout)["decision"], "block"
+        )
 
     def test_unknown_task_or_store_sends_nothing_and_creates_nothing(self):
         self.change()

@@ -367,29 +367,28 @@ def worktrees(project: str | Path) -> list[Path]:
 def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
     """Check that the settings can work on this machine. Return one message for each problem."""
     problems = []
-    if settings.get("MEMORY_RETRIEVAL") == "hybrid":
-        try:
-            # The vectors extra is optional. Only hybrid retrieval needs it.
-            import sqlite_vec
+    # The frozen configuration uses hybrid retrieval: sqlite-vec and the worker.
+    try:
+        import sqlite_vec
 
-            with closing(sqlite3.connect(":memory:")) as db:
-                if not hasattr(db, "enable_load_extension"):
-                    problems.append(
-                        "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
-                    )
-                else:
-                    db.enable_load_extension(True)
-                    sqlite_vec.load(db)
-        except ImportError:
-            problems.append("Install the vectors extra to use hybrid retrieval.")
-        except sqlite3.Error as exc:
-            problems.append(f"sqlite-vec does not load: {exc}.")
-        socket = settings.get("MEMORY_SOCKET")
-        if embed(["Check the worker."], Path(socket) if socket else None) is None:
-            problems.append(
-                "The worker does not answer an embed request. Start it with "
-                "`project-memory worker MODEL_DIR`, with the embedder in the local cache."
-            )
+        with closing(sqlite3.connect(":memory:")) as db:
+            if not hasattr(db, "enable_load_extension"):
+                problems.append(
+                    "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
+                )
+            else:
+                db.enable_load_extension(True)
+                sqlite_vec.load(db)
+    except ImportError:
+        problems.append("Install sqlite-vec. The store needs it.")
+    except sqlite3.Error as exc:
+        problems.append(f"sqlite-vec does not load: {exc}.")
+    socket = settings.get("MEMORY_SOCKET")
+    if embed(["Check the worker."], Path(socket) if socket else None) is None:
+        problems.append(
+            "The worker does not answer an embed request. Start it with "
+            "`pebbletrail worker`, with the embedder in the local cache."
+        )
     if "MEMORY_CATALOG" in settings:
         # The store reads a relative catalog path from the worktree root.
         path = root / settings["MEMORY_CATALOG"]

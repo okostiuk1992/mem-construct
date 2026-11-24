@@ -1,5 +1,4 @@
 import concurrent.futures
-import io
 import json
 import os
 import subprocess
@@ -7,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from project_memory.catalog import (
     catalog_overlaps,
@@ -60,8 +59,8 @@ class ProjectFixture(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         self.s = Store(self.root)
-        self.s.start("old", "refund", mode="fixed")
-        self.s.start("new", "refund", mode="domain", scopes=["r"])
+        self.s.start("old", "refund")
+        self.s.start("new", "refund", scopes=["r"])
 
     def repo(self, name):
         root = self.base / name
@@ -106,51 +105,21 @@ class MemoryTests(ProjectFixture):
         self.assertEqual(one, Store(self.root).recall("new", "refund", "initial"))
         self.s.outcome("new", False, "test")
         self.s.outcome("new", True, "corrected")
-        q = self.s.one("SELECT q FROM policy")["q"]
-        self.assertAlmostEqual(q, 0.5 + 0.15 * (1 + 0.3 * (1 - 1 / 30) - 0.5))
-        self.s.outcome("new", True, "duplicate")
-        self.assertAlmostEqual(q, self.s.one("SELECT q FROM policy")["q"])
-
-    @patch.dict(os.environ, {"MEMORY_CLASSIFIER": "laya"})
-    def test_task_type_only_skips_domain_questions(self):
-        sock = MagicMock()
-        reply = {"kind": "feature", "scopes": ["unknown"], "classifier": "laya"}
-
-        def classify_with_worker(prompt, mode):
-            client = sock.return_value.__enter__.return_value
-            client.makefile.return_value.__enter__.return_value = io.BytesIO(
-                json.dumps(reply).encode()
-            )
-            with patch("project_memory.catalog.socket.socket", sock):
-                labels = classify(prompt, self.s.nodes, mode)
-            return labels, json.loads(client.sendall.call_args.args[0])[1]
-
-        labels, nodes = classify_with_worker("Add a refund in billing.py", "laya")
-        self.assertEqual(nodes, {})
-        self.assertEqual(labels["scopes"], ["r"])
-        labels, nodes = classify_with_worker("Add logging in billing.py", "domain")
-        self.assertEqual(nodes, self.s.nodes)
-        self.assertEqual(labels["requested_scopes"], ["unknown"])
-        labels, nodes = classify_with_worker("Fix an issue @domain(s)", "domain")
-        self.assertEqual((labels["scopes"], nodes), (["s"], {}))
+        self.assertTrue(self.s.one("SELECT success FROM outcomes")["success"])
 
     def test_initial_coverage_and_budget(self):
         self.record("Refund shipping rule about packaging.", "r")
         ship = self.record("Shipping policy for packing.", "s")
         refund = self.record("Refund policy for prepaid orders.", "r")
-        for mode in ("laya", "domain"):
-            task = "both-" + mode
-            self.s.start(task, "Refund and shipping policies.", mode, ["r", "s"])
-            result = self.s.recall(
-                task,
-                "Refund policy for prepaid orders and shipping policy for packing.",
-            )
-            self.assertEqual(result["action"], "cover")
-            self.assertEqual({x["id"] for x in result["records"]}, {ship, refund})
-            self.s.start("one-" + mode, "Refund", mode, ["r"])
-            self.assertEqual(
-                len(self.s.recall("one-" + mode, "Refund policy")["records"]), 1
-            )
+        self.s.start("both", "Refund and shipping policies.", scopes=["r", "s"])
+        result = self.s.recall(
+            "both",
+            "Refund policy for prepaid orders and shipping policy for packing.",
+        )
+        self.assertEqual(result["action"], "cover")
+        self.assertEqual({x["id"] for x in result["records"]}, {ship, refund})
+        self.s.start("one", "Refund", scopes=["r"])
+        self.assertEqual(len(self.s.recall("one", "Refund policy")["records"]), 1)
         with patch.dict(os.environ, {"MEMORY_RECALL_TOKEN_BUDGET": "8"}):
             self.s.start("tiny", "Refund", scopes=["r"])
             self.assertEqual(self.s.recall("tiny", "Refund policy")["records"], [])
@@ -179,40 +148,16 @@ class MemoryTests(ProjectFixture):
     def test_scope_coverage_can_use_different_vocabulary(self):
         ledger = self.record("Accrue seventeen units.", "r")
         carrier = self.record("Reserve five places.", "s")
-        for mode in ("laya", "domain"):
-            self.s.start(mode, "Prepare a joint estimate @domain(b) @domain(s)", mode)
-            result = self.s.recall(mode, "Prepare a joint estimate.")
-            self.assertEqual({r["id"] for r in result["records"]}, {ledger, carrier})
+        self.s.start("joint", "Prepare a joint estimate @domain(b) @domain(s)")
+        result = self.s.recall("joint", "Prepare a joint estimate.")
+        self.assertEqual({r["id"] for r in result["records"]}, {ledger, carrier})
 
-    @patch.dict(
-        os.environ,
-        {"MEMORY_ADAPTIVE_POLICY": "greedy", "MEMORY_ADAPTIVE_INITIAL": "fixed"},
-    )
-    def test_verified_success_precedes_cost(self):
+    def test_outcomes_keep_costs_and_corrected_verdicts(self):
         self.record("Refund handling.", "r")
-        self.record("Refund deadline.", "r")
-
-        def open_task(name):
-            self.s.start(name, "Fix refund", "laya", ["r"])
-            self.s.recall(name, "refund", "initial")
-
-        for name, action, cost in [
-            ("expensive", "recall1", 100),
-            ("cheap", "recall2", 10),
-        ]:
-            open_task(name)
-            with patch.object(self.s, "_adaptive_action", return_value=action):
-                self.s.recall(name, "refund", "second")
-            self.s.outcome(name, True, "Independent result", cost)
-        open_task("probe")
-        self.assertEqual(
-            self.s.recall("probe", "refund", "second")["action"], "recall2"
-        )
+        self.s.start("cheap", "Fix refund", scopes=["r"])
+        self.s.recall("cheap", "refund", "initial")
+        self.s.outcome("cheap", True, "Independent result", 10)
         self.s.outcome("cheap", False, "Corrected verdict")
-        open_task("probe2")
-        self.assertEqual(
-            self.s.recall("probe2", "refund", "second")["action"], "recall1"
-        )
         self.assertEqual(
             self.s.one("SELECT uncached FROM costs WHERE task='cheap'")["uncached"], 10
         )
@@ -329,14 +274,11 @@ class MemoryTests(ProjectFixture):
             rule_labels("Add an endpoint that renames a user.", nodes)[1],
             ["users", "api"],
         )
-        with patch.dict(os.environ, {"MEMORY_CLASSIFIER": "rules"}):
-            labels = classify(
-                "Add an endpoint for the quota of a user.", nodes, "domain"
-            )
+        labels = classify("Add an endpoint for the quota of a user.", nodes)
         self.assertEqual(labels["scopes"], ["quotas"])
         # An explicit tag still wins.
         self.assertEqual(
-            classify("Fix @domain(users) quota names.", nodes, "domain")["scopes"],
+            classify("Fix @domain(users) quota names.", nodes)["scopes"],
             ["users"],
         )
         with self.assertRaises(ValueError):
@@ -374,8 +316,7 @@ class MemoryTests(ProjectFixture):
             },
         }
         # A module name counts when the rules found only background domains.
-        with patch.dict(os.environ, {"MEMORY_CLASSIFIER": "rules-modules"}):
-            labels = classify("Fix process_debts.py for the cluster.", nodes, "domain")
+        labels = classify("Fix process_debts.py for the cluster.", nodes)
         self.assertEqual(
             (labels["scopes"], labels["scope_source"]), (["debts"], "module_name")
         )
@@ -412,58 +353,10 @@ class MemoryTests(ProjectFixture):
         self.assertEqual(rule_labels("Fix billing refunds.", nested)[1], ["r"])
         invoice = self.record("Invoices close on the last day of the month.", "b")
         refund = self.record("Refunds round down to seventeen cents.", "r")
-        self.s.start("both", "Fix the refund rounding on billing invoices.", "domain")
+        self.s.start("both", "Fix the refund rounding on billing invoices.")
         result = self.s.recall("both", "refund rounding on billing invoices")
         self.assertEqual(result["action"], "cover")
         self.assertEqual({r["id"] for r in result["records"]}, {invoice, refund})
-
-    def test_a_verified_task_teaches_its_wording_to_the_record_it_found(self):
-        scale = self.record("Shipping weighs parcels on the dock scale.", "s")
-        wording = "Correct how heavy boxes get measured before dispatch."
-
-        def first_lookup(task):
-            self.s.start(task, wording, "domain")
-            return [r["id"] for r in self.s.recall(task, wording, "initial")["records"]]
-
-        on = patch.dict(os.environ, {"MEMORY_LEARNED_WORDING": "on"})
-        with on:
-            self.assertEqual(first_lookup("teach"), [])
-            found = self.s.recall("teach", "dock scale for parcels", "follow-up")
-            self.assertEqual([r["id"] for r in found["records"]], [scale])
-            self.s.outcome("teach", True, "The packing test passed.")
-            # A search after the verdict teaches nothing.
-            self.s.recall("teach", "unrelated archive cleanup", "late")
-            self.assertEqual(first_lookup("learned")[:1], [scale])
-        self.assertEqual(first_lookup("rule-off"), [])
-        self.s.outcome("teach", False, "The packing test failed on review.")
-        with on:
-            self.assertEqual(first_lookup("corrected"), [])
-        with patch.dict(os.environ, {"MEMORY_LEARNED_WORDING": "always"}):
-            with self.assertRaisesRegex(ValueError, "MEMORY_LEARNED_WORDING"):
-                first_lookup("bad")
-
-    def test_the_three_record_first_lookup_needs_no_policy(self):
-        for text in ("Refund rounding.", "Refund deadline.", "Refund approval."):
-            self.record(text, "r")
-        for initial, action, count in (
-            ("three", "recall3", 3),
-            ("fixed", "recall1", 1),
-        ):
-            with patch.dict(os.environ, {"MEMORY_ADAPTIVE_INITIAL": initial}):
-                task = "first-" + initial
-                self.s.start(task, "Fix the refund handling.", "domain")
-                result = self.s.recall(task, "Fix the refund handling.", "initial")
-            self.assertEqual(
-                (result["action"], len(result["records"])), (action, count)
-            )
-        with patch.dict(os.environ, {"MEMORY_ADAPTIVE_INITIAL": "three"}):
-            self.s.start("nothing", "Rename a variable.", "domain")
-            result = self.s.recall("nothing", "Rename a variable.", "initial")
-        self.assertEqual((result["action"], result["records"]), ("skip", []))
-        with patch.dict(os.environ, {"MEMORY_ADAPTIVE_INITIAL": "deep"}):
-            self.s.start("bad", "Fix the refund handling.", "domain")
-            with self.assertRaisesRegex(ValueError, "fixed, learned, or three"):
-                self.s.recall("bad", "Fix the refund handling.", "initial")
 
     def test_existing_store_and_replayed_events(self):
         mid = self.record("Legacy refund record.", "r")
@@ -548,7 +441,7 @@ class MemoryTests(ProjectFixture):
         }
         self.assertEqual(hook(payload), hook(payload))
         self.assertEqual(self.s.one("SELECT count(*) n FROM events")["n"], 1)
-        c = classify("fix refund", self.s.nodes, "domain")
+        c = classify("fix refund", self.s.nodes)
         self.assertEqual((c["classifier"], c["scopes"]), ("rules", ["r"]))
 
     def test_catalog_rename_and_hook_install(self):

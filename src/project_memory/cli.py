@@ -15,8 +15,6 @@ from typing import TypedDict
 from .catalog import (
     EMBEDDER,
     EMBEDDER_REV,
-    MODEL,
-    REV,
     catalog_coverage,
     catalog_overlaps,
     classify,
@@ -40,7 +38,7 @@ from .install import (
     worktrees,
 )
 from .store import (
-    MODES,
+    FIXED_SETTINGS,
     PROFILE_SETTINGS,
     PROFILES,
     SETTINGS_FILE,
@@ -74,30 +72,11 @@ def memory_data(result: RecallResult) -> str:
         for r in result["records"]
     ]
     packet: dict[str, object] = {"task": result["task"], "records": records}
-    if "document_rule_id" in result:
-        packet["document_rule_id"] = result["document_rule_id"]
     return json.dumps(
         packet,
         ensure_ascii=False,
         separators=(",", ":"),
     )
-
-
-def prompt_recall(
-    store: Store, cwd: str | Path, task: str, prompt: str, mode: str, event: str
-) -> RecallResult:
-    query = store.prompt_query(cwd, prompt, mode)
-    result = store.recall(task, query, event)
-    suffix = query[len(prompt) :]
-    if (
-        suffix.startswith("\nMatching verified rule: ")
-        and result["query"] == query[:2000]
-    ):
-        claim = suffix.removeprefix("\nMatching verified rule: ")
-        for row in result["records"]:
-            if row["kind"] == "rule" and row["text"] == claim:
-                return {**result, "document_rule_id": row["id"]}
-    return result
 
 
 class HookRequest(TypedDict):
@@ -136,9 +115,7 @@ def parse_hook_request(value: object) -> HookRequest:
     )
 
 
-def hook(request: object, mode: str = "domain", host: str = "codex") -> str:
-    if mode == "off":
-        return ""
+def hook(request: object, *, host: str = "codex") -> str:
     payload = parse_hook_request(request)
     task = os.getenv("MEMORY_TASK") or payload["session_id"]
     # The cwd of Claude Code follows the shell, so it can be in another repository.
@@ -149,7 +126,7 @@ def hook(request: object, mode: str = "domain", host: str = "codex") -> str:
     ask_aliases = domain_proposals_setting()
     store = Store(project)
     prompt = payload["prompt"]
-    store.start(task, prompt, mode)
+    store.start(task, prompt)
     with store.db:
         store.db.execute(
             """INSERT OR IGNORE INTO host_turns(task,session,turn,transcript)
@@ -161,13 +138,11 @@ def hook(request: object, mode: str = "domain", host: str = "codex") -> str:
                 payload.get("transcript_path"),
             ),
         )
-    result = prompt_recall(
-        store, payload["cwd"], task, prompt, mode, payload["turn_id"]
-    )
+    result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
     # The task keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:
-        if classify(prompt, store.nodes, "domain")["scopes"] == ["unknown"]:
+        if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
             text += "\n" + alias_request(task, store.nodes)
     return text
 
@@ -184,23 +159,8 @@ def alias_request(task: str, nodes: dict) -> str:
 
 
 def context(result: RecallResult) -> str:
-    if result.get("mode") in ("fixed", "rules", "laya", "domain"):
-        guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
-        return guidance + "\nProject memory:\n" + memory_data(result)
-    instruction = (
-        f"Project memory task ID: {result['task']}. Use project_memory.submit for new facts with evidence. "
-        "For business rules, use kind=rule and an example."
-    )
-    rows = []
-    for record in result["records"]:
-        row = [record["id"], record["text"], record["revision"]]
-        if record.get("example"):
-            row.append(record["example"])
-        rows.append(row)
-    if rows:
-        instruction += "\nVerified records [id, claim, revision, optional example]. Check applicability and test the examples.\n"
-        instruction += json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
-    return instruction
+    guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
+    return guidance + "\nProject memory:\n" + memory_data(result)
 
 
 def mcp(project):
@@ -418,13 +378,15 @@ def main():
         description="Run the stored verification command of active records again.",
     )
     p.add_argument("memory", type=int, nargs="*")
-    for op in ("worker", "download-model"):
-        sub.add_parser(op).add_argument("directory")
+    sub.add_parser(
+        "worker", description="Serve embeddings of the pinned embedder for the store."
+    )
+    sub.add_parser(
+        "download-model",
+        description="Put the pinned embedder in the local Hugging Face cache.",
+    )
     for op in ("hook", "start"):
         p = sub.add_parser(op)
-        p.add_argument(
-            "--mode", choices=MODES, default=os.getenv("MEMORY_MODE", "domain")
-        )
         if op == "hook":
             p.add_argument("--host", choices=AGENTS, default="codex")
         if op == "start":
@@ -522,17 +484,11 @@ def main():
     )
     a = parser.parse_args()
     if a.op == "worker":
-        return worker(a.directory)
+        return worker()
     if a.op == "download-model":
-        # The laya extra provides huggingface_hub. A lexical install does not need it.
+        # The embeddings extra provides huggingface_hub through transformers.
         from huggingface_hub import snapshot_download
 
-        snapshot_download(
-            MODEL,
-            revision=REV,
-            local_dir=a.directory,
-            allow_patterns=["*.json", "*.safetensors"],
-        )
         # The worker runs offline and loads the embedder from the Hugging Face cache.
         snapshot_download(
             EMBEDDER,
@@ -542,7 +498,7 @@ def main():
         return
     if a.op == "hook":
         try:
-            extra = hook(json.load(sys.stdin), a.mode, a.host)
+            extra = hook(json.load(sys.stdin), host=a.host)
         except (
             ValueError,
             OSError,
@@ -585,13 +541,12 @@ def main():
         return
     if a.op == "remind":
         # A hook must be fast and must never fail the Git operation.
-        os.environ["MEMORY_RETRIEVAL"] = "lexical"
         try:
             if not (store_folder(a.project) / "store.sqlite3").exists():
                 # No store for this repository and state folder. Create nothing.
                 return
             apply_settings(a.project)
-            line = reminder(Store(a.project))
+            line = reminder(Store(a.project, vectors=False))
         except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
             print(f"project-memory: no reminder: {exc}", file=sys.stderr)
             return
@@ -648,7 +603,7 @@ def main():
         print(f"project-memory {a.op}: cannot open the store: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     if a.op == "start":
-        result = s.start(a.task, a.prompt, a.mode, a.scope)
+        result = s.start(a.task, a.prompt, scopes=a.scope)
     elif a.op == "submit":
         check = shlex.split(a.check_command) if a.check_command else None
         result = s.submit(a.task, a.text, a.evidence, a.scope, a.kind, a.example, check)
@@ -708,7 +663,7 @@ def main():
         def labels(text: str) -> list[str]:
             # A domain tag skips the catalog words, and it can name an old domain.
             text = re.sub(r"@domain\([^)]*\)", " ", text)
-            scopes = classify(text, s.nodes, "domain")["scopes"]
+            scopes = classify(text, s.nodes)["scopes"]
             if not isinstance(scopes, list):
                 raise TypeError("The classifier returned no scope list.")
             return [str(scope) for scope in scopes]
@@ -765,7 +720,9 @@ def main():
         result = {
             "root": str(s.root),
             "domains": list(s.nodes),
-            "classifier": classify("Fix a regression", s.nodes, "domain"),
+            "classifier": classify("Fix a regression", s.nodes),
+            # The settings that the frozen configuration fixes. No setting can change them.
+            "frozen_settings": FIXED_SETTINGS,
             "settings": {
                 "file": str(path) if path.exists() else None,
                 "profile": found["profile"] if found else None,

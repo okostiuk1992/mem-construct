@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -12,15 +11,9 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from .cli import (
-    MEMORY_POLICY,
-    RULE_USE,
-    has_rule,
-    memory_data,
-    prompt_recall,
-)
+from .cli import MEMORY_POLICY, RULE_USE, memory_data
 from .install import FORWARDED
-from .store import Store, git, read_small_text
+from .store import Store
 
 MODEL = "gpt-6.2-sol"
 BUNDLED = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
@@ -146,68 +139,6 @@ def binary():
     raise FileNotFoundError("Set MEMORY_CODEX to the installed Codex executable.")
 
 
-def required_user_guidance():
-    """Read the base guidance when the user's global override explicitly requires it."""
-    home = Path(os.getenv("CODEX_HOME") or Path.home() / ".codex").expanduser()
-    base = home / "AGENTS.md"
-
-    try:
-        override = read_small_text(home / "AGENTS.override.md", 32768)
-        directive = re.match(
-            r"\s*Read `([^`\n]+)` before work(?: and follow its (?:relevant )?guidance)?\.(?=\s|$)",
-            override,
-            re.I,
-        )
-        if directive and Path(directive[1]).expanduser() == base:
-            content = read_small_text(base, 32768)
-            if content:
-                return (
-                    f"The harness read {directive[1]} before work. Its full text follows. "
-                    "Use this copy and read any other required files.\n\n"
-                    + content
-                    + "\n\nEnd of the user's base guidance.\n\n"
-                )
-    except (OSError, UnicodeError, RuntimeError):
-        pass
-    return ""
-
-
-def named_edit_target(cwd, request):
-    """Read one small tracked source file explicitly named for editing."""
-    if not re.search(
-        r"\b(?:add|change|edit|fix|implement|modify|patch|refactor|update)\b",
-        request,
-        re.I,
-    ):
-        return None
-    filenames = re.findall(
-        r"[\w./-]+\.(?:py|go|rs|jsx?|tsx?|java|kt|rb|swift|cpp|c|h)\b", request, re.I
-    )
-    names = {f.removeprefix("./") for f in filenames}
-    if len(names) != 1 or re.search(
-        r"\b(?:not|don't|never|without|avoid|skip)\b", request, re.I
-    ):
-        return None
-    name = names.pop()
-    if not re.fullmatch(r"[\w-]+\.\w+", name) or not re.search(
-        r"\b(?:in|edit|fix|modify|patch|refactor|update)\s+`?(?:\./)?"
-        + re.escape(name)
-        + r"`?(?=[\s,;:]|\.(?:\s|$)|$)",
-        request,
-        re.I,
-    ):
-        return None
-    try:
-        tracked = git(cwd, "ls-files", "--", name)
-    except subprocess.CalledProcessError:
-        return None
-    if tracked == name:
-        source = read_small_text(Path(cwd) / name, 2048)
-        if source and "\0" not in source:
-            return {"path": name, "text": source}
-    return None
-
-
 @contextmanager
 def isolated_home(skills: Sequence[Path] = ()) -> Iterator[Path]:
     """Yield a private CODEX_HOME that holds only a link to the user's sign-in file.
@@ -288,10 +219,10 @@ def run(
     }
 
 
-def task(cwd, prompt, task_id, mode, trace):
+def task(cwd, prompt, task_id, *, trace):
     store = Store(cwd)
-    labels = store.start(task_id, prompt, mode)
-    recalled = prompt_recall(store, cwd, task_id, prompt, mode, "initial")
+    labels = store.start(task_id, prompt)
+    recalled = store.recall(task_id, prompt, "initial")
     args = ["-m", "project_memory.cli", "--project", str(cwd), "mcp"]
     opts = [
         "-c",
@@ -308,23 +239,13 @@ def task(cwd, prompt, task_id, mode, trace):
                 "-c",
                 f"mcp_servers.project_memory.env.{key}=" + json.dumps(os.environ[key]),
             ]
-    if mode != "off":
-        instructions = MEMORY_POLICY + " " + RULE_USE
-        target = named_edit_target(cwd, prompt) if mode == "fixed" else None
-        if target:
-            prompt += (
-                "\n\nThe harness read the named edit target. Use this starting copy. "
-                "Group any remaining instruction and project reads.\n"
-                + json.dumps(target, ensure_ascii=False, separators=(",", ":"))
-            )
-        if mode in ("fixed", "laya") and has_rule(recalled):
-            prompt = required_user_guidance() + prompt
-        prompt += "\n\nProject memory:\n" + memory_data(recalled)
-        opts += [
-            "-c",
-            "developer_instructions=" + json.dumps(instructions),
-        ]
-    result = run(cwd, prompt, trace=trace, config=opts if mode != "off" else ())
+    instructions = MEMORY_POLICY + " " + RULE_USE
+    prompt += "\n\nProject memory:\n" + memory_data(recalled)
+    opts += [
+        "-c",
+        "developer_instructions=" + json.dumps(instructions),
+    ]
+    result = run(cwd, prompt, trace=trace, config=opts)
     return {
         **result,
         "task": task_id,

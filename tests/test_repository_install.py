@@ -18,6 +18,7 @@ from test_hybrid import HAS_VECTORS, FakeWorker
 
 from project_memory.catalog import catalog_overlaps, read_catalog
 from project_memory.store import (
+    FIXED_SETTINGS,
     SETTINGS_FILE,
     Store,
     apply_settings,
@@ -52,7 +53,10 @@ class RepositoryFixture(unittest.TestCase):
         # Only the settings of this test reach the CLI.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("MEMORY_")}
         self.env["MEMORY_STATE"] = str(self.base / "state")
-        self.env["MEMORY_SOCKET"] = str(self.base / "missing.sock")
+        # The frozen configuration needs the worker, so install checks that it answers.
+        self.worker = FakeWorker(self.base / "w.sock")
+        self.addCleanup(self.worker.close)
+        self.env["MEMORY_SOCKET"] = str(self.base / "w.sock")
         # Keep the global Git ignore file of this machine out of the ignore checks.
         self.env["GIT_CONFIG_GLOBAL"] = os.devnull
         self.env["XDG_CONFIG_HOME"] = str(self.base / "xdg")
@@ -170,7 +174,10 @@ class RepositoryInstallTests(RepositoryFixture):
         )
 
     def test_guarded_profile_without_worker_changes_nothing(self):
-        run = self.cli(self.main, "install", "--all-worktrees", "--profile", "guarded")
+        env = {**self.env, "MEMORY_SOCKET": str(self.base / "missing.sock")}
+        run = self.cli(
+            self.main, "install", "--all-worktrees", "--profile", "guarded", env=env
+        )
         self.assertEqual(run.returncode, 1)
         self.assertIn("The worker does not answer", run.stderr)
         self.assertFalse((self.folder / SETTINGS_FILE).exists())
@@ -179,24 +186,17 @@ class RepositoryInstallTests(RepositoryFixture):
 
     @unittest.skipUnless(HAS_VECTORS, "Needs sqlite-vec and SQLite extensions.")
     def test_guarded_profile_with_worker(self):
-        worker = FakeWorker(self.base / "w.sock")
-        self.addCleanup(worker.close)
-        env = {**self.env, "MEMORY_SOCKET": str(self.base / "w.sock")}
-        run = self.cli(self.main, "install", "--profile", "guarded", env=env)
+        run = self.cli(self.main, "install", "--profile", "guarded")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            json.loads(run.stdout)["settings"],
-            {
-                "MEMORY_CLASSIFIER": "rules-modules",
-                "MEMORY_RETRIEVAL": "hybrid",
-                "MEMORY_VECTOR_GUARD": "on",
-                "MEMORY_DOMAIN_PROPOSALS": "on",
-            },
+            json.loads(run.stdout)["settings"], {"MEMORY_DOMAIN_PROPOSALS": "on"}
         )
-        doctor = json.loads(self.cli(self.linked, "doctor", env=env).stdout)
+        doctor = json.loads(self.cli(self.linked, "doctor").stdout)
         self.assertEqual(doctor["problems"], [])
+        self.assertEqual(doctor["frozen_settings"], FIXED_SETTINGS)
         self.assertEqual(
-            doctor["settings"]["values"]["MEMORY_RETRIEVAL"]["source"], "settings file"
+            doctor["settings"]["values"]["MEMORY_DOMAIN_PROPOSALS"]["source"],
+            "settings file",
         )
         self.assertEqual([w["codex"] for w in doctor["worktrees"]], [True, False])
 
@@ -717,7 +717,7 @@ class RepositoryInstallTests(RepositoryFixture):
                     "profile": "default",
                     "settings": {
                         "MEMORY_CATALOG": ".memory/domains.json",
-                        "MEMORY_SOCKET": "/tmp/kept.sock",
+                        "MEMORY_SOCKET": str(self.base / "w.sock"),
                     },
                 }
             )
@@ -728,7 +728,7 @@ class RepositoryInstallTests(RepositoryFixture):
             json.loads(run.stdout)["settings"],
             {
                 "MEMORY_CATALOG": ".memory/domains.json",
-                "MEMORY_SOCKET": "/tmp/kept.sock",
+                "MEMORY_SOCKET": str(self.base / "w.sock"),
             },
         )
 
@@ -741,7 +741,8 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--profile", "default", "--no-catalog")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            json.loads(run.stdout)["settings"], {"MEMORY_SOCKET": "/tmp/kept.sock"}
+            json.loads(run.stdout)["settings"],
+            {"MEMORY_SOCKET": str(self.base / "w.sock")},
         )
 
     def test_doctor_reports_unreadable_files(self):
@@ -1314,16 +1315,17 @@ class ApplySettingsTests(unittest.TestCase):
         atomic(
             folder / SETTINGS_FILE,
             settings_text(
-                "guarded", {"MEMORY_RETRIEVAL": "hybrid", "MEMORY_VECTOR_GUARD": "on"}
+                "guarded",
+                {"MEMORY_RECALL_TOKEN_BUDGET": "1024", "MEMORY_DOMAIN_PROPOSALS": "on"},
             ),
         )
-        with patch.dict(os.environ, {"MEMORY_RETRIEVAL": "lexical"}):
-            os.environ.pop("MEMORY_VECTOR_GUARD", None)
+        with patch.dict(os.environ, {"MEMORY_RECALL_TOKEN_BUDGET": "512"}):
+            os.environ.pop("MEMORY_DOMAIN_PROPOSALS", None)
             self.assertEqual(
-                apply_settings(base / "repo", state), {"MEMORY_VECTOR_GUARD": "on"}
+                apply_settings(base / "repo", state), {"MEMORY_DOMAIN_PROPOSALS": "on"}
             )
-            self.assertEqual(os.environ["MEMORY_RETRIEVAL"], "lexical")
-            self.assertEqual(os.environ["MEMORY_VECTOR_GUARD"], "on")
+            self.assertEqual(os.environ["MEMORY_RECALL_TOKEN_BUDGET"], "512")
+            self.assertEqual(os.environ["MEMORY_DOMAIN_PROPOSALS"], "on")
             # A second read sets nothing new.
             self.assertEqual(apply_settings(base / "repo", state), {})
 

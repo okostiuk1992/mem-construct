@@ -12,9 +12,10 @@ import subprocess
 import tempfile
 import uuid
 from pathlib import Path
+from importlib import resources
 from typing import Any, NotRequired, TypedDict
 
-from .policy import choose_adaptive_action
+from .policy import ucb_action
 
 from .catalog import (
     EMBED_BATCH,
@@ -34,18 +35,15 @@ from .catalog import (
     terms,
 )
 
-ACTIONS = {
-    "recall1": 0.5,
-    "recall2": 0.5,
-    "recall3": 0.5,
-    "procedure": 0.3,
-    "retry": 0.1,
-    "consolidate": 0.0,
-    "forget": -0.1,
-    "skip": -0.2,
-    "cover": 0.5,
+# The frozen configuration is the only behavior. Its file is the one source of the values.
+FROZEN = json.loads((resources.files(__package__) / "frozen-config.json").read_text())
+# The freeze left learned wording at its default, off, so it is fixed too.
+FIXED_SETTINGS: dict[str, str] = {
+    **FROZEN["settings"],
+    "MEMORY_LEARNED_WORDING": "off",
 }
-MODES = ("off", "fixed", "rules", "laya", "domain")
+# Every new task uses this mode. Older stores can hold tasks of other modes.
+MODE = FIXED_SETTINGS["MEMORY_MODE"]
 # A pitfall records a verified failure cause, for example a helper that a fresh checkout leaves unchanged.
 KINDS = ("fact", "procedure", "decision", "fix", "rule", "pitfall")
 STOP_WORDS = frozenset(
@@ -106,36 +104,22 @@ VECTOR_MIN_SIMILARITY = 0.35
 VECTOR_NEIGHBORS = 8
 
 
-def retrieval_setting() -> str:
-    value = os.getenv("MEMORY_RETRIEVAL", "lexical")
-    if value not in ("lexical", "hybrid"):
-        raise ValueError("MEMORY_RETRIEVAL must be lexical or hybrid.")
-    return value
+def fixed_setting_problem(key: str, value: str) -> str | None:
+    """Name the problem when a value differs from the frozen configuration."""
+    if key in FIXED_SETTINGS and value != FIXED_SETTINGS[key]:
+        return (
+            f"{key}={value} is not supported. pebbletrail runs only the frozen "
+            f"configuration, {key}={FIXED_SETTINGS[key]}."
+        )
+    return None
 
 
-def initial_skip_setting() -> bool:
-    """Whether the learned first lookup may skip when the shipped ranking finds a record.
-
-    With "empty", the default, the first lookup skips only when the ranking finds no
-    record. In the 100-task run, each skip that had a candidate had the expected record
-    first. "learned" lets the policy skip, as before.
-    """
-    value = os.getenv("MEMORY_INITIAL_SKIP", "empty")
-    if value not in ("learned", "empty"):
-        raise ValueError("MEMORY_INITIAL_SKIP must be learned or empty.")
-    return value == "learned"
-
-
-def learned_wording_setting() -> bool:
-    """Whether the ranking also matches the wording of earlier verified tasks.
-
-    With "on", a task that passed teaches its first query to the record that a follow-up
-    search found, or to the single record of the vector fallback. The default is "off".
-    """
-    value = os.getenv("MEMORY_LEARNED_WORDING", "off")
-    if value not in ("off", "on"):
-        raise ValueError("MEMORY_LEARNED_WORDING must be off or on.")
-    return value == "on"
+def check_fixed_settings() -> None:
+    """Refuse an environment value that differs from the frozen configuration."""
+    for key in FIXED_SETTINGS:
+        value = os.environ.get(key)
+        if value is not None and (problem := fixed_setting_problem(key, value)):
+            raise ValueError(problem)
 
 
 def domain_proposals_setting() -> bool:
@@ -170,7 +154,7 @@ def checked_command(command: object) -> list[str]:
     return list(command)
 
 
-# prompt_query adds these lines to a prompt. The rest is the words of the user.
+# Older versions added these lines to a stored query. The rest is the words of the user.
 PROMPT_SUFFIXES = ("\nMatching verified rule: ", "\nVerified example reference: ")
 # An alias is a short phrase that a task uses for a domain.
 ALIAS_MAX_WORDS, ALIAS_MAX_CHARS, ALIASES_PER_PROPOSAL = 3, 40, 3
@@ -181,22 +165,6 @@ GENERIC_ALIAS_WORDS = frozenset(
     code bug error issue task change update test tests file files function class module
     project service data value values new old""".split()
 )
-
-
-def wording_words(text: str) -> set[str]:
-    """Return the words of a request that a record can learn: no stop or instruction words."""
-    return {
-        w
-        for w in terms(scope_text(text))
-        if len(w) > 1 and w not in STOP_WORDS and w not in INSTRUCTION_WORDS
-    }
-
-
-def vector_guard_setting() -> bool:
-    value = os.getenv("MEMORY_VECTOR_GUARD", "off")
-    if value not in ("off", "on"):
-        raise ValueError("MEMORY_VECTOR_GUARD must be off or on.")
-    return value == "on"
 
 
 def informative_words(text: str) -> set[str]:
@@ -249,22 +217,6 @@ def reference_ids(text):
     }
 
 
-def read_small_text(path, limit):
-    """Read a complete regular file without following its final symlink."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
-                return ""
-            data = os.read(fd, limit + 1)
-            return data.decode("utf-8") if len(data) == info.st_size else ""
-        finally:
-            os.close(fd)
-    except (OSError, UnicodeError):
-        return ""
-
-
 class RecallResult(TypedDict):
     task: str
     event: str
@@ -273,7 +225,6 @@ class RecallResult(TypedDict):
     scopes: list[str]
     records: list[dict[str, Any]]
     mode: str
-    document_rule_id: NotRequired[int]
     guidance: NotRequired[str]
     # The cosine similarity of each record that the vector fallback delivered.
     vector_scores: NotRequired[dict[str, float]]
@@ -318,17 +269,14 @@ PROFILE_SETTINGS = (
     "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_SOCKET",
 )
+# The settings of the frozen configuration stay valid in a settings file, with their
+# frozen values only, so files from earlier versions still load.
 # Machine paths, not profile values. A new profile keeps them from the current file.
 MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET")
 PROFILES: dict[str, dict[str, str]] = {
     "default": {},
-    # The leader of the live comparisons: harness-filenames+minilm-l6-guarded.
-    "guarded": {
-        "MEMORY_CLASSIFIER": "rules-modules",
-        "MEMORY_RETRIEVAL": "hybrid",
-        "MEMORY_VECTOR_GUARD": "on",
-        "MEMORY_DOMAIN_PROPOSALS": "on",
-    },
+    # The frozen configuration is always in effect. This profile also asks for aliases.
+    "guarded": {"MEMORY_DOMAIN_PROPOSALS": "on"},
 }
 
 
@@ -353,6 +301,8 @@ def read_settings(folder: Path) -> RepositorySettings | None:
     for key, value in settings.items():
         if key not in PROFILE_SETTINGS or not isinstance(value, str):
             raise ValueError(f"{path} has an unsupported setting: {key}.")
+        if problem := fixed_setting_problem(key, value):
+            raise ValueError(f"{path}: {problem}")
     return RepositorySettings(profile=data["profile"], settings=settings)
 
 
@@ -383,7 +333,13 @@ def apply_settings(
 
 
 class Store:
-    def __init__(self, cwd=".", state=None):
+    def __init__(self, cwd=".", state=None, *, vectors=True):
+        """Open the store of the repository at cwd.
+
+        vectors=False skips the vector index. Use it only to read records, as the
+        reminder hook does.
+        """
+        check_fixed_settings()
         self.root = Path(git(cwd, "rev-parse", "--show-toplevel"))
         folder = store_folder(cwd, state)
         self.folder = folder
@@ -405,19 +361,15 @@ class Store:
                     )
                     self.db.execute("PRAGMA user_version=1")
         self.nodes = catalog(self.root)
-        self.retrieval = retrieval_setting()
-        if self.retrieval == "hybrid":
+        if vectors:
             self._open_vectors()
             self.index_vectors()
 
     def _open_vectors(self):
         try:
-            # The vectors extra is optional. A lexical store never loads it.
             import sqlite_vec
         except ImportError as exc:
-            raise RuntimeError(
-                "Install the vectors extra to use MEMORY_RETRIEVAL=hybrid."
-            ) from exc
+            raise RuntimeError("Install sqlite-vec. The store needs it.") from exc
         if not hasattr(self.db, "enable_load_extension"):
             raise RuntimeError(
                 "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
@@ -698,16 +650,16 @@ class Store:
         ]
         return [self.inspect(memory) for memory in ids]
 
-    def start(self, task, prompt, mode="domain", scopes=None):
-        if mode not in MODES or not task or not prompt.strip():
-            raise ValueError("Supply a task, prompt, and supported mode.")
+    def start(self, task, prompt, *, scopes=None):
+        if not task or not prompt.strip():
+            raise ValueError("Supply a task and a prompt.")
         row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
         if row is None:
-            labels = classify(prompt, self.nodes, mode, scopes)
+            labels = classify(prompt, self.nodes, explicit=scopes)
             with self.db:
                 self.db.execute(
                     "INSERT OR IGNORE INTO tasks VALUES(?,?,?)",
-                    (task, json.dumps(labels), mode),
+                    (task, json.dumps(labels), MODE),
                 )
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
@@ -787,7 +739,7 @@ class Store:
     ):
         """Change a record. With expect, refuse when another process changed its status."""
         indexed = None
-        if self.retrieval == "hybrid" and operation in ("verify", "restore"):
+        if operation in ("verify", "restore"):
             # Embed outside the write transaction. The record can only become active here.
             before = self.inspect(memory)
             if example is not None and example.strip():
@@ -855,95 +807,13 @@ class Store:
                 )
             else:
                 raise ValueError("Invalid operation for this record.")
-            if self.retrieval == "hybrid":
-                if replaces is not None and operation == "verify":
-                    self._drop_vector(replaces)
-                if operation == "forget":
-                    self._drop_vector(memory)
-                elif indexed is not None:
-                    self._put_vector(memory, *indexed)
+            if replaces is not None and operation == "verify":
+                self._drop_vector(replaces)
+            if operation == "forget":
+                self._drop_vector(memory)
+            elif indexed is not None:
+                self._put_vector(memory, *indexed)
             return self.inspect(memory)
-
-    def prompt_query(self, cwd, prompt, mode):
-        if mode not in ("fixed", "laya") or reference_ids(prompt):
-            return prompt
-        files = re.findall(
-            r"\b(?:read|reference in)\s+`?(?:\./)?([\w-]+\.(?:md|txt))`?(?=[\s,;:]|\.(?:\s|$)|$)",
-            prompt,
-            re.I,
-        )
-        if len(set(files)) != 1:
-            return prompt
-        document = read_small_text(Path(cwd) / files[0], 8192)
-        keys = reference_ids(document)
-        if len(keys) == 1:
-            key = next(iter(keys))
-            hits = self.db.execute(
-                """SELECT verified FROM search JOIN memories ON id=search.rowid
-                JOIN examples ON memory=id WHERE search MATCH ? AND status='active'
-                AND verified IS NOT NULL""",
-                ('"' + " ".join(terms(key)) + '"',),
-            )
-            if any(key in reference_ids(row[0]) for row in hits):
-                return prompt + PROMPT_SUFFIXES[1] + key
-        elif mode == "fixed" and not keys and re.search(r"\brules?\b", prompt, re.I):
-            words = terms(document)[:128]
-            phrases = set()
-            for a, b, c in zip(words, words[1:], words[2:]):
-                if any(
-                    len(w) <= 2 or w in STOP_WORDS or w in INSTRUCTION_WORDS
-                    for w in (a, b, c)
-                ):
-                    continue
-                endings = {c}
-                if c.isascii() and c.isalpha() and not c.endswith(("ss", "us", "is")):
-                    endings.add(c[:-1] if c.endswith("s") else c + "s")
-                phrases.update(f'"{a} {b} {last}"' for last in endings)
-            if phrases:
-                matches = self.db.execute(
-                    """SELECT memories.text FROM search JOIN memories ON id=search.rowid
-                    JOIN examples ON memory=id WHERE search MATCH ? AND status='active'
-                    AND kind='rule' AND verified IS NOT NULL LIMIT 2""",
-                    (" OR ".join(sorted(phrases)),),
-                ).fetchall()
-                if len(matches) == 1:
-                    return prompt + PROMPT_SUFFIXES[0] + matches[0][0]
-        return prompt
-
-    def _learned_words(self) -> dict[int, set[str]]:
-        """Return the words that verified tasks taught each record.
-
-        The events and the outcomes are the only source, so a corrected verdict also
-        corrects the words. Only the events before the verdict count.
-        """
-        events: dict[str, list] = {}
-        for r in self.db.execute(
-            """SELECT o.task,o.steps,e.records,e.result FROM outcomes o
-            JOIN events e ON e.task=o.task WHERE o.success=1 ORDER BY o.task,e.seq"""
-        ):
-            rows = events.setdefault(r["task"], [])
-            if len(rows) < r["steps"]:
-                rows.append((json.loads(r["records"]), json.loads(r["result"])))
-        learned: dict[int, set[str]] = {}
-        for rows in events.values():
-            if not rows:
-                continue
-            first_ids, first = rows[0]
-            credited = None
-            for ids, _ in rows[1:]:
-                fresh = [m for m in ids if m not in first_ids]
-                if fresh:
-                    # The first new record of a follow-up search is the one the task found.
-                    credited = fresh[0]
-                    break
-            if credited is None and len(rows) == 1 and len(first_ids) == 1:
-                if first.get("vector_scores"):
-                    credited = first_ids[0]
-            if credited is not None:
-                learned.setdefault(credited, set()).update(
-                    wording_words(first.get("query", ""))
-                )
-        return learned
 
     def _rank(self, query, scopes, use_domains, procedure, focused=False, requested=()):
         tokens = terms(scope_text(query) if focused else query)
@@ -975,15 +845,6 @@ class Store:
             ):
                 hits[r["id"]] = 1 / (i + 1)
                 rows[r["id"]] = r
-        learned = self._learned_words() if focused and learned_wording_setting() else {}
-        taught = [m for m, ws in learned.items() if ws & wanted_words]
-        if taught:
-            for r in self.db.execute(
-                RECORDS
-                + """ WHERE m.status='active' AND m.id IN (SELECT value FROM json_each(?))""",
-                (json.dumps(taught),),
-            ):
-                rows.setdefault(r["id"], r)
 
         def parents(ids):
             return {self.nodes.get(k, {}).get("parent") or k for k in ids}
@@ -1020,16 +881,13 @@ class Store:
                 if references and r["example"]
                 else set()
             )
-            if focused and (score or r["id"] in taught):
+            if focused and score:
                 content = [
                     w
                     for w in terms(r["text"] + " " + (r["example"] or ""))
                     if w not in STOP_WORDS and len(w) > 1
                 ]
-                # Learned words count as shared words, not as phrases of the record.
-                shared = wanted_words.intersection(
-                    {*content, *learned.get(r["id"], ())}
-                )
+                shared = wanted_words.intersection(content)
                 if (
                     not matched_refs
                     and len(words) > 2
@@ -1071,38 +929,6 @@ class Store:
             unique.setdefault(key, record)
         return list(unique.values())
 
-    def _fixed_initial(self, records, query, scopes):
-        if (
-            len(records) != 2
-            or len(scopes) != 1
-            or scopes[0] not in self.nodes
-            or reference_ids(query)
-        ):
-            return records
-        first, second = records
-        scope = scopes[0]
-        if (
-            first["kind"] != "rule"
-            or second["kind"] != "rule"
-            or scope not in json.loads(first["scopes"])
-        ):
-            return records
-        others = json.loads(second["scopes"])
-        family = self.nodes[scope].get("parent") or scope
-        if any(
-            s not in self.nodes or (self.nodes[s].get("parent") or s) == family
-            for s in others
-        ):
-            return records
-        words = set(terms(scope_text(query))) - STOP_WORDS - INSTRUCTION_WORDS
-
-        def matched(record):
-            return words.intersection(
-                terms(record["text"] + " " + (record["example"] or ""))
-            )
-
-        return [first] if matched(second) < matched(first) else records
-
     def _credited(self, task_state, available):
         # Attribute one verified outcome per task and action. Ignore searches after that verdict.
         rows = self.db.execute(
@@ -1119,12 +945,7 @@ class Store:
         return {r["action"]: r for r in rows if r["action"] in available}
 
     def _adaptive_action(self, task_state, available):
-        policy = os.getenv("MEMORY_ADAPTIVE_POLICY", "ucb")
-        if policy not in ("greedy", "ucb"):
-            raise ValueError("MEMORY_ADAPTIVE_POLICY must be greedy or ucb.")
-        return choose_adaptive_action(
-            policy, self._credited(task_state, available), available
-        )
+        return ucb_action(self._credited(task_state, available), available)
 
     def _select(self, ranked, count, cover):
         # UTF-8 bytes conservatively bound byte-tokenized text without a tokenizer download.
@@ -1216,31 +1037,21 @@ class Store:
                 current["example"] = record["example"]
             if current not in refreshed:
                 refreshed.append(current)
-        if mode in ("laya", "domain") or (
-            mode == "rules" and result["action"] == "cover"
-        ):
-            refreshed = self._select(refreshed, len(refreshed), [])
+        refreshed = self._select(refreshed, len(refreshed), [])
         result["mode"] = mode
         return {**result, "records": refreshed}
 
-    def _lookup_scopes(self, labels, mode, query, seq):
+    def _lookup_scopes(self, labels, query, seq):
         """Return the scopes, the cover scopes, and the preferred scopes of one lookup."""
-        adaptive = mode in ("laya", "domain")
         scopes = labels["scopes"]
         requested = labels.get("requested_scopes", [])
-        tagged = (
-            tagged_scopes(query, self.nodes)
-            if mode in ("rules", "laya", "domain")
-            else None
-        )
-        if adaptive and seq:
+        tagged = tagged_scopes(query, self.nodes)
+        if seq:
             # Use the new search terms. A follow-up can cross the initial task boundary.
             scopes = tagged or rule_labels(query, self.nodes)[1]
             requested = scopes
-        cover = requested if adaptive and len(requested) > 1 else []
+        cover = requested if len(requested) > 1 else []
         prefer = cover or [s for s in tagged or () if s not in ("unknown", "project")]
-        if mode == "rules":
-            cover = prefer
         return scopes, cover, prefer
 
     def _fallback_can_run(self, labels, query):
@@ -1250,10 +1061,10 @@ class Store:
         This check reads the store outside the write transaction, so the query is embedded
         only when the vector search can deliver a record.
         """
-        scopes, _, prefer = self._lookup_scopes(labels, "domain", query, 0)
+        scopes, _, prefer = self._lookup_scopes(labels, query, 0)
         if self._rank(query, scopes, True, False, True, prefer):
             return False
-        return not (vector_guard_setting() and self._shares_informative_word(query))
+        return not self._shares_informative_word(query)
 
     def recall(
         self, task: str, query: str, event: str | None = None, stuck: bool = False
@@ -1262,7 +1073,7 @@ class Store:
             raise ValueError("Supply a recall query.")
         event = event or uuid.uuid4().hex
         query_vector = None
-        if self.retrieval == "hybrid" and not stuck:
+        if not stuck:
             # The vector fallback applies to the first lookup of a domain-mode task. Embed
             # outside the write transaction, and check the conditions again inside it. If
             # another process changes the records between the two checks, this lookup has
@@ -1274,7 +1085,7 @@ class Store:
             ).fetchone()
             if (
                 first
-                and first[0] == "domain"
+                and first[0] == MODE
                 and self._fallback_can_run(json.loads(first[1]), query)
             ):
                 vectors = embed([query[:2000]])
@@ -1285,6 +1096,11 @@ class Store:
             prior = self.db.execute(
                 "SELECT result FROM events WHERE task=? AND event=?", (task, event)
             ).fetchone()
+            if t["mode"] != MODE:
+                raise ValueError(
+                    f"Task {task} uses the {t['mode']} mode, which pebbletrail no longer "
+                    "supports. Start a new task."
+                )
             if prior:
                 return self._replay(json.loads(prior[0]), t["mode"])
             labels, mode = json.loads(t["labels"]), t["mode"]
@@ -1294,21 +1110,16 @@ class Store:
             size = self.one("SELECT count(*) AS n FROM memories WHERE status='active'")[
                 "n"
             ]
-            adaptive = mode in ("laya", "domain")
-            scopes, cover, prefer = self._lookup_scopes(labels, mode, query, seq)
+            scopes, cover, prefer = self._lookup_scopes(labels, query, seq)
             parts = [labels["kind"], min(seq, 2), bool(stuck), min(size // 10, 5)]
-            state = json.dumps(
-                parts + [mode, bool(cover)] if adaptive or cover else parts
-            )
-            candidates = self._rank(
-                query, scopes, mode == "domain", False, mode != "off", prefer
-            )
+            state = json.dumps(parts + [mode, bool(cover)])
+            candidates = self._rank(query, scopes, True, False, True, prefer)
             available = ["recall1", "recall2", "recall3"]
             if any(r["kind"] == "procedure" for r in candidates):
                 available.append("procedure")
             if stuck:
                 available.append("retry")
-            if not cover and (mode == "rules" or (adaptive and (seq or stuck))):
+            if not cover and (seq or stuck):
                 dup = self.db.execute("""SELECT min(id) AS keep,max(id) AS drop_id FROM memories
                      LEFT JOIN examples ON memory=id WHERE status='active' AND pinned=0
                      GROUP BY text,scopes,kind,verified HAVING count(*)>1 LIMIT 1""").fetchone()
@@ -1320,89 +1131,43 @@ class Store:
                 if stale:
                     available.append("forget")
             available.append("skip")
-            if mode in ("off", "fixed"):
-                action = "skip" if mode == "off" else "recall2"
-            elif cover:
+            if cover:
                 action = "cover"
-            elif adaptive:
-                initial = os.getenv("MEMORY_ADAPTIVE_INITIAL", "learned")
-                if initial not in ("fixed", "learned", "three"):
-                    raise ValueError(
-                        "MEMORY_ADAPTIVE_INITIAL must be fixed, learned, or three."
-                    )
-                if not seq and not stuck and initial == "learned" and candidates:
-                    # The policy learns how many records the first lookup returns.
-                    first = ["recall1", "recall2", "recall3"]
-                    if initial_skip_setting():
-                        first.append("skip")
-                    action = self._adaptive_action(state, first)
-                elif not seq and not stuck:
-                    # "three" tests the depth that the learned lookup settles on, with no policy.
-                    depth = "recall3" if initial == "three" else "recall1"
-                    action = depth if candidates else "skip"
-                else:
-                    if stuck:
-                        available.remove("retry")
-                        available.insert(0, "retry")
-                    action = self._adaptive_action(state, available)
+            elif not seq and not stuck and candidates:
+                # The policy learns how many records the first lookup returns. It skips
+                # only when the shipped ranking finds no record.
+                action = self._adaptive_action(state, ["recall1", "recall2", "recall3"])
+            elif not seq and not stuck:
+                action = "skip"
             else:
-                counts = dict(
-                    self.db.execute(
-                        """SELECT action,count(*) FROM events JOIN tasks ON tasks.id=events.task
-                   WHERE state=? AND mode NOT IN ('fixed','off') GROUP BY action""",
-                        (state,),
-                    )
-                )
-                qs = dict(
-                    self.db.execute(
-                        "SELECT action,q FROM policy WHERE state=?", (state,)
-                    )
-                )
-                total = sum(counts.values())
-
-                def score(a):
-                    n = counts.get(a, 0)
-                    return (
-                        qs.get(a, ACTIONS[a]) + 1.4 * math.sqrt(math.log(total + 1) / n)
-                        if n
-                        else math.inf
-                    )
-
-                action = max(available, key=score)
+                if stuck:
+                    available.remove("retry")
+                    available.insert(0, "retry")
+                action = self._adaptive_action(state, available)
             if action == "consolidate":
                 self.db.execute(
                     "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
                     tuple(dup),
                 )
-                if self.retrieval == "hybrid":
-                    self._drop_vector(dup[1])
+                self._drop_vector(dup[1])
             if action == "forget":
                 self.db.execute(
                     "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
                     (stale[0],),
                 )
-                if self.retrieval == "hybrid":
-                    self._drop_vector(stale[0])
+                self._drop_vector(stale[0])
             ranked = candidates
-            if action == "retry" and (not adaptive or not candidates):
+            if action == "retry" and not candidates:
                 initial = self.db.execute(
                     "SELECT result FROM events WHERE task=? ORDER BY seq LIMIT 1",
                     (task,),
                 ).fetchone()
                 if initial:
                     retry_query = query + " " + json.loads(initial[0]).get("query", "")
-                    ranked = self._rank(
-                        retry_query, scopes, mode == "domain", False, adaptive
-                    )
+                    ranked = self._rank(retry_query, scopes, True, False, True)
             if action in ("procedure", "forget", "consolidate"):
-                ranked = self._rank(
-                    query,
-                    scopes,
-                    mode == "domain",
-                    action == "procedure",
-                    True,
-                )
-            if adaptive and action == "retry" and seq and ranked:
+                ranked = self._rank(query, scopes, True, action == "procedure", True)
+            if action == "retry" and seq and ranked:
                 seen = {
                     r[0]
                     for r in self.db.execute(
@@ -1423,22 +1188,13 @@ class Store:
                 elif ranked[0]["id"] in seen and fresh:
                     ranked = [ranked[0], *fresh]
             count = {"recall1": 1, "recall3": 3, "cover": 1, "skip": 0}.get(action, 2)
-            records = (
-                self._select(ranked, count, prefer)
-                if (adaptive or cover) and count
-                else ranked[:count]
-            )
-            if mode == "fixed" and not seq and not stuck:
-                records = self._fixed_initial(records, query, scopes)
+            records = self._select(ranked, count, prefer) if count else []
             vector_scores = {}
             if (
                 query_vector is not None
-                and mode == "domain"
                 and not seq
                 and not candidates
-                and not (
-                    vector_guard_setting() and self._shares_informative_word(query)
-                )
+                and not self._shares_informative_word(query)
             ):
                 # The shipped ranking found nothing. Deliver the nearest record above the cutoff.
                 records, vector_scores = self._vector_fallback(query_vector)
@@ -1658,9 +1414,6 @@ class Store:
             raise ValueError("Uncached input tokens must be a nonnegative integer.")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            previous = self.db.execute(
-                "SELECT success FROM outcomes WHERE task=?", (task,)
-            ).fetchone()
             if uncached_tokens is not None:
                 self.db.execute(
                     """INSERT INTO costs(task,uncached) VALUES(?,?)
@@ -1675,43 +1428,4 @@ class Store:
                 ON CONFLICT(task) DO UPDATE SET success=excluded.success,evidence=excluded.evidence""",
                 (task, success, evidence, steps),
             )
-            mode = self.one("SELECT mode FROM tasks WHERE id=?", (task,))["mode"]
-            if mode not in ("off", "fixed") and (
-                previous is None or previous["success"] != success
-            ):
-                self._update_policy(task, rebuild=previous is not None)
         return {"task": task, "success": success}
-
-    def _update_policy(self, task, rebuild):
-        # A correction changes the starting value of later updates for the same state.
-        if rebuild:
-            self.db.execute("DELETE FROM policy")
-            outcomes = self.db.execute("""SELECT outcomes.* FROM outcomes JOIN tasks ON tasks.id=task
-                WHERE mode NOT IN ('off','fixed') ORDER BY seq""")
-        else:
-            outcomes = self.db.execute("SELECT * FROM outcomes WHERE task=?", (task,))
-        values = {}
-        for o in outcomes:
-            reward = 1 + 0.3 * max(0, 1 - o["steps"] / 30) if o["success"] else -0.5
-            for i, r in enumerate(
-                self.db.execute(
-                    "SELECT state,action FROM events WHERE task=? ORDER BY seq LIMIT ?",
-                    (o["task"], o["steps"]),
-                ).fetchall()[::-1]
-            ):
-                key = tuple(r)
-                if key not in values:
-                    saved = (
-                        None
-                        if rebuild
-                        else self.db.execute(
-                            "SELECT q FROM policy WHERE state=? AND action=?", key
-                        ).fetchone()
-                    )
-                    values[key] = ACTIONS[r["action"]] if saved is None else saved[0]
-                old = values[key]
-                values[key] = old + 0.15 * (0.9**i * reward - old)
-        self.db.executemany(
-            """INSERT INTO policy VALUES(?,?,?) ON CONFLICT(state,action) DO UPDATE SET q=excluded.q""",
-            [(s, a, q) for (s, a), q in values.items()],
-        )

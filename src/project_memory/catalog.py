@@ -1,6 +1,5 @@
 """Classify work against stable IDs in the project's domain catalog."""
 
-import hashlib
 import json
 import math
 import os
@@ -9,10 +8,8 @@ import socket
 import subprocess
 import time
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, cast
 
-MODEL = "convaiinnovations/laya-typed-decisions"
-REV = "3903ff997712bd73ccb2dc879262dac8f0d443bb"
 # Phase 2 selected this embedder. The worker loads this revision from the local cache.
 EMBEDDER = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDER_REV = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
@@ -20,9 +17,9 @@ EMBEDDER_ID = f"{EMBEDDER}@{EMBEDDER_REV}"
 EMBEDDING_DIM = 384
 # The worker answers at most this many texts per embedding request.
 EMBED_BATCH = 32
-# Keywords first, then module names as weak evidence when the keywords find no domain.
+# The frozen classifier: keywords first, then module names as weak evidence when the
+# keywords find no domain. Each label records this name in classifier_override.
 MODULE_CLASSIFIER = "rules-modules"
-RULE_CLASSIFIERS = ("rules", MODULE_CLASSIFIER)
 KINDS = {
     "fix": "fix repair regression bug incorrect",
     "feature": "add implement introduce support create",
@@ -244,12 +241,6 @@ def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     return rows
 
 
-def description(node):
-    return " ".join(
-        [node["name"], node.get("description", ""), *node.get("aliases", [])]
-    )
-
-
 def scope_ids(nodes, values):
     ids = sorted(set(values or ["unknown"]))
     if set(ids) - nodes.keys() - {"project", "unknown"}:
@@ -376,102 +367,20 @@ def module_scopes(prompt, nodes):
     return sorted({names[m.casefold()] for m in modules if m.casefold() in names})
 
 
-def model_labels(agent, prompt, nodes):
-    def choice(options, instruction):
-        return {"type": "choice", "criteria": options, "instructions": instruction}
-
-    questions = {"kind": choice(KINDS, "Which kind of engineering work is requested?")}
-    for key, node in nodes.items():
-        if not node.get("parent"):
-            questions["domain." + key] = {
-                "type": "noul",
-                "instructions": "Does the requested work concern this business domain? "
-                + description(node),
-            }
-    answers = agent.predict(prompt, questions)["answers"]
-    kind = answers["kind"]
-    labels = []
-    for key in nodes:
-        answer = answers.get("domain." + key, {})
-        if answer.get("noul", 0) >= 0.5 and not answer.get("abstain"):
-            children = {
-                k: description(n) for k, n in nodes.items() if n.get("parent") == key
-            }
-            if children:
-                options = {**children, "unknown": "No specific subdomain is clear."}
-                sub = agent.predict(
-                    prompt, {"sub": choice(options, "Which subdomain best applies?")}
-                )["answers"]["sub"]
-                if not sub.get("abstain") and sub["choice"] in children:
-                    labels.append(sub["choice"])
-                    continue
-            labels.append(key)
-    return {
-        "kind": "other" if kind.get("abstain") else kind["choice"],
-        "scopes": labels or ["unknown"],
-        "confidence": kind.get("confidence"),
-        "classifier": "laya",
-        "revision": REV,
-    }
-
-
-def kind_threshold():
-    """Return the opt-in Laya confidence below which a keyword kind is preferred."""
-    value = os.environ.get("MEMORY_LAYA_MIN_KIND_CONFIDENCE", "")
-    if not value:
-        return None
-    threshold = float(value)
-    if not 0 <= threshold <= 1:
-        raise ValueError("MEMORY_LAYA_MIN_KIND_CONFIDENCE must be between 0 and 1.")
-    return threshold
-
-
-class ClassifierReply(TypedDict):
-    classifier: str
-    kind: str
-    scopes: list[str]
-    confidence: NotRequired[float | None]
-
-
-def parse_classifier_reply(value: object) -> ClassifierReply:
-    if not isinstance(value, dict):
-        raise ValueError("The classifier returned an invalid reply.")
-    confidence = value.get("confidence")
-    if (
-        value.get("classifier") != "laya"
-        or not isinstance(value.get("kind"), str)
-        or value["kind"] not in KINDS
-        or not isinstance(value.get("scopes"), list)
-        or not all(isinstance(scope, str) for scope in value["scopes"])
-        or (
-            confidence is not None
-            and (type(confidence) not in (int, float) or not 0 <= confidence <= 1)
-        )
-    ):
-        raise ValueError("The classifier returned invalid labels.")
-    return cast(ClassifierReply, value)
-
-
 def classify(
     prompt: str,
     nodes: dict[str, dict[str, Any]],
-    mode: str,
+    *,
     explicit: list[str] | None = None,
 ) -> dict[str, object]:
     start = time.monotonic()
     kind, scopes = rule_labels(prompt, nodes)
     if explicit is None:
         explicit = tagged_scopes(prompt, nodes)
-    classifier = os.environ.get("MEMORY_CLASSIFIER", "rules")
     # Module names count when the rules found no domain, or only background domains.
     weak_rules = scopes == ["unknown"] or all(is_background(nodes, k) for k in scopes)
     from_modules = False
-    if (
-        classifier == MODULE_CLASSIFIER
-        and mode in ("laya", "domain")
-        and explicit is None
-        and weak_rules
-    ):
+    if explicit is None and weak_rules:
         named = [k for k in module_scopes(prompt, nodes) if k not in scopes]
         if named:
             ruled = [k for k in scopes if k != "unknown"]
@@ -479,8 +388,7 @@ def classify(
             from_modules = combined != ruled
             scopes = combined
     requested = scope_ids(nodes, explicit if explicit is not None else scopes)
-    model_nodes = nodes if mode == "domain" and explicit is None else {}
-    # Each label records its source, so an evaluation can attribute it to Laya or to keywords.
+    # Each label records its source, so an evaluation can attribute it.
     result: dict[str, object] = {
         "kind": kind,
         "scopes": scopes,
@@ -488,45 +396,8 @@ def classify(
         "confidence": None,
         "kind_source": "rules",
         "scope_source": "module_name" if from_modules else "rules",
+        "classifier_override": MODULE_CLASSIFIER,
     }
-    use_model = classifier not in RULE_CLASSIFIERS
-    threshold = kind_threshold()
-    if mode in ("laya", "domain") and use_model:
-        try:
-            with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(float(os.environ.get("MEMORY_CLASSIFY_TIMEOUT", "8")))
-                client.connect(str(worker_socket()))
-                client.sendall(
-                    json.dumps([scope_text(prompt[:8000]), model_nodes]).encode()
-                    + b"\n"
-                )
-                with client.makefile("rb") as stream:
-                    reply = parse_classifier_reply(
-                        json.loads(stream.readline(1_000_000))
-                    )
-            reply["scopes"] = scope_ids(nodes, foreground(nodes, reply["scopes"]))
-            result = dict(reply)
-            result["kind_source"] = "model"
-            result["scope_source"] = "model" if model_nodes else "rules"
-            if result["scopes"] == ["unknown"] and scopes != ["unknown"]:
-                result["scopes"] = scopes
-                result["scope_source"] = "catalog_alias"
-            elif result["scopes"] == ["unknown"]:
-                result["scope_source"] = "rules"
-            confidence = reply.get("confidence")
-            if (
-                threshold is not None
-                and kind != "other"
-                and result["kind"] != kind
-                and (confidence is None or confidence < threshold)
-            ):
-                result["model_kind"] = result["kind"]
-                result["kind"] = kind
-                result["kind_source"] = "rules_low_confidence"
-        except (OSError, ValueError) as exc:
-            result["fallback"] = type(exc).__name__
-    elif mode in ("laya", "domain"):
-        result["classifier_override"] = classifier
     if explicit is not None:
         result["scopes"] = requested
         result["scope_source"] = "explicit_tag"
@@ -536,6 +407,7 @@ def classify(
 
 
 def worker_socket():
+    # The name comes from the earlier Laya worker. Settings and running workers use it.
     return Path(
         os.environ.get(
             "MEMORY_SOCKET", str(Path.home() / ".local/state/project-memory/laya.sock")
@@ -581,14 +453,15 @@ def embed(
         return None
 
 
-def worker(model_dir):
+def worker():
+    """Serve embeddings of the pinned embedder through a private Unix socket."""
     import fcntl
     import socketserver
 
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
-    import laya
     import torch
+    from transformers import AutoModel, AutoTokenizer
 
     torch.set_num_threads(min(4, torch.get_num_threads()))
 
@@ -596,23 +469,8 @@ def worker(model_dir):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        checkpoint = Path(model_dir).resolve(strict=True) / "model.safetensors"
-        with checkpoint.open("rb") as weights:
-            if (
-                hashlib.file_digest(weights, "sha256").hexdigest()
-                != "4fa56de72383a9d3efa9cfa78955733c81b9fc8067a587ca4beb82c78107a24e"
-            ):
-                raise ValueError(
-                    "The local weights do not match the pinned Laya checkpoint."
-                )
-        # Laya also accepts "mps" on Apple silicon. The default keeps recorded results comparable.
-        agent = laya.load(
-            str(Path(model_dir).resolve(strict=True)),
-            device=os.environ.get("MEMORY_LAYA_DEVICE", "cpu"),
-            vegaml=False,
-        )
-
-        encoder: dict[str, Any] = {}
+        tokenizer = AutoTokenizer.from_pretrained(EMBEDDER, revision=EMBEDDER_REV)
+        model = AutoModel.from_pretrained(EMBEDDER, revision=EMBEDDER_REV).eval()
 
         def vectors(texts):
             if (
@@ -621,17 +479,7 @@ def worker(model_dir):
                 or not all(isinstance(t, str) for t in texts)
             ):
                 raise ValueError("Send 1 to 32 texts to embed.")
-            if not encoder:
-                # Load the embedder on first use. A worker for Laya alone never loads it.
-                from transformers import AutoModel, AutoTokenizer
-
-                encoder["tokenizer"] = AutoTokenizer.from_pretrained(
-                    EMBEDDER, revision=EMBEDDER_REV
-                )
-                encoder["model"] = AutoModel.from_pretrained(
-                    EMBEDDER, revision=EMBEDDER_REV
-                ).eval()
-            batch = encoder["tokenizer"](
+            batch = tokenizer(
                 [t[:8000] for t in texts],
                 padding=True,
                 truncation=True,
@@ -639,7 +487,7 @@ def worker(model_dir):
                 return_tensors="pt",
             )
             with torch.inference_mode():
-                hidden = encoder["model"](**batch).last_hidden_state
+                hidden = model(**batch).last_hidden_state
                 # Mean pooling over real tokens, as the sentence-transformers model defines.
                 mask = batch["attention_mask"].unsqueeze(-1).to(hidden.dtype)
                 pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
@@ -650,11 +498,9 @@ def worker(model_dir):
             def handle(self):
                 try:
                     request = json.loads(self.rfile.readline(1_000_000))
-                    if isinstance(request, dict) and "embed" in request:
-                        reply = vectors(request["embed"])
-                    else:
-                        prompt, nodes = request
-                        reply = model_labels(agent, prompt, nodes)
+                    if not isinstance(request, dict) or "embed" not in request:
+                        raise ValueError("Send an embed request.")
+                    reply = vectors(request["embed"])
                 except Exception as exc:
                     reply = {"error": type(exc).__name__}
                 self.wfile.write(json.dumps(reply).encode() + b"\n")

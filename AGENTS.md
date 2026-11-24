@@ -12,7 +12,7 @@ For a substantial change, trace the affected entry points and their callers befo
 Use the read-only `explorer` role for a bounded investigation when delegation is authorized.
 Use the Python version in `.python-version` and the Poetry version specified in `pyproject.toml`.
 Run `make setup` to install the locked development environment.
-Run `make setup EXTRAS=laya` for checks that use the Laya classifier.
+Run `make setup EXTRAS=embeddings` for checks that need the worker.
 Run `make lock` after changing dependency requirements. Review and include the resulting `poetry.lock` changes.
 After validation, use the read-only `reviewer` role when delegation is authorized.
 Confirm each finding against the source. Rerun affected checks after a fix.
@@ -24,6 +24,7 @@ Confirm each finding against the source. Rerun affected checks after a fix.
 - Keep verification and persistence rules in `Store`. Keep CLI, hook, and MCP input validation at their existing boundaries.
 - Use one authoritative source for each stored fact. Preserve compatibility with existing SQLite stores, tool payloads, and benchmark reports.
 - Keep the import package `project_memory`, the `MEMORY_*` settings, the state folder, and the install markers. Existing stores and installs use them.
+- Run only the frozen configuration. `src/project_memory/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
 - Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
 - Add type annotations to new interfaces. Validate external data before narrowing its type.
 - Keep imports at module scope. Explain a local import when it avoids a cycle or defers an optional dependency.
@@ -38,7 +39,7 @@ Confirm each finding against the source. Rerun affected checks after a fix.
 - Exercise changed behavior through its normal entry point. Use raw inputs when testing CLI, hook, or MCP parsing.
 - For changed persistence or state transitions, cover relevant older stores, retries, partial failures, and project isolation.
 - Keep new checks reachable through an existing Make target or a documented evaluation command.
-- For retrieval, classifier, or policy changes, run the affected evaluation in memory-harness with this checkout.
+- For retrieval, classifier, or policy changes, run `make live-deliveries` and `make screen-built` in memory-harness before and after the change.
 - Diagnose failures and rerun the original check after a fix. Report baseline failures and checks that could not run.
 
 ## Writing

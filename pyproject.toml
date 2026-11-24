@@ -7,12 +7,12 @@ name = "pebbletrail"
 version = "0.1.0"
 description = "Verified project memory for coding agents"
 requires-python = ">=3.11"
-dependencies = ["mcp>=1.12,<2"]
+# The store keeps a sqlite-vec index. It needs a Python that loads SQLite extensions.
+dependencies = ["mcp>=1.12,<2", "sqlite-vec>=0.1.9,<0.2"]
 
 [project.optional-dependencies]
-laya = ["laya @ git+https://github.com/NandhaKishorM/laya.git@416dd9ed20da2d43fc40e23712e9adceefabf634"]
-# The vector index for MEMORY_RETRIEVAL=hybrid. It needs a Python that loads SQLite extensions.
-vectors = ["sqlite-vec>=0.1.9,<0.2"]
+# The worker computes the embeddings of the frozen configuration.
+embeddings = ["torch>=2.15,<3", "transformers>=5.23,<6"]
 
 [project.scripts]
 pebbletrail = "project_memory.cli:main"
@@ -34,6 +34,6 @@ files = ["src/project_memory"]
 python_version = "3.11"
 
 [[tool.mypy.overrides]]
-module = ["huggingface_hub", "laya", "sqlite_vec", "torch", "transformers"]
+module = ["huggingface_hub", "sqlite_vec", "torch", "transformers"]
 ignore_missing_imports = true
 follow_imports = "skip"

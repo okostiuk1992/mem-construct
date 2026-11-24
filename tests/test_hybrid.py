@@ -1,4 +1,4 @@
-"""Module-name labels and the derived sqlite-vec index behind MEMORY_RETRIEVAL=hybrid."""
+"""Module-name labels and the derived sqlite-vec index of hybrid retrieval."""
 
 import hashlib
 import json
@@ -20,8 +20,6 @@ from project_memory.catalog import (
     EMBEDDER,
     EMBEDDER_ID,
     EMBEDDER_REV,
-    MODEL,
-    REV,
     EMBEDDING_DIM,
     embed,
     module_scopes,
@@ -29,7 +27,7 @@ from project_memory.catalog import (
 )
 from project_memory.cli import hook
 from project_memory.cli import main as cli_main
-from project_memory.store import Store, vector_guard_setting, vector_min_similarity
+from project_memory.store import Store, vector_min_similarity
 
 try:
     import sqlite_vec  # noqa: F401
@@ -101,8 +99,6 @@ class Repositories(unittest.TestCase):
         self.env = {
             "MEMORY_STATE": str(self.base / "state"),
             "MEMORY_SOCKET": str(self.base / "w.sock"),
-            "MEMORY_CLASSIFIER": "rules-modules",
-            "MEMORY_RETRIEVAL": "hybrid",
         }
         env = patch.dict(os.environ, self.env)
         env.start()
@@ -117,7 +113,7 @@ class Repositories(unittest.TestCase):
         return root
 
     def verified(self, store, text, scope, task="seed"):
-        store.start(task, "Record project rules.", "fixed")
+        store.start(task, "Record project rules.")
         mid = store.submit(task, text, "Maintainer check.", [scope], "rule")["id"]
         store.edit(mid, "verify", "Confirmed.", example=text)
         return mid
@@ -127,32 +123,20 @@ class Repositories(unittest.TestCase):
 
 
 class ModuleNameTests(Repositories):
-    def setUp(self):
-        super().setUp()
-        # Module-name labels do not need the vector index or the vectors extra.
-        env = patch.dict(os.environ, {"MEMORY_RETRIEVAL": "lexical"})
-        env.start()
-        self.addCleanup(env.stop)
-
     def test_module_names_label_only_when_keywords_find_no_domain(self):
         store = Store(self.root)
-        labels = store.start("t1", "Fix the total in shipping.py", "domain")
+        labels = store.start("t1", "Fix the total in shipping.py")
         self.assertEqual(labels["scopes"], ["s"])
         self.assertEqual(labels["scope_source"], "module_name")
         self.assertEqual(labels["classifier_override"], "rules-modules")
         # Keywords in the prose win over the module name.
-        labels = store.start("t2", "Fix billing rounding in shipping.py", "domain")
+        labels = store.start("t2", "Fix billing rounding in shipping.py")
         self.assertEqual((labels["scopes"], labels["scope_source"]), (["b"], "rules"))
         # An explicit tag wins over both.
-        labels = store.start("t3", "Fix @domain(b) in shipping.py", "domain")
+        labels = store.start("t3", "Fix @domain(b) in shipping.py")
         self.assertEqual(labels["scope_source"], "explicit_tag")
 
-    def test_the_default_classifier_ignores_module_names(self):
-        with patch.dict(os.environ, {"MEMORY_CLASSIFIER": "rules"}):
-            labels = Store(self.root).start(
-                "t", "Fix the total in shipping.py", "domain"
-            )
-        self.assertEqual(labels["scopes"], ["unknown"])
+    def test_module_scopes_name_the_domain_of_a_module(self):
         self.assertEqual(module_scopes("see Billing.py and x.py", CATALOG_NODES), ["b"])
 
 
@@ -194,7 +178,7 @@ class HybridStoreTests(Repositories):
     def test_the_fallback_delivers_the_nearest_record_when_the_domain_finds_nothing(
         self,
     ):
-        self.store.start("task", "parcel heavy limit", "domain")
+        self.store.start("task", "parcel heavy limit")
         result = self.store.recall("task", "parcel heavy limit", "initial")
         self.assertEqual([r["id"] for r in result["records"]], [self.ship])
         score = result["vector_scores"][str(self.ship)]
@@ -209,37 +193,28 @@ class HybridStoreTests(Repositories):
         # rejects it. The low cutoff lets the unguarded fallback deliver a record.
         self.verified(self.store, "Shipment labels use blue ink.", "s")
         prompt = "Implement shipment_total(shipments). Preserve the supplied integer unchanged."
-        delivered = {}
-        for guard in ("off", "on"):
-            settings = {
-                "MEMORY_VECTOR_GUARD": guard,
-                "MEMORY_VECTOR_MIN_SIMILARITY": "0.1",
-            }
-            with patch.dict(os.environ, settings):
-                self.store.start(guard, prompt, "domain")
-                result = self.store.recall(guard, prompt, "initial")
-            delivered[guard] = [r["id"] for r in result["records"]]
-        self.assertEqual(delivered["off"], [self.ship])
-        self.assertEqual(delivered["on"], [])
+        with patch.dict(os.environ, {"MEMORY_VECTOR_MIN_SIMILARITY": "0.1"}):
+            self.store.start("related", prompt)
+            result = self.store.recall("related", prompt, "initial")
+        self.assertEqual(result["records"], [])
         # The guard keeps the fallback when no informative word occurs in a record.
-        with patch.dict(os.environ, {"MEMORY_VECTOR_GUARD": "on"}):
-            self.store.start("paraphrase", "parcel heavy limit", "domain")
-            result = self.store.recall("paraphrase", "parcel heavy limit", "initial")
+        self.store.start("paraphrase", "parcel heavy limit")
+        result = self.store.recall("paraphrase", "parcel heavy limit", "initial")
         self.assertEqual([r["id"] for r in result["records"]], [self.ship])
 
     def test_the_shipped_ranking_and_the_cutoff_keep_their_results(self):
-        self.store.start("found", "fix billing invoices", "domain")
+        self.store.start("found", "fix billing invoices")
         result = self.store.recall("found", "fix billing invoices", "initial")
         self.assertIn(self.bill, [r["id"] for r in result["records"]])
         self.assertNotIn("vector_scores", result)
-        self.store.start("none", "rename a variable", "domain")
+        self.store.start("none", "rename a variable")
         result = self.store.recall("none", "rename a variable", "initial")
         self.assertEqual((result["records"], "vector_scores" in result), ([], False))
 
     def test_the_query_is_embedded_only_when_the_fallback_can_run(self):
         def embed_calls(task, prompt):
             before = self.worker.calls
-            self.store.start(task, prompt, "domain")
+            self.store.start(task, prompt)
             result = self.store.recall(task, prompt, "initial")
             return self.worker.calls - before, [r["id"] for r in result["records"]]
 
@@ -252,83 +227,52 @@ class HybridStoreTests(Repositories):
         # The guard blocks the fallback for a related task, so no vector is needed.
         self.verified(self.store, "Shipment labels use blue ink.", "s")
         prompt = "Implement shipment_total(shipments). Preserve the supplied integer unchanged."
-        with patch.dict(os.environ, {"MEMORY_VECTOR_GUARD": "on"}):
-            self.assertEqual(embed_calls("related", prompt), (0, []))
+        self.assertEqual(embed_calls("related", prompt), (0, []))
 
     def test_a_change_between_the_check_and_the_lookup_skips_the_fallback(self):
         # The check outside the transaction finds a candidate, so no vector is made. The
         # lookup then finds none, and it delivers no record instead of an error.
         with patch.object(Store, "_fallback_can_run", return_value=False):
-            self.store.start("race", "parcel heavy limit", "domain")
+            self.store.start("race", "parcel heavy limit")
             result = self.store.recall("race", "parcel heavy limit", "initial")
         self.assertEqual((result["records"], "vector_scores" in result), ([], False))
 
-    def test_the_initial_skip_setting_removes_skip_when_a_record_matches(self):
-        # The default is "empty": an unset setting offers no skip either.
+    def test_the_first_lookup_skips_only_when_the_ranking_finds_nothing(self):
         offered = []
 
         def record(store, state, available):
             offered.append(list(available))
             return available[0]
 
-        settings = {
-            "MEMORY_ADAPTIVE_INITIAL": "learned",
-            "MEMORY_ADAPTIVE_POLICY": "ucb",
-        }
         with patch.object(Store, "_adaptive_action", record):
-            for skip in ("learned", "empty", None):
-                values = {**settings, "MEMORY_INITIAL_SKIP": skip or ""}
-                with patch.dict(os.environ, values):
-                    if skip is None:
-                        del os.environ["MEMORY_INITIAL_SKIP"]
-                    name = skip or "unset"
-                    self.store.start(name, "fix billing invoices", "domain")
-                    self.store.recall(name, "fix billing invoices", "initial")
+            self.store.start("found", "fix billing invoices")
+            self.store.recall("found", "fix billing invoices", "initial")
             # With no candidate, the first lookup skips without a policy choice.
-            with patch.dict(os.environ, {**settings, "MEMORY_INITIAL_SKIP": "empty"}):
-                self.store.start("none", "rename a variable", "domain")
-                result = self.store.recall("none", "rename a variable", "initial")
-        self.assertEqual(
-            offered,
-            [
-                ["recall1", "recall2", "recall3", "skip"],
-                ["recall1", "recall2", "recall3"],
-                ["recall1", "recall2", "recall3"],
-            ],
-        )
+            self.store.start("none", "rename a variable")
+            result = self.store.recall("none", "rename a variable", "initial")
+        self.assertEqual(offered, [["recall1", "recall2", "recall3"]])
         self.assertEqual((result["action"], result["records"]), ("skip", []))
-        with patch.dict(os.environ, {**settings, "MEMORY_INITIAL_SKIP": "never"}):
-            self.store.start("bad", "fix billing invoices", "domain")
-            with self.assertRaisesRegex(ValueError, "MEMORY_INITIAL_SKIP"):
-                self.store.recall("bad", "fix billing invoices", "initial")
 
-    def test_unset_settings_use_the_keywords_the_learned_lookup_and_ucb(self):
-        policies = []
+    def test_the_frozen_settings_apply_without_a_settings_file(self):
+        choices = []
 
-        def choose(policy, credited, available):
-            policies.append((policy, list(available)))
+        def choose(credited, available):
+            choices.append(list(available))
             return available[0]
 
-        names = (
-            "MEMORY_CLASSIFIER",
-            "MEMORY_ADAPTIVE_INITIAL",
-            "MEMORY_ADAPTIVE_POLICY",
-        )
         with (
-            patch.dict(os.environ, dict.fromkeys(names, "")),
-            patch("project_memory.store.choose_adaptive_action", choose),
+            patch("project_memory.store.ucb_action", choose),
             patch("project_memory.catalog.socket.socket") as sock,
         ):
-            for name in names:
-                del os.environ[name]
-            labels = self.store.start("unset", "fix billing invoices", "domain")
+            labels = self.store.start("unset", "fix billing invoices")
             self.store.recall("unset", "fix billing invoices", "initial")
         self.assertEqual(labels["classifier"], "rules")
+        self.assertEqual(labels["classifier_override"], "rules-modules")
         sock.assert_not_called()
-        self.assertEqual(policies, [("ucb", ["recall1", "recall2", "recall3"])])
+        self.assertEqual(choices, [["recall1", "recall2", "recall3"]])
 
     def test_follow_ups_and_retries_do_not_embed_again(self):
-        self.store.start("task", "parcel heavy limit", "domain")
+        self.store.start("task", "parcel heavy limit")
         first = self.store.recall("task", "parcel heavy limit", "initial")
         calls = self.worker.calls
         self.assertEqual(
@@ -365,12 +309,15 @@ class HybridStoreTests(Repositories):
         self.assertNotEqual(digest, changed)
 
     def test_an_older_store_is_indexed_once_when_it_opens(self):
-        with patch.dict(os.environ, {"MEMORY_RETRIEVAL": "lexical"}):
-            old = self.repo("old")
-            lexical = Store(old)
-            self.verified(lexical, "Shipment weighs at most 30 kg.", "s")
-            names = {r[0] for r in lexical.db.execute("SELECT name FROM sqlite_master")}
-            self.assertNotIn("vectors", names)
+        # An earlier lexical store had no vector tables.
+        old = self.repo("old")
+        lexical = Store(old)
+        self.verified(lexical, "Shipment weighs at most 30 kg.", "s")
+        with lexical.db:
+            for table in ("vectors", "vector_sources", "vector_model"):
+                lexical.db.execute(f"DROP TABLE {table}")
+        names = {r[0] for r in lexical.db.execute("SELECT name FROM sqlite_master")}
+        self.assertNotIn("vectors", names)
         self.assertEqual(len(self.vectors(Store(old))), 1)
         calls = self.worker.calls
         Store(old)
@@ -402,14 +349,14 @@ class HybridStoreTests(Repositories):
         (tree / ".memory/domains.json").write_text(json.dumps(CATALOG))
         linked = Store(tree)
         self.assertEqual(self.vectors(linked), {self.ship, self.bill})
-        linked.start("task", "parcel heavy limit", "domain")
+        linked.start("task", "parcel heavy limit")
         result = linked.recall("task", "parcel heavy limit", "initial")
         self.assertEqual([r["id"] for r in result["records"]], [self.ship])
 
     def test_projects_stay_isolated(self):
         other = Store(self.repo("other"))
         self.assertEqual(self.vectors(other), set())
-        other.start("task", "parcel heavy limit", "domain")
+        other.start("task", "parcel heavy limit")
         self.assertEqual(
             other.recall("task", "parcel heavy limit", "initial")["records"], []
         )
@@ -424,23 +371,24 @@ class HybridStoreTests(Repositories):
         self.assertIn("Shipment weighs at most 30 kg.", hook(payload))
 
     def test_invalid_settings_are_rejected(self):
-        with patch.dict(os.environ, {"MEMORY_RETRIEVAL": "vector"}):
-            with self.assertRaises(ValueError):
-                Store(self.root)
+        for name, value in (
+            ("MEMORY_RETRIEVAL", "lexical"),
+            ("MEMORY_VECTOR_GUARD", "off"),
+        ):
+            with patch.dict(os.environ, {name: value}):
+                with self.assertRaisesRegex(ValueError, "frozen configuration"):
+                    Store(self.root)
         with patch.dict(os.environ, {"MEMORY_VECTOR_MIN_SIMILARITY": "2"}):
             with self.assertRaises(ValueError):
                 vector_min_similarity()
-        with patch.dict(os.environ, {"MEMORY_VECTOR_GUARD": "yes"}):
-            with self.assertRaises(ValueError):
-                vector_guard_setting()
 
 
 class DownloadModelTests(unittest.TestCase):
-    def test_download_model_fetches_the_checkpoint_and_the_embedder(self):
+    def test_download_model_fetches_the_embedder(self):
         calls = []
         hub = types.ModuleType("huggingface_hub")
         hub.snapshot_download = lambda repo, **kwargs: calls.append((repo, kwargs))
-        argv = ["project-memory", "download-model", "/tmp/model-dir"]
+        argv = ["pebbletrail", "download-model"]
         with (
             patch.dict(sys.modules, {"huggingface_hub": hub}),
             patch.object(sys, "argv", argv),
@@ -449,14 +397,6 @@ class DownloadModelTests(unittest.TestCase):
         self.assertEqual(
             calls,
             [
-                (
-                    MODEL,
-                    {
-                        "revision": REV,
-                        "local_dir": "/tmp/model-dir",
-                        "allow_patterns": ["*.json", "*.safetensors"],
-                    },
-                ),
                 (
                     EMBEDDER,
                     {

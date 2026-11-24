@@ -2,7 +2,7 @@
 
 pebbletrail: verified project memory for coding agents.
 
-The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and, optionally, the local Laya model. It retrieves records with SQLite full-text search and a policy adapted from MemCon. [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
+The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. pebbletrail runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
 ## Install
 
@@ -20,15 +20,15 @@ make test
 Poetry installs dependencies from `poetry.lock` in `.venv`.
 The package installs the command `pebbletrail`. It also installs `project-memory`, the old name, for one release. Both names run the same program.
 The import package `project_memory`, the `MEMORY_*` settings, the state folder `~/.local/state/project-memory`, and the install markers keep the old name. Existing stores and installs continue to work.
-To install the optional Laya classifier and run its worker, use these commands.
+The worker computes the embeddings of the frozen configuration. Install it and start it with these commands.
 
 ```sh
-make setup EXTRAS=laya
-poetry run pebbletrail download-model .model
-poetry run pebbletrail worker .model
+make setup EXTRAS=embeddings
+poetry run pebbletrail download-model
+poetry run pebbletrail worker
 ```
 
-`download-model` writes the pinned Laya checkpoint to `.model`. It also puts the pinned embedder, `sentence-transformers/all-MiniLM-L6-v2`, in the local Hugging Face cache. The worker needs the embedder for hybrid retrieval, and it does not download files. Keep the worker running while Codex uses memory. The worker loads the pinned checkpoint into memory. It serves local requests through a private Unix socket. Model inference works offline after download. If the worker is unavailable, the harness uses local rules.
+`download-model` puts the pinned embedder, `sentence-transformers/all-MiniLM-L6-v2`, in the local Hugging Face cache. The worker does not download files. Keep the worker running while Codex uses memory. The worker serves local requests through a private Unix socket. Model inference works offline after download. If the worker is unavailable, the store uses full-text search only.
 
 Activate `.venv/bin/activate` from this package directory in another terminal. In the target Git repository, run the following commands.
 
@@ -69,10 +69,12 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 
 | Profile | Settings |
 |---|---|
-| `default` | None. The package defaults apply. |
-| `guarded` | `MEMORY_CLASSIFIER=rules-modules`, `MEMORY_RETRIEVAL=hybrid`, `MEMORY_VECTOR_GUARD=on`, `MEMORY_DOMAIN_PROPOSALS=on` |
+| `default` | None. The frozen configuration applies. |
+| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`. The frozen configuration applies. |
 
-`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and `MEMORY_SOCKET`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. For the `guarded` profile, it also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
+A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values.
+
+`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and `MEMORY_SOCKET`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
 
 ### Command link and reminders
 
@@ -223,7 +225,7 @@ Submit business rules with `--kind rule`. An agent can propose an input and expe
 pebbletrail check --example '18 refund cents settle to 17 cents.' 4 -- python -m unittest tests.test_refund_boundary
 ```
 
-Search matches the verified claim and its confirmed example. An exact reference in a confirmed example takes priority over general wording and inferred scope. The reference must contain a letter and a digit and have at least four characters. Matching ignores letter case and preserves embedded hyphens and underscores. Repeated copies of the same evidence occupy one retrieval slot. Distinct confirmed examples remain eligible. Fixed retrieval returns up to two records. The harness indexes existing verified examples when it next opens the store. If you correct an example, the next search uses the correction.
+Search matches the verified claim and its confirmed example. An exact reference in a confirmed example takes priority over general wording and inferred scope. The reference must contain a letter and a digit and have at least four characters. Matching ignores letter case and preserves embedded hyphens and underscores. Repeated copies of the same evidence occupy one retrieval slot. Distinct confirmed examples remain eligible. The harness indexes existing verified examples when it next opens the store. If you correct an example, the next search uses the correction.
 
 If Codex retries a prompt event, the hook follows any verified replacement and omits forgotten records. The event history preserves the original delivery.
 
@@ -246,62 +248,40 @@ Create `.memory/domains.json` in the target repository, or point `MEMORY_CATALOG
 
 Use an explicit label such as `@domain(refunds)` in a prompt to override inferred scope. A record can carry multiple IDs. Use `project` for an explicitly project-wide claim or `unknown` for uncertain scope. Domain matches boost ranking. Other records remain eligible through full-text search.
 
-The default mode is `domain`. Set `MEMORY_MODE` to `off`, `fixed`, `rules`, or `laya` for comparisons. The `laya` mode uses the task class without domain ranking. Set `MEMORY_STATE` to change the database directory or `MEMORY_SOCKET` to change the worker socket. Configure both the hook and MCP process with the same state directory. The default classifier timeout is eight seconds. Set `MEMORY_CLASSIFY_TIMEOUT` for slower hardware. The host hook also has a separate timeout.
+Set `MEMORY_STATE` to change the database directory or `MEMORY_SOCKET` to change the worker socket. Configure both the hook and MCP process with the same state directory. The default worker timeout is eight seconds. Set `MEMORY_CLASSIFY_TIMEOUT` for slower hardware. The host hook also has a separate timeout.
 
-### Classifier options
+## Frozen configuration
 
-The keyword rules always run first. By default, `MEMORY_CLASSIFIER=rules` uses only the keyword rules, and every live comparison used them. With `MEMORY_CLASSIFIER=laya`, in `laya` and `domain` modes, the worker then asks Laya for the task kind. In `domain` mode, it also asks Laya for the domain. Each task label records its source in `kind_source` and `scope_source`. A `scope_source` of `catalog_alias` means that Laya returned `unknown` and a catalog name or alias supplied the scope. Use these fields to attribute accuracy to the model or to the keywords.
+pebbletrail runs only the configuration in `src/project_memory/frozen-config.json`, `harness-filenames+minilm-l6-guarded`. The file is the only source of these values. Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected the configuration, and [memory-harness](https://github.com/okostiuk1992/memory-harness) has its evidence.
 
-- `MEMORY_CLASSIFIER=rules` is the default. It uses the keyword rules in `laya` and `domain` modes. The labels then include `classifier_override`.
-- Set `MEMORY_CLASSIFIER=laya` to ask the Laya worker. Without a running worker, the labels come from the keyword rules and include `fallback`.
-- Set `MEMORY_CLASSIFIER=rules-modules` to use the keyword rules and add module names as weak evidence. When the keywords find no domain, a Python module whose name matches a domain ID, name, or alias supplies the scope. The label then has `scope_source` set to `module_name`. The fixture names modules after domain IDs, so check false matches on a real repository.
-- Set `MEMORY_LAYA_DEVICE` before you start the worker to select the Laya device. The default is `cpu`, which the recorded results used. Laya also documents `mps` for Apple silicon. This harness has not measured `mps`.
-- Set `MEMORY_LAYA_MIN_KIND_CONFIDENCE` to a value from 0 to 1 to prefer the keyword kind over a low-confidence Laya kind. This applies only when the keywords find a kind and the two kinds differ. The label then keeps the model kind in `model_kind`. Laya reports confidence as one minus normalized entropy, and its documentation says the shipped checkpoints are over-confident. Fit the threshold on labeled prompts from your project. By default, the harness does not apply a threshold.
+| Setting | Value |
+|---|---|
+| `MEMORY_MODE` | `domain` |
+| `MEMORY_CLASSIFIER` | `rules-modules` |
+| `MEMORY_RETRIEVAL` | `hybrid` |
+| `MEMORY_VECTOR_GUARD` | `on` |
+| `MEMORY_ADAPTIVE_INITIAL` | `learned` |
+| `MEMORY_ADAPTIVE_POLICY` | `ucb` |
+| `MEMORY_INITIAL_SKIP` | `empty` |
+| `MEMORY_LEARNED_WORDING` | `off` |
 
-### Hybrid retrieval
+You do not need to set these settings. The store refuses another value in the environment or in the settings file, and it names the frozen value.
 
-Set `MEMORY_RETRIEVAL=hybrid` to add an embedder fallback to the `domain` mode. The default is `lexical`. The fallback applies to the first lookup of a task, and only when the shipped ranking finds no record. It then delivers the nearest active record if its cosine similarity is at least 0.35. Set `MEMORY_VECTOR_MIN_SIMILARITY` to change this cutoff. The event history records the similarity of each fallback record in `vector_scores`.
+The keyword rules label each task with a kind and domains. Each task label records its source in `kind_source` and `scope_source`, and `classifier_override` names `rules-modules`. When the keywords find no domain, or only background domains, a Python module whose name matches a domain ID, name, or alias supplies the scope. The label then has `scope_source` set to `module_name`. A filename alone does not establish a domain when the keywords find one.
 
-Set `MEMORY_VECTOR_GUARD=on` to skip the fallback when an informative word of the request occurs in an active record. The shipped ranking rejects such a word when it is too common, and the task then usually needs no memory. Stop words, instruction words, file names, and one-letter words do not count. The default is `off`.
+The first lookup of a task uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. The UCB policy chooses how many records the first lookup returns. The first lookup skips only when the shipped ranking finds no record. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true` to request an unseen alternative.
 
-Set `MEMORY_LEARNED_WORDING=on` to let a record learn the wording of tasks. After a task passes, its first query teaches its informative words to one record. That record is the first new record of a follow-up search, or the single record of the vector fallback. The first lookup of a later task then matches these words like the words of the record. The events and the outcomes are the only source of the words, so a corrected verdict removes them. The default is `off`.
+When the shipped ranking finds no record on the first lookup, an embedder fallback delivers the nearest active record if its cosine similarity is at least 0.35. Set `MEMORY_VECTOR_MIN_SIMILARITY` to change this cutoff. The guard skips the fallback when an informative word of the request occurs in an active record. The shipped ranking rejects such a word when it is too common, and the task then usually needs no memory. Stop words, instruction words, file names, and one-letter words do not count. The event history records the similarity of each fallback record in `vector_scores`.
 
-The `make learned-wording` simulation in [memory-harness](https://github.com/okostiuk1992/memory-harness) measures this rule. The live runs have not measured the rule.
+The store keeps one vector for each active record in a sqlite-vec table in its own database. The vector of a record changes in the transaction that verifies, restores, forgets, or supersedes it. When a store opens, it indexes active records without a current vector. If the worker is unavailable, the store indexes the records later.
 
-Install the optional extras, and run the worker in the hook and MCP environment.
+Set `MEMORY_RECALL_TOKEN_BUDGET` to limit the record list per search. The default is 2,048. The harness uses serialized bytes as a conservative token limit and preserves complete rules and examples. Tool instructions and other Codex input are outside this limit.
 
-```sh
-make setup EXTRAS="laya vectors"
-poetry run pebbletrail worker .model
-```
+A policy that learns needs many judged tasks in the same store. The MemCon paper reports convergence in about 30 episodes per state. Each recorded evaluation starts with an empty store and runs 4 to 7 tasks in it. Thus they measure the ranking rules, not a learned policy.
 
-The worker loads `sentence-transformers/all-MiniLM-L6-v2` at revision `1110a24` from the local Hugging Face cache on its first embedding request. The store keeps one vector for each active record in a sqlite-vec table in its own database. The vector of a record changes in the transaction that verifies, restores, forgets, or supersedes it. When a store opens with this setting, it indexes active records without a current vector. If the worker is unavailable, the store uses lexical retrieval and indexes the records later.
+Codex receives each verified rule with its scope and confirmed example. A matching rule or example reference completes the lookup. Codex can still search for missing requirements, contract changes, or conflicting evidence. The headless runner appends the task ID and verified records to the user request as JSON reference data. The prompt hook uses the same record format. Use `inspect` to retrieve a record's source revision.
 
-Phase 2 of the [plan](https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md) selected this configuration. [memory-harness](https://github.com/okostiuk1992/memory-harness) has the checks that compare the built settings with the screened arm and replay the live suites.
-
-With `MEMORY_ADAPTIVE_INITIAL=fixed`, both adaptive modes begin with one matching record for single-domain tasks. When a prompt names several domains, they select a rule for each domain when available. A shared rule can cover several domains. Follow-up searches can retrieve more records. The policy favors verified success, then lower mean uncached input at equal success rates when all compared observations have usage. It tries the least-used action when no action has succeeded and when the number of judged trials in that state is a multiple of eight.
-
-Set `MEMORY_ADAPTIVE_POLICY=greedy` to use only this success-then-cost rule. The default is `ucb`, the adaptive UCB policy, which every live comparison used. Only the `rules` mode uses the learned Q-values for UCB. The harness also updates Q-values for adaptive tasks, but adaptive modes do not read them. By default, `MEMORY_ADAPTIVE_INITIAL=learned` lets the policy choose the retrieval depth of the first lookup. The first lookup then skips only when the shipped ranking finds no record. Set `MEMORY_ADAPTIVE_INITIAL=fixed` to return one record when a single-domain lookup finds a match. Set `MEMORY_ADAPTIVE_INITIAL=three` to return up to three records with no policy choice. In a 1,200-task simulation, `three` passed 96.8% of tasks, and the learned lookup passed 95.3%. Set `MEMORY_INITIAL_SKIP=learned` to let the policy skip when the ranking finds a record. The default is `empty`. In a 100-task live run, `empty` passed 100 tasks and `learned` passed 99. A policy that learns needs many judged tasks in the same store. The MemCon paper reports convergence in about 30 episodes per state. Each recorded evaluation starts with an empty store and runs 4 to 7 tasks in it. Thus they measure the ranking rules, not a learned policy. Set `MEMORY_RECALL_TOKEN_BUDGET` to limit the record list per search. The default is 2,048. The harness uses serialized bytes as a conservative token limit and preserves complete rules and examples. Tool instructions and other Codex input are outside this limit.
-
-Rule labels use the business terms in the prompt. A filename alone does not establish a domain. The Laya task-only mode skips the model's domain questions. The DDD mode also ranks records by their domain and subdomain.
-
-The rules-only mode also honors explicit domain tags during retrieval. If a query names several domains, it selects verified records for those domains within the configured budget.
-
-A follow-up search can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true` to request an unseen alternative.
-
-In each memory mode, Codex receives each verified rule with its scope and confirmed example. A matching rule or example reference completes the lookup. Codex can still search for missing requirements, contract changes, or conflicting evidence.
-
-The headless runner uses the same developer instructions across tasks and memory modes. It appends the task ID and verified records to the user request as JSON reference data. The prompt hook uses the same record format. Use `inspect` to retrieve a record's source revision. A self-contained request can proceed directly to implementation and tests.
-
-Fixed retrieval and MemCon + Laya can resolve an example reference before the first model call. For example, a request can say `Read contract.txt` or name a `reference in notes.md`. The lookup checks one named file in the working directory, up to 8 KiB. It uses the identifier only when the document contains one distinct reference and an active verified example matches it exactly. The harness supplies the verified memory. Codex can still open the named document when the task requires it.
-
-For fixed retrieval, a rule request can also name a document that contains no identifier. The harness checks the first 128 words for a phrase of three informative words. The last word can match a simple plural, such as `tag` and `tags`. Exactly one active rule with a confirmed example must match. The startup packet identifies the matching record with `document_rule_id`.
-
-Fixed retrieval still returns up to two records. On the initial lookup, it can omit a second rule from an unrelated domain. This requires a single named scope that matches the first rule. Every informative query word in the second rule must also match the first, which must match at least one more. Follow-up searches can still retrieve either rule.
-
-For an explicit edit request, the fixed headless runner can include the starting contents of one tracked source file in the user message. The file must be in the working directory, contain UTF-8 text, and fit within 2 KiB. Ambiguous targets, symlinks, and requests containing negation use normal file discovery.
-
-When the initial lookup supplies a verified rule, both headless modes can provide the user's base guidance at startup. For example, `~/.codex/AGENTS.override.md` can start with ``Read `~/.codex/AGENTS.md` before work.`` The runner reads the current base file and supplies it before the task in the user message. It accepts regular UTF-8 files up to 32 KiB under the active Codex home. Other required files retain their normal lookup.
+A store from an earlier version can hold tasks of other modes. Their records and outcomes stay. A lookup for such a task fails with a message, so start a new task.
 
 ## Checks
 
@@ -316,4 +296,4 @@ The image build downloads dependencies. The container runs the tests without net
 
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
 
-`src/project_memory/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is not the default. The `guarded` profile writes the same values for the settings that both set. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.
+`src/project_memory/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.

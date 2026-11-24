@@ -21,18 +21,3 @@ def ucb_action(known, available):
         return value + 1.4 * math.sqrt(math.log(total) / row["n"])
 
     return max(available, key=score)
-
-
-def choose_adaptive_action(policy, known, available):
-    if policy == "ucb":
-        return ucb_action(known, available)
-    if not known:
-        return available[0]
-    best_rate = max(r["rate"] for r in known.values())
-    trials = sum(r["n"] for r in known.values())
-    if not best_rate or trials % 8 == 0:
-        return min(available, key=lambda a: known[a]["n"] if a in known else 0)
-    tied = [a for a in available if a in known and known[a]["rate"] == best_rate]
-    if all(known[a]["cost"] is not None for a in tied):
-        return min(tied, key=lambda a: known[a]["cost"])
-    return tied[0]

@@ -28,7 +28,7 @@ class ImportBoundaryTests(unittest.TestCase):
                     root, {"cli", "codex", "mcp"}, f"{filename}:{node.lineno}"
                 )
 
-    def test_laya_and_torch_imports_stay_in_the_worker(self):
+    def test_model_imports_stay_in_the_worker(self):
         for source in Path(store.__file__).parent.glob("*.py"):
             tree = ast.parse(source.read_text())
             worker_imports = {
@@ -40,5 +40,8 @@ class ImportBoundaryTests(unittest.TestCase):
                 for node, _ in imports(function)
             }
             for node, module in imports(tree):
-                if module.split(".")[0] in {"laya", "torch"}:
+                root = module.split(".")[0]
+                # The frozen configuration does not use Laya.
+                self.assertNotEqual(root, "laya", f"{source.name}:{node.lineno}")
+                if root in {"torch", "transformers"}:
                     self.assertIn(node, worker_imports, f"{source.name}:{node.lineno}")

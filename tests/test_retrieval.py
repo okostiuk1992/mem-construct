@@ -1,5 +1,4 @@
 import asyncio
-import io
 import json
 import os
 import subprocess
@@ -11,146 +10,14 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from project_memory.catalog import classify
 from project_memory.cli import context, hook
-from project_memory.codex import (
-    named_edit_target,
-    required_user_guidance,
-    trace_uncached_tokens,
-)
+from project_memory.codex import trace_uncached_tokens
 from project_memory.codex import task as codex_task
 from project_memory.store import Store
 from test_store import ProjectFixture
 
 
 class RetrievalTests(ProjectFixture):
-    def test_fixed_handoff_requires_a_unique_active_verified_phrase(self):
-        claim = "Copper transit stamps contain four letters."
-        first = self.s.submit("old", claim, "Owner.", ["s"], "rule")["id"]
-        prompt = "Read notes.txt to identify the downstream rule."
-        doc = self.root / "notes.txt"
-        doc.write_text("Private request. Apply the copper transit stamp convention.")
-        self.assertEqual(self.s.prompt_query(self.root, prompt, "fixed"), prompt)
-        self.s.edit(first, "verify", "Checked.", example="Seven boxes use ABBA.")
-        query = self.s.prompt_query(self.root, prompt, "fixed")
-        self.assertIn(claim, query)
-        self.assertNotIn("Private request", query)
-        data = hook(
-            {
-                "cwd": str(self.root),
-                "session_id": "handoff",
-                "turn_id": "first",
-                "prompt": prompt,
-            },
-            "fixed",
-        )
-        self.assertEqual(json.loads(data.splitlines()[-1])["document_rule_id"], first)
-        self.assertEqual(self.s.prompt_query(self.root, prompt, "laya"), prompt)
-        second = self.s.submit(
-            "old", "Use the copper transit stamp after noon.", "Owner.", ["r"], "rule"
-        )["id"]
-        self.s.edit(second, "verify", "Checked.", example="One hour qualifies.")
-        self.assertEqual(self.s.prompt_query(self.root, prompt, "fixed"), prompt)
-        self.s.edit(second, "forget")
-        doc.write_text("Missing RUNE782. Apply the copper transit stamp.")
-        self.assertEqual(self.s.prompt_query(self.root, prompt, "fixed"), prompt)
-        doc.write_text("Inspect the copper transit queue.")
-        self.assertEqual(self.s.prompt_query(self.root, prompt, "fixed"), prompt)
-
-    def test_fixed_skips_only_a_redundant_rule_from_an_unrelated_scope(self):
-        def rule(text, scope):
-            mid = self.s.submit("old", text, "Owner.", [scope], "rule")["id"]
-            self.s.edit(mid, "verify", "Tested.", example="One parcel qualifies.")
-            return mid
-
-        primary = rule("Shipping assigns the parcel stock code.", "s")
-        other = rule("Refunds require a stock code.", "r")
-        query = "Use the shipping parcel stock code."
-        self.s.start("specific", query, "fixed")
-        self.assertEqual(
-            [r["id"] for r in self.s.recall("specific", query)["records"]], [primary]
-        )
-        self.assertEqual(
-            {r["id"] for r in self.s.recall("specific", query)["records"]},
-            {primary, other},
-        )
-        both = "Use the shipping parcel stock code and refunds stock code."
-        self.s.start("both", both, "fixed")
-        self.assertEqual(
-            {r["id"] for r in self.s.recall("both", both)["records"]}, {primary, other}
-        )
-        self.s.edit(other, "scope", scopes=["project"])
-        self.s.start("general", query, "fixed")
-        self.assertEqual(
-            {r["id"] for r in self.s.recall("general", query)["records"]},
-            {primary, other},
-        )
-
-    def test_prompt_uses_a_single_active_verified_reference_from_a_named_file(self):
-        claim = "Apply the calibration contract."
-        mid = self.s.submit("old", claim, "Owner.", ["r"], "rule", "PLAN-900")["id"]
-        self.s.edit(mid, "verify", "Checked.", example="DOC-716: nine passes.")
-        path = self.root / "notes.txt"
-        request = "Read `notes.txt` and apply its rule."
-        for contents in (
-            "PLAN-900",
-            "DOC_716",
-            "DOC-716 AUX-415",
-            "x" * 8192 + " DOC-716",
-        ):
-            path.write_text(contents)
-            self.assertEqual(self.s.prompt_query(self.root, request, "fixed"), request)
-        path.write_text("Private narrative. DOC-716.")
-        for mode in ("fixed", "laya"):
-            with self.subTest(mode=mode):
-                event = {
-                    "cwd": str(self.root),
-                    "prompt": request,
-                    "session_id": mode,
-                    "turn_id": "one",
-                }
-                delivery = hook(event, mode)
-                self.assertIn(claim, delivery)
-                self.assertNotIn("Private narrative", delivery)
-                self.assertEqual(
-                    self.s.db.execute(
-                        "SELECT json_extract(result,'$.query') FROM events WHERE task=?",
-                        (mode,),
-                    ).fetchone()[0],
-                    request + "\nVerified example reference: doc-716",
-                )
-        for prompt in (
-            "Read ../notes.txt",
-            "Read /etc/notes.txt",
-            "Read notes.txt and read extra.md",
-            "Use XACT712 and read notes.txt",
-        ):
-            self.assertEqual(self.s.prompt_query(self.root, prompt, "fixed"), prompt)
-        for mode in ("rules", "domain", "off"):
-            self.assertEqual(self.s.prompt_query(self.root, request, mode), request)
-        self.s.edit(mid, "forget")
-        self.assertEqual(self.s.prompt_query(self.root, request, "fixed"), request)
-        self.s.edit(mid, "restore")
-        path.rename(self.base / "outside")
-        path.symlink_to(self.base / "outside")
-        self.assertEqual(self.s.prompt_query(self.root, request, "fixed"), request)
-
-    def test_rules_only_covers_explicit_domains_on_a_followup_with_a_byte_limit(self):
-        left = self.record("Follow the copper convention.", "r")
-        right = self.record("Follow the nickel convention.", "s")
-        self.s.start("joint", "Review a contract.", "rules")
-        self.s.recall("joint", "Review a contract.")
-        query = "Combine the requirements for @domain(r) and @domain(s)."
-        result = self.s.recall("joint", query, "delivery")
-        self.assertEqual(result["action"], "cover")
-        self.assertCountEqual([r["id"] for r in result["records"]], [left, right])
-        self.record("Review contract paperwork.", "r")
-        single = self.s.recall("joint", "Find the copper convention for @domain(r).")
-        self.assertEqual([r["id"] for r in single["records"]], [left])
-        with patch.dict(os.environ, {"MEMORY_RECALL_TOKEN_BUDGET": "2"}):
-            self.assertEqual(self.s.recall("joint", query)["records"], [])
-            self.assertEqual(self.s.recall("joint", query, "delivery")["records"], [])
-
     def test_exact_confirmed_reference_beats_inferred_scope_and_survives_long_queries(
         self,
     ):
@@ -158,15 +25,13 @@ class RetrievalTests(ProjectFixture):
         claim = "Keep the calibration dial below nine."
         rule = self.s.submit("old", claim, "Calibration sheet.", ["r"], "rule")["id"]
         self.s.edit(rule, "verify", "Checked.", example="ARC-716: eight passes.")
-        for mode in ("fixed", "rules", "laya", "domain"):
-            with self.subTest(mode=mode):
-                self.s.start(mode, "Fix the Shipping labels.", mode, ["s"])
-                query = (
-                    "Shipping label stock sizes and packing labels. "
-                    + "detail " * 180
-                    + "Use arc-716."
-                )
-                self.assertEqual(self.s.recall(mode, query)["records"][0]["id"], rule)
+        self.s.start("domain", "Fix the Shipping labels.", scopes=["s"])
+        query = (
+            "Shipping label stock sizes and packing labels. "
+            + "detail " * 180
+            + "Use arc-716."
+        )
+        self.assertEqual(self.s.recall("domain", query)["records"][0]["id"], rule)
         result = self.s.recall("domain", "Check ARC-716 for @domain(s).")
         self.assertTrue(
             all(json.loads(r["scopes"]) == ["s"] for r in result["records"])
@@ -183,12 +48,16 @@ class RetrievalTests(ProjectFixture):
             ("b", "Box 3 weighs 8."),
             ("c", "Box 9 weighs 12."),
         ):
-            self.s.start(task, claim, "fixed", ["r"])
+            self.s.start(task, claim, scopes=["r"])
             mid = self.s.submit(task, claim, "Owner.", ["r"], "rule")["id"]
             self.s.edit(mid, "verify", "Checked.", example=example)
             ids.append(mid)
-        self.s.start("read", "Check carton weights.", "fixed")
-        records = self.s.recall("read", "Apply the folio weight convention.")["records"]
+        self.s.start("read", "Check carton weights.")
+        # Two slots show that duplicate evidence takes one slot.
+        with patch.object(self.s, "_adaptive_action", return_value="recall2"):
+            records = self.s.recall("read", "Apply the folio weight convention.")[
+                "records"
+            ]
         self.assertCountEqual(
             [r["example"] for r in records], ["Box 3 weighs 8.", "Box 9 weighs 12."]
         )
@@ -201,18 +70,18 @@ class RetrievalTests(ProjectFixture):
             ("dashed", "DOC-713", "X19A"),
             ("underscored", "DOC_713", "DOC-713"),
         ):
-            self.s.start(task, "Publish a policy.", "fixed")
+            self.s.start(task, "Publish a policy.")
             mid = self.s.submit(
                 task, "Apply the published policy.", "Owner.", ["s"], "rule", proposed
             )["id"]
             self.s.edit(mid, "verify", "Checked.", example=key + ": 8 qualifies.")
-        self.s.start("keys", "Apply a policy.", "laya")
+        self.s.start("keys", "Apply a policy.")
         for key in ("DOC-713", "DOC_713"):
             result = self.s.recall("keys", "Check the policy for " + key)
             self.assertEqual(result["records"][0]["example"], key + ": 8 qualifies.")
 
-    def begin(self, name, mode="laya", scopes=None):
-        self.s.start(name, "Investigate the issue.", mode, scopes or ["unknown"])
+    def begin(self, name, scopes=None):
+        self.s.start(name, "Investigate the issue.", scopes=scopes or ["unknown"])
 
     def ids(self, task, query, **kwargs):
         return [r["id"] for r in self.s.recall(task, query, **kwargs)["records"]]
@@ -274,7 +143,7 @@ class RetrievalTests(ProjectFixture):
         bill = self.record("Use a short routing label.", "r")
         ship = self.record("Use a long routing label.", "s")
         general = self.record("Use the quasar convention.", "project")
-        self.begin("handoff", "domain", ["r"])
+        self.begin("handoff", ["r"])
         self.assertEqual(self.ids("handoff", "routing label"), [bill])
         self.assertEqual(self.ids("handoff", "@domain(s) routing label")[0], ship)
         self.assertEqual(self.ids("handoff", "quasar"), [general])
@@ -283,7 +152,7 @@ class RetrievalTests(ProjectFixture):
     def test_followup_can_request_both_domains_after_a_single_domain_start(self):
         a = self.record("A separate cancellation contract.", "r")
         b = self.record("Reserve a parcel slot.", "s")
-        self.begin("joint", "laya", ["r"])
+        self.begin("joint", ["r"])
         self.ids("joint", "cancellation")
         self.assertEqual(
             set(self.ids("joint", "document joint contract @domain(r) @domain(s)")),
@@ -293,7 +162,7 @@ class RetrievalTests(ProjectFixture):
     def test_stuck_retry_reveals_an_alternative_without_new_scope_bias(self):
         self.record("Use the east transit entrance.", "s")
         self.record("Use the west transit entrance.", "s")
-        self.begin("stuck", "domain", ["s"])
+        self.begin("stuck", ["s"])
         first = self.ids("stuck", "transit entrance")
         second = self.ids("stuck", "transit entrance", stuck=True)
         self.assertTrue(second)
@@ -323,7 +192,7 @@ class RetrievalTests(ProjectFixture):
         )
         short = self.record("Compact cancellation note.", "r")
         ship = self.record("Compact carrier note.", "s")
-        self.begin("limited", "domain", ["r", "s"])
+        self.begin("limited", ["r", "s"])
         with patch.dict(os.environ, {"MEMORY_RECALL_TOKEN_BUDGET": "760"}):
             records = self.s.recall("limited", "Packing label convention.")["records"]
         self.assertEqual({r["id"] for r in records}, {short, ship})
@@ -348,7 +217,7 @@ class RetrievalTests(ProjectFixture):
         self,
     ):
         first = self.record("Initial release terms.", "r")
-        self.begin("retry", "domain", ["r"])
+        self.begin("retry", ["r"])
         self.assertEqual(self.ids("retry", "release", event="delivery"), [first])
         second = self.record("First correction.", "r")
         third = self.record("Second correction.", "r")
@@ -370,36 +239,6 @@ class RetrievalTests(ProjectFixture):
             "SELECT records FROM events WHERE task='retry'"
         ).fetchall()
         self.assertEqual([json.loads(row[0]) for row in events], [[first]])
-
-    @patch.dict(
-        os.environ,
-        {"MEMORY_ADAPTIVE_POLICY": "greedy", "MEMORY_ADAPTIVE_INITIAL": "fixed"},
-    )
-    def test_verified_outcomes_teach_a_cheaper_two_record_search(self):
-        east = self.record("Transit table includes garnet.", "project")
-        west = self.record("Transit table includes opal.", "project")
-        for mode in ("laya", "domain"):
-            actions = []
-            for i in range(12):
-                task = f"training-{mode}-{i}"
-                self.begin(task, mode)
-                self.assertEqual(self.ids(task, "unrelated"), [])
-                result = self.s.recall(task, "transit table")
-                actions.append(result["action"])
-                delivered = {r["id"] for r in result["records"]}
-                searches = 1
-                if delivered != {east, west}:
-                    key = "garnet" if east not in delivered else "opal"
-                    delivered.update(self.ids(task, key))
-                    searches += 1
-                self.assertEqual(delivered, {east, west})
-                # The fixture charges 60 units for each additional search.
-                self.s.outcome(
-                    task, True, "Both required records arrived.", 20 + 60 * searches
-                )
-            with self.subTest(mode=mode):
-                self.assertEqual(actions[:8], ["recall1"] * 8)
-                self.assertEqual(actions[8:], ["recall2"] * 4)
 
     def test_competing_corrections_publish_only_one_verified_example(self):
         old = self.record("The previous contract.", "s")
@@ -443,65 +282,6 @@ class RetrievalTests(ProjectFixture):
 
 
 class IntegrationTests(ProjectFixture):
-    def test_fixed_edit_snapshot_uses_only_one_small_tracked_target(self):
-        target = self.root / "entry.py"
-        request = "Implement score in `./entry.py`."
-        target.write_text("score = 2\n")
-        self.assertIsNone(named_edit_target(self.root, request))
-        subprocess.run(
-            ["git", "-C", str(self.root), "add", "--", "entry.py"], check=True
-        )
-        target.write_text("score = 3\n")
-        for other in (
-            "Update entry.py and helper.py.",
-            "Do not edit entry.py.",
-            "Fix entry.py without reading it.",
-            "Read entry.py.",
-            "Fix ../entry.py.",
-            "Fix entry.py.bak.",
-        ):
-            self.assertIsNone(named_edit_target(self.root, other))
-        with patch("project_memory.codex.run", return_value={}) as runner:
-            for mode in ("fixed", "rules", "laya", "domain", "off"):
-                codex_task(self.root, request, mode, mode, self.base / "trace")
-                self.assertEqual(
-                    "score = 3" in runner.call_args.args[1], mode == "fixed"
-                )
-                self.assertFalse(
-                    any("score = 3" in v for v in runner.call_args.kwargs["config"])
-                )
-        for data in (b"x" * 2049, b"\xff", b"\x00", b""):
-            target.write_bytes(data)
-            self.assertIsNone(named_edit_target(self.root, request))
-        target.unlink()
-        private = self.base / "private"
-        private.write_text("Private source.")
-        target.symlink_to(private)
-        self.assertIsNone(named_edit_target(self.root, request))
-
-    def test_headless_reference_uses_the_requested_working_directory(self):
-        mid = self.s.submit(
-            "old", "Apply the silver calibration.", "Owner.", ["s"], "rule"
-        )["id"]
-        self.s.edit(mid, "verify", "Checked.", example="BOX-809 gives eleven.")
-        work = self.root / "nested"
-        work.mkdir()
-        (self.root / "notes.txt").write_text("A different reference.")
-        (work / "notes.txt").write_text("Private notes about BOX-809.")
-        with (
-            patch.dict(os.environ, {"CODEX_HOME": str(self.base)}),
-            patch("project_memory.codex.run", return_value={}) as runner,
-        ):
-            result = codex_task(
-                work,
-                "Read notes.txt and implement it.",
-                "nested",
-                "laya",
-                self.base / "trace",
-            )
-        self.assertEqual(result["recalled"], [mid])
-        self.assertNotIn("Private notes", runner.call_args.args[1])
-
     def test_headless_domain_instructions_are_identical_for_empty_and_matching_lookups(
         self,
     ):
@@ -515,9 +295,7 @@ class IntegrationTests(ProjectFixture):
                 ("empty-77", "Preserve the integer unchanged.", []),
                 ("ticket-42", "Resolve Hazel611.\nPreserve my second line.", [mid]),
             ):
-                result = codex_task(
-                    self.root, request, name, "domain", self.base / "trace"
-                )
+                result = codex_task(self.root, request, name, trace=self.base / "trace")
                 self.assertEqual(result["recalled"], expected)
                 call = runner.call_args
                 (instructions,) = [
@@ -543,86 +321,19 @@ class IntegrationTests(ProjectFixture):
         self.assertEqual(policy[0], policy[1])
         self.assertEqual(self.s.inspect(mid)["revision"], "unborn")
 
-    def test_headless_modes_keep_the_request_and_only_attach_enabled_memory(self):
+    def test_headless_task_keeps_the_request_and_attaches_memory(self):
         request = "Check the shipping contract."
-        policies = set()
         with (
             patch.dict(os.environ, {"CODEX_HOME": str(self.base)}),
             patch("project_memory.codex.run", return_value={}) as runner,
         ):
-            for mode in ("off", "fixed", "rules", "laya", "domain"):
-                with self.subTest(mode=mode):
-                    codex_task(
-                        self.root, request, "task-" + mode, mode, self.base / "trace"
-                    )
-                    original, _, data = runner.call_args.args[1].partition(
-                        "\n\nProject memory:\n"
-                    )
-                    self.assertEqual(original, request)
-                    if mode == "off":
-                        self.assertEqual(data, "")
-                    else:
-                        self.assertEqual(json.loads(data)["task"], "task-" + mode)
-                    config = runner.call_args.kwargs["config"]
-                    instructions = [
-                        v for v in config if v.startswith("developer_instructions=")
-                    ]
-                    self.assertEqual(len(instructions), int(mode != "off"))
-                    policies.update(instructions)
-                    if mode == "off":
-                        self.assertFalse(config)
-        self.assertEqual(len(policies), 1)
-
-    def test_headless_supplies_only_explicit_user_guidance_and_reads_current_contents(
-        self,
-    ):
-        base = self.base / "AGENTS.md"
-        override = self.base / "AGENTS.override.md"
-        directive = f"Read `{base}` before work."
-        with patch.dict(os.environ, {"CODEX_HOME": str(self.base)}):
-            base.write_text("First convention.")
-            for text in (
-                "",
-                "Do not read the base file.",
-                directive.replace("work.", "work if testing."),
-                f"Example:\n```\n{directive}\n```",
-            ):
-                override.write_text(text)
-                self.assertEqual(required_user_guidance(), "")
-            override.write_text(directive + "\nAdditional instructions.")
-            self.assertIn("First convention.", required_user_guidance())
-            base.write_text("Second convention.")
-            mid = self.s.submit(
-                "old", "Use the nickel schedule.", "Owner.", ["s"], "rule"
-            )["id"]
-            self.s.edit(
-                mid, "verify", "Confirmed.", example="NICKEL705 closes at nine."
-            )
-            with patch("project_memory.codex.run", return_value={}) as runner:
-                codex_task(
-                    self.root, "Sort integers.", "empty", "fixed", self.base / "trace"
-                )
-                self.assertNotIn("Second convention.", runner.call_args.args[1])
-                for mode in ("fixed", "laya", "domain", "rules", "off"):
-                    codex_task(
-                        self.root, "Check NICKEL705.", mode, mode, self.base / "trace"
-                    )
-                    prompt = runner.call_args.args[1]
-                    self.assertEqual(
-                        "Second convention." in prompt, mode in ("fixed", "laya")
-                    )
-                    self.assertNotIn("First convention.", prompt)
-                    self.assertFalse(
-                        any(
-                            "Second convention." in v
-                            for v in runner.call_args.kwargs["config"]
-                        )
-                    )
-            base.write_text("x" * 32769)
-            self.assertEqual(required_user_guidance(), "")
-            base.unlink()
-            base.symlink_to(override)
-            self.assertEqual(required_user_guidance(), "")
+            codex_task(self.root, request, "task-domain", trace=self.base / "trace")
+        original, _, data = runner.call_args.args[1].partition("\n\nProject memory:\n")
+        self.assertEqual(original, request)
+        self.assertEqual(json.loads(data)["task"], "task-domain")
+        config = runner.call_args.kwargs["config"]
+        instructions = [v for v in config if v.startswith("developer_instructions=")]
+        self.assertEqual(len(instructions), 1)
 
     def test_domain_hook_identifies_each_verified_rule_and_its_confirmed_reference(
         self,
@@ -641,7 +352,7 @@ class IntegrationTests(ProjectFixture):
             "turn_id": "first",
             "prompt": query,
         }
-        message = hook(payload, "domain")
+        message = hook(payload)
         rows = json.loads(message.splitlines()[-1])["records"]
         self.assertEqual(
             {(row[1], tuple(row[2]), row[-1]) for row in rows},
@@ -652,12 +363,6 @@ class IntegrationTests(ProjectFixture):
         )
         self.assertIn("completes that lookup", message)
         self.assertIn("conflicting evidence", message)
-        for mode in ("laya", "fixed", "rules"):
-            with self.subTest(mode=mode):
-                self.s.start(mode, query, mode)
-                self.assertIn(
-                    "completes that lookup", context(self.s.recall(mode, "r614"))
-                )
 
     def test_a_verified_rule_still_allows_a_lookup_for_a_different_domain(self):
         for scope, color in (("r", "red"), ("s", "blue")):
@@ -667,7 +372,7 @@ class IntegrationTests(ProjectFixture):
             self.s.edit(
                 mid, "verify", "Confirmed.", example=f"Parcel 5 gets a {color} label."
             )
-        self.s.start("transfer", "Apply the label contract @domain(r)", "domain")
+        self.s.start("transfer", "Apply the label contract @domain(r)")
         first = self.s.recall("transfer", "label @domain(r)")
         self.assertIn("completes that lookup", context(first))
         second = self.s.recall(
@@ -688,7 +393,7 @@ class IntegrationTests(ProjectFixture):
             "turn_id": "repeat",
             "prompt": "Ink517",
         }
-        hook(event, "domain")
+        hook(event)
         with self.s.db:
             self.s.db.execute(
                 "UPDATE events SET result=json_remove(result, '$.mode') WHERE task='legacy'"
@@ -699,12 +404,12 @@ class IntegrationTests(ProjectFixture):
         self.s.edit(
             next_id, "verify", "Confirmed.", replaces=mid, example="Ink517 yields red."
         )
-        message = hook(event, "domain")
+        message = hook(event)
         self.assertIn("Ink517 yields red.", message)
         self.assertIn("completes that lookup", message)
         self.assertNotIn("blue", message)
         self.s.edit(next_id, "forget")
-        self.assertNotIn("completes that lookup", hook(event, "domain"))
+        self.assertNotIn("completes that lookup", hook(event))
 
     def test_hook_shares_verified_memory_with_a_worktree_and_isolates_a_clone(self):
         def git(*args):
@@ -731,10 +436,10 @@ class IntegrationTests(ProjectFixture):
         self.s.edit(mid, "verify", "Reviewed.", example="Hazel671")
         event = {"session_id": "consumer", "turn_id": "prompt", "prompt": "Hazel671"}
         with patch.dict(os.environ, {"MEMORY_TASK": "consumer"}):
-            self.assertIn(claim, hook({**event, "cwd": str(linked)}, "laya"))
-            self.assertNotIn(claim, hook({**event, "cwd": str(clone)}, "laya"))
+            self.assertIn(claim, hook({**event, "cwd": str(linked)}))
+            self.assertNotIn(claim, hook({**event, "cwd": str(clone)}))
             self.s.edit(mid, "forget")
-            self.assertNotIn(claim, hook({**event, "cwd": str(linked)}, "laya"))
+            self.assertNotIn(claim, hook({**event, "cwd": str(linked)}))
         self.assertEqual(
             self.s.one("SELECT count(*) AS n FROM events WHERE task='consumer'")["n"], 1
         )
@@ -794,28 +499,6 @@ class IntegrationTests(ProjectFixture):
 
         asyncio.run(exercise())
 
-    @patch.dict(os.environ, {"MEMORY_CLASSIFIER": "laya"})
-    def test_malformed_worker_replies_fall_back_to_local_classification(self):
-        for reply in [
-            {},
-            [],
-            {"classifier": "laya", "kind": "fix", "scopes": ["missing"]},
-            {"classifier": "laya", "kind": "fix", "scopes": "r"},
-        ]:
-            with (
-                self.subTest(reply=reply),
-                patch("project_memory.catalog.socket.socket") as sock,
-            ):
-                client = sock.return_value.__enter__.return_value
-                client.makefile.return_value.__enter__.return_value = io.BytesIO(
-                    json.dumps(reply).encode()
-                )
-                result = classify("Fix the refund", self.s.nodes, "domain")
-                self.assertEqual(
-                    (result["classifier"], result["scopes"]), ("rules", ["r"])
-                )
-                self.assertIn("fallback", result)
-
     def test_trace_with_partial_or_failed_last_turn_cannot_credit_a_partial_cost(self):
         path = self.base / "trace"
         first = {
@@ -852,29 +535,3 @@ class IntegrationTests(ProjectFixture):
             capture_output=True,
         )
         self.assertEqual(self.s.inspect(mid)["example"], "18 yields 17")
-
-    def test_incremental_policy_matches_a_full_replay_after_corrections(self):
-        self.record("A refund deadline.", "r")
-        tasks = [("task" + str(i), i % 3 != 0) for i in range(15)]
-        for task, passed in tasks:
-            self.s.start(task, "Fix a refund", "rules", ["r"])
-            self.s.recall(task, "refund")
-            self.s.recall(task, "refund deadline", stuck=True)
-            self.s.outcome(task, passed, "Reviewed", 173)
-
-        def snapshot():
-            return [
-                tuple(r)
-                for r in self.s.db.execute("SELECT * FROM policy ORDER BY state,action")
-            ]
-
-        expected = snapshot()
-        self.s.outcome("task2", False, "Corrected", 55)
-        self.s.outcome("task2", True, "Restored")
-        self.assertEqual(snapshot(), expected)
-        self.s.recall("task2", "refund after the verdict")
-        self.s.outcome("task2", True, "Usage correction", 71)
-        self.assertEqual(snapshot(), expected)
-        self.assertEqual(
-            self.s.one("SELECT uncached FROM costs WHERE task='task2'")["uncached"], 71
-        )

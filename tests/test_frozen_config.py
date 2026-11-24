@@ -1,8 +1,24 @@
 import json
+import os
+import subprocess
+import tempfile
 import unittest
 from importlib import resources
+from pathlib import Path
+from unittest.mock import patch
 
-from project_memory.store import PROFILE_SETTINGS, PROFILES
+from project_memory.store import (
+    FIXED_SETTINGS,
+    MODE,
+    PROFILE_SETTINGS,
+    SETTINGS_FILE,
+    VECTOR_MIN_SIMILARITY,
+    Store,
+    atomic,
+    read_settings,
+    settings_text,
+    store_folder,
+)
 
 FROZEN = json.loads(
     (resources.files("project_memory") / "frozen-config.json").read_text()
@@ -10,17 +26,75 @@ FROZEN = json.loads(
 
 
 class FrozenConfigTests(unittest.TestCase):
+    def test_the_fixed_settings_come_from_the_frozen_file(self):
+        self.assertEqual(
+            FIXED_SETTINGS, {**FROZEN["settings"], "MEMORY_LEARNED_WORDING": "off"}
+        )
+        self.assertEqual(MODE, FROZEN["settings"]["MEMORY_MODE"])
+        defaults = FROZEN["defaults_in_use"]
+        self.assertEqual(
+            VECTOR_MIN_SIMILARITY, defaults["MEMORY_VECTOR_MIN_SIMILARITY"]
+        )
+
     def test_the_frozen_settings_are_profile_settings(self):
         # MEMORY_MODE selects the task mode, not a stored setting.
-        names = set(FROZEN["settings"]) - {"MEMORY_MODE"}
+        names = set(FIXED_SETTINGS) - {"MEMORY_MODE"}
         self.assertLessEqual(names, set(PROFILE_SETTINGS))
 
-    def test_the_guarded_profile_agrees_with_the_freeze(self):
-        guarded = PROFILES["guarded"]
-        shared = set(guarded) & set(FROZEN["settings"])
-        self.assertTrue(shared)
-        for name in shared:
-            self.assertEqual(guarded[name], FROZEN["settings"][name], name)
+
+class FixedSettingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.root = self.base / "repo"
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        self.state = self.base / "state"
+        self.folder = store_folder(self.root, self.state)
+        env = patch.dict(
+            os.environ,
+            {
+                "MEMORY_STATE": str(self.state),
+                "MEMORY_SOCKET": str(self.base / "missing.sock"),
+            },
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        for key in FIXED_SETTINGS:
+            os.environ.pop(key, None)
+
+    def test_the_store_refuses_another_value_in_the_environment(self):
+        for key, value in (
+            ("MEMORY_MODE", "fixed"),
+            ("MEMORY_CLASSIFIER", "laya"),
+            ("MEMORY_RETRIEVAL", "lexical"),
+            ("MEMORY_ADAPTIVE_POLICY", "greedy"),
+            ("MEMORY_ADAPTIVE_INITIAL", "three"),
+            ("MEMORY_INITIAL_SKIP", "learned"),
+            ("MEMORY_LEARNED_WORDING", "on"),
+        ):
+            with self.subTest(key=key), patch.dict(os.environ, {key: value}):
+                with self.assertRaisesRegex(ValueError, f"{key}={value}"):
+                    Store(self.root, self.state)
+        with patch.dict(os.environ, FIXED_SETTINGS):
+            Store(self.root, self.state)
+
+    def test_a_settings_file_keeps_only_the_frozen_values(self):
+        # A guarded file of an earlier version names the frozen values. It still loads.
+        older = {
+            "MEMORY_CLASSIFIER": "rules-modules",
+            "MEMORY_RETRIEVAL": "hybrid",
+            "MEMORY_VECTOR_GUARD": "on",
+            "MEMORY_DOMAIN_PROPOSALS": "on",
+        }
+        atomic(self.folder / SETTINGS_FILE, settings_text("guarded", older))
+        self.assertEqual(read_settings(self.folder)["settings"], older)
+        atomic(
+            self.folder / SETTINGS_FILE,
+            settings_text("default", {"MEMORY_RETRIEVAL": "lexical"}),
+        )
+        with self.assertRaisesRegex(ValueError, "MEMORY_RETRIEVAL=lexical"):
+            read_settings(self.folder)
 
 
 if __name__ == "__main__":

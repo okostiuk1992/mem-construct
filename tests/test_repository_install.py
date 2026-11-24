@@ -1255,6 +1255,24 @@ class CatalogCheckTests(RepositoryFixture):
         state = doctor()
         self.assertTrue(state["command_on_path"])
         self.assertNotIn("command_hint", state)
+        self.assertEqual(
+            json.loads(run.stdout)["links"],
+            [str(link), str(folder / "pebbletrail")],
+        )
+        venv = Path(sys.executable).parent
+        for name in ("project-memory", "pebbletrail"):
+            self.assertEqual((folder / name).resolve(), (venv / name).resolve())
+
+        # Both names must run this install. The old link alone is not enough.
+        (folder / "pebbletrail").unlink()
+        state = doctor()
+        self.assertFalse(state["command_on_path"])
+        self.assertIn("--link-command", state["command_hint"])
+        run = self.cli(
+            self.main, "install", "--agent", "claude", "--link-command", env=env
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertTrue(doctor()["command_on_path"])
 
         link.unlink()
         link.symlink_to(self.base / "moved-venv/bin/project-memory")

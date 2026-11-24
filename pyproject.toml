@@ -3,8 +3,9 @@ requires = ["poetry-core>=2.5.0,<3"]
 build-backend = "poetry.core.masonry.api"
 
 [project]
-name = "project-memory-harness"
+name = "pebbletrail"
 version = "0.1.0"
+description = "Verified project memory for coding agents"
 requires-python = ">=3.11"
 dependencies = ["mcp>=1.12,<2"]
 
@@ -14,6 +15,8 @@ laya = ["laya @ git+https://github.com/NandhaKishorM/laya.git@416dd9ed20da2d43fc
 vectors = ["sqlite-vec>=0.1.9,<0.2"]
 
 [project.scripts]
+pebbletrail = "project_memory.cli:main"
+# The old command name. Remove it one release after 0.1.0.
 project-memory = "project_memory.cli:main"
 
 [tool.poetry]

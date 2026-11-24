@@ -425,89 +425,112 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
     ]
 
 
+# The console scripts that --link-command links. project-memory is the old name.
+# Remove it one release after 0.1.0. The first name keeps the "link" result field.
+COMMAND_NAMES = ("project-memory", "pebbletrail")
+
+
 def cli_command() -> str:
     """Return the command that runs this harness, for the user to type."""
-    script = Path(sys.executable).parent / "project-memory"
-    if script.exists():
-        return str(script)
+    for name in reversed(COMMAND_NAMES):
+        script = Path(sys.executable).parent / name
+        if script.exists():
+            return str(script)
     return shlex.join([sys.executable, "-m", "project_memory.cli"])
 
 
-def command_link() -> Path:
+def command_link(name: str) -> Path:
     """The link in the user command folder. Most shells put it on the PATH."""
-    return Path.home() / ".local/bin/project-memory"
+    return Path.home() / ".local/bin" / name
 
 
-def link_target() -> Path:
-    return Path(sys.executable).parent / "project-memory"
+def link_target(name: str) -> Path:
+    return Path(sys.executable).parent / name
 
 
-def link_problem(link: Path) -> str | None:
+def link_problem(name: str) -> str | None:
     """Check the link before any write. Refuse a file or a link of another install."""
-    if not link_target().exists():
-        return f"{link_target()} does not exist. Install the package first."
+    link, target = command_link(name), link_target(name)
+    if not target.exists():
+        return f"{target} does not exist. Install the package first."
     if link.parent.exists() and not link.parent.is_dir():
         return f"{link.parent} is not a folder."
     if link.is_symlink():
-        if link.resolve() == link_target().resolve():
+        if link.resolve() == target.resolve():
             return None
         return f"{link} links to another install, {os.readlink(link)}."
     if link.exists():
-        return f"{link} exists and is not a link to this project-memory command."
+        return f"{link} exists and is not a link to this {name} command."
     return None
 
 
-def update_link(link: Path, remove: bool) -> dict[str, object]:
-    if remove:
-        # Remove only the link to this install.
-        if link.is_symlink() and link.resolve() == link_target().resolve():
-            link.unlink()
-        return {"link": str(link), "linked": link.is_symlink()}
-    link.parent.mkdir(parents=True, exist_ok=True)
-    if not link.is_symlink():
-        link.symlink_to(link_target())
-    folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-    on_path = any(
-        Path(p).expanduser().resolve() == link.parent.resolve() for p in folders
-    )
-    return {"link": str(link), "linked": True, "on_path": on_path}
+def update_links(remove: bool) -> dict[str, object]:
+    links = [command_link(name) for name in COMMAND_NAMES]
+    for name, link in zip(COMMAND_NAMES, links):
+        target = link_target(name)
+        if remove:
+            # Remove only a link to this install.
+            if link.is_symlink() and link.resolve() == target.resolve():
+                link.unlink()
+            continue
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not link.is_symlink():
+            link.symlink_to(target)
+    result: dict[str, object] = {
+        "link": str(links[0]),
+        "links": [str(link) for link in links],
+        "linked": any(link.is_symlink() for link in links),
+    }
+    if not remove:
+        folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+        result["on_path"] = any(
+            Path(p).expanduser().resolve() == links[0].parent.resolve() for p in folders
+        )
+    return result
+
+
+def command_hint(name: str, relink: str) -> str | None:
+    """Return how to fix the command name on PATH, or None if it runs this install."""
+    target = link_target(name)
+    found = shutil.which(name)
+    if found and target.exists() and Path(found).resolve() == target.resolve():
+        return None
+    link = command_link(name)
+    entries = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+    if found:
+        return (
+            f"PATH runs {found}, which is a different installation. "
+            f"The hooks use {cli_command()}."
+        )
+    if link.is_symlink() and not link.exists():
+        return f"{link} is a broken link. Remove it, then run {relink}."
+    if link.is_symlink() and link.resolve() == target.resolve():
+        named = any(
+            Path(p).expanduser().resolve() == link.parent.resolve() for p in entries
+        )
+        if named:
+            return (
+                f"PATH names {link.parent} with a literal ~. zsh does not expand it. "
+                "Use the full path."
+            )
+        return f"Add {link.parent} to PATH."
+    return link_problem(name) or f"Run {relink} in this repository."
 
 
 def command_state(agents: tuple[str, ...]) -> dict[str, object]:
-    """Report whether `project-memory` on PATH runs this install, and how to fix it.
+    """Report whether each command name on PATH runs this install, and how to fix it.
 
     The hooks run this install by its full path. Another install on PATH reads and
     writes the same store with different code. agents are the agents that this
     worktree has, so the suggested install command keeps them.
     """
-    target = link_target()
-    found = shutil.which("project-memory")
-    if found and target.exists() and Path(found).resolve() == target.resolve():
-        return {"command_on_path": True}
-    link = command_link()
     agent = "all" if set(agents) == set(AGENTS) else (agents[0] if agents else "codex")
     relink = f"`{cli_command()} install --agent {agent} --link-command`"
-    entries = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
-    if found:
-        hint = (
-            f"PATH runs {found}, which is a different installation. "
-            f"The hooks use {cli_command()}."
-        )
-    elif link.is_symlink() and not link.exists():
-        hint = f"{link} is a broken link. Remove it, then run {relink}."
-    elif link.is_symlink() and link.resolve() == target.resolve():
-        named = any(
-            Path(p).expanduser().resolve() == link.parent.resolve() for p in entries
-        )
-        hint = (
-            f"PATH names {link.parent} with a literal ~. zsh does not expand it. "
-            "Use the full path."
-            if named
-            else f"Add {link.parent} to PATH."
-        )
-    else:
-        hint = link_problem(link) or f"Run {relink} in this repository."
-    return {"command_on_path": False, "command_hint": hint}
+    for name in COMMAND_NAMES:
+        hint = command_hint(name, relink)
+        if hint:
+            return {"command_on_path": False, "command_hint": hint}
+    return {"command_on_path": True}
 
 
 # The reminder hook prints what waits for the user after a pull or a branch change.
@@ -603,7 +626,7 @@ def install_repository(
     fails, restore the files already written. Removal keeps the settings file, because
     it belongs to the store that the worktrees share. With git_exclude, the agent files
     go into the exclude file of the repository. Removal always takes them out.
-    link_command adds or removes the user command link, and git_hooks the reminder
+    link_command adds or removes the user command links, and git_hooks the reminder
     hooks of the repository.
     """
     root = Path(git(project, "rev-parse", "--show-toplevel"))
@@ -650,9 +673,10 @@ def install_repository(
             writes.append((exclude, text))
     hooks = hook_writes(project, remove) if git_hooks else []
     writes += hooks
-    link = command_link()
-    if link_command and not remove and (problem := link_problem(link)):
-        raise ValueError(problem)
+    if link_command and not remove:
+        for name in COMMAND_NAMES:
+            if problem := link_problem(name):
+                raise ValueError(problem)
     result: dict[str, object] = {}
     if profile and settings is not None:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -666,7 +690,7 @@ def install_repository(
     if git_hooks:
         result["git_hooks"] = [str(hooks_folder(project) / name) for name in GIT_HOOKS]
     if link_command:
-        result.update(update_link(link, remove))
+        result.update(update_links(remove))
     result["command"] = cli_command()
     if settings is None:
         try:

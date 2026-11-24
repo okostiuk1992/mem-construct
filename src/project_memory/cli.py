@@ -28,6 +28,7 @@ from . import notes
 from .review import reminder, review, run_check
 from .install import (
     AGENTS,
+    COMMAND_NAMES,
     agent_paths,
     catalog_warnings,
     cli_command,
@@ -330,7 +331,11 @@ def worktree_state(root: Path) -> dict[str, object]:
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="project-memory")
+    # The usage line names the command that ran. The hooks run the module.
+    called = Path(sys.argv[0]).name
+    parser = argparse.ArgumentParser(
+        prog=called if called in COMMAND_NAMES else "pebbletrail"
+    )
     parser.add_argument("--project", default=".")
     sub = parser.add_subparsers(dest="op", required=True)
     for op in ("mcp", "trace", "doctor", "list", "stats"):
@@ -352,7 +357,8 @@ def main():
         p.add_argument(
             "--link-command",
             action="store_true",
-            help="Add or remove the link ~/.local/bin/project-memory to this command.",
+            help="Add or remove the links ~/.local/bin/pebbletrail and "
+            "~/.local/bin/project-memory to this command.",
         )
         p.add_argument(
             "--git-hooks",

@@ -30,18 +30,35 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         result = json.loads(run.stdout)
         script = Path(sys.executable).parent / "project-memory"
+        new_link = self.link.with_name("pebbletrail")
         self.assertEqual((result["linked"], result["on_path"]), (True, False))
         self.assertEqual(Path(os.readlink(self.link)), script)
+        self.assertEqual(Path(os.readlink(new_link)), script.with_name("pebbletrail"))
         self.assertEqual(self.cli(self.main, "install", "--link-command").returncode, 0)
 
         self.cli(self.main, "uninstall", "--link-command")
         self.assertFalse(self.link.is_symlink())
+        self.assertFalse(new_link.is_symlink())
         self.link.write_text("#!/bin/sh\n")
         run = self.cli(self.main, "install", "--link-command")
         self.assertEqual(run.returncode, 1)
         self.assertIn("is not a link to this project-memory command", run.stderr)
+        # The refusal comes before the first write, so the other link stays absent.
+        self.assertFalse(new_link.is_symlink())
         self.cli(self.main, "uninstall", "--link-command")
         self.assertEqual(self.link.read_text(), "#!/bin/sh\n")
+
+        # A link of another install blocks install, and uninstall keeps it.
+        self.link.unlink()
+        other = self.base / "other-venv/bin/project-memory"
+        other.parent.mkdir(parents=True)
+        other.write_text("#!/bin/sh\n")
+        self.link.symlink_to(other)
+        run = self.cli(self.main, "install", "--link-command")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("links to another install", run.stderr)
+        self.cli(self.main, "uninstall", "--link-command")
+        self.assertEqual(Path(os.readlink(self.link)), other)
 
     def test_git_hooks_are_owned_and_executable(self):
         foreign = self.hooks / "post-merge"

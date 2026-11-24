@@ -203,12 +203,12 @@ class RepositoryInstallTests(RepositoryFixture):
     def test_conflict_in_one_worktree_writes_no_worktree(self):
         (self.linked / ".codex").mkdir()
         (self.linked / ".codex/config.toml").write_text(
-            '[mcp_servers.project_memory]\ncommand = "other"\n'
+            '[mcp_servers.pebbletrail]\ncommand = "other"\n'
         )
         before = self.codex_files(self.linked)
         run = self.cli(self.main, "install", "--all-worktrees", "--profile", "default")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("has another project_memory MCP server", run.stderr)
+        self.assertIn("has another pebbletrail MCP server", run.stderr)
         self.assertFalse((self.main / ".codex").exists())
         self.assertEqual(self.codex_files(self.linked), before)
         self.assertFalse((self.folder / SETTINGS_FILE).exists())
@@ -262,9 +262,9 @@ class RepositoryInstallTests(RepositoryFixture):
             )
         )
         servers = json.loads((self.linked / ".mcp.json").read_text())["mcpServers"]
-        self.assertEqual(list(servers), ["docs", "project_memory"])
+        self.assertEqual(list(servers), ["docs", "pebbletrail"])
         self.assertEqual(
-            servers["project_memory"],
+            servers["pebbletrail"],
             {
                 "command": sys.executable,
                 "args": ["-m", "project_memory.cli", "mcp"],
@@ -302,7 +302,7 @@ class RepositoryInstallTests(RepositoryFixture):
     def test_team_mcp_entry_is_never_claimed(self):
         team = {
             "mcpServers": {
-                "project_memory": {
+                "pebbletrail": {
                     "command": "python3",
                     "args": ["-m", "project_memory.cli", "mcp"],
                     "env": {"MEMORY_STATE": "/team/state"},
@@ -314,10 +314,78 @@ class RepositoryInstallTests(RepositoryFixture):
         git("-C", str(self.main), "commit", "-q", "-m", "Team server")
         run = self.cli(self.main, "install", "--agent", "claude")
         self.assertEqual(run.returncode, 1)
-        self.assertIn("has another project_memory MCP server", run.stderr)
+        self.assertIn("has another pebbletrail MCP server", run.stderr)
         run = self.cli(self.main, "uninstall", "--agent", "claude")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads((self.main / ".mcp.json").read_text()), team)
+
+    def test_install_renames_the_server_of_version_0_1_0(self):
+        # Version 0.1.0 named the server project_memory, inside the same markers.
+        config = self.main / ".codex/config.toml"
+        config.parent.mkdir()
+        config.write_text(
+            '[mcp_servers.docs]\ncommand = "docs-server"\n\n'
+            "# BEGIN project-memory\n[mcp_servers.project_memory]\n"
+            'command = "old-python"\nargs = []\n# END project-memory\n'
+        )
+        managed = {
+            "command": "old-python",
+            "args": ["-m", "project_memory.cli", "mcp"],
+            "env": {
+                "MEMORY_STATE": "${MEMORY_STATE:-}",
+                "PROJECT_MEMORY_INSTALL": "managed",
+            },
+        }
+        mcp = self.main / ".mcp.json"
+        servers = {"docs": {"command": "docs-server"}, "project_memory": managed}
+        servers["zeta"] = {"command": "zeta-server"}
+        mcp.write_text(json.dumps({"mcpServers": servers}))
+        before = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
+        self.assertEqual((before["codex"], before["claude"]), (False, False))
+
+        run = self.cli(self.main, "install", "--agent", "all")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        text = config.read_text()
+        self.assertIn("[mcp_servers.pebbletrail]", text)
+        self.assertNotIn("project_memory]", text)
+        self.assertTrue(
+            text.startswith('[mcp_servers.docs]\ncommand = "docs-server"\n')
+        )
+        servers = json.loads(mcp.read_text())["mcpServers"]
+        # The new entry takes the place of the old one.
+        self.assertEqual(list(servers), ["docs", "pebbletrail", "zeta"])
+        self.assertEqual(servers["pebbletrail"]["command"], sys.executable)
+        after = json.loads(self.cli(self.main, "doctor").stdout)["worktrees"][0]
+        self.assertEqual((after["codex"], after["claude"]), (True, True))
+
+    def test_uninstall_removes_the_server_of_version_0_1_0(self):
+        managed = {
+            "command": "old-python",
+            "env": {"PROJECT_MEMORY_INSTALL": "managed"},
+        }
+        mcp = self.main / ".mcp.json"
+        mcp.write_text(
+            json.dumps(
+                {"mcpServers": {"project_memory": managed, "docs": {"command": "d"}}}
+            )
+        )
+        run = self.cli(self.main, "uninstall", "--agent", "claude")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(mcp.read_text()), {"mcpServers": {"docs": {"command": "d"}}}
+        )
+
+    def test_an_old_server_name_without_the_marker_stays(self):
+        team = {"mcpServers": {"project_memory": {"command": "team-server"}}}
+        mcp = self.main / ".mcp.json"
+        mcp.write_text(json.dumps(team))
+        run = self.cli(self.main, "install", "--agent", "claude")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        servers = json.loads(mcp.read_text())["mcpServers"]
+        self.assertEqual(list(servers), ["project_memory", "pebbletrail"])
+        self.assertEqual(servers["project_memory"], {"command": "team-server"})
+        self.cli(self.main, "uninstall", "--agent", "claude")
+        self.assertEqual(json.loads(mcp.read_text()), team)
 
     def test_tracked_mcp_file_is_reported(self):
         (self.main / ".gitignore").write_text(".claude/settings.local.json\n")
@@ -374,7 +442,7 @@ class RepositoryInstallTests(RepositoryFixture):
             [empty_group],
         )
         self.assertIn("[mcp_servers.other]", config.read_text())
-        self.assertNotIn("project_memory", config.read_text())
+        self.assertNotIn("mcp_servers.pebbletrail", config.read_text())
 
     def test_reinstall_updates_entries_in_place(self):
         self.cli(self.main, "install", "--agent", "all")
@@ -584,11 +652,11 @@ class RepositoryInstallTests(RepositoryFixture):
 
     def test_claude_conflict_writes_nothing(self):
         (self.linked / ".mcp.json").write_text(
-            json.dumps({"mcpServers": {"project_memory": {"command": "other"}}})
+            json.dumps({"mcpServers": {"pebbletrail": {"command": "other"}}})
         )
         run = self.cli(self.main, "install", "--all-worktrees", "--agent", "all")
         self.assertEqual(run.returncode, 1)
-        self.assertIn(".mcp.json has another project_memory MCP server", run.stderr)
+        self.assertIn(".mcp.json has another pebbletrail MCP server", run.stderr)
         self.assertFalse((self.main / ".mcp.json").exists())
         self.assertFalse((self.main / ".claude").exists())
         self.assertFalse((self.main / ".codex").exists())

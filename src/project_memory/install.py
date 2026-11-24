@@ -35,6 +35,11 @@ from .store import (
 FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
 BEGIN, END = "# BEGIN project-memory\n", "# END project-memory\n"
 HOOK_MARKER = "Recall verified project memory"
+# The name of the MCP server in the agent configuration. Agents show its tools under it.
+SERVER = "pebbletrail"
+# Version 0.1.0 named the server project_memory. Install replaces such an entry when it
+# has the install marker, and keeps it otherwise.
+LEGACY_SERVER = "project_memory"
 MCP_ARGS = ["-m", "project_memory.cli", "mcp"]
 # Claude Code may start the server without the parent environment. The marker names
 # the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
@@ -99,13 +104,13 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
     servers = tomllib.loads(rest).get("mcp_servers", {})
     if not isinstance(servers, dict):
         raise ValueError(f"{path} has an invalid mcp_servers table.")
-    if not remove and "project_memory" in servers:
-        raise ValueError(f"{path} has another project_memory MCP server.")
+    if not remove and SERVER in servers:
+        raise ValueError(f"{path} has another {SERVER} MCP server.")
     block = ""
     if not remove:
         block = (
             BEGIN
-            + "[mcp_servers.project_memory]\ncommand = "
+            + f"[mcp_servers.{SERVER}]\ncommand = "
             + json.dumps(sys.executable)
             + "\nargs = "
             + json.dumps(MCP_ARGS)
@@ -125,29 +130,37 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
 
 
 def claude_server_text(path: Path, remove: bool) -> str | None:
-    """Install owns only the entry with its marker. Another project_memory entry is a
-    conflict on install and stays on removal."""
+    """Install owns only the entries with its marker. Another entry with the server name
+    is a conflict on install. An entry without the marker stays on removal."""
     doc = json_object(path)
     servers = doc.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError(f"{path} has an invalid mcpServers object.")
-    current = servers.get("project_memory")
-    if remove and not is_managed_server(current):
+    owned = [
+        name for name in (SERVER, LEGACY_SERVER) if is_managed_server(servers.get(name))
+    ]
+    if remove and not owned:
         return current_text(path)
-    if current is not None and not is_managed_server(current):
-        raise ValueError(f"{path} has another project_memory MCP server.")
-    if not remove:
-        # An existing key keeps its place in the object.
-        servers["project_memory"] = {
-            "command": sys.executable,
-            "args": MCP_ARGS,
-            "env": dict(CLAUDE_SERVER_ENV),
-        }
-        doc["mcpServers"] = servers
+    if SERVER in servers and SERVER not in owned:
+        raise ValueError(f"{path} has another {SERVER} MCP server.")
+    entry = {
+        "command": sys.executable,
+        "args": MCP_ARGS,
+        "env": dict(CLAUDE_SERVER_ENV),
+    }
+    kept: dict[str, object] = {}
+    for name, value in servers.items():
+        if name not in owned:
+            kept[name] = value
+        elif not remove and SERVER not in kept:
+            # The new entry takes the place of the first entry that install owns.
+            kept[SERVER] = entry
+    if not remove and SERVER not in kept:
+        kept[SERVER] = entry
+    if kept:
+        doc["mcpServers"] = kept
     else:
-        del servers["project_memory"]
-        if not servers:
-            del doc["mcpServers"]
+        doc.pop("mcpServers", None)
     return json_text(doc)
 
 
@@ -283,8 +296,8 @@ def owns_file(path: Path) -> bool:
         return path.exists()
     if path.name == ".mcp.json":
         servers = doc.get("mcpServers")
-        return isinstance(servers, dict) and is_managed_server(
-            servers.get("project_memory")
+        return isinstance(servers, dict) and any(
+            is_managed_server(servers.get(name)) for name in (SERVER, LEGACY_SERVER)
         )
     hooks = doc.get("hooks")
     groups = hooks.get("UserPromptSubmit") if isinstance(hooks, dict) else None

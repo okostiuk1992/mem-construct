@@ -26,6 +26,7 @@ from .state import state_warnings
 from .install import (
     AGENTS,
     COMMAND_NAMES,
+    SERVER,
     agent_paths,
     catalog_warnings,
     cli_command,
@@ -151,7 +152,7 @@ def alias_request(task: str, nodes: dict) -> str:
     return (
         "No catalog domain matched this prompt. Catalog domain IDs: "
         + ", ".join(sorted(nodes))
-        + ". If the work belongs to one of them, call project_memory.propose_aliases "
+        + ". If the work belongs to one of them, call pebbletrail.propose_aliases "
         f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
         "prompt that name the domain. Do not propose generic words."
     )
@@ -165,7 +166,7 @@ def context(result: RecallResult) -> str:
 def mcp(project):
     from mcp.server.fastmcp import FastMCP
 
-    server = FastMCP("project-memory")
+    server = FastMCP(SERVER)
     apply_settings(project)
 
     def compact(result):

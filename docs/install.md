@@ -14,7 +14,7 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
 | Prompt hook | An agent hook that runs on each user prompt. It labels the task and gives the agent the verified records for it. |
-| MCP server `project_memory` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
+| MCP server `pebbletrail` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | Optional `post-merge` and `post-checkout` hooks. They print one line when records or catalog work wait for you. |
 
@@ -145,12 +145,12 @@ Make sure that `problems` is empty. Each worktree must show `codex` and `claude`
 ### 7. Approve the hook and the MCP server in each agent
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the project memory hook. Trust the project, so that Codex loads its MCP configuration.
-- **Claude Code:** Open a new interactive session. Approve the `project_memory` server from `.mcp.json`.
+- **Claude Code:** Open a new interactive session. Approve the `pebbletrail` server from `.mcp.json`.
 
 The installer does not approve these items for you.
 
 ## Update or remove
 
 - To update, pull pebbletrail, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
-- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path.
+- An update from 0.1.0 moves `~/.local/state/project-memory` to `~/.local/state/pebbletrail` at the first use. A link stays at the old path. Run the step 5 command again to rename the MCP server from `project_memory` to `pebbletrail`, and approve the server again in each agent.
 - To remove the integration, run `pbt uninstall --link-command --git-hooks`. The store and its settings file stay.

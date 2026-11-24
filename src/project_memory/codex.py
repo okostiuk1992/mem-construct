@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .cli import MEMORY_POLICY, RULE_USE, memory_data
-from .install import FORWARDED
+from .install import FORWARDED, SERVER
 from .store import Store
 
 MODEL = "gpt-6.2-sol"
@@ -226,18 +226,18 @@ def task(cwd, prompt, task_id, *, trace):
     args = ["-m", "project_memory.cli", "--project", str(cwd), "mcp"]
     opts = [
         "-c",
-        "mcp_servers.project_memory.command=" + json.dumps(sys.executable),
+        f"mcp_servers.{SERVER}.command=" + json.dumps(sys.executable),
         "-c",
-        "mcp_servers.project_memory.args=" + json.dumps(args),
+        f"mcp_servers.{SERVER}.args=" + json.dumps(args),
         "-c",
-        'mcp_servers.project_memory.default_tools_approval_mode="approve"',
+        f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"',
     ]
     # Follow-up searches run in the MCP process, so it needs the same policy settings.
     for key in FORWARDED:
         if key in os.environ:
             opts += [
                 "-c",
-                f"mcp_servers.project_memory.env.{key}=" + json.dumps(os.environ[key]),
+                f"mcp_servers.{SERVER}.env.{key}=" + json.dumps(os.environ[key]),
             ]
     instructions = MEMORY_POLICY + " " + RULE_USE
     prompt += "\n\nProject memory:\n" + memory_data(recalled)

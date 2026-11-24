@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How pebbletrail works</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="article.css">
+</head>
+<body>
+<main>
+  <header class="hero">
+    <span class="eyebrow">pebbletrail · current implementation · frozen/guarded-2026-11-24</span>
+    <h1>How pebbletrail gives a coding agent verified project memory</h1>
+    <p class="lede">pebbletrail keeps checked knowledge about one Git repository. At the start of each task, it gives Codex or Claude Code a small, ranked slice of that knowledge. Agents can propose new knowledge, but only a passing check or a person makes it reusable.</p>
+    <nav class="docs" aria-label="Related documents">
+      <a href="frozen-2026-11-21.html">The previous freeze, 2026-11-21</a>
+      <a href="frozen-diff.html">What changed between the two</a>
+      <a href="install.md">Install guide</a>
+      <a href="usage.md">Usage guide</a>
+    </nav>
+    <div class="stats" role="list">
+      <div class="stat" role="listitem"><span class="label">Store</span><span class="big">1 file</span><span class="note">SQLite, one for each repository. Linked worktrees share it.</span></div>
+      <div class="stat" role="listitem"><span class="label">Memory per lookup</span><span class="big">≤ 2,048 B</span><span class="note">Complete records only. Set with MEMORY_RECALL_TOKEN_BUDGET.</span></div>
+      <div class="stat" role="listitem"><span class="label">Vector fallback floor</span><span class="big">0.35</span><span class="note">Cosine similarity of all-MiniLM-L6-v2 vectors</span></div>
+      <div class="stat" role="listitem"><span class="label">Model calls to store memory</span><span class="big">0</span><span class="note">Agents write claims. No model extracts them.</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="system">
+    <span class="eyebrow">The whole system</span>
+    <h2 id="system">One loop with a gate in the middle</h2>
+    <p>Two agent hooks, one MCP server, and one local store do all the work. The prompt hook reads memory into the task. The MCP server lets the agent search again and propose records. The stop hook reminds the agent once to propose what a test proved. A person or a stored check decides what becomes active.</p>
+    <div class="figure diagram" role="img" aria-label="System diagram. A Codex or Claude Code session sends each prompt to the prompt hook. The hook labels the task with the domain catalog, and ranked recall returns verified records to the agent. During the task the agent calls the pebbletrail MCP server to recall, submit and inspect. At the end of a turn the stop hook can ask the agent once to submit what a test proved. All parts read and write one SQLite store. A local worker computes embeddings for the vector fallback. Candidates pass the verification gate before they become active. Git hooks and maintenance commands read the store.">
+      <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+          <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-heado"/></marker>
+        </defs>
+
+        <!-- agent session -->
+        <rect class="d-box" x="20" y="50" width="150" height="250" rx="6"/>
+        <text class="d-t" x="36" y="78">Agent session</text>
+        <text class="d-s" x="36" y="98">Codex or Claude Code</text>
+        <text class="d-s" x="36" y="128">Reads code, edits,</text>
+        <text class="d-s" x="36" y="144">runs tests</text>
+        <text class="d-s" x="36" y="240">Prompt ↗</text>
+        <text class="d-s" x="36" y="256">Tool calls →</text>
+        <text class="d-s" x="36" y="272">End of turn →</text>
+
+        <!-- lane 1: prompt to context -->
+        <path class="d-line" d="M170 87 H198" marker-end="url(#ah)"/>
+        <rect class="d-ours" x="200" y="50" width="160" height="74" rx="6"/>
+        <text class="d-t" x="216" y="78">Prompt hook</text>
+        <text class="d-s" x="216" y="98">Starts or joins the task</text>
+        <text class="d-s" x="216" y="113">for this chat session</text>
+        <path class="d-line" d="M360 87 H388" marker-end="url(#ah)"/>
+        <rect class="d-ours" x="390" y="50" width="170" height="74" rx="6"/>
+        <text class="d-t" x="406" y="78">Label the task</text>
+        <text class="d-s" x="406" y="98">Catalog keywords, module</text>
+        <text class="d-s" x="406" y="113">names, background domains</text>
+        <path class="d-line" d="M560 87 H588" marker-end="url(#ah)"/>
+        <rect class="d-ours" x="590" y="50" width="180" height="74" rx="6"/>
+        <text class="d-t" x="606" y="78">Ranked recall</text>
+        <text class="d-s" x="606" y="98">FTS5 + domains, UCB depth,</text>
+        <text class="d-s" x="606" y="113">guarded vector fallback</text>
+        <path class="d-ok" d="M680 50 V26 H95 V48" marker-end="url(#ao)"/>
+        <text class="d-s" x="300" y="20">Verified records as context, at most 2,048 bytes</text>
+
+        <!-- worker -->
+        <path class="d-line" d="M740 124 V182 H798" marker-end="url(#ah)"/>
+        <rect class="d-box" x="800" y="150" width="140" height="64" rx="6"/>
+        <text class="d-t" x="814" y="176">Worker</text>
+        <text class="d-s" x="814" y="196">MiniLM-L6 embeddings</text>
+        <text class="d-s" x="630" y="176">query vector</text>
+
+        <!-- lane 2: MCP server -->
+        <path class="d-line" d="M170 182 H388" marker-end="url(#ah)"/>
+        <path class="d-line" d="M390 198 H172" marker-end="url(#ah)"/>
+        <text class="d-s" x="214" y="176">recall · submit · inspect</text>
+        <rect class="d-ours" x="390" y="150" width="170" height="64" rx="6"/>
+        <text class="d-t" x="406" y="176">MCP server</text>
+        <text class="d-s" x="406" y="196">named pebbletrail</text>
+
+        <!-- lane 3: stop hook -->
+        <path class="d-line" d="M170 252 H198" marker-end="url(#ah)"/>
+        <rect class="d-ours" x="200" y="236" width="160" height="64" rx="6"/>
+        <text class="d-t" x="216" y="262">Stop hook</text>
+        <text class="d-s" x="216" y="282">Once per task: submit?</text>
+        <path class="d-loop" d="M200 288 H172" marker-end="url(#ag)"/>
+
+        <!-- store -->
+        <path class="d-line" d="M650 124 V358" marker-end="url(#ah)"/>
+        <path class="d-line" d="M475 214 V358" marker-end="url(#ah)"/>
+        <path class="d-line" d="M280 300 V358" marker-end="url(#ah)"/>
+        <rect class="d-box" x="200" y="360" width="560" height="80" rx="6"/>
+        <text class="d-t" x="216" y="386">Store · ~/.local/state/pebbletrail/&lt;repository&gt;/store.sqlite3</text>
+        <text class="d-s" x="216" y="408">Records, examples and checks · FTS5 index · sqlite-vec vectors</text>
+        <text class="d-s" x="216" y="426">Tasks, events, outcomes, UCB policy · settings.json beside it</text>
+        <path class="d-line" d="M760 400 H870 V216" marker-end="url(#ah)"/>
+        <text class="d-s" x="776" y="394">index vectors</text>
+
+        <!-- gate -->
+        <rect class="d-gate" x="20" y="360" width="150" height="80" rx="6"/>
+        <text class="d-g" x="36" y="386">VERIFICATION GATE</text>
+        <text class="d-s" x="36" y="406">review · check · verify</text>
+        <text class="d-s" x="36" y="424">by a person or a test</text>
+        <path class="d-loop" d="M200 382 H172" marker-end="url(#ag)"/>
+        <path class="d-ok" d="M170 420 H198" marker-end="url(#ao)"/>
+        <text class="d-s" x="120" y="462">candidate in, active out</text>
+
+        <!-- maintenance -->
+        <rect class="d-box" x="200" y="480" width="160" height="60" rx="6"/>
+        <text class="d-t" x="216" y="504">Git hooks</text>
+        <text class="d-s" x="216" y="524">remind after pull, checkout</text>
+        <path class="d-line" d="M280 480 V442" marker-end="url(#ah)"/>
+        <rect class="d-box" x="390" y="480" width="170" height="60" rx="6"/>
+        <text class="d-t" x="406" y="504">Maintenance</text>
+        <text class="d-s" x="406" y="524">recheck · stats · report</text>
+        <path class="d-line" d="M475 480 V442" marker-end="url(#ah)"/>
+        <rect class="d-box" x="590" y="480" width="170" height="60" rx="6"/>
+        <text class="d-t" x="606" y="504">Catalog work</text>
+        <text class="d-s" x="606" y="524">catalog-check · aliases</text>
+        <path class="d-line" d="M675 480 V442" marker-end="url(#ah)"/>
+      </svg>
+    </div>
+    <p class="caption" style="font-size:0.85rem;color:var(--muted)">Green boxes run on each task. The orange path is the verification gate and the one-time reminder. Everything runs on your machine. The only network calls are the agent's own model calls.</p>
+  </section>
+
+  <section aria-labelledby="task">
+    <span class="eyebrow">One task, step by step</span>
+    <h2 id="task">What happens during a task</h2>
+    <ol class="steps">
+      <li><div><h3>The prompt hook starts the task</h3><p>Codex sends <code>session_id</code> and <code>turn_id</code>. Claude Code sends <code>session_id</code> and <code>prompt_id</code>. The session becomes the task ID, so further prompts in the same chat join the same task. The hook opens the store of the repository from the Git common directory, so every linked worktree uses the same store.</p></div></li>
+      <li><div><h3>The classifier labels the task</h3><p>Keyword rules match the prompt against the names and aliases of the domain catalog. A Python module name in the prompt supplies the scope when the keywords find no domain, or only background domains. An explicit <code>@domain(ID)</code> label overrides both. With the <code>guarded</code> profile, the hook also asks the agent to propose aliases when no domain matched.</p></div></li>
+      <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The UCB policy selects 1, 2, or 3 records. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
+      <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record.</p></div></li>
+      <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
+      <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the stop hook keeps the agent working once when the task changed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
+      <li><div><h3>A person or a check opens the gate</h3><p><code>pbt review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
+      <li><div><h3>The policy learns from the verdict</h3><p><code>pbt outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each depth that the task used.</p></div></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="recall">
+    <span class="eyebrow">Recall in detail</span>
+    <h2 id="recall">From a prompt to 2,048 bytes</h2>
+    <p>Recall is deterministic search plus one learned choice: how many records to send. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
+    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The UCB policy chooses one, two or three records, or one per domain. The byte budget keeps complete records only. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
+      <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="bg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+        </defs>
+        <rect class="d-box" x="10" y="40" width="120" height="74" rx="6"/>
+        <text class="d-t" x="24" y="68">Query</text>
+        <text class="d-s" x="24" y="88">Terms and exact</text>
+        <text class="d-s" x="24" y="103">references</text>
+        <path class="d-line" d="M130 77 H150" marker-end="url(#bh)"/>
+        <rect class="d-ours" x="152" y="40" width="140" height="74" rx="6"/>
+        <text class="d-t" x="166" y="68">FTS5 search</text>
+        <text class="d-s" x="166" y="88">BM25 rank of</text>
+        <text class="d-s" x="166" y="103">active records</text>
+        <path class="d-line" d="M292 77 H312" marker-end="url(#bh)"/>
+        <rect class="d-ours" x="314" y="40" width="150" height="74" rx="6"/>
+        <text class="d-t" x="328" y="68">Domain scope</text>
+        <text class="d-s" x="328" y="88">Task domains, their</text>
+        <text class="d-s" x="328" y="103">parents and children</text>
+        <path class="d-line" d="M464 77 H484" marker-end="url(#bh)"/>
+        <rect class="d-ours" x="486" y="40" width="150" height="74" rx="6"/>
+        <text class="d-t" x="500" y="68">Score</text>
+        <text class="d-s" x="500" y="88">References first, domain</text>
+        <text class="d-s" x="500" y="103">boost, one slot per proof</text>
+        <path class="d-line" d="M636 77 H656" marker-end="url(#bh)"/>
+        <rect class="d-ours" x="658" y="40" width="140" height="74" rx="6"/>
+        <text class="d-t" x="672" y="68">UCB depth</text>
+        <text class="d-s" x="672" y="88">1, 2 or 3 records,</text>
+        <text class="d-s" x="672" y="103">or one per domain</text>
+        <path class="d-line" d="M798 77 H818" marker-end="url(#bh)"/>
+        <rect class="d-box" x="820" y="40" width="130" height="74" rx="6"/>
+        <text class="d-t" x="834" y="68">Byte budget</text>
+        <text class="d-s" x="834" y="88">2,048 bytes,</text>
+        <text class="d-s" x="834" y="103">whole records</text>
+
+        <path class="d-loop" d="M560 114 V170" marker-end="url(#bg)"/>
+        <text class="d-g" x="572" y="150">first lookup found nothing</text>
+        <rect class="d-gate" x="430" y="172" width="260" height="86" rx="6"/>
+        <text class="d-g" x="446" y="198">GUARDED VECTOR FALLBACK</text>
+        <text class="d-s" x="446" y="218">Skip when an informative word of the query</text>
+        <text class="d-s" x="446" y="234">occurs in an active record. Else send the</text>
+        <text class="d-s" x="446" y="250">nearest active record if cosine ≥ 0.35.</text>
+        <path class="d-loop" d="M690 215 H885 V116" marker-end="url(#bg)"/>
+      </svg>
+    </div>
+    <div class="grid3">
+      <div class="cell"><h3>Lexical first</h3><p>SQLite FTS5 ranks records with BM25. A token that contains a letter and a digit, such as <code>PR-515</code>, counts as an exact reference and outranks general wording.</p></div>
+      <div class="cell"><h3>Scope boosts, never filters</h3><p>Records of the task's domains rank higher. Records of other domains stay eligible through full-text search, so a wrong label costs rank, not recall.</p></div>
+      <div class="cell"><h3>Vectors only as a fallback</h3><p>The embedder runs only when the first lookup has no lexical candidate. The guard prevents it from guessing when the shipped ranking rejected a common word on purpose.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="policy">
+    <span class="eyebrow">The learned choice</span>
+    <h2 id="policy">How the policy picks the depth</h2>
+    <p>The first lookup chooses among three actions: send one, two, or three records. pebbletrail scores each action with the UCB rule of MemCon. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
+    <div class="formula">score(a) = (1.5 × pass_rate(a) − 0.5)                 # +1 on pass, −0.5 on fail
+         + 0.3 × max(0, 1 − tokens(a) / tokens_max)  # efficiency bonus
+         + 1.4 × √( ln N / n(a) )                     # UCB exploration, c = 1.4
+an action without a verdict scores +∞, so the policy tries it first</div>
+    <p>The policy keeps separate values for each state. A state has these parts:</p>
+    <ul class="plain">
+      <li>the task kind and the mode;</li>
+      <li>the lookup number, capped at 2;</li>
+      <li>the stuck flag;</li>
+      <li>the store size, in steps of ten records;</li>
+      <li>whether the task covers several domains.</li>
+    </ul>
+    <div class="callout">
+      <p><b>Limit.</b> MemCon reports convergence after about 30 episodes for each state. A new store has few judged tasks, so the policy mostly explores at first. The recorded evaluations measure the ranking rules more than a converged policy.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="gate">
+    <span class="eyebrow">Trust</span>
+    <h2 id="gate">The life of a record</h2>
+    <div class="figure diagram" role="img" aria-label="Record states. An agent submits a candidate. A passing check or an accepted proof makes it active. A rejected candidate becomes forgotten. An active record can be superseded by a newer record, or forgotten. Restore returns a forgotten record to its previous status. Recheck runs the stored check again.">
+      <svg viewBox="0 0 960 200" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="cg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+        </defs>
+        <rect class="d-box" x="20" y="60" width="150" height="64" rx="6"/>
+        <text class="d-t" x="36" y="88">Candidate</text>
+        <text class="d-s" x="36" y="108">submit by an agent</text>
+        <path class="d-loop" d="M170 92 H268" marker-end="url(#cg)"/>
+        <rect class="d-gate" x="270" y="52" width="170" height="80" rx="6"/>
+        <text class="d-g" x="286" y="80">GATE</text>
+        <text class="d-s" x="286" y="100">check passes, or</text>
+        <text class="d-s" x="286" y="116">a person accepts a proof</text>
+        <path class="d-line" d="M440 92 H528" marker-end="url(#ch)"/>
+        <rect class="d-ours" x="530" y="60" width="150" height="64" rx="6"/>
+        <text class="d-t" x="546" y="88">Active</text>
+        <text class="d-s" x="546" y="108">the only state in recall</text>
+        <path class="d-line" d="M680 80 H778" marker-end="url(#ch)"/>
+        <rect class="d-box" x="780" y="30" width="160" height="56" rx="6"/>
+        <text class="d-t" x="796" y="54">Superseded</text>
+        <text class="d-s" x="796" y="72">verify --replaces</text>
+        <path class="d-line" d="M680 106 H778" marker-end="url(#ch)"/>
+        <rect class="d-box" x="780" y="100" width="160" height="56" rx="6"/>
+        <text class="d-t" x="796" y="124">Forgotten</text>
+        <text class="d-s" x="796" y="142">forget · history stays</text>
+        <path class="d-line" d="M95 124 V176 H860 V158" marker-end="url(#ch)"/>
+        <text class="d-s" x="380" y="192">reject in review</text>
+        <path class="d-line" d="M605 60 V20 H540" />
+        <path class="d-line" d="M540 20 H520 V58" marker-end="url(#ch)"/>
+        <text class="d-s" x="612" y="34">recheck runs the stored check</text>
+      </svg>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Kind</th><th>Use it for</th><th>Extra condition before recall</th></tr></thead>
+        <tbody>
+          <tr><td><code>fact</code></td><td>A true statement about the code or its environment</td><td>None</td></tr>
+          <tr><td><code>procedure</code></td><td>Steps that worked in this repository</td><td>None. The policy can rank procedures first.</td></tr>
+          <tr><td><code>decision</code></td><td>A choice that the team made, and why</td><td>None</td></tr>
+          <tr><td><code>fix</code></td><td>A verified repair of a known defect</td><td>None</td></tr>
+          <tr><td><code>rule</code></td><td>A business rule</td><td>A concrete example that a verifier confirmed</td></tr>
+          <tr><td><code>pitfall</code></td><td>A verified cause of a failure that is easy to miss</td><td>None</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="parts">
+    <span class="eyebrow">Components</span>
+    <h2 id="parts">Where each part lives</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Part</th><th>Module</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Store</td><td><code>store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, the policy table, and the frozen settings.</td></tr>
+          <tr><td>Classifier and catalog</td><td><code>catalog.py</code></td><td>Reads the domain catalog, labels a task with keyword rules and module names, and talks to the worker.</td></tr>
+          <tr><td>Policy</td><td><code>policy.py</code></td><td>The UCB rule that selects the depth of the first lookup.</td></tr>
+          <tr><td>CLI, hooks, MCP server</td><td><code>cli.py</code></td><td>The <code>pebbletrail</code> and <code>pbt</code> commands, the prompt and stop hooks, and the MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
+          <tr><td>Installer</td><td><code>install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
+          <tr><td>Review</td><td><code>review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
+          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/pebbletrail</code> and moves the folder of version 0.1.0 once.</td></tr>
+          <tr><td>Headless runner</td><td><code>codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
+          <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Frozen setting</th><th>Value</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>MEMORY_MODE</code></td><td><code>domain</code></td><td>Tasks get domain labels, and recall ranks by them.</td></tr>
+          <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td>Keyword rules, then module names. No model.</td></tr>
+          <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with the vector fallback.</td></tr>
+          <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>learned</code></td><td>The policy selects the depth of the first lookup.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>The policy uses the UCB rule.</td></tr>
+          <tr class="hl"><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
+          <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td><code>off</code></td><td>Fixed by the package. The store learns no wording from tasks.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Two values stay adjustable: <code>MEMORY_VECTOR_MIN_SIMILARITY</code> (0.35) and <code>MEMORY_RECALL_TOKEN_BUDGET</code> (2,048). The profiles add behavior around recall. The <code>guarded</code> profile turns on alias proposals and the submit reminder.</p>
+  </section>
+
+  <section aria-labelledby="refs">
+    <span class="eyebrow">Sources</span>
+    <h2 id="refs">Papers and tools</h2>
+    <h3>Papers that shape the design</h3>
+    <ol class="refs">
+      <li><b>MemCon.</b> Jiang et al., "Memory as a Controlled Process: Learned Adaptive Memory Management for LLM Agents". <a href="https://arxiv.org/abs/2607.13591">arXiv:2607.13591</a>, code at <a href="https://github.com/ericjiang18/MemCon">ericjiang18/MemCon</a>. Source of the UCB action selection, the reward of +1 and −0.5 with an efficiency bonus, and the discounted credit.</li>
+      <li><b>UCB1.</b> Auer, Cesa-Bianchi and Fischer, "Finite-time Analysis of the Multiarmed Bandit Problem", Machine Learning 47, 2002. <a href="https://doi.org/10.1023/A:1013689704352">doi:10.1023/A:1013689704352</a>. The exploration bonus that MemCon uses.</li>
+      <li><b>ReasoningBank.</b> Ouyang et al., ICLR 2026. <a href="https://arxiv.org/abs/2509.25140">arXiv:2509.25140</a>. Memory distilled from judged trajectories. A later study of web agents found that over half of the success-labeled entries came from failed trajectories (<a href="https://arxiv.org/abs/2606.15017">arXiv:2606.15017</a>). That result is the reason for the verification gate.</li>
+      <li><b>G-Memory.</b> Zhang et al., NeurIPS 2025. <a href="https://arxiv.org/abs/2506.07398">arXiv:2506.07398</a>. Insights from failures led to the <code>pitfall</code> kind, and links between tasks and records led to <code>stats</code>.</li>
+      <li><b>Typed decision models.</b> Azizi et al., "Labels Override Definitions in Jev-Style Typed Decision Models". <a href="https://arxiv.org/abs/2610.02586">arXiv:2610.02586</a>. With the screens, one of the reasons that the frozen classifier uses keyword rules and not the <a href="https://github.com/NandhaKishorM/laya">Laya</a> model.</li>
+      <li><b>BM25.</b> Robertson and Zaragoza, "The Probabilistic Relevance Framework: BM25 and Beyond", 2009. <a href="https://doi.org/10.1561/1500000019">doi:10.1561/1500000019</a>. The ranking function of SQLite FTS5.</li>
+      <li><b>Sentence embeddings.</b> Reimers and Gurevych, "Sentence-BERT", <a href="https://arxiv.org/abs/1908.10084">arXiv:1908.10084</a>, and Wang et al., "MiniLM", <a href="https://arxiv.org/abs/2002.10957">arXiv:2002.10957</a>. The basis of the fallback embedder.</li>
+    </ol>
+    <h3>Benchmarks that measure it</h3>
+    <ol class="refs">
+      <li><b>VibeMemBench.</b> Fan et al. <a href="https://arxiv.org/abs/2609.23570">arXiv:2609.23570</a>, data at <a href="https://huggingface.co/datasets/Tongyi-ConvAI/VibeMemBench">Tongyi-ConvAI/VibeMemBench</a>. Coding tasks with earlier repository history, scored by hidden tests.</li>
+      <li><b>sde-bench.</b> The coding split of <a href="https://github.com/vectorize-io/agent-memory-benchmark">vectorize-io/agent-memory-benchmark</a>. Bugs whose fix depends on an earlier project decision.</li>
+      <li><b>Full-context baselines.</b> A study of conversational memory that reports memory agents often fail to beat the full context. <a href="https://arxiv.org/abs/2603.23160">arXiv:2603.23160</a>. The reason for the full-history arm.</li>
+      <li><b>Hindsight.</b> <a href="https://hindsight.vectorize.io">hindsight.vectorize.io</a>. The external memory system in the comparisons.</li>
+    </ol>
+    <h3>Tools that run it</h3>
+    <ol class="refs">
+      <li><b>SQLite FTS5</b>, <a href="https://www.sqlite.org/fts5.html">sqlite.org/fts5.html</a>: full-text index and BM25 rank.</li>
+      <li><b>sqlite-vec</b>, <a href="https://github.com/asg017/sqlite-vec">asg017/sqlite-vec</a>: the vector table in the same database file.</li>
+      <li><b>all-MiniLM-L6-v2</b>, <a href="https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2">sentence-transformers/all-MiniLM-L6-v2</a>, revision <code>1110a243</code>: 384-dimension embeddings in the worker, run with <a href="https://github.com/huggingface/transformers">Transformers</a> and <a href="https://pytorch.org">PyTorch</a>.</li>
+      <li><b>Model Context Protocol</b>, <a href="https://modelcontextprotocol.io">modelcontextprotocol.io</a>, through the <a href="https://github.com/modelcontextprotocol/python-sdk">Python SDK</a>: the <code>pebbletrail</code> server.</li>
+      <li><b>Codex CLI</b>, <a href="https://github.com/openai/codex">openai/codex</a>, and <b>Claude Code hooks</b>, <a href="https://docs.claude.com/en/docs/claude-code/hooks">docs.claude.com</a>: the <code>UserPromptSubmit</code> and <code>Stop</code> hook contracts. Codex 0.171 uses the same <code>Stop</code> contract as Claude Code.</li>
+    </ol>
+  </section>
+
+  <footer>
+    <span>pebbletrail 0.1.0 · frozen configuration <code>harness-filenames+minilm-l6-guarded</code>, tag <code>frozen/guarded-2026-11-24</code>.</span>
+    <span>Evidence, screens, and benchmark reports are in <a href="https://github.com/okostiuk1992/memory-harness">memory-harness</a>. The <a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md">related-work notes</a> list the gaps between the papers and this implementation.</span>
+  </footer>
+</main>
+</body>
+</html>

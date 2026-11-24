@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freeze differences</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="article.css">
+</head>
+<body>
+<main>
+  <header class="hero">
+    <span class="eyebrow">frozen/guarded-2026-11-21 → frozen/guarded-2026-11-24 → pebbletrail 0.1.0</span>
+    <h1>What changed between the two freezes</h1>
+    <p class="lede">The second freeze changes one recall rule: the first lookup no longer skips a record that the ranking found. The code also gained one fix for tasks that name a parent and a child domain. Around the recall, the product changed much more. This page separates the three layers, so you can tell which results compare.</p>
+    <nav class="docs" aria-label="Related documents">
+      <a href="frozen-2026-11-21.html">The previous freeze</a>
+      <a href="how-it-works.html">How pebbletrail works now</a>
+    </nav>
+    <div class="stats" role="list">
+      <div class="stat" role="listitem"><span class="label">Frozen settings changed</span><span class="big">1 of 6</span><span class="note"><code>MEMORY_INITIAL_SKIP</code>: <del>learned</del> → <ins>empty</ins></span></div>
+      <div class="stat" role="listitem"><span class="label">Tasks passed, 200 simultaneous</span><span class="big">200/200</span><span class="note">previous rule: 198/200</span></div>
+      <div class="stat" role="listitem"><span class="label">Uncached input per success</span><span class="big">+4.3%</span><span class="note">95% −3.2% to +12.3% · not decided by the gate</span></div>
+      <div class="stat" role="listitem"><span class="label">Stage A cases with other records</span><span class="big">5 of 28</span><span class="note">offline replay · the other 23 are the same</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="layers">
+    <span class="eyebrow">Three layers</span>
+    <h2 id="layers">Settings, recall code, and product</h2>
+    <div class="grid3">
+      <div class="cell new"><h3>1 · Frozen settings</h3><p>One setting changed. It decides whether the first lookup can skip a record that the ranking found. This change alone made the new tag.</p></div>
+      <div class="cell new"><h3>2 · Recall code</h3><p>The freeze commits differ by one behavior fix and one speed change. The fix affects only tasks that name a parent domain and its child.</p></div>
+      <div class="cell"><h3>3 · Product around recall</h3><p>Claude Code, profiles, the review queue, reminders, the stop hook, and the package split. None of these changes what a lookup delivers.</p></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="settings">
+    <span class="eyebrow">Layer 1</span>
+    <h2 id="settings">The frozen record, field by field</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Field</th><th>2026-11-21</th><th>2026-11-24</th><th>Change</th></tr></thead>
+        <tbody>
+          <tr><td><code>MEMORY_MODE</code></td><td><code>domain</code></td><td><code>domain</code></td><td><span class="tag same">same</span></td></tr>
+          <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td><code>rules-modules</code></td><td><span class="tag same">same</span></td></tr>
+          <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td><code>hybrid</code></td><td><span class="tag same">same</span></td></tr>
+          <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td><code>on</code></td><td><span class="tag same">same</span></td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>learned</code></td><td><code>learned</code></td><td><span class="tag same">same</span></td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td><code>ucb</code></td><td><span class="tag same">same</span></td></tr>
+          <tr class="hl"><td><code>MEMORY_INITIAL_SKIP</code></td><td><del>unset, rule <code>learned</code></del></td><td><ins><code>empty</code></ins></td><td><span class="tag changed">changed</span></td></tr>
+          <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td>not in the code yet</td><td><code>off</code>, fixed by pebbletrail</td><td><span class="tag same">same behavior</span></td></tr>
+          <tr><td>Similarity floor and budget</td><td>0.35 · 2,048 bytes</td><td>0.35 · 2,048 bytes</td><td><span class="tag same">same</span></td></tr>
+          <tr><td>Embedder and Codex model</td><td>MiniLM-L6 <code>1110a243</code> · <code>gpt-6.2-sol</code></td><td>the same</td><td><span class="tag same">same</span></td></tr>
+          <tr><td>Recorded runtime</td><td>Codex 0.171.0-alpha.13 · extras <code>laya</code>, <code>vectors</code></td><td>the same record. The worker note now says that pebbletrail loads only the embedder.</td><td><span class="tag changed">note</span></td></tr>
+          <tr><td>Code commit</td><td><code>cb444d9</code></td><td><code>6d123d7</code></td><td><span class="tag changed">changed</span></td></tr>
+          <tr><td>Evidence</td><td>offline · live against learned · long run</td><td>the same three, plus the skip-rule comparison</td><td><span class="tag added">added</span></td></tr>
+          <tr><td><code>previous</code> block</td><td>none</td><td>names the earlier tag and its rule</td><td><span class="tag added">added</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="rule">
+    <span class="eyebrow">The changed rule</span>
+    <h2 id="rule">The first lookup, before and after</h2>
+    <p>Both rules use the same UCB policy and the same ranking. The only difference is the action set when the ranking finds a record. The new rule removes <code>skip</code> from that set. When the ranking finds nothing, both rules skip, and the guarded vector fallback can still send one record.</p>
+    <div class="figure diagram" role="img" aria-label="Side by side. Left, the 2026-11-21 rule: with candidates, UCB chooses among one, two or three records or skip, so a found record can be dropped. Right, the 2026-11-24 rule: with candidates, UCB chooses among one, two or three records only. In both, no candidate leads to a skip and the guarded vector fallback.">
+      <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+        </defs>
+        <rect class="d-zone" x="10" y="10" width="455" height="280" rx="8"/>
+        <text class="d-z" x="26" y="34">2026-11-21 · LEARNED SKIP</text>
+        <rect class="d-box" x="30" y="60" width="130" height="60" rx="6"/>
+        <text class="d-t" x="44" y="86">Candidates</text>
+        <text class="d-s" x="44" y="104">ranking found ≥ 1</text>
+        <path class="d-line" d="M160 90 H188" marker-end="url(#ah)"/>
+        <rect class="d-old" x="190" y="50" width="255" height="80" rx="6"/>
+        <text class="d-t" x="206" y="76">UCB over four actions</text>
+        <text class="d-s" x="206" y="96">recall1 · recall2 · recall3</text>
+        <text class="d-r" x="206" y="116">+ skip</text>
+        <rect class="d-del" x="190" y="146" width="255" height="40" rx="6"/>
+        <text class="d-r" x="206" y="171">a found record can be dropped</text>
+        <rect class="d-box" x="30" y="210" width="130" height="60" rx="6"/>
+        <text class="d-t" x="44" y="236">No candidate</text>
+        <text class="d-s" x="44" y="254">ranking found 0</text>
+        <path class="d-line" d="M160 240 H188" marker-end="url(#ah)"/>
+        <rect class="d-gate" x="190" y="210" width="255" height="60" rx="6"/>
+        <text class="d-t" x="206" y="236">Skip, then guarded fallback</text>
+        <text class="d-s" x="206" y="254">nearest record if cosine ≥ 0.35</text>
+
+        <rect class="d-zone" x="495" y="10" width="455" height="280" rx="8"/>
+        <text class="d-z" x="511" y="34">2026-11-24 · EMPTY SKIP</text>
+        <rect class="d-box" x="515" y="60" width="130" height="60" rx="6"/>
+        <text class="d-t" x="529" y="86">Candidates</text>
+        <text class="d-s" x="529" y="104">ranking found ≥ 1</text>
+        <path class="d-line" d="M645 90 H673" marker-end="url(#ah)"/>
+        <rect class="d-ours" x="675" y="50" width="255" height="80" rx="6"/>
+        <text class="d-t" x="691" y="76">UCB over three actions</text>
+        <text class="d-s" x="691" y="96">recall1 · recall2 · recall3</text>
+        <text class="d-a" x="691" y="116">no skip</text>
+        <rect class="d-add" x="675" y="146" width="255" height="40" rx="6"/>
+        <text class="d-a" x="691" y="171">a found record always goes out</text>
+        <rect class="d-box" x="515" y="210" width="130" height="60" rx="6"/>
+        <text class="d-t" x="529" y="236">No candidate</text>
+        <text class="d-s" x="529" y="254">ranking found 0</text>
+        <path class="d-line" d="M645 240 H673" marker-end="url(#ah)"/>
+        <rect class="d-gate" x="675" y="210" width="255" height="60" rx="6"/>
+        <text class="d-t" x="691" y="236">Skip, then guarded fallback</text>
+        <text class="d-s" x="691" y="254">the same as before</text>
+      </svg>
+    </div>
+  </section>
+
+  <section aria-labelledby="measure">
+    <span class="eyebrow">Evidence for the change</span>
+    <h2 id="measure">Two simultaneous pairs of 100-task runs</h2>
+    <p>Each pair ran both rules at the same time, 20 seconds apart, with the same prompts, fixture, source files, and Codex version. Only <code>MEMORY_INITIAL_SKIP</code> differed. Intervals come from <code>benchmarks/stats.py</code>, with 10,000 bootstrap samples over tasks.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Pair</th><th><del>learned</del> passed</th><th><ins>empty</ins> passed</th><th>Uncached input per passed task</th><th>Change</th><th>95% interval</th></tr></thead>
+        <tbody>
+          <tr><td>Seed 0</td><td class="n">98/100</td><td class="n">100/100</td><td class="n">24,276 → 24,192</td><td class="n">−0.3%</td><td class="n">−10.1% to +10.3%</td></tr>
+          <tr><td>Seed 1</td><td class="n">100/100</td><td class="n">100/100</td><td class="n">20,489 → 22,482</td><td class="n">+9.7%</td><td class="n">−1.9% to +21.6%</td></tr>
+          <tr class="hl"><td>Pooled</td><td class="n">198/200</td><td class="n">200/200</td><td class="n">22,363 → 23,337</td><td class="n">+4.3%</td><td class="n">−3.2% to +12.3%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="grid3">
+      <div class="cell new"><h3>Fewer skips</h3><p>First-lookup skips fell from 24 to 15 and from 23 to 15. The new rule sent a record on 9 and 8 of the tasks that the old rule skipped.</p></div>
+      <div class="cell new"><h3>Fewer searches</h3><p>Searches after the start fell from 14 to 4 and from 10 to 0. A record in the first lookup saves the agent a second search.</p></div>
+      <div class="cell"><h3>Noise as large as the change</h3><p>On tasks with the same first delivery, the two runs of a pair differed by +8.3% and +11.7%. That is the noise between identical sessions.</p></div>
+    </div>
+    <div class="callout">
+      <p><b>Gate: not decided.</b> The Phase 4 gate needs no loss of accuracy and a 95% upper bound below +10% for the cost change. The new rule lost no task, but the pooled upper bound is +12.3%.</p>
+      <p><b>Decision.</b> On 2026-11-24, the user ranked accuracy above the cost bound and approved <code>empty</code>. Across three long runs, <code>empty</code> passed 300 of 300 tasks. <code>learned</code> failed 3 of 300, and 2 of those failures followed a skip that <code>empty</code> does not make.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="code">
+    <span class="eyebrow">Layer 2</span>
+    <h2 id="code">Recall code between cb444d9 and 6d123d7</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Commit</th><th>Change</th><th>Effect on deliveries</th></tr></thead>
+        <tbody>
+          <tr class="hl"><td><code>d0966dd</code>, <code>62075fd</code></td><td>Add <code>MEMORY_INITIAL_SKIP</code>, then make <code>empty</code> the default. The frozen arms kept <code>learned</code> until the refreeze.</td><td><span class="tag changed">the rule above</span></td></tr>
+          <tr><td><code>5cc7f92</code></td><td>A task that names a child domain and its parent keeps both labels. The first lookup covers each named domain with its own record.</td><td><span class="tag changed">changed</span> Offline, the built arm gained 2 dev and 2 test queries on seed 2026 and 3 dev queries on seed 2027, with no loss.</td></tr>
+          <tr><td><code>f38014e</code></td><td>Embed the query only when the vector fallback can run.</td><td><span class="tag same">same</span> 57 embeddings in place of 352 on the fixture. Median lookup 6.95 ms → 0.85 ms.</td></tr>
+          <tr><td><code>c9f7602</code></td><td>Make the keyword rules, the learned first lookup, and UCB the defaults.</td><td><span class="tag same">same</span> The frozen arms set these values already.</td></tr>
+          <tr><td><code>09ecd2b</code>, <code>fd8c764</code></td><td>Add learned wording and a fixed three-record first lookup, both behind settings.</td><td><span class="tag same">same</span> Off in the frozen configuration.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>Effect on recorded benchmarks</h3>
+    <ul class="plain">
+      <li><b>VibeMemBench Stage A, offline replay.</b> 5 of 28 cases get other records. On <code>xgcm__xgcm-558</code>, the new rule sends one 132-byte record about pull request 515, which names 3 of the 4 files of the fix. On <code>cs-si__eodag-1717</code> and <code>pyccel__pyccel-2019</code>, it sends 1 record in place of 3. On <code>elastic__curator-1437</code> and <code>hdmf-dev__hdmf-839</code>, it sends 2 in place of 1. The other 23 cases are the same.</li>
+      <li><b>sde-bench, offline screen.</b> All 61 tasks get the same deliveries with 2,048 and 8,192 bytes: 58 hits and 39 decisions delivered.</li>
+      <li><b>Retrieval evaluation.</b> <code>make eval-retrieval</code> gives 11 of 11 exact deliveries in each mode with both rules.</li>
+      <li><b>Consequence.</b> Do not pool a new attempt of a frozen arm with an attempt that names the earlier tag. The VibeMemBench run against Hindsight on 23 November and the sde-bench pilot used the earlier tag.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="product">
+    <span class="eyebrow">Layer 3</span>
+    <h2 id="product">The product around recall</h2>
+    <p>These changes came after the code of the first freeze. They change how you install, review, and run the memory. They do not change what a lookup delivers. The memory-harness replays after the package split gave the same deliveries.</p>
+    <div class="figure diagram" role="img" aria-label="Product changes. Removed: the Laya checkpoint in the worker, the other modes and settings, the notes command and skills, the project-memory command and state folder names. Changed: the package and command names, the MCP server name, the installer markers, the settings source and the worker extras. Added: Claude Code, profiles in a settings file, the review queue with proposed checks, Git reminder hooks, the stop hook, catalog tools and the report command.">
+      <svg viewBox="0 0 960 330" xmlns="http://www.w3.org/2000/svg">
+        <rect class="d-zone" x="10" y="10" width="300" height="310" rx="8"/>
+        <text class="d-z" x="26" y="34">REMOVED</text>
+        <rect class="d-del" x="26" y="50" width="268" height="44" rx="6"/><text class="d-t" x="40" y="77">Laya checkpoint in the worker</text>
+        <rect class="d-del" x="26" y="104" width="268" height="44" rx="6"/><text class="d-t" x="40" y="131">Other modes, classifiers, policies</text>
+        <rect class="d-del" x="26" y="158" width="268" height="44" rx="6"/><text class="d-t" x="40" y="185">notes command and skills</text>
+        <rect class="d-del" x="26" y="212" width="268" height="44" rx="6"/><text class="d-t" x="40" y="239">project-memory command</text>
+        <rect class="d-del" x="26" y="266" width="268" height="44" rx="6"/><text class="d-t" x="40" y="293">laya and vectors extras</text>
+
+        <rect class="d-zone" x="330" y="10" width="300" height="310" rx="8"/>
+        <text class="d-z" x="346" y="34">CHANGED</text>
+        <rect class="d-gate" x="346" y="50" width="268" height="44" rx="6"/><text class="d-t" x="360" y="77">project_memory → pebbletrail</text>
+        <rect class="d-gate" x="346" y="104" width="268" height="44" rx="6"/><text class="d-t" x="360" y="131">Settings: env → settings.json</text>
+        <rect class="d-gate" x="346" y="158" width="268" height="44" rx="6"/><text class="d-t" x="360" y="185">State: ~/.local/state/pebbletrail</text>
+        <rect class="d-gate" x="346" y="212" width="268" height="44" rx="6"/><text class="d-t" x="360" y="239">MCP server and markers renamed</text>
+        <rect class="d-gate" x="346" y="266" width="268" height="44" rx="6"/><text class="d-t" x="360" y="293">Worker: embedder only</text>
+
+        <rect class="d-zone" x="650" y="10" width="300" height="310" rx="8"/>
+        <text class="d-z" x="666" y="34">ADDED</text>
+        <rect class="d-add" x="666" y="50" width="268" height="44" rx="6"/><text class="d-t" x="680" y="77">Claude Code integration</text>
+        <rect class="d-add" x="666" y="104" width="268" height="44" rx="6"/><text class="d-t" x="680" y="131">Review queue, proposed checks</text>
+        <rect class="d-add" x="666" y="158" width="268" height="44" rx="6"/><text class="d-t" x="680" y="185">Git reminders, stop hook</text>
+        <rect class="d-add" x="666" y="212" width="268" height="44" rx="6"/><text class="d-t" x="680" y="239">Catalog tools, alias proposals</text>
+        <rect class="d-add" x="666" y="266" width="268" height="44" rx="6"/><text class="d-t" x="680" y="293">report, profiles, pbt command</text>
+      </svg>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Area</th><th>At cb444d9, the first freeze</th><th>pebbletrail now</th></tr></thead>
+        <tbody>
+          <tr><td>Repository</td><td>memory-harness, with the benchmarks</td><td><span class="tag changed">changed</span> pebbletrail. memory-harness installs it in develop mode.</td></tr>
+          <tr><td>Package and command</td><td><code>project_memory</code>, <code>project-memory</code></td><td><span class="tag changed">changed</span> <code>pebbletrail</code>, with the commands <code>pebbletrail</code> and <code>pbt</code></td></tr>
+          <tr><td>Behaviors</td><td>Many modes, classifiers, and policies behind settings</td><td><span class="tag removed">removed</span> Only the frozen configuration. The store refuses other values.</td></tr>
+          <tr><td>Agents</td><td>Codex</td><td><span class="tag added">added</span> Codex and Claude Code, <code>--agent all</code></td></tr>
+          <tr><td>Settings</td><td>Environment variables</td><td><span class="tag changed">changed</span> <code>settings.json</code> beside the store, written by profiles <code>default</code> and <code>guarded</code></td></tr>
+          <tr><td>Verification</td><td><code>check</code> and <code>verify</code> commands</td><td><span class="tag added">added</span> <code>review</code> queue that runs the agent's proposed check on <code>c</code></td></tr>
+          <tr><td>Reminders</td><td>None</td><td><span class="tag added">added</span> Git <code>post-merge</code> and <code>post-checkout</code> reminders, and the stop hook with <code>MEMORY_SUBMIT_REMINDER</code></td></tr>
+          <tr><td>Catalog</td><td>Read the catalog file</td><td><span class="tag added">added</span> <code>catalog-draft</code>, <code>catalog-check</code>, background domains, and alias proposals</td></tr>
+          <tr><td>Monitoring</td><td><code>stats</code></td><td><span class="tag added">added</span> <code>report</code></td></tr>
+          <tr><td>Worker</td><td>Laya checkpoint and embedder. Extras <code>laya</code> and <code>vectors</code>.</td><td><span class="tag changed">changed</span> Embedder only, extra <code>embeddings</code>. sqlite-vec is a core dependency.</td></tr>
+          <tr><td>State and names</td><td><code>~/.local/state/project-memory</code>, server <code>project_memory</code></td><td><span class="tag changed">changed</span> <code>~/.local/state/pebbletrail</code>, server <code>pebbletrail</code>. Install and uninstall still clean up 0.1.0 entries.</td></tr>
+          <tr><td>Generated notes and skills</td><td>Experiments of Phases 9 and 10</td><td><span class="tag removed">removed</span> Moved to git-notes-memory. Both phases failed their gates.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout calm">
+      <p><b>What stays comparable.</b> A result of the new tag compares with a result of the old tag only through the rule above and the parent-and-child fix. The product changes in layer 3 do not reach the benchmark arms, because the benchmarks call the store directly and run Codex without project hooks.</p>
+    </div>
+  </section>
+
+  <footer>
+    <span>Sources: <code>results/frozen-config.json</code> at both tags, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/finalist-screens.md">results/finalist-screens.md</a>, and the commit messages named above, in memory-harness. The current record is <code>src/pebbletrail/frozen-config.json</code>.</span>
+  </footer>
+</main>
+</body>
+</html>

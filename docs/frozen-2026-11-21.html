@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Freeze of 21 November</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
+<link rel="stylesheet" href="article.css">
+</head>
+<body>
+<main>
+  <header class="hero">
+    <span class="eyebrow">Previous freeze · frozen/guarded-2026-11-21 · replaced on 2026-11-24</span>
+    <h1>The first frozen configuration: guarded recall with a learned skip</h1>
+    <p class="lede">On 21 November 2026, the configuration <code>harness-filenames+minilm-l6-guarded</code> passed the Phase 4 gate and became the arm for the comparisons with other memory systems. This page records what it was, what ran it, and what it achieved. It still describes every report that names the tag <code>frozen/guarded-2026-11-21</code>.</p>
+    <nav class="docs" aria-label="Related documents">
+      <a href="how-it-works.html">How pebbletrail works now</a>
+      <a href="frozen-diff.html">What changed between the two freezes</a>
+    </nav>
+    <div class="stats" role="list">
+      <div class="stat" role="listitem"><span class="label">Offline exact delivery, test split</span><span class="big old">0.788</span><span class="note">dev 0.777 · second seed 0.796</span></div>
+      <div class="stat" role="listitem"><span class="label">Live, against the learned arm</span><span class="big old">48/48</span><span class="note">from 45/48 · −13.0% uncached input per success</span></div>
+      <div class="stat" role="listitem"><span class="label">Long run, 100 tasks</span><span class="big old">99/100</span><span class="note">19,058 uncached input per passed task</span></div>
+      <div class="stat" role="listitem"><span class="label">VibeMemBench, 23 Nov</span><span class="big old">19/28</span><span class="note">Hindsight 17/28 · interval includes zero</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="what">
+    <span class="eyebrow">Identity</span>
+    <h2 id="what">What was frozen</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Field</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Name</td><td><code>harness-filenames+minilm-l6-guarded</code></td></tr>
+          <tr><td>Tag</td><td><code>frozen/guarded-2026-11-21</code>, on memory-harness commit <code>a3aac6f</code></td></tr>
+          <tr><td>Code</td><td>memory-harness commit <code>cb444d9</code>, package <code>project_memory</code>. pebbletrail did not exist yet.</td></tr>
+          <tr><td>Purpose</td><td>The arm of the Phase 5 comparison with other memory systems. It was not the default of the package then.</td></tr>
+          <tr><td>Record</td><td><code>results/frozen-config.json</code> at the tag</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Setting</th><th>Value</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td><code>MEMORY_MODE</code></td><td><code>domain</code></td><td>Tasks get domain labels, and recall ranks by them.</td></tr>
+          <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td>Keyword rules, then Python module names. No model.</td></tr>
+          <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with a vector fallback.</td></tr>
+          <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>learned</code></td><td>The policy selects the action of the first lookup.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>The policy uses the UCB rule of MemCon.</td></tr>
+          <tr class="hl"><td><code>MEMORY_INITIAL_SKIP</code></td><td>not a setting yet</td><td>The code always let the policy skip the first lookup, also when the ranking found a record. A later name for this rule is <code>learned</code>.</td></tr>
+          <tr><td><code>MEMORY_VECTOR_MIN_SIMILARITY</code></td><td><code>0.35</code></td><td>Default in use</td></tr>
+          <tr><td><code>MEMORY_RECALL_TOKEN_BUDGET</code></td><td><code>2048</code></td><td>Default in use</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="system">
+    <span class="eyebrow">The system at the time</span>
+    <h2 id="system">Codex only, settings in the environment, a Laya worker</h2>
+    <p>The freeze ran inside the memory-harness repository. One package held the product and the benchmarks. Only Codex had an integration, and the settings came from environment variables. The worker loaded the Laya checkpoint at start, although the frozen classifier did not use it, and it also served the embedder.</p>
+    <div class="figure diagram" role="img" aria-label="System at the previous freeze. A Codex session sends each prompt to the prompt hook. The hook labels the task with keyword rules and module names, and recall returns records, or no record when the policy skips. Codex calls the project_memory MCP server to recall, submit and inspect. All parts use one SQLite store in the project-memory state folder. The worker loads the Laya checkpoint and the MiniLM embedder. A person verifies a candidate with the check or verify command. No Claude Code integration, stop hook, review queue or Git hooks existed.">
+      <svg viewBox="0 0 960 420" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+        </defs>
+        <rect class="d-box" x="20" y="50" width="150" height="170" rx="6"/>
+        <text class="d-t" x="36" y="78">Codex session</text>
+        <text class="d-s" x="36" y="98">The only agent with</text>
+        <text class="d-s" x="36" y="113">an installer</text>
+        <path class="d-line" d="M170 87 H198" marker-end="url(#ah)"/>
+        <rect class="d-old" x="200" y="50" width="160" height="74" rx="6"/>
+        <text class="d-t" x="216" y="78">Prompt hook</text>
+        <text class="d-s" x="216" y="98">.codex/hooks.json</text>
+        <path class="d-line" d="M360 87 H388" marker-end="url(#ah)"/>
+        <rect class="d-old" x="390" y="50" width="170" height="74" rx="6"/>
+        <text class="d-t" x="406" y="78">Label the task</text>
+        <text class="d-s" x="406" y="98">Keyword rules and</text>
+        <text class="d-s" x="406" y="113">module names</text>
+        <path class="d-line" d="M560 87 H588" marker-end="url(#ah)"/>
+        <rect class="d-gate" x="590" y="50" width="180" height="74" rx="6"/>
+        <text class="d-t" x="606" y="78">Recall, learned skip</text>
+        <text class="d-s" x="606" y="98">UCB over 1, 2, 3 records</text>
+        <text class="d-s" x="606" y="113">or skip, with candidates</text>
+        <path class="d-line" d="M680 50 V26 H95 V48" marker-end="url(#ah)"/>
+        <text class="d-s" x="300" y="20">Records as context, or nothing when the policy skips</text>
+
+        <path class="d-line" d="M170 182 H388" marker-end="url(#ah)"/>
+        <path class="d-line" d="M390 198 H172" marker-end="url(#ah)"/>
+        <text class="d-s" x="214" y="176">recall · submit · inspect</text>
+        <rect class="d-old" x="390" y="150" width="170" height="64" rx="6"/>
+        <text class="d-t" x="406" y="176">MCP server</text>
+        <text class="d-s" x="406" y="196">named project_memory</text>
+
+        <path class="d-line" d="M740 124 V182 H798" marker-end="url(#ah)"/>
+        <rect class="d-old" x="800" y="140" width="140" height="84" rx="6"/>
+        <text class="d-t" x="814" y="166">Worker</text>
+        <text class="d-s" x="814" y="186">Laya checkpoint,</text>
+        <text class="d-s" x="814" y="201">loaded but unused</text>
+        <text class="d-s" x="814" y="216">MiniLM embedder</text>
+
+        <path class="d-line" d="M650 124 V278" marker-end="url(#ah)"/>
+        <path class="d-line" d="M475 214 V278" marker-end="url(#ah)"/>
+        <rect class="d-box" x="200" y="280" width="560" height="70" rx="6"/>
+        <text class="d-t" x="216" y="306">Store · ~/.local/state/project-memory/&lt;repository&gt;/store.sqlite3</text>
+        <text class="d-s" x="216" y="328">Records, checks, FTS5, sqlite-vec, events, UCB policy · settings from the environment</text>
+
+        <rect class="d-gate" x="20" y="280" width="150" height="70" rx="6"/>
+        <text class="d-g" x="36" y="306">GATE</text>
+        <text class="d-s" x="36" y="326">check or verify</text>
+        <text class="d-s" x="36" y="341">from the command line</text>
+        <path class="d-loop" d="M200 300 H172" marker-end="url(#ag)"/>
+        <path class="d-line" d="M170 330 H198" marker-end="url(#ah)"/>
+
+        <rect class="d-zone" x="200" y="370" width="740" height="40" rx="6"/>
+        <text class="d-z" x="216" y="395">NOT YET PRESENT: CLAUDE CODE · REVIEW QUEUE · STOP HOOK · GIT HOOKS · PROFILES · REPORT</text>
+      </svg>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Runtime</th><th>Version</th></tr></thead>
+        <tbody>
+          <tr><td>Codex CLI and model</td><td><code>codex-cli 0.171.0-alpha.13</code>, <code>gpt-6.2-sol</code></td></tr>
+          <tr><td>Python</td><td>3.15.2, Homebrew <code>python@3.15</code></td></tr>
+          <tr><td>SQLite and sqlite-vec</td><td>3.54.1 and v0.1.9</td></tr>
+          <tr><td>Transformers and PyTorch</td><td>5.23.0 and 2.15.0</td></tr>
+          <tr><td>Embedder</td><td><code>sentence-transformers/all-MiniLM-L6-v2@1110a243</code></td></tr>
+          <tr><td>Worker checkpoint</td><td><code>convaiinnovations/laya-typed-decisions@3903ff99</code>, loaded at start and not used by the classifier</td></tr>
+          <tr><td>Install extras</td><td><code>laya</code> and <code>vectors</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section aria-labelledby="skip">
+    <span class="eyebrow">The rule that later changed</span>
+    <h2 id="skip">The first lookup could skip a found record</h2>
+    <p>When the ranking found candidates, the UCB policy chose among four actions: send one, two, or three records, or send nothing. A skip saves tokens when the task needs no memory. It loses the record when the task needs it, and the agent then searches again or fails.</p>
+    <div class="figure diagram" role="img" aria-label="First lookup at the previous freeze. If the ranking finds candidates, the UCB policy chooses one, two or three records, or skip. If the ranking finds nothing, the lookup skips, and the guarded vector fallback can send the nearest record.">
+      <svg viewBox="0 0 960 230" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
+          <marker id="bg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-headg"/></marker>
+        </defs>
+        <rect class="d-box" x="20" y="70" width="150" height="64" rx="6"/>
+        <text class="d-t" x="36" y="96">First lookup</text>
+        <text class="d-s" x="36" y="116">ranking done</text>
+        <path class="d-line" d="M170 90 H220 V50 H268" marker-end="url(#bh)"/>
+        <text class="d-s" x="180" y="40">candidates found</text>
+        <rect class="d-gate" x="270" y="20" width="230" height="64" rx="6"/>
+        <text class="d-g" x="286" y="46">UCB OVER FOUR ACTIONS</text>
+        <text class="d-s" x="286" y="66">recall1 · recall2 · recall3 · skip</text>
+        <path class="d-line" d="M500 40 H598" marker-end="url(#bh)"/>
+        <rect class="d-old" x="600" y="14" width="160" height="50" rx="6"/>
+        <text class="d-t" x="616" y="44">1 to 3 records</text>
+        <path class="d-loop" d="M500 68 H598" marker-end="url(#bg)"/>
+        <rect class="d-del" x="600" y="70" width="160" height="50" rx="6"/>
+        <text class="d-t" x="616" y="100">Nothing sent</text>
+        <path class="d-line" d="M170 118 H220 V170 H268" marker-end="url(#bh)"/>
+        <text class="d-s" x="180" y="196">no candidate</text>
+        <rect class="d-box" x="270" y="140" width="230" height="64" rx="6"/>
+        <text class="d-t" x="286" y="166">Skip, then the guarded</text>
+        <text class="d-s" x="286" y="186">vector fallback can send one record</text>
+        <text class="d-r" x="780" y="100">record lost if needed</text>
+      </svg>
+    </div>
+    <ul class="plain">
+      <li><b>Where the skip hurt.</b> The long run failed <code>t0038</code> after a skip. In the later simultaneous screen, <code>t0031</code> failed after a skip, and the newer rule sent the expected record for the same prompt.</li>
+      <li><b>How often it skipped.</b> In the two later 100-task screens, this rule skipped 24 and 23 first lookups. The newer rule skipped 15 and 15, and it sent a record on 9 and 8 of the tasks that this rule skipped.</li>
+      <li><b>In Stage A.</b> The frozen recall skipped on 4 of 28 cases. On 3 of them the ranking had no candidate. On <code>xgcm__xgcm-558</code> it had 2.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="evidence">
+    <span class="eyebrow">Evidence</span>
+    <h2 id="evidence">Why it was frozen, and what it achieved</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Evidence</th><th>Result</th><th>Source</th></tr></thead>
+        <tbody>
+          <tr><td>Offline screen, labeled fixture</td><td class="n">dev 0.777 · test 0.788 · seed 2027 test 0.796</td><td><code>results/leaderboard.json</code></td></tr>
+          <tr><td>Live, against the learned arm, 48 tasks</td><td class="n">45/48 → 48/48 · −13.0% (95% −31.0% to +3.1%)</td><td><code>results/live-summary.json</code></td></tr>
+          <tr><td>Long run, 100 tasks</td><td class="n">99/100 · 19,058 per passed task</td><td><code>runs/longrun-guarded/report.json</code></td></tr>
+          <tr><td>VibeMemBench Stage A, 28 cases, 21–22 Nov</td><td class="n">19/28 · 67,399 per fix · memory off 18/28</td><td><code>results/stage-a-summary.json</code></td></tr>
+          <tr class="hl"><td>VibeMemBench against Hindsight 1.2.3, 23 Nov</td><td class="n">19/28 against 17/28 · 62,003 against 75,615 per fix</td><td><a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/compare/project-memory-vs-hindsight.html">comparison article</a></td></tr>
+          <tr><td>sde-bench pilot, 6 tasks, 24 Nov</td><td class="n">6/6 · 2 corrections · 79,732 uncached input</td><td><a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/compare/project-memory-vs-hindsight.html">comparison article</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="callout">
+      <p><b>Read these results with care.</b> No interval in the comparisons excludes zero. Every result above used one attempt for each task. Stage A did not show that this configuration beats memory off on these repositories.</p>
+      <p>Each report that names this tag used the learned skip. Do not pool those reports with attempts of the current tag.</p>
+    </div>
+    <p>The record of all sources is in memory-harness: <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/finalist-screens.md">results/finalist-screens.md</a> and <a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/claude-code-plan.md">docs/claude-code-plan.md</a>. The <a href="frozen-diff.html">comparison page</a> explains why the freeze changed on 24 November.</p>
+  </section>
+
+  <footer>
+    <span>Tag <code>frozen/guarded-2026-11-21</code> stays in memory-harness. The tag <code>frozen/guarded-2026-11-24</code> replaced it as the frozen configuration.</span>
+  </footer>
+</main>
+</body>
+</html>

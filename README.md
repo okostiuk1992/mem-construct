@@ -5,6 +5,7 @@ pebbletrail: verified project memory for coding agents.
 The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. pebbletrail runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
 For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
+[How pebbletrail works](docs/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](docs/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](docs/frozen-diff.html) shows what changed.
 
 ## Install
 

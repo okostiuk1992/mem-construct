@@ -72,9 +72,11 @@ def store_summary(folder: Path) -> StoreSummary:
         by_status={s: 0 for s in STATUSES},
         pending_aliases=0,
     )
+
     path = folder / STORE_FILE
     if not path.exists():
         return summary
+
     db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=15)
     try:
         tables = {

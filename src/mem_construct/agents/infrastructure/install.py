@@ -106,6 +106,7 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
     blocks = marked_blocks(path, text)
     if remove and not blocks:
         return current_text(path)
+
     rest = text
     for begin, stop, _ in reversed(blocks):
         rest = rest[:begin] + rest[stop:]
@@ -114,6 +115,7 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
         raise ValueError(f"{path} has an invalid mcp_servers table.")
     if not remove and SERVER in servers:
         raise ValueError(f"{path} has another {SERVER} MCP server.")
+
     block = ""
     if not remove:
         block = (
@@ -127,12 +129,14 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
             + "\n"
             + END
         )
+
     if blocks:
         # The first block keeps its place. A second block from a merge goes away.
         first = blocks[0][0]
         new = rest[:first] + block + rest[first:]
     else:
         new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
+
     tomllib.loads(new)
     return new if new.strip() else None
 
@@ -144,16 +148,19 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
     servers = doc.get("mcpServers", {})
     if not isinstance(servers, dict):
         raise ValueError(f"{path} has an invalid mcpServers object.")
+
     owned = [name for name in (SERVER,) if is_managed_server(servers.get(name))]
     if remove and not owned:
         return current_text(path)
     if SERVER in servers and SERVER not in owned:
         raise ValueError(f"{path} has another {SERVER} MCP server.")
+
     entry = {
         "command": sys.executable,
         "args": MCP_ARGS,
         "env": dict(CLAUDE_SERVER_ENV),
     }
+
     kept: dict[str, object] = {}
     for name, value in servers.items():
         if name not in owned:
@@ -163,6 +170,7 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
             kept[SERVER] = entry
     if not remove and SERVER not in kept:
         kept[SERVER] = entry
+
     if kept:
         doc["mcpServers"] = kept
     else:
@@ -217,12 +225,14 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
     """Replace or remove the memory hook of one event in the hooks object."""
     if remove and event not in hooks:
         return
+
     groups = hooks.setdefault(event, [])
     if not isinstance(groups, list) or not all(
         isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
     ):
         raise ValueError(f"{path} has an invalid {event} hook list.")
     placed = remove
+
     for group in groups[:]:
         if not any(is_memory_hook(h, event) for h in group.get("hooks", [])):
             continue
@@ -237,6 +247,7 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
         group["hooks"] = kept
         if not kept:
             groups.remove(group)
+
     if not placed:
         groups.append({"hooks": [memory_hook(agent, event)]})
     if not groups:
@@ -353,13 +364,16 @@ def exclude_text(path: Path, add: set[str], drop: set[str]) -> str | None:
     blocks = marked_blocks(path, text)
     if not blocks and not add:
         return current_text(path)
+
     inner = [line for _, _, block in blocks for line in block.splitlines()]
     kept = [line for line in inner if line.strip() not in drop]
     present = {line.strip() for line in kept}
     lines = kept + [p for p in sorted(add) if p not in present]
+
     rest = text
     for begin, stop, _ in reversed(blocks):
         rest = rest[:begin] + rest[stop:]
+
     block = BEGIN + "".join(line + "\n" for line in lines) + END if lines else ""
     if blocks:
         new = rest[: blocks[0][0]] + block + rest[blocks[0][0] :]
@@ -402,12 +416,14 @@ def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
         problems.append("Install sqlite-vec. The store needs it.")
     except sqlite3.Error as exc:
         problems.append(f"sqlite-vec does not load: {exc}.")
+
     socket = settings.get("MEMORY_SOCKET")
     if embed(["Check the worker."], Path(socket) if socket else None) is None:
         problems.append(
             "The worker does not answer an embed request. Start it with "
             "`mem-construct worker`, with the embedder in the local cache."
         )
+
     if "MEMORY_CATALOG" in settings:
         # The store reads a relative catalog path from the worktree root.
         path = root / settings["MEMORY_CATALOG"]
@@ -431,12 +447,14 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
         return []
     if chosen.exists() and chosen.samefile(tracked):
         return []
+
     listed = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--error-unmatch", DEFAULT_CATALOG],
         capture_output=True,
     )
     if listed.returncode != 0:
         return []
+
     return [
         f"MEMORY_CATALOG points to {setting}, so the store ignores the tracked "
         f"catalog {tracked}. Run `install --profile PROFILE --no-catalog` to use it."
@@ -493,11 +511,13 @@ def update_links(remove: bool) -> dict[str, object]:
         link.parent.mkdir(parents=True, exist_ok=True)
         if not link.is_symlink():
             link.symlink_to(target)
+
     result: dict[str, object] = {
         "link": str(links[0]),
         "links": [str(link) for link in links],
         "linked": any(link.is_symlink() for link in links),
     }
+
     if not remove:
         folders = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
         result["on_path"] = any(
@@ -512,8 +532,10 @@ def command_hint(name: str, relink: str) -> str | None:
     found = shutil.which(name)
     if found and target.exists() and Path(found).resolve() == target.resolve():
         return None
+
     link = command_link(name)
     entries = [p for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+
     if found:
         return (
             f"PATH runs {found}, which is a different installation. "
@@ -605,6 +627,7 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
 def write_or_restore(writes: list[tuple[Path, str | None]]) -> None:
     """Write or remove each file. If a step fails, restore the files already changed."""
     done: list[tuple[Path, str | None, bool]] = []
+
     try:
         for path, content in writes:
             old = path.read_text() if path.exists() else None
@@ -650,6 +673,7 @@ def install_repository(
     root = Path(git(project, "rev-parse", "--show-toplevel"))
     folder = store_folder(project)
     roots = worktrees(project) if every_worktree else [root]
+
     settings = None
     if profile:
         settings = dict(PROFILES[profile])
@@ -658,6 +682,7 @@ def install_repository(
         except ValueError:
             # The new profile replaces a file that no store can read.
             current = None
+
         for key in MACHINE_SETTINGS:
             if current and key in current["settings"]:
                 settings[key] = current["settings"][key]
@@ -666,14 +691,17 @@ def install_repository(
         if catalog_path:
             # A path on the command line is relative to the current folder.
             settings["MEMORY_CATALOG"] = str(Path(catalog_path).expanduser().resolve())
+
         problems = profile_problems(settings, root)
         if problems:
             raise ValueError(" ".join(problems))
+
     writes: list[tuple[Path, str | None]] = [
         (path, text)
         for each in roots
         for path, text in integration(each, remove, agents).items()
     ]
+
     if git_exclude or remove:
         exclude = exclude_file(project)
         patterns = {"/" + name for agent in agents for name in agent_files(agent)}
@@ -686,25 +714,31 @@ def install_repository(
             drop = {
                 p for p in patterns if not any(owns_file(w / p[1:]) for w in others)
             }
+
         text = exclude_text(exclude, add, drop)
         if not unchanged(exclude, text):
             writes.append((exclude, text))
+
     hooks = hook_writes(project, remove) if git_hooks else []
     writes += hooks
+
     if link_command and not remove:
         for name in COMMAND_NAMES:
             if problem := link_problem(name):
                 raise ValueError(problem)
+
     result: dict[str, object] = {}
     if profile and settings is not None:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         writes.append((folder / SETTINGS_FILE, settings_text(profile, settings)))
         result["profile"] = profile
         result["settings"] = settings
+
     write_or_restore(writes)
     if not remove:
         # The UI lists the stores by this record. Removal keeps it with the store.
         record_project(project, folder)
+
     for path, text in hooks:
         if text is not None:
             path.chmod(0o755)
@@ -713,21 +747,25 @@ def install_repository(
     if link_command:
         result.update(update_links(remove))
     result["command"] = cli_command()
+
     if settings is None:
         try:
             found = read_settings(folder)
         except ValueError:
             found = None
         settings = found["settings"] if found else {}
+
     warnings = catalog_warnings(settings, root)
     if warnings:
         result["warnings"] = warnings
     if (folder / SETTINGS_FILE).exists():
         result["settings_file"] = str(folder / SETTINGS_FILE)
+
     result["worktrees"] = [
         {"worktree": str(each), "agents": list(agents), "installed": not remove}
         for each in roots
     ]
+
     if not remove:
         shown = not_ignored([p for each in roots for p in agent_paths(each, agents)])
         if shown:

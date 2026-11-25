@@ -71,7 +71,7 @@ REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
 
 
 class HTTPProblem(Exception):
-    def __init__(self, status: HTTPStatus, message: str):
+    def __init__(self, status: HTTPStatus, message: str) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
@@ -106,6 +106,7 @@ def describe_project(folder: Path) -> Project:
         records={status: 0 for status in STATUSES},
         pending_aliases=0,
     )
+
     try:
         record = read_project(folder)
     except (OSError, ValueError) as exc:
@@ -125,6 +126,7 @@ def describe_project(folder: Path) -> Project:
             "This store has no project record. The next task in its repository, "
             "or memc install, records it."
         )
+
     try:
         summary = store_summary(folder)
     except sqlite3.Error as exc:
@@ -182,6 +184,7 @@ def run_command(command: list[str], root: Path) -> dict[str, Any]:
         }
     except OSError as exc:
         return {"exit_code": None, "timed_out": False, "output": str(exc)}
+
     return {
         "exit_code": done.returncode,
         "timed_out": False,
@@ -281,7 +284,7 @@ class UIServer(ThreadingHTTPServer):
         port: int = 0,
         benchmark_report: Path | None = None,
         quiet: bool = True,
-    ):
+    ) -> None:
         super().__init__(("127.0.0.1", port), Handler)
         self.state = state
         self.token = secrets.token_urlsafe(32)
@@ -305,11 +308,13 @@ class UIServer(ThreadingHTTPServer):
         """Open the store of a project with the settings of its repository."""
         if not STORE_DIGEST.fullmatch(digest) or not (self.state / digest).is_dir():
             raise HTTPProblem(HTTPStatus.NOT_FOUND, "This project does not exist.")
+
         project = describe_project(self.state / digest)
         if not project["available"] or project["root"] is None:
             raise HTTPProblem(
                 HTTPStatus.CONFLICT, project["problem"] or "Not available."
             )
+
         root = Path(project["root"])
         with self.store_lock:
             applied = apply_settings(root, self.state)
@@ -339,6 +344,7 @@ class UIServer(ThreadingHTTPServer):
                 del self.pending[key]
             while len(self.pending) >= CONFIRMATIONS_MAX:
                 del self.pending[next(iter(self.pending))]
+
             self.pending[confirmation] = PendingCheck(
                 digest=digest,
                 memory=memory,
@@ -391,6 +397,7 @@ class Handler(BaseHTTPRequestHandler):
                     location=prefix + "/",
                 )
                 return
+
             rest = url.path.removeprefix(prefix + "/")
             query = {k: v[-1] for k, v in parse_qs(url.query).items()}
             self.route(method, rest, query)
@@ -412,6 +419,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.FORBIDDEN, "Use the address that memc ui printed."
             )
+
         origin = self.headers.get("Origin")
         if origin is not None and origin not in self.server.origins:
             raise HTTPProblem(
@@ -421,6 +429,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.FORBIDDEN, "Requests from other sites are refused."
             )
+
         token = urlsplit(self.path).path.split("/")[1:2]
         if not token or not hmac.compare_digest(
             token[0].encode(), self.server.token.encode()
@@ -440,6 +449,7 @@ class Handler(BaseHTTPRequestHandler):
                     resources.files(__package__) / "ui-static" / name
                 ).read_bytes()
                 return self.send(HTTPStatus.OK, content, STATIC_FILES[name])
+
         if parts[:2] == ["api", "projects"]:
             if len(parts) == 2 and method == "GET":
                 return self.send_json(HTTPStatus.OK, self.projects())
@@ -465,6 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["metrics"] and get:
             return self.send_json(HTTPStatus.OK, self.metrics(digest))
+
         if len(parts) >= 2 and parts[0] == "records":
             if not parts[1].isdigit() or not parts[1].isascii():
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, "Give a record ID.")
@@ -492,6 +503,7 @@ class Handler(BaseHTTPRequestHandler):
         """Read a JSON object. Validate each field where the handler reads it."""
         if self.headers.get_content_type() != "application/json":
             raise HTTPProblem(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send JSON.")
+
         try:
             length = int(self.headers.get("Content-Length", ""))
         except ValueError:
@@ -502,6 +514,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "The request is too large."
             )
+
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -562,6 +575,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if type(accept) is not bool:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "accept must be true or false.")
+
         results = []
         with self.server.open_store(digest, vectors=False) as store:
             # Each decision is one transaction. A refused proposal stops no other one.
@@ -586,8 +600,10 @@ class Handler(BaseHTTPRequestHandler):
         example = text_value(body, "example", 4000) if operation == "verify" else None
         replaces = int_value(body, "replaces") if operation == "verify" else None
         scopes = scopes_value(body) if operation == "scope" else None
+
         if operation == "verify" and proof is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a proof: what you checked.")
+
         # Verify and restore index the record, so they need the vector index.
         vectors = operation in ("verify", "restore", "forget")
         with self.server.open_store(digest, vectors=vectors) as store:
@@ -614,6 +630,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.BAD_REQUEST, "purpose must be proposed or saved."
             )
+
         if not command:
             raise HTTPProblem(
                 HTTPStatus.NOT_FOUND, f"The record has no {purpose} check."
@@ -645,6 +662,7 @@ class Handler(BaseHTTPRequestHandler):
         command = command_value(body)
         example = text_value(body, "example", 4000)
         pending = self.server.take_confirmation(body.get("confirmation"))
+
         if (pending["digest"], pending["memory"], pending["purpose"]) != (
             digest,
             memory,
@@ -653,6 +671,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.FORBIDDEN, "The confirmation is for another check."
             )
+
         with self.server.open_store(digest, vectors=False) as store:
             record = find_record(store, memory)
             current = self.check_of(record, purpose)
@@ -663,6 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.CONFLICT,
                 "The check changed after you read it. Read it again.",
             )
+
         if (
             purpose == "proposed"
             and record["kind"] == "rule"
@@ -672,6 +692,7 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 "A rule needs an example before its check can verify it.",
             )
+
         result: dict[str, Any] = {
             "memory": memory,
             "purpose": purpose,
@@ -728,6 +749,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(content)))
         self.send_header("Content-Security-Policy", policy)
         self.send_header("Cache-Control", "no-store")
+
         # The URL holds the session token. No other site may read it.
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Content-Type-Options", "nosniff")

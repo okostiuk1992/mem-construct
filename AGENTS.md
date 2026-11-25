@@ -38,7 +38,6 @@ Layers and structure:
 - `<context>/interface`: adapters that parse input from people, agents, and hosts, and format output.
 - `shared`: technical helpers without a project rule. Do not put a feature here.
 - `cli.py`, `ui.py`, and `codex.py`: composition roots. They can import every context.
-- `store.py`, `catalog.py`, and `policy.py`: compatibility paths for memory-harness. Add no code to them.
 
 Create a layer folder only when it holds a module.
 A `__init__.py` file holds only a docstring.
@@ -48,7 +47,7 @@ Dependency rules:
 - Domain code imports only domain code of any context.
 - Application code does not import interface code.
 - Infrastructure code does not import application or interface code.
-- Context and shared code do not import a composition root or a compatibility path.
+- Context and shared code do not import a composition root.
 - Domain and application code do not read the process environment. They get `MEMORY_*` settings from `workspace/infrastructure/settings.py`.
 - Run SQL on a store only in `memory/application/store.py` and `memory/infrastructure/database.py`. Add a `Store` method when another module needs stored data.
 - Only the `worker` function in `embedding/infrastructure/worker.py` imports `torch` and `transformers`.
@@ -69,7 +68,7 @@ Use cases and boundaries:
 - Keep each guard that has a concrete purpose. Trace its producer and consumers before you remove it.
 - Do not add a fallback that hides a failure. Catch only the exceptions that a boundary reports, and report them.
 - Keep `mem_construct.cli` as the module that hooks and MCP entries run. Installed agent files name it.
-- Keep the paths and names that memory-harness imports. memory-harness also reads `frozen-config.json` next to `codex.py`.
+- memory-harness imports the context modules directly. Update its imports in the same change when you move or rename a module.
 - When you change a context, a layer, or a dependency rule, update this section and `tests/test_architecture.py` in the same change.
 
 ## Coding
@@ -80,14 +79,17 @@ Use cases and boundaries:
 - Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
 - Run only the frozen configuration. `src/mem_construct/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
 - Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
-- Add type annotations to new interfaces. Validate external data before narrowing its type.
+- Annotate the parameters and the return type of each function and method. `make typecheck` refuses a function without them.
+- Annotations let mypy and the IDE check each call against its signature. Validate external data before narrowing its type.
 - Use a `TypedDict` or a dataclass for a structured result that crosses a module boundary.
 - Write small functions with one purpose. Split a function when it has more than one reason to change, not only because it is long.
 - Use early returns for exclusive cases. Keep the main path at the lowest indentation level.
 - Prefer clear local duplication to a generic abstraction. Extract a helper when two callers apply the same rule.
 - Name a limit or a repeated literal as a module constant. Keep one definition for each constant.
 - Keep imports at module scope. Explain a local import when it avoids a cycle or defers an optional dependency.
-- Separate logical phases with a blank line. Use a loop when a comprehension hides branching.
+- Separate the logical phases of a long function with one blank line, as PEP 8 recommends. Phases include input checks, reads, computation, writes, and the result.
+- Use blank lines sparingly. Do not split a short function or tightly coupled lines. Do not put a blank line after a line that ends with a colon.
+- Use a loop when a comprehension hides branching.
 - Name a predicate when a guard combines more than two conditions or when its name explains a project rule.
   Keep simple checks inline. Preserve short-circuit evaluation and type narrowing.
 - Remove code and names in the change that makes them unused.

@@ -35,13 +35,14 @@ def worker() -> None:
         tokenizer = AutoTokenizer.from_pretrained(EMBEDDER, revision=EMBEDDER_REV)
         model = AutoModel.from_pretrained(EMBEDDER, revision=EMBEDDER_REV).eval()
 
-        def vectors(texts):
+        def vectors(texts: object) -> dict[str, object]:
             if (
                 not isinstance(texts, list)
                 or not 1 <= len(texts) <= EMBED_BATCH
                 or not all(isinstance(t, str) for t in texts)
             ):
                 raise ValueError("Send 1 to 32 texts to embed.")
+
             batch = tokenizer(
                 [t[:8000] for t in texts],
                 padding=True,
@@ -55,10 +56,11 @@ def worker() -> None:
                 mask = batch["attention_mask"].unsqueeze(-1).to(hidden.dtype)
                 pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
                 unit = torch.nn.functional.normalize(pooled, dim=1)
+
             return {"model": EMBEDDER_ID, "vectors": unit.tolist()}
 
         class Handler(socketserver.StreamRequestHandler):
-            def handle(self):
+            def handle(self) -> None:
                 try:
                     request = json.loads(self.rfile.readline(1_000_000))
                     if not isinstance(request, dict) or "embed" not in request:

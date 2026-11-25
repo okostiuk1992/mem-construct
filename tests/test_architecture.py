@@ -1,7 +1,6 @@
 """Check the bounded-context and layer rules that AGENTS.md states."""
 
 import ast
-import importlib
 import unittest
 from pathlib import Path
 
@@ -11,10 +10,8 @@ PACKAGE = Path(mem_construct.__file__).parent
 CONTEXTS = {"memory", "classification", "embedding", "workspace", "agents"}
 LAYERS = ("domain", "application", "infrastructure", "interface")
 # The composition roots. They can import every context.
-# codex runs Codex headless for memory-harness, which reads the package folder from it.
+# codex runs one Codex turn with the memory context, for benchmarks.
 APP = {"cli", "ui", "codex"}
-# Import paths that memory-harness uses. They hold no code of their own.
-COMPATIBILITY = {"store", "catalog", "policy"}
 # The layers and areas that a module of each layer can import.
 ALLOWED = {
     "domain": {"domain"},
@@ -36,21 +33,6 @@ PURE_IMPORTS = {
 CLASS_SUFFIXES = ("Service", "Manager", "Helper")
 STORE_MODULE = "memory.application.store"
 WORKER_MODULE = "embedding.infrastructure.worker"
-# The names that memory-harness imports from each compatibility path.
-HARNESS_NAMES = {
-    "store": [
-        "Store",
-        "MODE",
-        "git",
-        "informative_words",
-        "INSTRUCTION_WORDS",
-        "STOP_WORDS",
-    ],
-    "catalog": ["catalog", "terms", "embed", "worker_socket"],
-    "cli": ["context", "main"],
-    "codex": ["MODEL", "binary", "task", "uncached_tokens", "run"],
-    "policy": ["ucb_action"],
-}
 
 
 def modules() -> list[str]:
@@ -68,13 +50,13 @@ def tree_of(module: str) -> ast.Module:
 
 
 def area(module: str) -> str:
-    """Return the layer of a context module, "shared", "app", or "compatibility"."""
+    """Return the layer of a context module, "shared", or "app"."""
     parts = module.split(".")
     if parts[0] in CONTEXTS:
         return parts[1]
     if parts[0] == "shared":
         return "shared"
-    return "app" if parts[0] in APP else "compatibility"
+    return "app"
 
 
 def imports(tree, module: str = ""):
@@ -116,7 +98,7 @@ class LayerTests(unittest.TestCase):
             elif len(parts) > 1:
                 self.assertEqual(parts[0], "shared", module)
             else:
-                self.assertIn(module, APP | COMPATIBILITY, module)
+                self.assertIn(module, APP, module)
 
     def test_package_files_hold_only_a_docstring(self):
         for path in sorted(PACKAGE.rglob("__init__.py")):
@@ -206,43 +188,3 @@ class LayerTests(unittest.TestCase):
                 self.assertNotEqual(root, "laya", f"{module}:{node.lineno}")
                 if root in {"torch", "transformers"}:
                     self.assertIn(node, worker_imports, f"{module}:{node.lineno}")
-
-
-class CompatibilityTests(unittest.TestCase):
-    def test_compatibility_modules_hold_no_code(self):
-        for module in sorted(COMPATIBILITY):
-            for node in tree_of(module).body:
-                allowed = isinstance(
-                    node, (ast.Import, ast.ImportFrom, ast.Assign, ast.Expr, ast.If)
-                )
-                self.assertTrue(allowed, f"{module}:{node.lineno}")
-                if isinstance(node, ast.If):
-                    # Only the names for type checkers: if TYPE_CHECKING: from ... import *
-                    is_type_check = isinstance(node.test, ast.Name) and (
-                        node.test.id == "TYPE_CHECKING"
-                    )
-                    only_imports = all(isinstance(n, ast.ImportFrom) for n in node.body)
-                    self.assertTrue(
-                        is_type_check and only_imports, f"{module}:{node.lineno}"
-                    )
-
-    def test_harness_names_import_from_their_earlier_paths(self):
-        for module, names in HARNESS_NAMES.items():
-            loaded = importlib.import_module(f"mem_construct.{module}")
-            for name in names:
-                self.assertTrue(hasattr(loaded, name), f"mem_construct.{module}.{name}")
-
-    def test_aliased_paths_name_the_same_module(self):
-        targets = {
-            "store": "memory.application.store",
-            "policy": "memory.domain.policy",
-        }
-        for old, new in targets.items():
-            self.assertIs(
-                importlib.import_module(f"mem_construct.{old}"),
-                importlib.import_module(f"mem_construct.{new}"),
-            )
-
-    def test_the_harness_finds_the_frozen_configuration_next_to_codex(self):
-        codex = importlib.import_module("mem_construct.codex")
-        self.assertTrue((Path(codex.__file__).parent / "frozen-config.json").is_file())

@@ -73,6 +73,7 @@ def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
         ):
             continue
         modules.append((file, module, tuple(parts[1:-1])))
+
     return modules
 
 
@@ -86,6 +87,7 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     """
     domains: dict[str, dict[str, Any]] = {}
     skipped: list[str] = []
+
     for file, module, folders in project_modules(root):
         if not usable_domain_id(module):
             skipped.append(file)
@@ -101,16 +103,19 @@ def draft_catalog(root: Path) -> dict[str, Any]:
                 # The ID is a child elsewhere, and a child cannot be a parent.
                 skipped.append(file)
                 continue
+
         if module in domains:
             if domains[module].get("parent") != parent:
                 skipped.append(file)
             continue
+
         node: dict[str, Any] = {"id": module, "name": domain_name(module)}
         if parent:
             node["parent"] = parent
         # The classifier reads the name, description, and aliases. "source" is a note.
         node["source"] = file
         domains[module] = node
+
     draft: dict[str, Any] = {"version": 1, "domains": list(domains.values())}
     if skipped:
         draft["skipped_files"] = skipped
@@ -137,10 +142,12 @@ def catalog_coverage(
     the rules of many domains. An alias in snake_case counts as a module name, so it
     is stale when no tracked module or folder has that name.
     """
+
     names = set(module_names(nodes))
     shared_names = {m.casefold() for m in shared}
     known = names | shared_names
     present = tracked_python_names(root)
+
     return {
         "uncovered_modules": [
             file

@@ -12,7 +12,8 @@ import sqlite3
 import subprocess
 import uuid
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
     KINDS as KIND_WORDS,
@@ -100,7 +101,7 @@ def informative_words(text: str) -> set[str]:
     return words
 
 
-def vector_text(record) -> str:
+def vector_text(record: Mapping[str, Any]) -> str:
     """Return the text that a record's vector encodes: the claim and its verified example."""
     return record["text"] + ("\n" + record["example"] if record["example"] else "")
 
@@ -115,7 +116,7 @@ def pack(vector: list[float]) -> bytes:
     return array.array("f", (x / norm for x in vector)).tobytes()
 
 
-def reference_ids(text):
+def reference_ids(text: str) -> set[str]:
     return {
         word
         for word in re.findall(r"[^\W_]+(?:[-_][^\W_]+)*", text.casefold())
@@ -139,7 +140,13 @@ class RecallResult(TypedDict):
 
 
 class Store:
-    def __init__(self, cwd=".", state=None, *, vectors=True):
+    def __init__(
+        self,
+        cwd: str | Path = ".",
+        state: str | Path | None = None,
+        *,
+        vectors: bool = True,
+    ) -> None:
         """Open the store of the repository at cwd.
 
         vectors=False skips the vector index. Use it only when no record changes, as the
@@ -150,6 +157,7 @@ class Store:
         folder = store_folder(cwd, state)
         self.folder = folder
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+
         self.db = sqlite3.connect(
             folder / STORE_FILE, timeout=15, isolation_level="IMMEDIATE"
         )
@@ -157,6 +165,7 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+
         if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
@@ -166,25 +175,29 @@ class Store:
                         "UPDATE examples SET verified=verified WHERE verified IS NOT NULL"
                     )
                     self.db.execute("PRAGMA user_version=1")
+
         self.nodes = catalog(self.root)
         if vectors:
             self._open_vectors()
             self.index_vectors()
 
-    def _open_vectors(self):
+    def _open_vectors(self) -> None:
         try:
             import sqlite_vec
         except ImportError as exc:
             raise RuntimeError("Install sqlite-vec. The store needs it.") from exc
+
         if not hasattr(self.db, "enable_load_extension"):
             raise RuntimeError(
                 "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
             )
+
         self.db.enable_load_extension(True)
         try:
             sqlite_vec.load(self.db)
         finally:
             self.db.enable_load_extension(False)
+
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             for statement in VECTOR_SCHEMA:
@@ -201,11 +214,11 @@ class Store:
                     (EMBEDDER_ID,),
                 )
 
-    def _drop_vector(self, memory):
+    def _drop_vector(self, memory: int) -> None:
         self.db.execute("DELETE FROM vectors WHERE memory=?", (memory,))
         self.db.execute("DELETE FROM vector_sources WHERE memory=?", (memory,))
 
-    def _put_vector(self, memory, text, vector):
+    def _put_vector(self, memory: int, text: str, vector: list[float]) -> bool:
         """Write the vector inside the caller's transaction if the record still has this text."""
         row = self.db.execute(
             RECORDS + " WHERE m.id=? AND m.status='active'", (memory,)
@@ -222,7 +235,7 @@ class Store:
         )
         return True
 
-    def index_vectors(self):
+    def index_vectors(self) -> None:
         """Index active records that lack a current vector. Drop vectors of other records.
 
         Embedding runs outside the write transactions. A missing worker leaves the remaining
@@ -235,6 +248,7 @@ class Store:
             r["id"]: vector_text(r)
             for r in self.db.execute(RECORDS + " WHERE m.status='active'")
         }
+
         stale = [m for m in sources if m not in active]
         stale += [
             m
@@ -246,11 +260,13 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 for memory in stale:
                     self._drop_vector(memory)
+
         missing = [
             (memory, text)
             for memory, text in sorted(active.items())
             if sources.get(memory) != text_digest(text)
         ]
+
         for start in range(0, len(missing), EMBED_BATCH):
             batch = missing[start : start + EMBED_BATCH]
             vectors = embed([text for _, text in batch])
@@ -261,7 +277,7 @@ class Store:
                 for (memory, text), vector in zip(batch, vectors):
                     self._put_vector(memory, text, vector)
 
-    def _shares_informative_word(self, query):
+    def _shares_informative_word(self, query: str) -> bool:
         """Whether an informative query word occurs in an active record or its example.
 
         The shipped ranking rejects such a word when it is too common. The task is then
@@ -278,13 +294,16 @@ class Store:
         ).fetchone()
         return row is not None
 
-    def _vector_fallback(self, query_vector):
+    def _vector_fallback(
+        self, query_vector: list[float]
+    ) -> tuple[list[dict[str, Any]], dict[str, float]]:
         """Return the nearest active record above the similarity cutoff, and its score."""
         neighbors = self.db.execute(
             """SELECT memory,distance FROM vectors WHERE embedding MATCH ? AND k=?
             ORDER BY distance""",
             (pack(query_vector), VECTOR_NEIGHBORS),
         ).fetchall()
+
         # A KNN query accepts one ORDER BY term. Break equal distances by record ID.
         for memory, distance in sorted(neighbors, key=lambda n: (n[1], n[0])):
             row = self.db.execute(
@@ -299,7 +318,7 @@ class Store:
             return records, {str(memory): round(similarity, 4)} if records else {}
         return [], {}
 
-    def one(self, sql, args=()):
+    def one(self, sql: str, args: Sequence[object] = ()) -> dict[str, Any]:
         row = self.db.execute(sql, args).fetchone()
         if row is None:
             raise ValueError("Record does not exist.")
@@ -328,6 +347,7 @@ class Store:
             ) f ON e.seq=f.seq ORDER BY e.seq DESC LIMIT ?""",
             (limit,),
         )
+
         prompts = []
         for (result,) in rows:
             query = json.loads(result).get("query")
@@ -344,6 +364,7 @@ class Store:
             raise ValueError("Select a domain ID from the catalog.")
         if not 1 <= len(aliases) <= ALIASES_PER_PROPOSAL:
             raise ValueError(f"Propose 1 to {ALIASES_PER_PROPOSAL} aliases.")
+
         phrases = []
         for alias in aliases:
             # Store the words that the rules compare, so case and punctuation do not
@@ -355,6 +376,7 @@ class Store:
                     f"{ALIAS_MAX_CHARS} characters."
                 )
             phrases.append(" ".join(words))
+
         pending, skipped = [], []
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -363,6 +385,7 @@ class Store:
                 is None
             ):
                 raise ValueError("Use the task ID from the prompt hook.")
+
             for phrase in dict.fromkeys(phrases):
                 reason = self.alias_conflict(domain, frozenset(phrase.split()))
                 row = self.db.execute(
@@ -379,6 +402,7 @@ class Store:
                     (task, domain, phrase),
                 )
                 pending.append(phrase)
+
         return {"domain": domain, "pending": pending, "skipped": skipped}
 
     def alias_proposals(self, status: str = "pending") -> list[dict]:
@@ -402,6 +426,7 @@ class Store:
             row = self.one("SELECT * FROM alias_proposals WHERE id=?", (proposal,))
             if row is None or row["status"] != "pending":
                 raise ValueError("Select a pending alias proposal.")
+
             if accept:
                 path = self.catalog_path()
                 if not path.is_file():
@@ -409,6 +434,7 @@ class Store:
                 self.nodes = read_catalog(path)
                 old = path.read_text()
                 data = json.loads(old)
+
                 node = next(
                     (d for d in data["domains"] if d["id"] == row["domain"]), None
                 )
@@ -428,13 +454,15 @@ class Store:
                     except ValueError:
                         atomic(path, old)
                         raise
+
             status = "accepted" if accept else "rejected"
             self.db.execute(
                 "UPDATE alias_proposals SET status=? WHERE id=?", (status, proposal)
             )
+
         return {**row, "status": status}
 
-    def inspect(self, memory):
+    def inspect(self, memory: int) -> dict[str, Any]:
         record = self.one(
             """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check FROM memories m
@@ -462,6 +490,7 @@ class Store:
                 if record[key]:
                     record[key] = json.loads(record[key])
             records.append(record)
+
         return records
 
     def candidates(self) -> list[dict]:
@@ -519,9 +548,12 @@ class Store:
     def close(self) -> None:
         self.db.close()
 
-    def start(self, task, prompt, *, scopes=None):
+    def start(
+        self, task: str, prompt: str, *, scopes: list[str] | None = None
+    ) -> dict[str, Any]:
         if not task or not prompt.strip():
             raise ValueError("Supply a task and a prompt.")
+
         row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
         if row is None:
             labels = classify(prompt, self.nodes, explicit=scopes)
@@ -535,6 +567,7 @@ class Store:
             except (OSError, ValueError, subprocess.CalledProcessError):
                 # The record only names the store in the UI. Recall works without it.
                 pass
+
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
@@ -562,22 +595,24 @@ class Store:
 
     def submit(
         self,
-        task,
-        text,
-        evidence,
-        scopes=None,
-        kind="fact",
-        example=None,
+        task: str,
+        text: str,
+        evidence: str,
+        scopes: list[str] | None = None,
+        kind: str = "fact",
+        example: str | None = None,
         check: list[str] | None = None,
-    ):
+    ) -> dict[str, Any]:
         """Record a candidate. A proposed check is stored, and only the user runs it."""
         check_submission(text, evidence, kind, example)
+
         command = checked_command(check) if check is not None else None
         labels = json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
         ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
         revision = self.head()
+
         with self.db:
             cur = self.db.execute(
                 """INSERT OR IGNORE INTO memories(task,text,evidence,revision,scopes,kind)
@@ -594,6 +629,7 @@ class Store:
                         "INSERT INTO examples(memory,proposed) VALUES(?,?)",
                         (cur.lastrowid, example.strip()),
                     )
+
             row = self.one(
                 "SELECT id,status FROM memories WHERE task=? AND text=?",
                 (task, text.strip()),
@@ -605,6 +641,7 @@ class Store:
                     "INSERT OR IGNORE INTO proposed_checks(memory,command) VALUES(?,?)",
                     (row["id"], json.dumps(command)),
                 )
+
             if command is not None:
                 stored = self.db.execute(
                     "SELECT command FROM proposed_checks WHERE memory=?", (row["id"],)
@@ -614,14 +651,14 @@ class Store:
 
     def edit(
         self,
-        memory,
-        operation,
-        proof="",
-        replaces=None,
-        scopes=None,
-        example=None,
+        memory: int,
+        operation: str,
+        proof: str = "",
+        replaces: int | None = None,
+        scopes: list[str] | None = None,
+        example: str | None = None,
         expect: str | None = None,
-    ):
+    ) -> dict[str, Any]:
         """Change a record. With expect, refuse when another process changed its status."""
         indexed = None
         if operation in ("verify", "restore"):
@@ -632,11 +669,13 @@ class Store:
             text = vector_text(before)
             vectors = embed([text])
             indexed = (text, vectors[0]) if vectors else None
+
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.inspect(memory)
             if expect is not None and (row is None or row["status"] != expect):
                 raise ValueError(f"The record is no longer {expect}.")
+
             if operation == "verify":
                 if example is not None:
                     if not usable_example(example):
@@ -652,6 +691,7 @@ class Store:
                     raise ValueError(
                         "Confirm a concrete example when verifying a business rule."
                     )
+
                 if not proof.strip() or row["status"] not in VERIFIABLE_STATUSES:
                     raise ValueError(
                         "Verification needs evidence and an eligible record."
@@ -666,6 +706,7 @@ class Store:
                         "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
                         (memory, replaces),
                     )
+
                 self.db.execute(
                     "UPDATE memories SET status='active',proof=? WHERE id=?",
                     (proof, memory),
@@ -692,32 +733,46 @@ class Store:
                 )
             else:
                 raise ValueError("Invalid operation for this record.")
+
             if replaces is not None and operation == "verify":
                 self._drop_vector(replaces)
             if operation == "forget":
                 self._drop_vector(memory)
             elif indexed is not None:
                 self._put_vector(memory, *indexed)
+
             return self.inspect(memory)
 
-    def _rank(self, query, scopes, use_domains, procedure, focused=False, requested=()):
+    def _rank(
+        self,
+        query: str,
+        scopes: Iterable[str],
+        use_domains: bool,
+        procedure: bool,
+        focused: bool = False,
+        requested: Collection[str] = (),
+    ) -> list[dict[str, Any]]:
         tokens = terms(scope_text(query) if focused else query)
         references = reference_ids(query)
         tokens = [
             w for w in tokens if len(w) > 1 and (not focused or w not in STOP_WORDS)
         ][:160]
+
         # Include reference components even when a long request exceeds the prose limit.
         reference_terms = [w for ref in sorted(references) for w in terms(ref)]
         words = list(dict.fromkeys(reference_terms + tokens))[:80]
         wanted_words = set(words)
+
         # Group an English plural only when the query supplies its exact singular.
         roots = {
             w: w[:-1] if w.endswith("s") and w[:-1] in wanted_words else w
             for w in words
         }
+
         phrases = set(zip(tokens, tokens[1:]))
         hits = {}
         rows = {}
+
         if words:
             match = " OR ".join('"' + w + '"' for w in words)
             for i, r in enumerate(
@@ -731,7 +786,7 @@ class Store:
                 hits[r["id"]] = 1 / (i + 1)
                 rows[r["id"]] = r
 
-        def parents(ids):
+        def parents(ids: Iterable[str]) -> set[str]:
             return {self.nodes.get(k, {}).get("parent") or k for k in ids}
 
         wanted = set(scopes) - {"unknown", "project"}
@@ -741,10 +796,12 @@ class Store:
             eligible_scopes.update(
                 s for s, node in self.nodes.items() if node.get("parent") in requested
             )
+
         scoped = set(eligible_scopes)
         if use_domains and wanted:
             families = parents(wanted)
             scoped.update(k for k in self.nodes if parents([k]) & families)
+
         if scoped:
             for r in self.db.execute(
                 RECORDS
@@ -753,6 +810,7 @@ class Store:
                 (json.dumps(sorted(scoped)),),
             ):
                 rows[r["id"]] = r
+
         common = {}
         active_count = None
         ranked = []
@@ -766,6 +824,7 @@ class Store:
                 if references and r["example"]
                 else set()
             )
+
             if focused and score:
                 content = [
                     w
@@ -773,6 +832,7 @@ class Store:
                     if w not in STOP_WORDS and len(w) > 1
                 ]
                 shared = wanted_words.intersection(content)
+
                 if (
                     not matched_refs
                     and len(words) > 2
@@ -798,23 +858,29 @@ class Store:
                             common[word] = n >= 2 and n * 4 >= active_count
                         if common[word]:
                             continue
+
                 coverage = len(shared) + len(
                     phrases.intersection(zip(content, content[1:]))
                 )
                 score = (coverage + score / 2) / len(words)
+
             if use_domains and (exact or related):
                 score += 2 if exact else 0.65
             if score or ids & eligible_scopes:
                 bonus = int(procedure and r["kind"] == "procedure")
                 ranked.append((len(matched_refs), score + bonus, r["id"], dict(r)))
+
         # Identical evidence can enter the store from independent tasks.
-        unique = {}
+        unique: dict[tuple[str, str, str, str | None], dict[str, Any]] = {}
         for _, _, _, record in sorted(ranked, reverse=True):
             key = (record["kind"], record["scopes"], record["text"], record["example"])
             unique.setdefault(key, record)
+
         return list(unique.values())
 
-    def _credited(self, task_state, available):
+    def _credited(
+        self, task_state: str, available: Sequence[str]
+    ) -> dict[str, dict[str, Any]]:
         # Attribute one verified outcome per task and action. Ignore searches after that verdict.
         rows = self.db.execute(
             """WITH credited AS (
@@ -827,21 +893,23 @@ class Store:
             FROM credited GROUP BY action""",
             (task_state,),
         )
-        return {r["action"]: r for r in rows if r["action"] in available}
+        return {r["action"]: dict(r) for r in rows if r["action"] in available}
 
-    def _adaptive_action(self, task_state, available):
+    def _adaptive_action(self, task_state: str, available: Sequence[str]) -> str:
         return ucb_action(self._credited(task_state, available), available)
 
-    def _select(self, ranked, count, cover):
+    def _select(
+        self, ranked: list[dict[str, Any]], count: int, cover: Sequence[str]
+    ) -> list[dict[str, Any]]:
         # UTF-8 bytes conservatively bound byte-tokenized text without a tokenizer download.
         budget = recall_token_budget() - 2
 
-        def size(record):
+        def size(record: dict[str, Any]) -> int:
             # Add the list separator. The first record gets those two bytes back.
             return len(json.dumps(record, ensure_ascii=True).encode()) + 2
 
-        def fit(order, limit):
-            kept = []
+        def fit(order: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+            kept: list[dict[str, Any]] = []
             remaining = budget + 2
             for record in order:
                 if len(kept) >= limit:
@@ -854,7 +922,8 @@ class Store:
 
         if not cover:
             return fit(ranked, count)
-        candidates = []
+
+        candidates: list[tuple[dict[str, Any], set[str], set[str], int]] = []
         for record in ranked:
             ids = set(json.loads(record["scopes"]))
             direct = ids.intersection(cover)
@@ -873,10 +942,13 @@ class Store:
             if direct or related:
                 candidates.append((record, direct, direct | related, size(record)))
 
-        def select_scopes(options):
+        def select_scopes(
+            options: list[tuple[dict[str, Any], set[str], set[str], int]],
+        ) -> tuple[list[dict[str, Any]], set[str]]:
             selected = []
-            covered = set()
+            covered: set[str] = set()
             remaining = budget + 2
+
             for scope in cover:
                 if scope in covered:
                     continue
@@ -892,6 +964,7 @@ class Store:
                     selected.append(record)
                     covered.update(applies)
                     remaining -= cost
+
             return selected, covered
 
         selected, covered = select_scopes(candidates)
@@ -901,9 +974,10 @@ class Store:
             alternative, covered_alternative = select_scopes(compact)
             if len(covered_alternative) > len(covered):
                 return alternative
+
         return selected or fit(ranked, count)
 
-    def _replay(self, result, mode):
+    def _replay(self, result: dict[str, Any], mode: str) -> RecallResult:
         # Preserve the historical event. A retried delivery must use current verified evidence.
         refreshed = []
         for previous in result["records"]:
@@ -922,11 +996,14 @@ class Store:
                 current["example"] = record["example"]
             if current not in refreshed:
                 refreshed.append(current)
+
         refreshed = self._select(refreshed, len(refreshed), [])
         result["mode"] = mode
-        return {**result, "records": refreshed}
+        return cast(RecallResult, {**result, "records": refreshed})
 
-    def _lookup_scopes(self, labels, query, seq):
+    def _lookup_scopes(
+        self, labels: dict[str, Any], query: str, seq: int
+    ) -> tuple[list[str], list[str], list[str]]:
         """Return the scopes, the cover scopes, and the preferred scopes of one lookup."""
         scopes = labels["scopes"]
         requested = labels.get("requested_scopes", [])
@@ -939,7 +1016,7 @@ class Store:
         prefer = cover or [s for s in tagged or () if s not in ("unknown", "project")]
         return scopes, cover, prefer
 
-    def _fallback_can_run(self, labels, query):
+    def _fallback_can_run(self, labels: dict[str, Any], query: str) -> bool:
         """Whether the vector fallback can run on the first lookup of a domain-mode task.
 
         It runs only when the shipped ranking finds nothing and the guard does not block it.
@@ -956,8 +1033,10 @@ class Store:
     ) -> RecallResult:
         if not query.strip():
             raise ValueError("Supply a recall query.")
+
         event = event or uuid.uuid4().hex
         query_vector = None
+
         if not stuck:
             # The vector fallback applies to the first lookup of a domain-mode task. Embed
             # outside the write transaction, and check the conditions again inside it. If
@@ -975,12 +1054,14 @@ class Store:
             ):
                 vectors = embed([query[:2000]])
                 query_vector = vectors[0] if vectors else None
+
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             t = self.one("SELECT * FROM tasks WHERE id=?", (task,))
             prior = self.db.execute(
                 "SELECT result FROM events WHERE task=? AND event=?", (task, event)
             ).fetchone()
+
             if t["mode"] != MODE:
                 raise ValueError(
                     f"Task {task} uses the {t['mode']} mode, which mem-construct no longer "
@@ -988,6 +1069,7 @@ class Store:
                 )
             if prior:
                 return self._replay(json.loads(prior[0]), t["mode"])
+
             labels, mode = json.loads(t["labels"]), t["mode"]
             seq = self.one("SELECT count(*) AS n FROM events WHERE task=?", (task,))[
                 "n"
@@ -998,6 +1080,7 @@ class Store:
             scopes, cover, prefer = self._lookup_scopes(labels, query, seq)
             parts = [labels["kind"], min(seq, 2), bool(stuck), min(size // 10, 5)]
             state = json.dumps(parts + [mode, bool(cover)])
+
             candidates = self._rank(query, scopes, True, False, True, prefer)
             available = ["recall1", "recall2", "recall3"]
             if any(r["kind"] == "procedure" for r in candidates):
@@ -1016,6 +1099,7 @@ class Store:
                 if stale:
                     available.append("forget")
             available.append("skip")
+
             if cover:
                 action = "cover"
             elif not seq and not stuck and candidates:
@@ -1029,6 +1113,7 @@ class Store:
                     available.remove("retry")
                     available.insert(0, "retry")
                 action = self._adaptive_action(state, available)
+
             if action == "consolidate":
                 self.db.execute(
                     "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
@@ -1041,6 +1126,7 @@ class Store:
                     (stale[0],),
                 )
                 self._drop_vector(stale[0])
+
             ranked = candidates
             if action == "retry" and not candidates:
                 initial = self.db.execute(
@@ -1072,9 +1158,11 @@ class Store:
                     ranked = fresh or ranked
                 elif ranked[0]["id"] in seen and fresh:
                     ranked = [ranked[0], *fresh]
+
             count = {"recall1": 1, "recall3": 3, "cover": 1, "skip": 0}.get(action, 2)
             records = self._select(ranked, count, prefer) if count else []
-            vector_scores = {}
+
+            vector_scores: dict[str, float] = {}
             if (
                 query_vector is not None
                 and not seq
@@ -1083,6 +1171,7 @@ class Store:
             ):
                 # The shipped ranking found nothing. Deliver the nearest record above the cutoff.
                 records, vector_scores = self._vector_fallback(query_vector)
+
             result: RecallResult = {
                 "task": task,
                 "event": event,
@@ -1094,6 +1183,7 @@ class Store:
             }
             if vector_scores:
                 result["vector_scores"] = vector_scores
+
             self.db.execute(
                 "INSERT INTO events(task,event,state,action,records,result) VALUES(?,?,?,?,?,?)",
                 (
@@ -1105,15 +1195,16 @@ class Store:
                     json.dumps(result),
                 ),
             )
+
             return result
 
-    def head(self):
+    def head(self) -> str:
         try:
             return git(self.root, "rev-parse", "HEAD")
         except subprocess.CalledProcessError:
             return "unborn"
 
-    def save_check(self, memory, command):
+    def save_check(self, memory: int, command: list[str]) -> None:
         """Keep the command that verified a record, so a later recheck can detect drift."""
         if not command or not all(isinstance(part, str) for part in command):
             raise ValueError("Supply the verification command as a list of strings.")
@@ -1124,16 +1215,18 @@ class Store:
                 (memory, json.dumps(command), self.head()),
             )
 
-    def stored_checks(self, memories=()):
+    def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
         rows = self.db.execute(
             """SELECT c.memory,c.command,c.revision FROM checks c
             JOIN memories m ON m.id=c.memory WHERE m.status='active' ORDER BY c.memory"""
         ).fetchall()
+
         wanted = set(memories)
         if wanted - {r["memory"] for r in rows}:
             raise ValueError(
                 "Each selected record must be active and have a stored check."
             )
+
         return [
             {
                 "memory": r["memory"],
@@ -1158,6 +1251,7 @@ class Store:
         labels = [
             json.loads(row[0]) for row in self.db.execute("SELECT labels FROM tasks")
         ]
+
         domains: dict[str, int] = {}
         for label in labels:
             for scope in label.get("scopes", []):
@@ -1173,9 +1267,11 @@ class Store:
         ).fetchall()
         hook = [row for row in events if row["hook"]]
         searches = [row for row in events if not row["hook"]]
+
         delivered: set[int] = set()
         for row in events:
             delivered.update(json.loads(row["records"]))
+
         per_task: dict[str, int] = {}
         for row in searches:
             per_task[row["task"]] = per_task.get(row["task"], 0) + 1
@@ -1185,14 +1281,17 @@ class Store:
                 "SELECT status,count(*) FROM memories GROUP BY status"
             ).fetchall()
         )
+
         active = {
             row[0]
             for row in self.db.execute("SELECT id FROM memories WHERE status='active'")
         }
+
         accepted = count("SELECT count(*) FROM memories WHERE proof IS NOT NULL")
         rejected = count(
             "SELECT count(*) FROM memories WHERE status='forgotten' AND previous='candidate'"
         )
+
         verdicts = dict(
             self.db.execute(
                 "SELECT success,count(*) FROM outcomes GROUP BY success"
@@ -1203,6 +1302,7 @@ class Store:
                 "SELECT status,count(*) FROM alias_proposals GROUP BY status"
             ).fetchall()
         )
+
         return {
             "tasks": {
                 "total": len(labels),
@@ -1247,14 +1347,15 @@ class Store:
             },
         }
 
-    def utility(self):
+    def utility(self) -> list[dict[str, Any]]:
         """Count the judged tasks that received each record before their verdict."""
         verdicts = {
             r["task"]: (bool(r["success"]), r["steps"])
             for r in self.db.execute("SELECT task,success,steps FROM outcomes")
         }
-        delivered = {}
-        position = {}
+
+        delivered: dict[int, set[str]] = {}
+        position: dict[str, int] = {}
         for r in self.db.execute("SELECT task,records FROM events ORDER BY task,seq"):
             position[r["task"]] = position.get(r["task"], 0) + 1
             verdict = verdicts.get(r["task"])
@@ -1263,6 +1364,7 @@ class Store:
                 continue
             for memory in json.loads(r["records"]):
                 delivered.setdefault(memory, set()).add(r["task"])
+
         result = []
         for r in self.db.execute(
             "SELECT id,kind,status,text FROM memories ORDER BY id"
@@ -1285,15 +1387,23 @@ class Store:
                     else None,
                 }
             )
+
         return result
 
-    def outcome(self, task, success, evidence, uncached_tokens=None):
+    def outcome(
+        self,
+        task: str,
+        success: bool,
+        evidence: str,
+        uncached_tokens: int | None = None,
+    ) -> dict[str, object]:
         if not evidence.strip() or type(success) is not bool:
             raise ValueError("Supply a verified verdict and evidence.")
         if uncached_tokens is not None and (
             type(uncached_tokens) is not int or uncached_tokens < 0
         ):
             raise ValueError("Uncached input tokens must be a nonnegative integer.")
+
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if uncached_tokens is not None:
@@ -1302,6 +1412,7 @@ class Store:
                     ON CONFLICT(task) DO UPDATE SET uncached=excluded.uncached""",
                     (task, uncached_tokens),
                 )
+
             steps = self.one("SELECT count(*) AS n FROM events WHERE task=?", (task,))[
                 "n"
             ]
@@ -1310,4 +1421,5 @@ class Store:
                 ON CONFLICT(task) DO UPDATE SET success=excluded.success,evidence=excluded.evidence""",
                 (task, success, evidence, steps),
             )
+
         return {"task": task, "success": success}

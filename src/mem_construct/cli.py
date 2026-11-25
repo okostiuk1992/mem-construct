@@ -26,9 +26,6 @@ from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_R
 from mem_construct.embedding.infrastructure.worker import worker
 
 from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
-
-# memory-harness imports context from this module. Its source is agents/interface/hooks.py.
-from mem_construct.agents.interface.hooks import context  # noqa: F401
 from mem_construct.agents.infrastructure.install import (
     AGENTS,
     COMMAND_NAMES,
@@ -83,12 +80,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--project", default=".")
     sub = parser.add_subparsers(dest="op", required=True)
+
     for op in ("mcp", "trace", "doctor", "list", "stats"):
         sub.add_parser(op)
+
     sub.add_parser(
         "report",
         description="Summarize tasks, lookups, reviews, outcomes, and alias proposals of this store.",
     )
+
     for op in ("install", "uninstall"):
         p = sub.add_parser(
             op,
@@ -139,12 +139,14 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Remove the saved catalog path from the settings. Needs --profile.",
             )
+
     p = sub.add_parser(
         "aliases",
         description="Review the aliases that agents proposed for catalog domains.",
     )
     p.add_argument("action", choices=("list", "accept", "reject"))
     p.add_argument("proposals", type=int, nargs="*")
+
     p = sub.add_parser(
         "catalog-check",
         description="Check the catalog in effect: overlapping aliases, and the domains "
@@ -154,15 +156,18 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--recent", type=int, default=50, help="The number of recent tasks to label."
     )
+
     sub.add_parser(
         "catalog-draft",
         description="Print a draft domain catalog with one domain for each Python module.",
     )
+
     p = sub.add_parser(
         "recheck",
         description="Run the stored verification command of active records again.",
     )
     p.add_argument("memory", type=int, nargs="*")
+
     p = sub.add_parser(
         "ui",
         description="Start a local web UI to manage the stores of the repositories "
@@ -181,13 +186,16 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Link this memory-harness report, for example runs/report/index.html.",
     )
+
     sub.add_parser(
         "worker", description="Serve embeddings of the pinned embedder for the store."
     )
+
     sub.add_parser(
         "download-model",
         description="Put the pinned embedder in the local Hugging Face cache.",
     )
+
     for op in ("hook", "start"):
         p = sub.add_parser(op)
         if op == "hook":
@@ -196,10 +204,12 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("task")
             p.add_argument("prompt")
             p.add_argument("--scope", action="append")
+
     p = sub.add_parser("recall")
     p.add_argument("task")
     p.add_argument("query")
     p.add_argument("--stuck", action="store_true")
+
     p = sub.add_parser("submit")
     for name in ("task", "text", "evidence"):
         p.add_argument(name)
@@ -210,16 +220,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-command",
         help="A test command that proves the claim. The user reviews it before it runs.",
     )
+
     sub.add_parser(
         "remind",
         description="Print one line about the records, aliases, modules, and checks "
         "that wait for you. The Git reminder hooks run it.",
     )
+
     sub.add_parser(
         "review",
         description="Review candidate records one by one. Run their proposed checks, "
         "accept them with a proof, or reject them.",
     )
+
     for op in ("verify", "inspect", "forget", "restore", "pin", "unpin", "scope"):
         p = sub.add_parser(op)
         p.add_argument("memory", type=int)
@@ -232,6 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
             )
         if op == "scope":
             p.add_argument("scopes", nargs="+")
+
     p = sub.add_parser(
         "check",
         description="Run a claim-specific acceptance check selected by the operator.",
@@ -242,6 +256,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Supply the example covered by this check.",
     )
     p.add_argument("command", nargs=argparse.REMAINDER)
+
     p = sub.add_parser("outcome")
     p.add_argument("task")
     p.add_argument("verdict", choices=["pass", "fail"])
@@ -338,6 +353,7 @@ def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         folder = None
     # Outside a repository with a store, the UI opens on the project list.
     digest = folder.name if folder and folder.is_dir() else None
+
     serve(
         state_root(),
         port=a.port,
@@ -359,6 +375,7 @@ def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     drop_catalog = getattr(a, "no_catalog", False)
     if (catalog_path or drop_catalog) and not profile:
         parser.error("--catalog and --no-catalog need --profile.")
+
     try:
         result = install_repository(
             a.project,
@@ -426,6 +443,7 @@ def run_check_command(c: StoreCommand) -> object:
         c.parser.error(
             "Select an eligible record and specify its verification command."
         )
+
     code, result = run_check(store, a.memory, cmd, a.example)
     if code:
         raise SystemExit(code)
@@ -448,6 +466,7 @@ def run_recheck(c: StoreCommand) -> None:
                 "exit_code": run.returncode,
             }
         )
+
     print(json.dumps(result, ensure_ascii=False))
     # A failed recheck reports drift. The operator decides whether to forget or replace the record.
     if not all(r["passed"] for r in result):
@@ -476,6 +495,7 @@ def run_catalog_check(c: StoreCommand) -> object:
     recent = store.recent_prompts(a.recent)
     unmatched = [text for text in recent if labels(text) == ["unknown"]]
     path = store.catalog_path()
+
     return {
         "catalog": str(path),
         "domains": len(store.nodes),
@@ -552,6 +572,7 @@ def run_doctor(c: StoreCommand) -> object:
     found = None if c.settings_error else read_settings(store.folder)
     effective = {k: os.environ[k] for k in PROFILE_SETTINGS if k in os.environ}
     path = store.folder / SETTINGS_FILE
+
     return {
         "root": str(store.root),
         "domains": list(store.nodes),
@@ -635,6 +656,7 @@ def open_store_command(
             raise SystemExit(1) from exc
         # doctor reports the problem and opens the store without the file.
         applied, settings_error = {}, str(exc)
+
     try:
         store = Store(a.project)
     except ValueError as exc:

@@ -7,9 +7,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
 from mem_construct.agents.infrastructure.install import FORWARDED, SERVER
@@ -19,7 +20,7 @@ MODEL = "gpt-6.2-sol"
 BUNDLED = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
 
 
-def uncached_tokens(usage):
+def uncached_tokens(usage: Mapping[str, Any]) -> int | None:
     total, cached = usage.get("input_tokens"), usage.get("cached_input_tokens")
     if total is None or cached is None:
         return None
@@ -28,8 +29,8 @@ def uncached_tokens(usage):
     return total - cached
 
 
-def trace_uncached_tokens(path):
-    counts = []
+def trace_uncached_tokens(path: str | Path) -> int:
+    counts: list[int | None] = []
     pending = False
     with open(path) as trace:
         for line in trace:
@@ -44,17 +45,19 @@ def trace_uncached_tokens(path):
             elif kind == "turn.completed":
                 counts.append(uncached_tokens(event.get("usage", {})))
                 pending = False
+
     if pending or not counts or None in counts:
         raise ValueError("The trace lacks completed turns with input and cache counts.")
-    return sum(counts)
+    return sum(count for count in counts if count is not None)
 
 
-def host_uncached_tokens(store, task_id):
-    sources = {}
+def host_uncached_tokens(store: Store, task_id: str) -> int | None:
+    sources: dict[tuple[str, str | None], set[str]] = {}
     for session, turn, path in store.host_turns(task_id):
         sources.setdefault((session, path), set()).add(turn)
     if not sources:
         return None
+
     total = 0
     home = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")).resolve()
     for (session, path), wanted in sources.items():
@@ -77,7 +80,9 @@ def host_uncached_tokens(store, task_id):
     return total
 
 
-def _completed_turn_cost(transcript, session, wanted):
+def _completed_turn_cost(
+    transcript: Iterable[str], session: str, wanted: set[str]
+) -> int | None:
     latest = 0
     latest_input = 0
     start = None
@@ -86,6 +91,7 @@ def _completed_turn_cost(transcript, session, wanted):
     completed = {}
     identified = False
     baseline_known = True
+
     for line in transcript:
         row = json.loads(line)
         item = row.get("payload", {})
@@ -125,12 +131,13 @@ def _completed_turn_cost(transcript, session, wanted):
             ):
                 completed[active] = latest - start
             active = None
+
     if identified and completed.keys() == wanted:
         return sum(completed.values())
     return None
 
 
-def binary():
+def binary() -> str:
     for path in (os.getenv("MEMORY_CODEX"), BUNDLED, shutil.which("codex")):
         if path and os.access(path, os.X_OK):
             return path
@@ -151,6 +158,7 @@ def isolated_home(skills: Sequence[Path] = ()) -> Iterator[Path]:
     auth = real / "auth.json"
     if not auth.is_file():
         raise FileNotFoundError(f"Sign in to Codex first. {auth} does not exist.")
+
     folder = Path(tempfile.mkdtemp(prefix="codex-home-"))
     link = folder / "auth.json"
     try:
@@ -168,15 +176,15 @@ def isolated_home(skills: Sequence[Path] = ()) -> Iterator[Path]:
 
 
 def run(
-    cwd,
-    prompt,
+    cwd: str | Path,
+    prompt: str,
     *,
-    trace,
-    sandbox="workspace-write",
-    config=(),
-    timeout=180,
+    trace: Path,
+    sandbox: str = "workspace-write",
+    config: Sequence[str] = (),
+    timeout: float = 180,
     home: Path | None = None,
-):
+) -> dict[str, Any]:
     """Run one Codex turn. With home, Codex uses that CODEX_HOME instead of the user's."""
     cmd = [
         binary(),
@@ -195,6 +203,7 @@ def run(
         *config,
         "-",
     ]
+
     start = time.monotonic()
     env = {**os.environ, "CODEX_HOME": str(home)} if home else None
     proc = subprocess.run(
@@ -210,6 +219,7 @@ def run(
             usage = e.get("usage", {})
     if proc.returncode or not messages or not usage:
         raise RuntimeError(f"Codex turn failed. See {trace}. " + proc.stderr[-600:])
+
     return {
         "answer": messages[-1],
         "usage": usage,
@@ -217,10 +227,11 @@ def run(
     }
 
 
-def task(cwd, prompt, task_id, *, trace):
+def task(cwd: str | Path, prompt: str, task_id: str, *, trace: Path) -> dict[str, Any]:
     store = Store(cwd)
     labels = store.start(task_id, prompt)
     recalled = store.recall(task_id, prompt, "initial")
+
     args = ["-m", "mem_construct.cli", "--project", str(cwd), "mcp"]
     opts = [
         "-c",
@@ -230,6 +241,7 @@ def task(cwd, prompt, task_id, *, trace):
         "-c",
         f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"',
     ]
+
     # Follow-up searches run in the MCP process, so it needs the same policy settings.
     for key in FORWARDED:
         if key in os.environ:
@@ -243,6 +255,7 @@ def task(cwd, prompt, task_id, *, trace):
         "-c",
         "developer_instructions=" + json.dumps(instructions),
     ]
+
     result = run(cwd, prompt, trace=trace, config=opts)
     return {
         **result,

@@ -32,6 +32,9 @@ select = ["E4", "E7", "E9", "F"]
 [tool.mypy]
 files = ["src/mem_construct"]
 python_version = "3.11"
+# Annotate every function, so mypy and the IDE check each call against its signature.
+disallow_untyped_defs = true
+check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = ["huggingface_hub", "sqlite_vec", "torch", "transformers"]

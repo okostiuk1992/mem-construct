@@ -100,6 +100,7 @@ def parse_hook_request(value: object) -> HookRequest:
     turn_id = value.get("turn_id", value.get("prompt_id"))
     prompt = value.get("prompt")
     transcript_path = value.get("transcript_path")
+
     if not nonblank(cwd):
         raise ValueError("The hook request needs a working directory.")
     if not nonblank(session_id):
@@ -110,6 +111,7 @@ def parse_hook_request(value: object) -> HookRequest:
         raise ValueError("The hook request needs a prompt.")
     if transcript_path is not None and not isinstance(transcript_path, str):
         raise ValueError("The hook transcript path must be a string or null.")
+
     return HookRequest(
         cwd=cwd,
         session_id=session_id,
@@ -149,6 +151,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
+
     # Check the setting before any write, so a bad value skips the whole prompt.
     ask_aliases = domain_proposals_setting()
     store = Store(project)
@@ -157,8 +160,10 @@ def hook(request: object, *, host: str = "codex") -> str:
     store.record_host_turn(
         task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
     )
+
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
+
     # The task keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:
         if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
@@ -186,6 +191,7 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     payload = parse_stop_request(request)
     if payload["stop_hook_active"]:
         return None
+
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
@@ -194,6 +200,7 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     if not store_exists(project):
         # The prompt hook creates the store. Without it, there is no task.
         return None
+
     store = Store(project, vectors=False)
     if not has_changes(store.root) or not store.claim_submit_reminder(task):
         return None

@@ -2,6 +2,7 @@
 
 import re
 import time
+from collections.abc import Iterable
 from typing import Any
 
 # The frozen classifier: keywords first, then module names as weak evidence when the
@@ -17,7 +18,7 @@ KINDS = {
 }
 
 
-def terms(text):
+def terms(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.casefold())
 
 
@@ -46,15 +47,18 @@ def checked_catalog(data: object) -> dict[str, dict[str, Any]]:
     shared = data.get("shared_modules", [])
     if not isinstance(shared, list) or not all(isinstance(m, str) for m in shared):
         raise ValueError("shared_modules must be a list of module names.")
+
     domains = data.get("domains")
     if not isinstance(domains, list) or not all(valid_domain_node(n) for n in domains):
         raise ValueError(
             "Each domain needs a string id and name. A parent, description, or alias "
             "must be a string. background must be true or false."
         )
+
     nodes = {n["id"]: n for n in domains}
     if len(nodes) != len(domains):
         raise ValueError("Duplicate domain ID.")
+
     for key, node in nodes.items():
         parent = node.get("parent")
         if not node["name"] or not usable_domain_id(key):
@@ -101,6 +105,7 @@ def overlapping_domain(
             continue
         parent_of_words = nodes[domain].get("parent") == key
         child_of_words = node.get("parent") == domain
+
         for other in label_words(node):
             if parent_of_words:
                 clash = words <= other
@@ -133,7 +138,9 @@ def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     return rows
 
 
-def scope_ids(nodes, values):
+def scope_ids(
+    nodes: dict[str, dict[str, Any]], values: Iterable[str] | None
+) -> list[str]:
     ids = sorted(set(values or ["unknown"]))
     if set(ids) - nodes.keys() - {"project", "unknown"}:
         raise ValueError("Unknown domain ID.")
@@ -142,13 +149,13 @@ def scope_ids(nodes, values):
     return ids
 
 
-def scope_text(prompt):
+def scope_text(prompt: str) -> str:
     prose = re.sub(r"(?<!\w)(?:[\w./-]+/)?[\w.-]+\.[a-zA-Z]{1,8}\b", " ", prompt)
     # The verb in "return the result" does not name the Returns domain.
     return re.sub(r"\breturn(?=\s+(?:the|a|an|its|both)\b)", " ", prose, flags=re.I)
 
 
-def tagged_scopes(prompt, nodes):
+def tagged_scopes(prompt: str, nodes: dict[str, dict[str, Any]]) -> list[str] | None:
     tags = re.findall(r"@domain\(([\w.-]+)\)", prompt)
     return scope_ids(nodes, tags) if tags else None
 
@@ -157,7 +164,7 @@ def is_background(nodes: dict[str, dict[str, Any]], key: str) -> bool:
     return bool(nodes.get(key, {}).get("background"))
 
 
-def foreground(nodes, labels):
+def foreground(nodes: dict[str, dict[str, Any]], labels: list[str]) -> list[str]:
     """Drop background domains when the task also names another domain.
 
     A background domain is a data-model noun or a technical layer, such as users or api.
@@ -167,10 +174,11 @@ def foreground(nodes, labels):
     return kept if kept else labels
 
 
-def rule_labels(prompt, nodes):
+def rule_labels(prompt: str, nodes: dict[str, dict[str, Any]]) -> tuple[str, list[str]]:
     words = set(terms(prompt))
     scores = {k: len(words.intersection(terms(v))) for k, v in KINDS.items()}
-    kind = max(scores, key=scores.get) if any(scores.values()) else "other"
+    kind = max(scores, key=scores.__getitem__) if any(scores.values()) else "other"
+
     # A filename alone does not establish the business scope of a task.
     scope_words = set(terms(scope_text(prompt)))
     matched: dict[str, set[str]] = {}
@@ -179,9 +187,11 @@ def rule_labels(prompt, nodes):
             words = set(terms(alias))
             if words and words <= scope_words:
                 matched.setdefault(key, set()).update(words)
+
     # Drop background matches first, so a background child cannot hide its parent.
     if any(not is_background(nodes, k) for k in matched):
         matched = {k: v for k, v in matched.items() if not is_background(nodes, k)}
+
     labels = []
     for key in matched:
         children = [k for k in matched if nodes[k].get("parent") == key]
@@ -208,7 +218,7 @@ def module_names(nodes: dict[str, dict[str, Any]]) -> dict[str, str]:
     return names
 
 
-def module_scopes(prompt, nodes):
+def module_scopes(prompt: str, nodes: dict[str, dict[str, Any]]) -> list[str]:
     """Return the domains whose ID, name, or alias names a Python module in the prompt."""
     names = module_names(nodes)
     modules = re.findall(r"([\w-]+)\.py\b", prompt)
@@ -225,6 +235,7 @@ def classify(
     kind, scopes = rule_labels(prompt, nodes)
     if explicit is None:
         explicit = tagged_scopes(prompt, nodes)
+
     # Module names count when the rules found no domain, or only background domains.
     weak_rules = scopes == ["unknown"] or all(is_background(nodes, k) for k in scopes)
     from_modules = False
@@ -236,6 +247,7 @@ def classify(
             from_modules = combined != ruled
             scopes = combined
     requested = scope_ids(nodes, explicit if explicit is not None else scopes)
+
     # Each label records its source, so an evaluation can attribute it.
     result: dict[str, object] = {
         "kind": kind,
@@ -246,6 +258,7 @@ def classify(
         "scope_source": "module_name" if from_modules else "rules",
         "classifier_override": MODULE_CLASSIFIER,
     }
+
     if explicit is not None:
         result["scopes"] = requested
         result["scope_source"] = "explicit_tag"

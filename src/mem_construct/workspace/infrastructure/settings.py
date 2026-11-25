@@ -127,6 +127,7 @@ def read_settings(folder: Path) -> RepositorySettings | None:
     path = folder / SETTINGS_FILE
     if not path.exists():
         return None
+
     data = json.loads(path.read_text())
     if (
         not isinstance(data, dict)
@@ -135,12 +136,14 @@ def read_settings(folder: Path) -> RepositorySettings | None:
         or not isinstance(data.get("settings"), dict)
     ):
         raise ValueError(f"{path} is not a version 1 settings file.")
+
     settings = data["settings"]
     for key, value in settings.items():
         if key not in PROFILE_SETTINGS or not isinstance(value, str):
             raise ValueError(f"{path} has an unsupported setting: {key}.")
         if problem := fixed_setting_problem(key, value):
             raise ValueError(f"{path}: {problem}")
+
     return RepositorySettings(profile=data["profile"], settings=settings)
 
 

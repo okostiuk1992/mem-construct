@@ -97,6 +97,7 @@ def record_project(cwd: str | Path, folder: Path) -> ProjectRecord:
     common = git_common_dir(cwd)
     if store_digest(common) != folder.name:
         raise ValueError(f"{folder} is not the store folder of {cwd}.")
+
     root = main_worktree(cwd)
     record = ProjectRecord(root=str(root), name=root.name, git_common_dir=str(common))
     try:
@@ -104,6 +105,7 @@ def record_project(cwd: str | Path, folder: Path) -> ProjectRecord:
     except ValueError:
         # A new record replaces a file that no version can read.
         current = None
+
     if current != record:
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         text = json.dumps({"version": 1, **record}, indent=2, ensure_ascii=False)

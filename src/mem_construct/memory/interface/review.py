@@ -50,10 +50,12 @@ def show(record: dict) -> str:
         f"Claim: {visible(record['text'])}",
         f"Evidence: {visible(record['evidence'])}",
     ]
+
     if record["proposed_example"]:
         lines.append(f"Proposed example: {visible(record['proposed_example'])}")
     if record["proposed_check"]:
         lines.append(f"Proposed check: {visible(shlex.join(record['proposed_check']))}")
+
     return "\n".join(lines)
 
 
@@ -85,9 +87,11 @@ def decide(
     in another process is never overwritten.
     """
     say(show(record))
+
     memory, example = record["id"], record["proposed_example"]
     keys = [k for k in ACTIONS if k != "c" or record["proposed_check"]]
     menu = " ".join(f"[{k}] {ACTIONS[k]}" for k in keys)
+
     while True:
         choice = ask(f"{menu}\n> ").strip().lower()
         if choice == "q":
@@ -160,6 +164,7 @@ def reminder(store: Store) -> str:
     aliases = len(store.alias_proposals())
     if aliases:
         parts.append(f"{aliases} alias proposals (mem-construct aliases list)")
+
     if store.nodes:
         path = store.catalog_path()
         coverage = catalog_coverage(store.root, store.nodes, shared_modules(path))
@@ -168,6 +173,7 @@ def reminder(store: Store) -> str:
             parts.append(f"modules without a domain: {', '.join(uncovered[:3])}")
         if coverage["stale_module_aliases"] or coverage["stale_shared_modules"]:
             parts.append("catalog names removed modules (mem-construct catalog-check)")
+
     checks = store.stored_checks()
     old = 0
     if checks:
@@ -187,8 +193,10 @@ def reminder(store: Store) -> str:
             text=True,
         ).stdout.split()
         old = sum(1 for check in checks if check["revision"] not in recent)
+
     if old:
         parts.append(
             f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (mem-construct recheck)"
         )
+
     return "mem-construct: " + "; ".join(parts) if parts else ""

@@ -277,17 +277,28 @@ an action without a verdict scores +∞, so the policy tries it first</div>
   <section aria-labelledby="parts">
     <span class="eyebrow">Components</span>
     <h2 id="parts">Where each part lives</h2>
+    <p>Paths are relative to <code>src/mem_construct</code>. Each bounded context keeps its modules in <code>domain</code>, <code>application</code>, <code>infrastructure</code>, and <code>interface</code> folders.</p>
     <div class="table-wrap">
       <table>
         <thead><tr><th>Part</th><th>Module</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>Store</td><td><code>store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, the policy table, and the frozen settings.</td></tr>
-          <tr><td>Classifier and catalog</td><td><code>catalog.py</code></td><td>Reads the domain catalog, labels a task with keyword rules and module names, and talks to the worker.</td></tr>
-          <tr><td>Policy</td><td><code>policy.py</code></td><td>The UCB rule that selects the depth of the first lookup.</td></tr>
-          <tr><td>CLI, hooks, MCP server</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands, the prompt and stop hooks, and the MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
-          <tr><td>Installer</td><td><code>install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
-          <tr><td>Review</td><td><code>review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
-          <tr><td>State folder</td><td><code>state.py</code></td><td>Selects <code>~/.local/state/mem-construct</code>, the folder of the stores and the worker socket.</td></tr>
+          <tr><td>Store</td><td><code>memory/application/store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, and the policy table. Only the store uses the database.</td></tr>
+          <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
+          <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
+          <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The UCB rule that selects the depth of the first lookup.</td></tr>
+          <tr><td>Checks</td><td><code>memory/application/checks.py</code></td><td>Verifies a record when a check that the user chose to run passes.</td></tr>
+          <tr><td>Review</td><td><code>memory/interface/review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
+          <tr><td>Classifier</td><td><code>classification/domain/catalog.py</code></td><td>Checks a domain catalog and labels a task with keyword rules and module names. It does no I/O.</td></tr>
+          <tr><td>Catalog files</td><td><code>classification/infrastructure/catalog_files.py</code></td><td>Reads the catalog file, drafts a catalog, and compares the catalog with the Python files that Git tracks.</td></tr>
+          <tr><td>Embeddings</td><td><code>embedding/infrastructure/embedder.py</code></td><td>Asks the worker for vectors.</td></tr>
+          <tr><td>Worker</td><td><code>embedding/infrastructure/worker.py</code></td><td>Serves vectors of the pinned embedder on a private socket.</td></tr>
+          <tr><td>Project</td><td><code>workspace/infrastructure/project.py</code></td><td>Selects <code>~/.local/state/mem-construct</code>, finds the store folder of a repository, and records the repository of a store.</td></tr>
+          <tr><td>Settings</td><td><code>workspace/infrastructure/settings.py</code></td><td>Reads the frozen settings, the repository settings file, and the <code>MEMORY_*</code> settings in the environment.</td></tr>
+          <tr><td>Hooks</td><td><code>agents/interface/hooks.py</code></td><td>The prompt and stop hooks of Codex and Claude Code.</td></tr>
+          <tr><td>MCP server</td><td><code>agents/interface/mcp_server.py</code></td><td>The MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
+          <tr><td>Installer</td><td><code>agents/infrastructure/install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
+          <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>
+          <tr><td>Web UI</td><td><code>ui.py</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
           <tr><td>Headless runner</td><td><code>codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
           <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
         </tbody>

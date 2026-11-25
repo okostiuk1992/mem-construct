@@ -3,8 +3,8 @@ import subprocess
 import sys
 import unittest
 
-from mem_construct.catalog import classify
-from mem_construct.policy import ucb_action
+from mem_construct.classification.domain.catalog import classify
+from mem_construct.memory.domain.policy import ucb_action
 from test_store import ProjectFixture
 
 

@@ -9,8 +9,12 @@ import shlex
 import subprocess
 from collections.abc import Callable
 
-from .catalog import catalog_coverage, shared_modules
-from .store import Store
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_coverage,
+    shared_modules,
+)
+from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.application.store import Store
 
 ACTIONS = {
     "c": "run the proposed check",
@@ -21,38 +25,6 @@ ACTIONS = {
     "s": "skip",
     "q": "quit",
 }
-
-
-def run_check(
-    store: Store,
-    memory: int,
-    command: list[str],
-    example: str | None,
-    expect: str | None = None,
-) -> tuple[int, dict | None]:
-    """Run a check in the worktree. If it passes, verify the record and keep the check.
-
-    The command runs outside any store transaction. It inherits the terminal, so the
-    user sees its output.
-    """
-    checked = subprocess.run(command, cwd=store.root)
-    if checked.returncode:
-        return checked.returncode, None
-    return 0, accept_check(store, memory, command, example, expect)
-
-
-def accept_check(
-    store: Store,
-    memory: int,
-    command: list[str],
-    example: str | None,
-    expect: str | None = None,
-) -> dict:
-    """Verify a record after its check passed, and keep the check for recheck."""
-    proof = f"Exit code 0 from {shlex.join(command)}"
-    record = store.edit(memory, "verify", proof, example=example, expect=expect)
-    store.save_check(memory, command)
-    return record
 
 
 def visible(text: str) -> str:
@@ -182,9 +154,7 @@ OLD_CHECK_COMMITS = 20
 def reminder(store: Store) -> str:
     """Return one line about the work that waits for the user, or an empty string."""
     parts = []
-    candidates = store.one(
-        "SELECT count(*) AS n FROM memories WHERE status='candidate'"
-    )["n"]
+    candidates = store.candidate_count()
     if candidates:
         parts.append(f"{candidates} candidates to review (mem-construct review)")
     aliases = len(store.alias_proposals())

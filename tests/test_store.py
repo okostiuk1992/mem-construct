@@ -8,20 +8,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mem_construct.catalog import (
+from mem_construct.classification.domain.catalog import (
     catalog_overlaps,
     checked_catalog,
     classify,
     rule_labels,
 )
-from mem_construct.cli import context, hook
-from mem_construct.install import install_repository
+from mem_construct.agents.interface.hooks import context, hook
+from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.codex import (
     host_uncached_tokens,
     trace_uncached_tokens,
     uncached_tokens,
 )
-from mem_construct.store import Store
+from mem_construct.memory.application.store import Store
 
 
 class ProjectFixture(unittest.TestCase):

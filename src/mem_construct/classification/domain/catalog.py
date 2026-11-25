@@ -1,0 +1,254 @@
+"""Classify work against stable IDs in the project's domain catalog."""
+
+import re
+import time
+from typing import Any
+
+# The frozen classifier: keywords first, then module names as weak evidence when the
+# keywords find no domain. Each label records this name in classifier_override.
+MODULE_CLASSIFIER = "rules-modules"
+KINDS = {
+    "fix": "fix repair regression bug incorrect",
+    "feature": "add implement introduce support create",
+    "refactor": "refactor simplify reorganize",
+    "test": "test coverage assert verify",
+    "documentation": "document guide explain readme",
+    "other": "other work",
+}
+
+
+def terms(text):
+    return re.findall(r"[^\W_]+", text.casefold())
+
+
+def valid_domain_node(node: object) -> bool:
+    """Check the field types that the classifier reads, before it reads them."""
+    if not isinstance(node, dict):
+        return False
+    aliases = node.get("aliases", [])
+    return (
+        isinstance(node.get("id"), str)
+        and isinstance(node.get("name"), str)
+        and isinstance(node.get("parent", ""), str | None)
+        and isinstance(node.get("description", ""), str)
+        and isinstance(aliases, list)
+        and all(isinstance(a, str) for a in aliases)
+        and isinstance(node.get("background", False), bool)
+    )
+
+
+def checked_catalog(data: object) -> dict[str, dict[str, Any]]:
+    if not isinstance(data, dict):
+        raise ValueError("A catalog is a JSON object.")
+    version = data.get("version")
+    if type(version) is not int or version != 1:
+        raise ValueError("Unsupported domain catalog version.")
+    shared = data.get("shared_modules", [])
+    if not isinstance(shared, list) or not all(isinstance(m, str) for m in shared):
+        raise ValueError("shared_modules must be a list of module names.")
+    domains = data.get("domains")
+    if not isinstance(domains, list) or not all(valid_domain_node(n) for n in domains):
+        raise ValueError(
+            "Each domain needs a string id and name. A parent, description, or alias "
+            "must be a string. background must be true or false."
+        )
+    nodes = {n["id"]: n for n in domains}
+    if len(nodes) != len(domains):
+        raise ValueError("Duplicate domain ID.")
+    for key, node in nodes.items():
+        parent = node.get("parent")
+        if not node["name"] or not usable_domain_id(key):
+            raise ValueError(f"Invalid domain: {key}")
+        if parent and (parent not in nodes or nodes[parent].get("parent")):
+            raise ValueError(f"Invalid parent for {key}")
+    return nodes
+
+
+def usable_domain_id(key: str) -> bool:
+    return key not in ("project", "unknown") and bool(re.fullmatch(r"[\w.-]+", key))
+
+
+def domain_name(module: str) -> str:
+    return module.replace("_", " ").replace("-", " ").strip().capitalize()
+
+
+def same_family(nodes: dict[str, dict[str, Any]], a: str, b: str) -> bool:
+    """A domain, its parent, and its children. The keyword rules expect their
+    words to overlap, and keep a parent only when the prompt also names it."""
+    return a == b or nodes[a].get("parent") == b or nodes[b].get("parent") == a
+
+
+def label_words(node: dict[str, Any]) -> list[frozenset[str]]:
+    """The word sets that label the domain. The keyword rules read the name and the
+    aliases. The module classifier also reads the ID."""
+    names = [node["id"], node["name"], *node.get("aliases", [])]
+    return [frozenset(terms(name)) for name in names if terms(name)]
+
+
+def overlapping_domain(
+    nodes: dict[str, dict[str, Any]], domain: str, words: frozenset[str]
+) -> str | None:
+    """Return another domain that a prompt with these words would also label.
+
+    Outside the family, the words must neither contain nor be part of a label of the
+    other domain. In the family, only one overlap is safe: a child label that contains
+    a parent label. The rules then keep the parent only when the prompt names it with
+    other words. A child label inside a parent label would take the prompts that name
+    only the parent.
+    """
+    for key, node in nodes.items():
+        if key == domain:
+            continue
+        parent_of_words = nodes[domain].get("parent") == key
+        child_of_words = node.get("parent") == domain
+        for other in label_words(node):
+            if parent_of_words:
+                clash = words <= other
+            elif child_of_words:
+                clash = other <= words
+            else:
+                # A background label inside a foreground label is safe: the rules drop
+                # the background domain. The reverse hides the background domain.
+                inside_words = other <= words and not (
+                    is_background(nodes, key) and not is_background(nodes, domain)
+                )
+                around_words = words <= other and not (
+                    is_background(nodes, domain) and not is_background(nodes, key)
+                )
+                clash = inside_words or around_words
+            if clash:
+                return key
+    return None
+
+
+def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
+    """Return each name or alias that makes the rules label two unrelated domains."""
+    rows = []
+    for key, node in nodes.items():
+        for alias in [node["name"], *node.get("aliases", [])]:
+            words = frozenset(terms(alias))
+            other = overlapping_domain(nodes, key, words) if words else None
+            if other:
+                rows.append({"domain": key, "alias": alias, "also_labels": other})
+    return rows
+
+
+def scope_ids(nodes, values):
+    ids = sorted(set(values or ["unknown"]))
+    if set(ids) - nodes.keys() - {"project", "unknown"}:
+        raise ValueError("Unknown domain ID.")
+    if len(ids) > 1 and {"project", "unknown"}.intersection(ids):
+        raise ValueError("Use project or unknown as a single scope.")
+    return ids
+
+
+def scope_text(prompt):
+    prose = re.sub(r"(?<!\w)(?:[\w./-]+/)?[\w.-]+\.[a-zA-Z]{1,8}\b", " ", prompt)
+    # The verb in "return the result" does not name the Returns domain.
+    return re.sub(r"\breturn(?=\s+(?:the|a|an|its|both)\b)", " ", prose, flags=re.I)
+
+
+def tagged_scopes(prompt, nodes):
+    tags = re.findall(r"@domain\(([\w.-]+)\)", prompt)
+    return scope_ids(nodes, tags) if tags else None
+
+
+def is_background(nodes: dict[str, dict[str, Any]], key: str) -> bool:
+    return bool(nodes.get(key, {}).get("background"))
+
+
+def foreground(nodes, labels):
+    """Drop background domains when the task also names another domain.
+
+    A background domain is a data-model noun or a technical layer, such as users or api.
+    Most prompts name one, so it labels a task only when no other domain matches.
+    """
+    kept = [k for k in labels if not is_background(nodes, k)]
+    return kept if kept else labels
+
+
+def rule_labels(prompt, nodes):
+    words = set(terms(prompt))
+    scores = {k: len(words.intersection(terms(v))) for k, v in KINDS.items()}
+    kind = max(scores, key=scores.get) if any(scores.values()) else "other"
+    # A filename alone does not establish the business scope of a task.
+    scope_words = set(terms(scope_text(prompt)))
+    matched: dict[str, set[str]] = {}
+    for key, node in nodes.items():
+        for alias in [node["name"], *node.get("aliases", [])]:
+            words = set(terms(alias))
+            if words and words <= scope_words:
+                matched.setdefault(key, set()).update(words)
+    # Drop background matches first, so a background child cannot hide its parent.
+    if any(not is_background(nodes, k) for k in matched):
+        matched = {k: v for k, v in matched.items() if not is_background(nodes, k)}
+    labels = []
+    for key in matched:
+        children = [k for k in matched if nodes[k].get("parent") == key]
+        # A child name can contain its parent name. Keep the parent only when the task
+        # also names it with other words: then the task concerns both domains.
+        rest = scope_words - set().union(*(matched[k] for k in children))
+        if not children or any(
+            words and words <= rest
+            for words in (
+                set(terms(alias))
+                for alias in [nodes[key]["name"], *nodes[key].get("aliases", [])]
+            )
+        ):
+            labels.append(key)
+    return kind, labels or ["unknown"]
+
+
+def module_names(nodes: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Map each ID, name, and alias to its domain, as the module classifier reads them."""
+    names = {}
+    for key, node in nodes.items():
+        for alias in [key, node["name"], *node.get("aliases", [])]:
+            names[alias.casefold()] = key
+    return names
+
+
+def module_scopes(prompt, nodes):
+    """Return the domains whose ID, name, or alias names a Python module in the prompt."""
+    names = module_names(nodes)
+    modules = re.findall(r"([\w-]+)\.py\b", prompt)
+    return sorted({names[m.casefold()] for m in modules if m.casefold() in names})
+
+
+def classify(
+    prompt: str,
+    nodes: dict[str, dict[str, Any]],
+    *,
+    explicit: list[str] | None = None,
+) -> dict[str, object]:
+    start = time.monotonic()
+    kind, scopes = rule_labels(prompt, nodes)
+    if explicit is None:
+        explicit = tagged_scopes(prompt, nodes)
+    # Module names count when the rules found no domain, or only background domains.
+    weak_rules = scopes == ["unknown"] or all(is_background(nodes, k) for k in scopes)
+    from_modules = False
+    if explicit is None and weak_rules:
+        named = [k for k in module_scopes(prompt, nodes) if k not in scopes]
+        if named:
+            ruled = [k for k in scopes if k != "unknown"]
+            combined = foreground(nodes, [*named, *ruled])
+            from_modules = combined != ruled
+            scopes = combined
+    requested = scope_ids(nodes, explicit if explicit is not None else scopes)
+    # Each label records its source, so an evaluation can attribute it.
+    result: dict[str, object] = {
+        "kind": kind,
+        "scopes": scopes,
+        "classifier": "rules",
+        "confidence": None,
+        "kind_source": "rules",
+        "scope_source": "module_name" if from_modules else "rules",
+        "classifier_override": MODULE_CLASSIFIER,
+    }
+    if explicit is not None:
+        result["scopes"] = requested
+        result["scope_source"] = "explicit_tag"
+    result["requested_scopes"] = requested
+    result["latency_ms"] = round((time.monotonic() - start) * 1000, 2)
+    return result

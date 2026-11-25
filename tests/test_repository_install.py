@@ -16,16 +16,17 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
-from mem_construct.catalog import catalog_overlaps, read_catalog
-from mem_construct.store import (
+from mem_construct.classification.domain.catalog import catalog_overlaps
+from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.shared.files import atomic
+from mem_construct.workspace.infrastructure.project import store_folder
+from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
     SETTINGS_FILE,
-    Store,
     apply_settings,
-    atomic,
     settings_text,
-    store_folder,
 )
+from mem_construct.memory.application.store import Store
 
 CATALOG = {"version": 1, "domains": [{"id": "billing", "name": "Billing"}]}
 

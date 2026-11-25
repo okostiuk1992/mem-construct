@@ -17,18 +17,22 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
-from .catalog import embed, read_catalog
-from .store import (
+from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.embedding.infrastructure.embedder import embed
+from mem_construct.shared.files import atomic
+from mem_construct.workspace.infrastructure.project import (
+    git,
+    record_project,
+    store_folder,
+)
+from mem_construct.workspace.infrastructure.settings import (
+    DEFAULT_CATALOG,
     MACHINE_SETTINGS,
     PROFILE_SETTINGS,
     PROFILES,
     SETTINGS_FILE,
-    atomic,
-    git,
     read_settings,
-    record_project,
     settings_text,
-    store_folder,
 )
 
 # The MCP process needs the same memory settings as the hook, because follow-up
@@ -420,7 +424,7 @@ def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
 def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
     """Warn when a catalog setting hides the catalog that the repository tracks."""
     setting = settings.get("MEMORY_CATALOG")
-    tracked = root / ".memory/domains.json"
+    tracked = root / DEFAULT_CATALOG
     chosen = root / setting if setting else None
     # A tracked file that this worktree deleted cannot replace the setting.
     if chosen is None or not tracked.is_file():
@@ -428,7 +432,7 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
     if chosen.exists() and chosen.samefile(tracked):
         return []
     listed = subprocess.run(
-        ["git", "-C", str(root), "ls-files", "--error-unmatch", ".memory/domains.json"],
+        ["git", "-C", str(root), "ls-files", "--error-unmatch", DEFAULT_CATALOG],
         capture_output=True,
     )
     if listed.returncode != 0:

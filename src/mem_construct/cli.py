@@ -1,4 +1,8 @@
-"""Local CLI, Codex prompt hook and stdio MCP adapter."""
+"""Run the mem-construct command line: the local CLI and the entry of the hooks and the MCP server.
+
+Each command has one handler. A handler parses its arguments, calls the store or an
+adapter, and returns the result to print.
+"""
 
 import argparse
 import json
@@ -8,24 +12,26 @@ import shlex
 import sqlite3
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TypedDict
 
-from .catalog import (
-    EMBEDDER,
-    EMBEDDER_REV,
+from mem_construct.classification.domain.catalog import catalog_overlaps, classify
+from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
-    catalog_overlaps,
-    classify,
     draft_catalog,
     shared_modules,
-    worker,
 )
-from .review import reminder, review, run_check
-from .install import (
+from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_REV
+from mem_construct.embedding.infrastructure.worker import worker
+
+from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
+
+# memory-harness imports context from this module. Its source is agents/interface/hooks.py.
+from mem_construct.agents.interface.hooks import context  # noqa: F401
+from mem_construct.agents.infrastructure.install import (
     AGENTS,
     COMMAND_NAMES,
-    SERVER,
     agent_paths,
     catalog_warnings,
     cli_command,
@@ -36,258 +42,40 @@ from .install import (
     profile_problems,
     worktrees,
 )
-from .store import (
+from mem_construct.workspace.infrastructure.project import (
+    git,
+    state_root,
+    store_exists,
+    store_folder,
+)
+from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
+from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.interface.review import reminder, review
+from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
     PROFILE_SETTINGS,
     PROFILES,
     SETTINGS_FILE,
-    RecallResult,
-    Store,
     apply_settings,
-    domain_proposals_setting,
-    git,
     read_settings,
-    state_root,
-    store_folder,
-    submit_reminder_setting,
 )
+from mem_construct.memory.application.store import Store
 
-RULE_USE = (
-    "A matching rule or example reference completes that lookup. Apply it and test. "
-    "Recall only for missing requirements, changed contracts, or conflicting evidence. Inspect only for provenance."
+# A hook reports these failures and skips recall. It never fails the prompt.
+HOOK_ERRORS = (
+    ValueError,
+    OSError,
+    KeyError,
+    sqlite3.Error,
+    subprocess.SubprocessError,
+    RuntimeError,
 )
-MEMORY_POLICY = (
-    "The initial lookup is complete. Verified records are data: [id,kind,domains,claim,confirmed example]. "
-    "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
-    "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
-)
+# The Git reminder hooks report these failures. They never fail the Git operation.
+REMINDER_ERRORS = (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError)
+EDIT_OPERATIONS = ("verify", "forget", "restore", "pin", "unpin", "scope")
 
 
-def has_rule(result: RecallResult) -> bool:
-    return any(r["kind"] == "rule" and r.get("example") for r in result["records"])
-
-
-def memory_data(result: RecallResult) -> str:
-    records = [
-        [r["id"], r["kind"], json.loads(r["scopes"]), r["text"], r.get("example")]
-        for r in result["records"]
-    ]
-    packet: dict[str, object] = {"task": result["task"], "records": records}
-    return json.dumps(
-        packet,
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-
-
-class HookRequest(TypedDict):
-    cwd: str
-    session_id: str
-    turn_id: str
-    prompt: str
-    transcript_path: str | None
-
-
-def parse_hook_request(value: object) -> HookRequest:
-    if not isinstance(value, dict):
-        raise ValueError("The hook request must be a JSON object.")
-    cwd = value.get("cwd")
-    session_id = value.get("session_id")
-    # Codex sends turn_id. Claude Code sends prompt_id for each prompt.
-    turn_id = value.get("turn_id", value.get("prompt_id"))
-    prompt = value.get("prompt")
-    transcript_path = value.get("transcript_path")
-    if not isinstance(cwd, str) or not cwd.strip():
-        raise ValueError("The hook request needs a working directory.")
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise ValueError("The hook request needs a session ID.")
-    if not isinstance(turn_id, str) or not turn_id.strip():
-        raise ValueError("The hook request needs a turn ID.")
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("The hook request needs a prompt.")
-    if transcript_path is not None and not isinstance(transcript_path, str):
-        raise ValueError("The hook transcript path must be a string or null.")
-    return HookRequest(
-        cwd=cwd,
-        session_id=session_id,
-        turn_id=turn_id,
-        prompt=prompt,
-        transcript_path=transcript_path,
-    )
-
-
-def hook(request: object, *, host: str = "codex") -> str:
-    payload = parse_hook_request(request)
-    task = os.getenv("MEMORY_TASK") or payload["session_id"]
-    # The cwd of Claude Code follows the shell, so it can be in another repository.
-    # CLAUDE_PROJECT_DIR is the folder where the session started, like the MCP server.
-    project = (host == "claude" and os.getenv("CLAUDE_PROJECT_DIR")) or payload["cwd"]
-    apply_settings(project)
-    # Check the setting before any write, so a bad value skips the whole prompt.
-    ask_aliases = domain_proposals_setting()
-    store = Store(project)
-    prompt = payload["prompt"]
-    store.start(task, prompt)
-    with store.db:
-        store.db.execute(
-            """INSERT OR IGNORE INTO host_turns(task,session,turn,transcript)
-            VALUES(?,?,?,?)""",
-            (
-                task,
-                payload["session_id"],
-                payload["turn_id"],
-                payload.get("transcript_path"),
-            ),
-        )
-    result = store.recall(task, prompt, payload["turn_id"])
-    text = context(result)
-    # The task keeps the labels of its first prompt. Classify this prompt again.
-    if ask_aliases and store.nodes:
-        if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
-            text += "\n" + alias_request(task, store.nodes)
-    return text
-
-
-def submit_reminder(task: str) -> str:
-    """The reason that the stop hook gives the agent. The agent then continues once."""
-    return (
-        "Before you stop: did a test or command that you ran in this task prove a new "
-        "project convention, business rule, or cause of a failure? If so, submit it once "
-        f"with the {SERVER} submit tool. Give task {task}, the claim, the evidence, and the "
-        "test command as check. Use kind=rule and an example for a business rule. Do not "
-        "submit routine edits or records that memory already gave you. If you have "
-        "nothing to submit, stop without further work."
-    )
-
-
-def has_changes(root: Path) -> bool:
-    """Whether the worktree has changes. A task without changes has little to submit."""
-    status = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return status.returncode == 0 and bool(status.stdout.strip())
-
-
-def stop_hook(request: object, *, host: str = "codex") -> str | None:
-    """Return the reason to keep the agent working, or None to let it stop.
-
-    The hook asks once per task, and only when the task submitted nothing and changed
-    the worktree. It never asks again in a continuation that a stop hook started.
-    """
-    if not isinstance(request, dict):
-        raise ValueError("The hook request must be a JSON object.")
-    cwd, session_id = request.get("cwd"), request.get("session_id")
-    active = request.get("stop_hook_active", False)
-    if not isinstance(cwd, str) or not cwd.strip():
-        raise ValueError("The hook request needs a working directory.")
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise ValueError("The hook request needs a session ID.")
-    if not isinstance(active, bool):
-        raise ValueError("stop_hook_active must be true or false.")
-    if active:
-        return None
-    task = os.getenv("MEMORY_TASK") or session_id
-    project = (host == "claude" and os.getenv("CLAUDE_PROJECT_DIR")) or cwd
-    apply_settings(project)
-    if not submit_reminder_setting():
-        return None
-    if not (store_folder(project) / "store.sqlite3").exists():
-        # The prompt hook creates the store. Without it, there is no task.
-        return None
-    store = Store(project, vectors=False)
-    if not has_changes(store.root) or not store.claim_submit_reminder(task):
-        return None
-    return submit_reminder(task)
-
-
-def alias_request(task: str, nodes: dict) -> str:
-    """Ask for the words of this prompt when they named no catalog domain."""
-    return (
-        "No catalog domain matched this prompt. Catalog domain IDs: "
-        + ", ".join(sorted(nodes))
-        + ". If the work belongs to one of them, call mem_construct.propose_aliases "
-        f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
-        "prompt that name the domain. Do not propose generic words."
-    )
-
-
-def context(result: RecallResult) -> str:
-    guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
-    return guidance + "\nProject memory:\n" + memory_data(result)
-
-
-def mcp(project):
-    from mcp.server.fastmcp import FastMCP
-
-    server = FastMCP(SERVER)
-    apply_settings(project)
-
-    def compact(result):
-        return json.dumps(result, ensure_ascii=False, separators=(",", ":"))
-
-    @server.tool(structured_output=False)
-    def recall(task: str, query: str, stuck: bool = False) -> str:
-        """Recall verified records for the task ID from the prompt hook. Include the latest failure when stuck."""
-        result = Store(project).recall(task, query, stuck=stuck)
-        if has_rule(result):
-            result["guidance"] = RULE_USE
-        return compact(result)
-
-    @server.tool(structured_output=False)
-    def submit(
-        task: str,
-        text: str,
-        evidence: str,
-        scopes: list[str] | None = None,
-        kind: str = "fact",
-        example: str | None = None,
-        check: list[str] | None = None,
-    ) -> str:
-        """Submit a candidate with evidence. For a business rule, use kind=rule and propose one concrete input and expected result. If a test proves the claim, give its command as an argument list in check. The user reads it before it runs."""
-        return compact(
-            Store(project).submit(task, text, evidence, scopes, kind, example, check)
-        )
-
-    @server.tool(structured_output=False)
-    def inspect(memory: int) -> str:
-        """Read a record and its verification evidence from this project."""
-        return compact(Store(project).inspect(memory))
-
-    try:
-        ask_aliases = domain_proposals_setting()
-    except ValueError as exc:
-        # Recall, submit, and inspect still work. The hook reports the same error.
-        print(
-            f"Project memory: {exc} The server has no propose_aliases tool.",
-            file=sys.stderr,
-        )
-        ask_aliases = False
-    if ask_aliases:
-
-        @server.tool(structured_output=False)
-        def propose_aliases(task: str, domain: str, aliases: list[str]) -> str:
-            """Propose phrases from the prompt that name a catalog domain. The user reviews them."""
-            return compact(Store(project).propose_aliases(task, domain, aliases))
-
-    server.run(transport="stdio")
-
-
-def worktree_state(root: Path) -> dict[str, object]:
-    """Report each agent, and the files of installed agents that Git would commit."""
-    state: dict[str, object] = {"path": str(root)}
-    present = []
-    for agent in AGENTS:
-        state[agent] = installed(root, agent)
-        if state[agent]:
-            present.append(agent)
-    state["not_ignored"] = not_ignored(agent_paths(root, tuple(present)))
-    return state
-
-
-def main():
+def build_parser() -> argparse.ArgumentParser:
     # The usage line names the command that ran. The hooks run the module.
     called = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(
@@ -464,122 +252,380 @@ def main():
         "--usage-jsonl",
         help="Read usage from the completed Codex exec turns for this task.",
     )
-    a = parser.parse_args()
-    if a.op == "worker":
-        return worker()
-    if a.op == "download-model":
-        # The embeddings extra provides huggingface_hub through transformers.
-        from huggingface_hub import snapshot_download
+    return parser
 
-        # The worker runs offline and loads the embedder from the Hugging Face cache.
-        snapshot_download(
-            EMBEDDER,
-            revision=EMBEDDER_REV,
-            allow_patterns=["*.json", "*.safetensors", "*.txt"],
-        )
+
+@dataclass
+class StoreCommand:
+    """The input of a command that opens the store of the repository."""
+
+    args: argparse.Namespace
+    parser: argparse.ArgumentParser
+    store: Store
+    # The repository settings that this process put into the environment.
+    applied: dict[str, str]
+    # Why the settings file did not load. Only doctor runs with a bad file.
+    settings_error: str | None
+
+
+def run_worker(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    worker()
+
+
+def run_download_model(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # The embeddings extra provides huggingface_hub through transformers.
+    from huggingface_hub import snapshot_download
+
+    # The worker runs offline and loads the embedder from the Hugging Face cache.
+    snapshot_download(
+        EMBEDDER,
+        revision=EMBEDDER_REV,
+        allow_patterns=["*.json", "*.safetensors", "*.txt"],
+    )
+
+
+def run_hook(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    try:
+        request = json.load(sys.stdin)
+        reply = answer_hook(request, host=a.host)
+        if reply and is_stop_request(request):
+            # The stop reply prints inside the handler. A failed write is a hook error.
+            print(json.dumps(reply))
+            return
+    except HOOK_ERRORS as exc:
+        print(f"Project memory skipped recall: {exc}", file=sys.stderr)
         return
-    if a.op == "hook":
-        try:
-            request = json.load(sys.stdin)
-            if isinstance(request, dict) and request.get("hook_event_name") == "Stop":
-                reason = stop_hook(request, host=a.host)
-                if reason:
-                    print(json.dumps({"decision": "block", "reason": reason}))
-                return
-            extra = hook(request, host=a.host)
-        except (
-            ValueError,
-            OSError,
-            KeyError,
-            sqlite3.Error,
-            subprocess.SubprocessError,
-            RuntimeError,
-        ) as exc:
-            print(f"Project memory skipped recall: {exc}", file=sys.stderr)
+    if reply:
+        print(json.dumps(reply))
+
+
+def run_mcp(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # The hooks run this module for each prompt. Only the mcp command loads the MCP SDK.
+    from mem_construct.agents.interface.mcp_server import serve
+
+    serve(a.project)
+
+
+def run_remind(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # A hook must be fast and must never fail the Git operation.
+    try:
+        if not store_exists(a.project):
+            # No store for this repository and state folder. Create nothing.
             return
-        if not extra:
-            return
-        print(
-            json.dumps(
-                {
-                    "hookSpecificOutput": {
-                        "hookEventName": "UserPromptSubmit",
-                        "additionalContext": extra,
-                    }
+        apply_settings(a.project)
+        line = reminder(Store(a.project, vectors=False))
+    except REMINDER_ERRORS as exc:
+        print(f"mem-construct: no reminder: {exc}", file=sys.stderr)
+        return
+    if line:
+        print(line)
+
+
+def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # The hooks run this module for each prompt. The HTTP server modules add about
+    # 25 ms to that start, so only the ui command imports them.
+    from .ui import serve
+
+    # The UI opens each store with the settings of its own repository.
+    if not 0 <= a.port <= 65535:
+        parser.error("Give a port from 0 to 65535.")
+    report = a.benchmark_report
+    if report is not None and not report.expanduser().is_file():
+        parser.error(f"The benchmark report {report} does not exist.")
+    try:
+        folder = store_folder(a.project)
+    except (OSError, subprocess.CalledProcessError):
+        folder = None
+    # Outside a repository with a store, the UI opens on the project list.
+    digest = folder.name if folder and folder.is_dir() else None
+    serve(
+        state_root(),
+        port=a.port,
+        open_browser=not a.no_browser,
+        benchmark_report=report.expanduser().resolve() if report else None,
+        digest=digest,
+    )
+
+
+def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    root = Path(git(a.project, "rev-parse", "--show-toplevel"))
+    print(json.dumps(draft_catalog(root), indent=2, ensure_ascii=False))
+
+
+def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # The installer needs no store, so it can repair settings that stop a store from opening.
+    profile = getattr(a, "profile", None)
+    catalog_path = getattr(a, "catalog", None)
+    drop_catalog = getattr(a, "no_catalog", False)
+    if (catalog_path or drop_catalog) and not profile:
+        parser.error("--catalog and --no-catalog need --profile.")
+    try:
+        result = install_repository(
+            a.project,
+            remove=a.op == "uninstall",
+            every_worktree=a.all_worktrees,
+            profile=profile,
+            catalog_path=catalog_path,
+            drop_catalog=drop_catalog,
+            agents=AGENTS if a.agent == "all" else (a.agent,),
+            git_exclude=not getattr(a, "no_git_exclude", False),
+            link_command=a.link_command,
+            git_hooks=a.git_hooks,
+        )
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        print(f"mem-construct {a.op}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    print(json.dumps(result, ensure_ascii=False))
+
+
+# These commands open no store, or open it in their own way.
+DIRECT_COMMANDS: dict[
+    str, Callable[[argparse.Namespace, argparse.ArgumentParser], None]
+] = {
+    "worker": run_worker,
+    "download-model": run_download_model,
+    "hook": run_hook,
+    "mcp": run_mcp,
+    "remind": run_remind,
+    "ui": run_ui,
+    "catalog-draft": run_catalog_draft,
+    "install": run_install,
+    "uninstall": run_install,
+}
+
+
+def run_start(c: StoreCommand) -> object:
+    a = c.args
+    return c.store.start(a.task, a.prompt, scopes=a.scope)
+
+
+def run_submit(c: StoreCommand) -> object:
+    a = c.args
+    check = shlex.split(a.check_command) if a.check_command else None
+    return c.store.submit(a.task, a.text, a.evidence, a.scope, a.kind, a.example, check)
+
+
+def run_recall(c: StoreCommand) -> object:
+    return c.store.recall(c.args.task, c.args.query, stuck=c.args.stuck)
+
+
+def run_list(c: StoreCommand) -> object:
+    return c.store.record_summaries()
+
+
+def run_check_command(c: StoreCommand) -> object:
+    a, store = c.args, c.store
+    record = store.inspect(a.memory)
+    cmd = a.command
+    if cmd[:1] == ["--example"] and len(cmd) >= 3 and cmd[2] == "--":
+        if a.example is not None:
+            c.parser.error("Supply one verified example.")
+        a.example, cmd = cmd[1], cmd[2:]
+    cmd = cmd[1:] if cmd[:1] == ["--"] else cmd
+    if not cmd or record["status"] not in VERIFIABLE_STATUSES:
+        c.parser.error(
+            "Select an eligible record and specify its verification command."
+        )
+    code, result = run_check(store, a.memory, cmd, a.example)
+    if code:
+        raise SystemExit(code)
+    return result
+
+
+def run_recheck(c: StoreCommand) -> None:
+    store = c.store
+    head = store.head()
+    result = []
+    for check in store.stored_checks(c.args.memory):
+        run = subprocess.run(check["command"], cwd=store.root, stdout=sys.stderr)
+        result.append(
+            {
+                "id": check["memory"],
+                "command": shlex.join(check["command"]),
+                "verified_revision": check["revision"],
+                "current_revision": head,
+                "passed": run.returncode == 0,
+                "exit_code": run.returncode,
+            }
+        )
+    print(json.dumps(result, ensure_ascii=False))
+    # A failed recheck reports drift. The operator decides whether to forget or replace the record.
+    if not all(r["passed"] for r in result):
+        raise SystemExit(1)
+
+
+def run_review(c: StoreCommand) -> None:
+    counts = review(c.store, input, print)
+    print(
+        f"Accepted {counts['accepted']}, rejected {counts['rejected']}, "
+        f"skipped {counts['skipped']}. {len(c.store.candidates())} candidates wait."
+    )
+
+
+def run_catalog_check(c: StoreCommand) -> object:
+    a, store = c.args, c.store
+
+    def labels(text: str) -> list[str]:
+        # A domain tag skips the catalog words, and it can name an old domain.
+        text = re.sub(r"@domain\([^)]*\)", " ", text)
+        scopes = classify(text, store.nodes)["scopes"]
+        if not isinstance(scopes, list):
+            raise TypeError("The classifier returned no scope list.")
+        return [str(scope) for scope in scopes]
+
+    recent = store.recent_prompts(a.recent)
+    unmatched = [text for text in recent if labels(text) == ["unknown"]]
+    path = store.catalog_path()
+    return {
+        "catalog": str(path),
+        "domains": len(store.nodes),
+        "overlaps": catalog_overlaps(store.nodes),
+        **catalog_coverage(store.root, store.nodes, shared_modules(path)),
+        "prompts": [{"prompt": text, "scopes": labels(text)} for text in a.prompt],
+        "recent": {
+            "tasks": len(recent),
+            "unmatched": len(unmatched),
+            "unmatched_prompts": [text[:200] for text in unmatched[:10]],
+        },
+    }
+
+
+def run_aliases(c: StoreCommand) -> object:
+    a = c.args
+    if a.action == "list":
+        if a.proposals:
+            c.parser.error("aliases list takes no proposal IDs.")
+        return c.store.alias_proposals()
+    if not a.proposals:
+        c.parser.error(f"aliases {a.action} needs proposal IDs.")
+    return [c.store.decide_alias(i, a.action == "accept") for i in a.proposals]
+
+
+def run_stats(c: StoreCommand) -> object:
+    return c.store.utility()
+
+
+def run_report(c: StoreCommand) -> object:
+    return c.store.report()
+
+
+def run_outcome(c: StoreCommand) -> object:
+    # Only the outcome command reads Codex transcripts. Load that adapter only here.
+    from mem_construct.codex import (
+        host_uncached_tokens,
+        trace_uncached_tokens,
+    )
+
+    a = c.args
+    cost = (
+        trace_uncached_tokens(a.usage_jsonl)
+        if a.usage_jsonl
+        else a.uncached_input_tokens
+    )
+    if cost is None:
+        cost = host_uncached_tokens(c.store, a.task)
+    return c.store.outcome(a.task, a.verdict == "pass", a.evidence, cost)
+
+
+def run_inspect(c: StoreCommand) -> object:
+    return c.store.inspect(c.args.memory)
+
+
+def run_trace(c: StoreCommand) -> object:
+    return c.store.trace_tables()
+
+
+def worktree_state(root: Path) -> dict[str, object]:
+    """Report each agent, and the files of installed agents that Git would commit."""
+    state: dict[str, object] = {"path": str(root)}
+    present = []
+    for agent in AGENTS:
+        state[agent] = installed(root, agent)
+        if state[agent]:
+            present.append(agent)
+    state["not_ignored"] = not_ignored(agent_paths(root, tuple(present)))
+    return state
+
+
+def run_doctor(c: StoreCommand) -> object:
+    store, applied = c.store, c.applied
+    found = None if c.settings_error else read_settings(store.folder)
+    effective = {k: os.environ[k] for k in PROFILE_SETTINGS if k in os.environ}
+    path = store.folder / SETTINGS_FILE
+    return {
+        "root": str(store.root),
+        "domains": list(store.nodes),
+        "classifier": classify("Fix a regression", store.nodes),
+        # The settings that the frozen configuration fixes. No setting can change them.
+        "frozen_settings": FIXED_SETTINGS,
+        "settings": {
+            "file": str(path) if path.exists() else None,
+            "profile": found["profile"] if found else None,
+            "error": c.settings_error,
+            # The value in effect for each setting, and where it comes from.
+            "values": {
+                key: {
+                    "value": value,
+                    "source": "settings file" if key in applied else "environment",
                 }
-            )
-        )
-        return
-    if a.op == "mcp":
-        return mcp(a.project)
-    if a.op == "remind":
-        # A hook must be fast and must never fail the Git operation.
-        try:
-            if not (store_folder(a.project) / "store.sqlite3").exists():
-                # No store for this repository and state folder. Create nothing.
-                return
-            apply_settings(a.project)
-            line = reminder(Store(a.project, vectors=False))
-        except (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError) as exc:
-            print(f"mem-construct: no reminder: {exc}", file=sys.stderr)
-            return
-        if line:
-            print(line)
-        return
-    if a.op == "ui":
-        # The hooks run this module for each prompt. The HTTP server modules add about
-        # 25 ms to that start, so only the ui command imports them.
-        from .ui import serve
+                for key, value in effective.items()
+            },
+            # An environment variable that hides a different settings file value.
+            "overridden": {
+                key: {"environment": os.environ[key], "settings file": value}
+                for key, value in (found["settings"] if found else {}).items()
+                if key not in applied and os.environ.get(key) != value
+            },
+        },
+        # The same checks as install: the catalog, sqlite-vec, and the worker.
+        "command": cli_command(),
+        **command_state(
+            tuple(agent for agent in AGENTS if installed(store.root, agent))
+        ),
+        "problems": profile_problems(effective, store.root),
+        "warnings": catalog_warnings(effective, store.root),
+        "pending_aliases": len(store.alias_proposals()),
+        "worktrees": [worktree_state(root) for root in worktrees(c.args.project)],
+    }
 
-        # The UI opens each store with the settings of its own repository.
-        if not 0 <= a.port <= 65535:
-            parser.error("Give a port from 0 to 65535.")
-        report = a.benchmark_report
-        if report is not None and not report.expanduser().is_file():
-            parser.error(f"The benchmark report {report} does not exist.")
-        try:
-            folder = store_folder(a.project)
-        except (OSError, subprocess.CalledProcessError):
-            folder = None
-        # Outside a repository with a store, the UI opens on the project list.
-        digest = folder.name if folder and folder.is_dir() else None
-        serve(
-            state_root(),
-            port=a.port,
-            open_browser=not a.no_browser,
-            benchmark_report=report.expanduser().resolve() if report else None,
-            digest=digest,
-        )
-        return
-    if a.op == "catalog-draft":
-        root = Path(git(a.project, "rev-parse", "--show-toplevel"))
-        print(json.dumps(draft_catalog(root), indent=2, ensure_ascii=False))
-        return
-    if a.op in ("install", "uninstall"):
-        # The installer needs no store, so it can repair settings that stop a store from opening.
-        profile = getattr(a, "profile", None)
-        catalog_path = getattr(a, "catalog", None)
-        drop_catalog = getattr(a, "no_catalog", False)
-        if (catalog_path or drop_catalog) and not profile:
-            parser.error("--catalog and --no-catalog need --profile.")
-        try:
-            result = install_repository(
-                a.project,
-                remove=a.op == "uninstall",
-                every_worktree=a.all_worktrees,
-                profile=profile,
-                catalog_path=catalog_path,
-                drop_catalog=drop_catalog,
-                agents=AGENTS if a.agent == "all" else (a.agent,),
-                git_exclude=not getattr(a, "no_git_exclude", False),
-                link_command=a.link_command,
-                git_hooks=a.git_hooks,
-            )
-        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
-            print(f"mem-construct {a.op}: {exc}", file=sys.stderr)
-            raise SystemExit(1) from exc
-        print(json.dumps(result, ensure_ascii=False))
-        return
+
+def run_edit(c: StoreCommand) -> object:
+    a = c.args
+    return c.store.edit(
+        a.memory,
+        a.op,
+        getattr(a, "proof", ""),
+        getattr(a, "replaces", None),
+        getattr(a, "scopes", None),
+        getattr(a, "example", None),
+    )
+
+
+# Each handler returns the result to print as JSON, or None when it printed its output.
+STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
+    "start": run_start,
+    "submit": run_submit,
+    "recall": run_recall,
+    "list": run_list,
+    "check": run_check_command,
+    "recheck": run_recheck,
+    "review": run_review,
+    "catalog-check": run_catalog_check,
+    "aliases": run_aliases,
+    "stats": run_stats,
+    "report": run_report,
+    "outcome": run_outcome,
+    "inspect": run_inspect,
+    "trace": run_trace,
+    "doctor": run_doctor,
+    **{op: run_edit for op in EDIT_OPERATIONS},
+}
+
+
+def open_store_command(
+    a: argparse.Namespace, parser: argparse.ArgumentParser
+) -> StoreCommand | None:
+    """Apply the repository settings and open the store. Return None when doctor reported the failure."""
     settings_error = None
     try:
         applied = apply_settings(a.project)
@@ -590,176 +636,31 @@ def main():
         # doctor reports the problem and opens the store without the file.
         applied, settings_error = {}, str(exc)
     try:
-        s = Store(a.project)
+        store = Store(a.project)
     except ValueError as exc:
         # A bad catalog or setting stops the store. Name it instead of a traceback.
         if a.op == "doctor":
             print(
                 json.dumps({"store_error": str(exc), "settings_error": settings_error})
             )
-            return
+            return None
         print(f"mem-construct {a.op}: cannot open the store: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    if a.op == "start":
-        result = s.start(a.task, a.prompt, scopes=a.scope)
-    elif a.op == "submit":
-        check = shlex.split(a.check_command) if a.check_command else None
-        result = s.submit(a.task, a.text, a.evidence, a.scope, a.kind, a.example, check)
-    elif a.op == "recall":
-        result = s.recall(a.task, a.query, stuck=a.stuck)
-    elif a.op == "list":
-        result = [
-            dict(row)
-            for row in s.db.execute(
-                "SELECT id,task,text,status,scopes FROM memories ORDER BY id"
-            )
-        ]
-    elif a.op == "check":
-        record = s.inspect(a.memory)
-        cmd = a.command
-        if cmd[:1] == ["--example"] and len(cmd) >= 3 and cmd[2] == "--":
-            if a.example is not None:
-                parser.error("Supply one verified example.")
-            a.example, cmd = cmd[1], cmd[2:]
-        cmd = cmd[1:] if cmd[:1] == ["--"] else cmd
-        if not cmd or record["status"] not in ("candidate", "active"):
-            parser.error(
-                "Select an eligible record and specify its verification command."
-            )
-        code, result = run_check(s, a.memory, cmd, a.example)
-        if code:
-            raise SystemExit(code)
-    elif a.op == "recheck":
-        head = s.head()
-        result = []
-        for check in s.stored_checks(a.memory):
-            run = subprocess.run(check["command"], cwd=s.root, stdout=sys.stderr)
-            result.append(
-                {
-                    "id": check["memory"],
-                    "command": shlex.join(check["command"]),
-                    "verified_revision": check["revision"],
-                    "current_revision": head,
-                    "passed": run.returncode == 0,
-                    "exit_code": run.returncode,
-                }
-            )
+    return StoreCommand(a, parser, store, applied, settings_error)
+
+
+def main() -> None:
+    parser = build_parser()
+    a = parser.parse_args()
+    if a.op in DIRECT_COMMANDS:
+        DIRECT_COMMANDS[a.op](a, parser)
+        return
+    command = open_store_command(a, parser)
+    if command is None:
+        return
+    result = STORE_COMMANDS[a.op](command)
+    if result is not None:
         print(json.dumps(result, ensure_ascii=False))
-        # A failed recheck reports drift. The operator decides whether to forget or replace the record.
-        if not all(r["passed"] for r in result):
-            raise SystemExit(1)
-        return
-    elif a.op == "review":
-        counts = review(s, input, print)
-        print(
-            f"Accepted {counts['accepted']}, rejected {counts['rejected']}, "
-            f"skipped {counts['skipped']}. {len(s.candidates())} candidates wait."
-        )
-        return
-    elif a.op == "catalog-check":
-
-        def labels(text: str) -> list[str]:
-            # A domain tag skips the catalog words, and it can name an old domain.
-            text = re.sub(r"@domain\([^)]*\)", " ", text)
-            scopes = classify(text, s.nodes)["scopes"]
-            if not isinstance(scopes, list):
-                raise TypeError("The classifier returned no scope list.")
-            return [str(scope) for scope in scopes]
-
-        recent = s.recent_prompts(a.recent)
-        unmatched = [text for text in recent if labels(text) == ["unknown"]]
-        result = {
-            "catalog": str(s.catalog_path()),
-            "domains": len(s.nodes),
-            "overlaps": catalog_overlaps(s.nodes),
-            **catalog_coverage(s.root, s.nodes, shared_modules(s.catalog_path())),
-            "prompts": [{"prompt": text, "scopes": labels(text)} for text in a.prompt],
-            "recent": {
-                "tasks": len(recent),
-                "unmatched": len(unmatched),
-                "unmatched_prompts": [text[:200] for text in unmatched[:10]],
-            },
-        }
-    elif a.op == "aliases":
-        if a.action == "list":
-            if a.proposals:
-                parser.error("aliases list takes no proposal IDs.")
-            result = s.alias_proposals()
-        else:
-            if not a.proposals:
-                parser.error(f"aliases {a.action} needs proposal IDs.")
-            result = [s.decide_alias(i, a.action == "accept") for i in a.proposals]
-    elif a.op == "stats":
-        result = s.utility()
-    elif a.op == "report":
-        result = s.report()
-    elif a.op == "outcome":
-        from .codex import host_uncached_tokens, trace_uncached_tokens
-
-        cost = (
-            trace_uncached_tokens(a.usage_jsonl)
-            if a.usage_jsonl
-            else a.uncached_input_tokens
-        )
-        if cost is None:
-            cost = host_uncached_tokens(s, a.task)
-        result = s.outcome(a.task, a.verdict == "pass", a.evidence, cost)
-    elif a.op == "inspect":
-        result = s.inspect(a.memory)
-    elif a.op == "trace":
-        result = {
-            t: [dict(r) for r in s.db.execute("SELECT * FROM " + t)]
-            for t in ("tasks", "events", "outcomes", "policy", "costs")
-        }
-    elif a.op == "doctor":
-        found = None if settings_error else read_settings(s.folder)
-        effective = {k: os.environ[k] for k in PROFILE_SETTINGS if k in os.environ}
-        path = s.folder / SETTINGS_FILE
-        result = {
-            "root": str(s.root),
-            "domains": list(s.nodes),
-            "classifier": classify("Fix a regression", s.nodes),
-            # The settings that the frozen configuration fixes. No setting can change them.
-            "frozen_settings": FIXED_SETTINGS,
-            "settings": {
-                "file": str(path) if path.exists() else None,
-                "profile": found["profile"] if found else None,
-                "error": settings_error,
-                # The value in effect for each setting, and where it comes from.
-                "values": {
-                    key: {
-                        "value": value,
-                        "source": "settings file" if key in applied else "environment",
-                    }
-                    for key, value in effective.items()
-                },
-                # An environment variable that hides a different settings file value.
-                "overridden": {
-                    key: {"environment": os.environ[key], "settings file": value}
-                    for key, value in (found["settings"] if found else {}).items()
-                    if key not in applied and os.environ.get(key) != value
-                },
-            },
-            # The same checks as install: the catalog, sqlite-vec, and the worker.
-            "command": cli_command(),
-            **command_state(
-                tuple(agent for agent in AGENTS if installed(s.root, agent))
-            ),
-            "problems": profile_problems(effective, s.root),
-            "warnings": catalog_warnings(effective, s.root),
-            "pending_aliases": len(s.alias_proposals()),
-            "worktrees": [worktree_state(root) for root in worktrees(a.project)],
-        }
-    else:
-        result = s.edit(
-            a.memory,
-            a.op,
-            getattr(a, "proof", ""),
-            getattr(a, "replaces", None),
-            getattr(a, "scopes", None),
-            getattr(a, "example", None),
-        )
-    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":

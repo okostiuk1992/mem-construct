@@ -7,18 +7,17 @@ from importlib import resources
 from pathlib import Path
 from unittest.mock import patch
 
-from mem_construct.store import (
+from mem_construct.shared.files import atomic
+from mem_construct.workspace.infrastructure.project import store_folder
+from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
-    MODE,
     PROFILE_SETTINGS,
     SETTINGS_FILE,
     VECTOR_MIN_SIMILARITY,
-    Store,
-    atomic,
     read_settings,
     settings_text,
-    store_folder,
 )
+from mem_construct.memory.application.store import MODE, Store
 
 FROZEN = json.loads(
     (resources.files("mem_construct") / "frozen-config.json").read_text()

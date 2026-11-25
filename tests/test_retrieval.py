@@ -10,10 +10,10 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from mem_construct.cli import context, hook
+from mem_construct.agents.interface.hooks import context, hook
 from mem_construct.codex import trace_uncached_tokens
 from mem_construct.codex import task as codex_task
-from mem_construct.store import Store
+from mem_construct.memory.application.store import Store
 from test_store import ProjectFixture
 
 

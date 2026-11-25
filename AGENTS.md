@@ -14,28 +14,90 @@ Use the Python version in `.python-version` and the Poetry version specified in 
 Run `make setup` to install the locked development environment.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
 Run `make lock` after changing dependency requirements. Review and include the resulting `poetry.lock` changes.
+Keep each change single-purpose. Do not mix a behavior change and a refactor in one commit.
 After validation, use the read-only `reviewer` role when delegation is authorized.
 Confirm each finding against the source. Rerun affected checks after a fix.
+
+## Architecture
+
+`tests/test_architecture.py` checks each architecture rule that a test can check.
+
+Bounded contexts in `src/mem_construct`:
+
+- `memory`: records, their verification, retrieval, the recall policy, and verdicts. This is the core domain.
+- `classification`: the domain catalog, the labels of a task, and alias rules.
+- `embedding`: the vectors of records and queries, and the embedding worker.
+- `workspace`: the repository of a store, the store folder, and the settings.
+- `agents`: the prompt and stop hooks, the MCP server, and the agent configuration files.
+
+Layers and structure:
+
+- `<context>/domain`: rules without I/O. Use only the standard library and other domain modules.
+- `<context>/application`: use cases. They apply domain rules and own transactions.
+- `<context>/infrastructure`: adapters to SQLite, Git, files, settings, and the embedding worker.
+- `<context>/interface`: adapters that parse input from people, agents, and hosts, and format output.
+- `shared`: technical helpers without a project rule. Do not put a feature here.
+- `cli.py`, `ui.py`, and `codex.py`: composition roots. They can import every context.
+- `store.py`, `catalog.py`, and `policy.py`: compatibility paths for memory-harness. Add no code to them.
+
+Create a layer folder only when it holds a module.
+A `__init__.py` file holds only a docstring.
+
+Dependency rules:
+
+- Domain code imports only domain code of any context.
+- Application code does not import interface code.
+- Infrastructure code does not import application or interface code.
+- Context and shared code do not import a composition root or a compatibility path.
+- Domain and application code do not read the process environment. They get `MEMORY_*` settings from `workspace/infrastructure/settings.py`.
+- Run SQL on a store only in `memory/application/store.py` and `memory/infrastructure/database.py`. Add a `Store` method when another module needs stored data.
+- Only the `worker` function in `embedding/infrastructure/worker.py` imports `torch` and `transformers`.
+- Application code can call an infrastructure function directly. Add a port only when a second adapter or a test double needs it.
+- A dependency across contexts follows the same layer direction. Prefer a change in one context. Explain a change across contexts before you make it.
+
+Use cases and boundaries:
+
+- Keep verification and persistence rules in `Store`. Put record rules that need no store in `memory/domain/records.py`.
+- `Store` is the application service and the SQLite repository of the memory context. Keep its schema in `memory/infrastructure/database.py`.
+- Give each `Store` method one application goal. A query does not change state. A command changes state and can return its result.
+- Name a new operation with a verb and its subject. Do not add generic `*Service`, `*Manager`, or `*Helper` classes.
+- Keep interface handlers thin. A handler validates input, calls the application, and formats the result. It holds no SQL or business rule.
+- Give each CLI command one handler in `cli.py`. Register the handler in `DIRECT_COMMANDS` or `STORE_COMMANDS`.
+- Keep CLI, hook, MCP, and HTTP input validation at their existing boundaries.
+- Validate external data where it enters. This includes hook payloads, MCP arguments, HTTP bodies, settings files, catalogs, transcripts, and worker replies.
+- Trust the values that `Store` returns. Do not repeat their shape checks in an adapter.
+- Keep each guard that has a concrete purpose. Trace its producer and consumers before you remove it.
+- Do not add a fallback that hides a failure. Catch only the exceptions that a boundary reports, and report them.
+- Keep `mem_construct.cli` as the module that hooks and MCP entries run. Installed agent files name it.
+- Keep the paths and names that memory-harness imports. memory-harness also reads `frozen-config.json` next to `codex.py`.
+- When you change a context, a layer, or a dependency rule, update this section and `tests/test_architecture.py` in the same change.
 
 ## Coding
 
 - Reuse existing configuration, contracts, and helpers. Prefer the standard library before adding a dependency.
 - Name constants and configuration fields for the project concept they represent. Trace producers and consumers before changing a field.
-- Keep verification and persistence rules in `Store`. Keep CLI, hook, and MCP input validation at their existing boundaries.
 - Use one authoritative source for each stored fact. Preserve compatibility with existing SQLite stores, tool payloads, and benchmark reports.
 - Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
 - Run only the frozen configuration. `src/mem_construct/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
 - Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
 - Add type annotations to new interfaces. Validate external data before narrowing its type.
+- Use a `TypedDict` or a dataclass for a structured result that crosses a module boundary.
+- Write small functions with one purpose. Split a function when it has more than one reason to change, not only because it is long.
+- Use early returns for exclusive cases. Keep the main path at the lowest indentation level.
+- Prefer clear local duplication to a generic abstraction. Extract a helper when two callers apply the same rule.
+- Name a limit or a repeated literal as a module constant. Keep one definition for each constant.
 - Keep imports at module scope. Explain a local import when it avoids a cycle or defers an optional dependency.
 - Separate logical phases with a blank line. Use a loop when a comprehension hides branching.
-- Name a complex predicate when its name explains a project rule. Keep simple checks inline.
+- Name a predicate when a guard combines more than two conditions or when its name explains a project rule.
+  Keep simple checks inline. Preserve short-circuit evaluation and type narrowing.
+- Remove code and names in the change that makes them unused.
 
 ## Validation
 
 - Run `make pre-commit` after editing the hook configuration.
 - Run `make typecheck` to check the package types.
 - Run `make test` for code changes. Use `make docker-test` for the Linux environment.
+- Add an architecture check to `tests/test_architecture.py` when a new layer rule can be checked.
 - Exercise changed behavior through its normal entry point. Use raw inputs when testing CLI, hook, or MCP parsing.
 - For changed persistence or state transitions, cover relevant older stores, retries, partial failures, and project isolation.
 - Keep new checks reachable through an existing Make target or a documented evaluation command.

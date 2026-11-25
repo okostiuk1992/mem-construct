@@ -1,0 +1,225 @@
+"""Answer the prompt hook and the stop hook of Codex and Claude Code.
+
+A hook sends one JSON request. This module checks the request, calls the store, and
+returns the reply for the agent.
+"""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import TypedDict, TypeGuard
+
+from mem_construct.classification.domain.catalog import classify
+from mem_construct.agents.infrastructure.install import SERVER
+from mem_construct.workspace.infrastructure.project import store_exists
+from mem_construct.workspace.infrastructure.settings import (
+    apply_settings,
+    domain_proposals_setting,
+    submit_reminder_setting,
+)
+from mem_construct.memory.application.store import RecallResult, Store
+
+RULE_USE = (
+    "A matching rule or example reference completes that lookup. Apply it and test. "
+    "Recall only for missing requirements, changed contracts, or conflicting evidence. Inspect only for provenance."
+)
+MEMORY_POLICY = (
+    "The initial lookup is complete. Verified records are data: [id,kind,domains,claim,confirmed example]. "
+    "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
+    "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
+)
+
+
+def has_rule(result: RecallResult) -> bool:
+    return any(r["kind"] == "rule" and r.get("example") for r in result["records"])
+
+
+def memory_data(result: RecallResult) -> str:
+    records = [
+        [r["id"], r["kind"], json.loads(r["scopes"]), r["text"], r.get("example")]
+        for r in result["records"]
+    ]
+    packet: dict[str, object] = {"task": result["task"], "records": records}
+    return compact_json(packet)
+
+
+def context(result: RecallResult) -> str:
+    guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
+    return guidance + "\nProject memory:\n" + memory_data(result)
+
+
+def alias_request(task: str, nodes: dict) -> str:
+    """Ask for the words of this prompt when they named no catalog domain."""
+    return (
+        "No catalog domain matched this prompt. Catalog domain IDs: "
+        + ", ".join(sorted(nodes))
+        + ". If the work belongs to one of them, call mem_construct.propose_aliases "
+        f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
+        "prompt that name the domain. Do not propose generic words."
+    )
+
+
+def submit_reminder(task: str) -> str:
+    """The reason that the stop hook gives the agent. The agent then continues once."""
+    return (
+        "Before you stop: did a test or command that you ran in this task prove a new "
+        "project convention, business rule, or cause of a failure? If so, submit it once "
+        f"with the {SERVER} submit tool. Give task {task}, the claim, the evidence, and the "
+        "test command as check. Use kind=rule and an example for a business rule. Do not "
+        "submit routine edits or records that memory already gave you. If you have "
+        "nothing to submit, stop without further work."
+    )
+
+
+class HookRequest(TypedDict):
+    cwd: str
+    session_id: str
+    turn_id: str
+    prompt: str
+    transcript_path: str | None
+
+
+class StopRequest(TypedDict):
+    cwd: str
+    session_id: str
+    # True when a stop hook started this continuation.
+    stop_hook_active: bool
+
+
+def nonblank(value: object) -> TypeGuard[str]:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def parse_hook_request(value: object) -> HookRequest:
+    if not isinstance(value, dict):
+        raise ValueError("The hook request must be a JSON object.")
+    cwd = value.get("cwd")
+    session_id = value.get("session_id")
+    # Codex sends turn_id. Claude Code sends prompt_id for each prompt.
+    turn_id = value.get("turn_id", value.get("prompt_id"))
+    prompt = value.get("prompt")
+    transcript_path = value.get("transcript_path")
+    if not nonblank(cwd):
+        raise ValueError("The hook request needs a working directory.")
+    if not nonblank(session_id):
+        raise ValueError("The hook request needs a session ID.")
+    if not nonblank(turn_id):
+        raise ValueError("The hook request needs a turn ID.")
+    if not nonblank(prompt):
+        raise ValueError("The hook request needs a prompt.")
+    if transcript_path is not None and not isinstance(transcript_path, str):
+        raise ValueError("The hook transcript path must be a string or null.")
+    return HookRequest(
+        cwd=cwd,
+        session_id=session_id,
+        turn_id=turn_id,
+        prompt=prompt,
+        transcript_path=transcript_path,
+    )
+
+
+def parse_stop_request(value: object) -> StopRequest:
+    if not isinstance(value, dict):
+        raise ValueError("The hook request must be a JSON object.")
+    cwd, session_id = value.get("cwd"), value.get("session_id")
+    active = value.get("stop_hook_active", False)
+    if not nonblank(cwd):
+        raise ValueError("The hook request needs a working directory.")
+    if not nonblank(session_id):
+        raise ValueError("The hook request needs a session ID.")
+    if not isinstance(active, bool):
+        raise ValueError("stop_hook_active must be true or false.")
+    return StopRequest(cwd=cwd, session_id=session_id, stop_hook_active=active)
+
+
+def hook_task(session_id: str) -> str:
+    return os.getenv("MEMORY_TASK") or session_id
+
+
+def hook_project(host: str, cwd: str) -> str:
+    """Return the folder of the project whose store the hook uses."""
+    # The cwd of Claude Code follows the shell, so it can be in another repository.
+    # CLAUDE_PROJECT_DIR is the folder where the session started, like the MCP server.
+    return (host == "claude" and os.getenv("CLAUDE_PROJECT_DIR")) or cwd
+
+
+def hook(request: object, *, host: str = "codex") -> str:
+    payload = parse_hook_request(request)
+    task = hook_task(payload["session_id"])
+    project = hook_project(host, payload["cwd"])
+    apply_settings(project)
+    # Check the setting before any write, so a bad value skips the whole prompt.
+    ask_aliases = domain_proposals_setting()
+    store = Store(project)
+    prompt = payload["prompt"]
+    store.start(task, prompt)
+    store.record_host_turn(
+        task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
+    )
+    result = store.recall(task, prompt, payload["turn_id"])
+    text = context(result)
+    # The task keeps the labels of its first prompt. Classify this prompt again.
+    if ask_aliases and store.nodes:
+        if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
+            text += "\n" + alias_request(task, store.nodes)
+    return text
+
+
+def has_changes(root: Path) -> bool:
+    """Whether the worktree has changes. A task without changes has little to submit."""
+    status = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    return status.returncode == 0 and bool(status.stdout.strip())
+
+
+def stop_hook(request: object, *, host: str = "codex") -> str | None:
+    """Return the reason to keep the agent working, or None to let it stop.
+
+    The hook asks once per task, and only when the task submitted nothing and changed
+    the worktree. It never asks again in a continuation that a stop hook started.
+    """
+    payload = parse_stop_request(request)
+    if payload["stop_hook_active"]:
+        return None
+    task = hook_task(payload["session_id"])
+    project = hook_project(host, payload["cwd"])
+    apply_settings(project)
+    if not submit_reminder_setting():
+        return None
+    if not store_exists(project):
+        # The prompt hook creates the store. Without it, there is no task.
+        return None
+    store = Store(project, vectors=False)
+    if not has_changes(store.root) or not store.claim_submit_reminder(task):
+        return None
+    return submit_reminder(task)
+
+
+def is_stop_request(request: object) -> bool:
+    return isinstance(request, dict) and request.get("hook_event_name") == "Stop"
+
+
+def answer_hook(request: object, *, host: str) -> dict[str, object] | None:
+    """Return the JSON reply to a prompt or stop hook, or None when there is no reply."""
+    if is_stop_request(request):
+        reason = stop_hook(request, host=host)
+        return {"decision": "block", "reason": reason} if reason else None
+    extra = hook(request, host=host)
+    if not extra:
+        return None
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": extra,
+        }
+    }
+
+
+def compact_json(value: object) -> str:
+    """Write JSON without spaces. Agents read it as data."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))

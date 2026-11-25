@@ -11,8 +11,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_store import ProjectFixture
 
-from mem_construct.review import review
-from mem_construct.store import Store
+from mem_construct.memory.interface.review import review
+from mem_construct.memory.application.store import Store
 
 PASS = [sys.executable, "-c", "pass"]
 FAIL = [sys.executable, "-c", "raise SystemExit(3)"]

@@ -16,18 +16,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mem_construct.catalog import (
+from mem_construct.classification.domain.catalog import module_scopes
+from mem_construct.cli import main as cli_main
+from mem_construct.embedding.infrastructure.embedder import (
     EMBEDDER,
     EMBEDDER_ID,
     EMBEDDER_REV,
     EMBEDDING_DIM,
     embed,
-    module_scopes,
     parse_embedding_reply,
 )
-from mem_construct.cli import hook
-from mem_construct.cli import main as cli_main
-from mem_construct.store import Store, vector_min_similarity
+from mem_construct.agents.interface.hooks import hook
+from mem_construct.workspace.infrastructure.settings import vector_min_similarity
+from mem_construct.memory.application.store import Store
 
 try:
     import sqlite_vec  # noqa: F401
@@ -261,8 +262,10 @@ class HybridStoreTests(Repositories):
             return available[0]
 
         with (
-            patch("mem_construct.store.ucb_action", choose),
-            patch("mem_construct.catalog.socket.socket") as sock,
+            patch("mem_construct.memory.application.store.ucb_action", choose),
+            patch(
+                "mem_construct.embedding.infrastructure.embedder.socket.socket"
+            ) as sock,
         ):
             labels = self.store.start("unset", "fix billing invoices")
             self.store.recall("unset", "fix billing invoices", "initial")

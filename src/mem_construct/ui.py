@@ -24,18 +24,18 @@ from pathlib import Path
 from typing import Any, TypedDict
 from urllib.parse import parse_qs, urlsplit
 
-from .review import accept_check
-from .store import (
-    KINDS,
+from mem_construct.memory.application.checks import accept_check
+from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_DIGEST,
     STORE_FILE,
-    Store,
-    apply_settings,
     read_project,
     store_digest,
-    store_summary,
 )
+from mem_construct.memory.domain.records import KINDS, STATUSES
+from mem_construct.workspace.infrastructure.settings import apply_settings
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.infrastructure.database import store_summary
 
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8",
@@ -43,7 +43,6 @@ STATIC_FILES = {
     "theme.js": "text/javascript; charset=utf-8",
     "ui.css": "text/css; charset=utf-8",
 }
-STATUSES = ("candidate", "active", "superseded", "forgotten")
 # Review sends expect, so a decision never overwrites a decision of another process.
 EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
@@ -324,7 +323,7 @@ class UIServer(ThreadingHTTPServer):
                         )
                     yield store
                 finally:
-                    store.db.close()
+                    store.close()
             finally:
                 for key in applied:
                     os.environ.pop(key, None)

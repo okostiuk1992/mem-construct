@@ -11,8 +11,13 @@ from unittest.mock import patch
 
 from test_store import ProjectFixture
 
-from mem_construct.install import install_repository
-from mem_construct.store import PROJECT_FILE, Store, read_project, store_folder
+from mem_construct.agents.infrastructure.install import install_repository
+from mem_construct.workspace.infrastructure.project import (
+    PROJECT_FILE,
+    read_project,
+    store_folder,
+)
+from mem_construct.memory.application.store import Store
 from mem_construct.ui import UIServer, describe_project, list_projects
 
 PASS = [sys.executable, "-c", "print('1 passed')"]

@@ -6,7 +6,7 @@ from contextlib import closing
 
 from test_repository_install import RepositoryFixture, git
 
-from mem_construct.install import HOOK_MARKER, STOP_MARKER
+from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
 
 
 class StopHookTests(RepositoryFixture):

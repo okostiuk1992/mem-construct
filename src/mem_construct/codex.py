@@ -11,9 +11,9 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from .cli import MEMORY_POLICY, RULE_USE, memory_data
-from .install import FORWARDED, SERVER
-from .store import Store
+from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
+from mem_construct.agents.infrastructure.install import FORWARDED, SERVER
+from mem_construct.memory.application.store import Store
 
 MODEL = "gpt-6.2-sol"
 BUNDLED = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"
@@ -51,9 +51,7 @@ def trace_uncached_tokens(path):
 
 def host_uncached_tokens(store, task_id):
     sources = {}
-    for session, turn, path in store.db.execute(
-        "SELECT session,turn,transcript FROM host_turns WHERE task=?", (task_id,)
-    ):
+    for session, turn, path in store.host_turns(task_id):
         sources.setdefault((session, path), set()).add(turn)
     if not sources:
         return None

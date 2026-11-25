@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 from test_repository_install import RepositoryFixture, git
 
-from mem_construct.review import reminder
-from mem_construct.store import Store, apply_settings
+from mem_construct.memory.interface.review import reminder
+from mem_construct.workspace.infrastructure.settings import apply_settings
+from mem_construct.memory.application.store import Store
 
 
 class ReminderTests(RepositoryFixture):

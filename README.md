@@ -108,7 +108,7 @@ Do these steps when a reminder names them, or when you change modules:
 
 ### Domain aliases from tasks
 
-The keyword rules label a task with a domain when the prompt contains all words of the domain name or of one of its aliases. A draft catalog has no aliases. With `MEMORY_DOMAIN_PROPOSALS=on`, the prompt hook adds a request when no domain matched. The request lists the domain IDs. It asks the agent to call the MCP tool `propose_aliases` with 1 to 3 phrases from the prompt, if the work belongs to a domain. A proposal changes no retrieval until you accept it.
+The keyword rules label a task with a domain when the prompt contains all words of the domain name or of one of its aliases. A draft catalog has no aliases. With `MEMORY_DOMAIN_PROPOSALS=on`, the prompt hook adds a request when no domain matched. The request lists the domain IDs. It asks the agent to call the MCP tool `propose_aliases` with 1 to 3 phrases from the prompt, if the work belongs to a domain. A proposal changes no retrieval until you accept it. An agent `recall` of a task without a domain can also return this request in its `guidance`. This happens after the issue lookup, when the issue text names no domain either. The agent then proposes phrases from the issue text.
 
 ```sh
 mem-construct aliases list

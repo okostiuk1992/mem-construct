@@ -821,6 +821,44 @@ class AliasProposalTests(RepositoryFixture):
 
         return asyncio.run(exercise())
 
+    def mcp_recalls(self, queries, env=None):
+        async def exercise():
+            server = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "mem_construct.cli", "--project", str(self.main), "mcp"],
+                env=env or self.env,
+            )
+            async with (
+                stdio_client(server) as streams,
+                ClientSession(*streams) as client,
+            ):
+                await client.initialize()
+                replies = []
+                for query in queries:
+                    reply = await client.call_tool(
+                        "recall", {"task": "s1", "query": query}
+                    )
+                    replies.append(json.loads(reply.content[0].text))
+                return replies
+
+        return asyncio.run(exercise())
+
+    def test_a_recall_without_a_domain_asks_for_aliases_from_the_query(self):
+        self.prompt("s1", "Read APS-505.")
+        unknown, labeled = self.mcp_recalls(
+            ["Unify the tax rounding label.", "Fix the billing export."]
+        )
+        self.assertIn("No catalog domain matched this query", unknown["guidance"])
+        self.assertIn("propose_aliases once with task s1", unknown["guidance"])
+        # The second recall names a domain, so the task has one and needs no alias.
+        self.assertNotIn("guidance", labeled)
+
+    def test_no_alias_request_after_a_recall_when_proposals_are_off(self):
+        self.prompt("s1", "Read APS-505.")
+        off = {**self.env, "MEMORY_DOMAIN_PROPOSALS": "off"}
+        [reply] = self.mcp_recalls(["Unify the tax rounding label."], env=off)
+        self.assertNotIn("guidance", reply)
+
     def test_an_issue_key_gets_the_issue_request_only(self):
         text = self.prompt("s1", "Read APS-504.")
         self.assertIn("If APS-504 is an issue key", text)

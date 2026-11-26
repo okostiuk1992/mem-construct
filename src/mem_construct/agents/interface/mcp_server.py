@@ -4,7 +4,12 @@ import sys
 
 from mcp.server.fastmcp import FastMCP
 
-from mem_construct.agents.interface.hooks import RULE_USE, compact_json, has_rule
+from mem_construct.agents.interface.hooks import (
+    RULE_USE,
+    alias_request,
+    compact_json,
+    has_rule,
+)
 from mem_construct.agents.infrastructure.install import SERVER
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,
@@ -18,12 +23,32 @@ def serve(project: str) -> None:
     server = FastMCP(SERVER)
     apply_settings(project)
 
+    try:
+        ask_aliases = domain_proposals_setting()
+    except ValueError as exc:
+        # Recall, submit, and inspect still work. The hook reports the same error.
+        print(
+            f"Project memory: {exc} The server has no propose_aliases tool.",
+            file=sys.stderr,
+        )
+        ask_aliases = False
+
     @server.tool(structured_output=False)
     def recall(task: str, query: str, stuck: bool = False) -> str:
         """Recall verified records for the task ID from the prompt hook. Include the latest failure when stuck."""
-        result = Store(project).recall(task, query, stuck=stuck)
-        if has_rule(result):
-            result["guidance"] = RULE_USE
+        store = Store(project)
+        result = store.recall(task, query, stuck=stuck)
+        guidance = [RULE_USE] if has_rule(result) else []
+        # A recall with the issue text can still name no domain. Its words can then
+        # become aliases, which the user reviews.
+        if (
+            ask_aliases
+            and store.nodes
+            and store.task_labels(task)["scopes"] == ["unknown"]
+        ):
+            guidance.append(alias_request(task, store.nodes, "query"))
+        if guidance:
+            result["guidance"] = " ".join(guidance)
         return compact_json(result)
 
     @server.tool(structured_output=False)
@@ -46,15 +71,6 @@ def serve(project: str) -> None:
         """Read a record and its verification evidence from this project."""
         return compact_json(Store(project).inspect(memory))
 
-    try:
-        ask_aliases = domain_proposals_setting()
-    except ValueError as exc:
-        # Recall, submit, and inspect still work. The hook reports the same error.
-        print(
-            f"Project memory: {exc} The server has no propose_aliases tool.",
-            file=sys.stderr,
-        )
-        ask_aliases = False
     if ask_aliases:
 
         @server.tool(structured_output=False)

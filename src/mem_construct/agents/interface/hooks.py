@@ -59,14 +59,14 @@ def issue_request(task: str, issue: str) -> str:
     )
 
 
-def alias_request(task: str, nodes: dict) -> str:
-    """Ask for the words of this prompt when they named no catalog domain."""
+def alias_request(task: str, nodes: dict, source: str = "prompt") -> str:
+    """Ask for the words of a prompt or a recall query that named no catalog domain."""
     return (
-        "No catalog domain matched this prompt. Catalog domain IDs: "
+        f"No catalog domain matched this {source}. Catalog domain IDs: "
         + ", ".join(sorted(nodes))
         + ". If the work belongs to one of them, call mem_construct.propose_aliases "
         f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
-        "prompt that name the domain. Do not propose generic words."
+        f"{source} that name the domain. Do not propose generic words."
     )
 
 

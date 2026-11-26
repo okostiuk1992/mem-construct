@@ -50,12 +50,21 @@ def context(result: RecallResult) -> str:
     return guidance + "\nProject memory:\n" + memory_data(result)
 
 
-def issue_request(task: str, issue: str) -> str:
-    """Ask for a lookup with the issue text, because the issue key names no domain."""
-    return (
+def issue_request(task: str, issue: str, nodes: dict) -> str:
+    """Ask for a lookup with the issue text, because the issue key names no domain.
+
+    The agent can name the domain with a tag when the issue text has no catalog word.
+    """
+    text = (
         f"No catalog domain matched this prompt. If {issue} is an issue key, read the issue. "
         f"Then call the {SERVER} recall tool once with task {task}. Use the issue summary "
         "and acceptance criteria as the query."
+    )
+    if not nodes:
+        return text
+    return (
+        f"{text} Catalog domain IDs: {', '.join(sorted(nodes))}. If the issue belongs "
+        "to one of them, add @domain(ID) to the query."
     )
 
 
@@ -191,7 +200,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     names_no_domain = classify(prompt, store.nodes)["scopes"] == ["unknown"]
     if issue and names_no_domain and store.task_labels(task)["scopes"] == ["unknown"]:
         # The issue text names the domain. Do not also ask for words of this prompt.
-        return text + "\n" + issue_request(task, issue)
+        return text + "\n" + issue_request(task, issue, store.nodes)
 
     # A task with domains keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:

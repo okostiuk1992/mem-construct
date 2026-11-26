@@ -9,7 +9,7 @@ from contextlib import closing
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from test_repository_install import RepositoryFixture, git
+from test_repository_install import RepositoryFixture, git, mcp_calls
 
 from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
 from mem_construct.memory.application.store import Store
@@ -325,26 +325,6 @@ class AgentVerdictTests(StopHookFixture):
         self.assertIn("propose_verdict", names)
         names, _ = self.tools({**self.env, "MEMORY_AGENT_VERDICTS": "off"})
         self.assertNotIn("propose_verdict", names)
-
-
-def mcp_calls(project, env, calls):
-    """Call MCP tools of the server of a project. Return (is_error, text) for each call."""
-
-    async def exercise():
-        server = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", "mem_construct.cli", "--project", str(project), "mcp"],
-            env=env,
-        )
-        async with stdio_client(server) as streams, ClientSession(*streams) as client:
-            await client.initialize()
-            replies = []
-            for name, args in calls:
-                reply = await client.call_tool(name, args)
-                replies.append((reply.isError, reply.content[0].text))
-            return replies
-
-    return asyncio.run(exercise())
 
 
 class ChangedFilesLabelTests(StopHookFixture):

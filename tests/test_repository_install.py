@@ -40,6 +40,26 @@ def git(*args: str) -> None:
     )
 
 
+def mcp_calls(project, env, calls):
+    """Call MCP tools of the server of a project. Return (is_error, text) for each call."""
+
+    async def exercise():
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "mem_construct.cli", "--project", str(project), "mcp"],
+            env=env,
+        )
+        async with stdio_client(server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            replies = []
+            for name, args in calls:
+                reply = await client.call_tool(name, args)
+                replies.append((reply.isError, reply.content[0].text))
+            return replies
+
+    return asyncio.run(exercise())
+
+
 class RepositoryFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -1066,6 +1086,46 @@ class IssueFirstTests(RepositoryFixture):
             (labels["scopes"], labels["scope_source"]), (["billing"], "recall")
         )
         self.assertNotIn("issue key", self.prompt("s1", "t2", "Close APS-504."))
+
+    def test_the_issue_request_lists_the_domain_ids_for_a_tag(self):
+        text = self.prompt("s1", "t1", "Read APS-504.")
+        self.assertIn("If APS-504 is an issue key", text)
+        self.assertIn("Catalog domain IDs: billing.", text)
+        self.assertIn("add @domain(ID) to the query", text)
+
+        self.catalog.write_text(json.dumps({"version": 1, "domains": []}))
+        text = self.prompt("s2", "t1", "Read APS-505.")
+        self.assertIn("If APS-505 is an issue key", text)
+        self.assertNotIn("Catalog domain IDs", text)
+
+    def test_a_tagged_agent_recall_labels_the_task_with_recall_tag(self):
+        self.prompt("s1", "t1", "Read APS-504.")
+        self.prompt("s2", "t1", "Read APS-505.")
+        replies = mcp_calls(
+            self.main,
+            self.env,
+            [
+                (
+                    "recall",
+                    {"task": "s1", "query": "Rename the tax label @domain(nope)"},
+                ),
+                (
+                    "recall",
+                    {"task": "s1", "query": "Rename the tax label @domain(billing)"},
+                ),
+                ("recall", {"task": "s2", "query": "Fix the billing export."}),
+            ],
+        )
+        self.assertEqual([error for error, _ in replies], [True, False, False])
+        self.assertIn("Unknown domain ID.", replies[0][1])
+        labels = self.labels("s1")
+        self.assertEqual(
+            (labels["scopes"], labels["scope_source"]), (["billing"], "recall_tag")
+        )
+        self.assertEqual(self.labels("s2")["scope_source"], "recall")
+        report = json.loads(self.cli(self.main, "report").stdout)["tasks"]
+        self.assertEqual(report["domains_from_recall"], 2)
+        self.assertEqual(report["by_scope_source"], {"recall": 1, "recall_tag": 1})
 
     def test_no_issue_request_when_the_prompt_names_a_domain(self):
         text = self.prompt("s1", "t1", "Fix APS-504 in the billing export.")

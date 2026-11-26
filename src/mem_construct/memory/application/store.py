@@ -1349,8 +1349,10 @@ class Store:
             ).fetchone()
             if seq and not from_hook and takes_lookup_domains(labels, scopes):
                 # A first prompt such as an issue key names no domain. The task takes the
-                # domains of the first agent recall that names them.
-                relabeled = {**labels, "scopes": scopes, "scope_source": "recall"}
+                # domains of the first agent recall that names them, with words or a tag.
+                tagged = tagged_scopes(query, self.nodes) is not None
+                source = "recall_tag" if tagged else "recall"
+                relabeled = {**labels, "scopes": scopes, "scope_source": source}
                 self.db.execute(
                     "UPDATE tasks SET labels=? WHERE id=?",
                     (json.dumps(relabeled), task),
@@ -1580,7 +1582,9 @@ class Store:
                     if issue_key(first_queries.get(task) or "")
                 ),
                 "domains_from_recall": sum(
-                    1 for label in labels if label.get("scope_source") == "recall"
+                    1
+                    for label in labels
+                    if label.get("scope_source") in PROVISIONAL_SCOPE_SOURCES
                 ),
                 "by_scope_source": dict(sorted(by_scope_source.items())),
                 "issue_requests_sent": len(issue_requests),

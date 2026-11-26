@@ -608,6 +608,7 @@ class ReportTests(ProjectFixture):
         refund = self.record("Refunds need a reason code.", "r")
         self.prompt("ticket", "t1", "Read APS-504.")
         self.prompt("relabeled", "t1", "Read APS-505.")
+        self.prompt("encoding", "t1", "Convert the notes to UTF-8.")
         self.s.recall("relabeled", "Fix a refund reason")
         self.s.db.execute("INSERT INTO submit_reminders(task) VALUES('ticket')")
         self.s.db.execute("INSERT INTO submit_reminders(task) VALUES('relabeled')")

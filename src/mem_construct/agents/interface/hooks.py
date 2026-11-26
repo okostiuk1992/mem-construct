@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
 
-from mem_construct.classification.domain.catalog import ISSUE_KEY, classify
+from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install import SERVER
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
@@ -52,9 +52,9 @@ def context(result: RecallResult) -> str:
 def issue_request(task: str, issue: str) -> str:
     """Ask for a lookup with the issue text, because the issue key names no domain."""
     return (
-        f"This prompt names issue {issue}, but no catalog domain. After you read the issue, "
-        f"call the {SERVER} recall tool once with task {task}. Use the issue summary and "
-        "acceptance criteria as the query."
+        f"No catalog domain matched this prompt. If {issue} is an issue key, read the issue. "
+        f"Then call the {SERVER} recall tool once with task {task}. Use the issue summary "
+        "and acceptance criteria as the query."
     )
 
 
@@ -174,9 +174,9 @@ def hook(request: object, *, host: str = "codex") -> str:
     text = context(result)
 
     # The lookup of a later prompt can give the task its domains. Read the labels after it.
-    issue = ISSUE_KEY.search(prompt)
+    issue = issue_key(prompt)
     if issue and store.task_labels(task)["scopes"] == ["unknown"]:
-        text += "\n" + issue_request(task, issue.group())
+        text += "\n" + issue_request(task, issue)
 
     # A task with domains keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:

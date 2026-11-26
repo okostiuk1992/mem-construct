@@ -998,7 +998,7 @@ class IssueFirstTests(RepositoryFixture):
 
     def test_an_issue_key_without_a_domain_asks_for_a_lookup_with_the_issue(self):
         text = self.prompt("s1", "t1", "Read APS-504 and pick its domains.")
-        self.assertIn("names issue APS-504", text)
+        self.assertIn("If APS-504 is an issue key", text)
         self.assertIn("recall tool once with task s1", text)
         self.assertEqual(self.labels("s1")["scopes"], ["unknown"])
 
@@ -1008,17 +1008,24 @@ class IssueFirstTests(RepositoryFixture):
         self.assertEqual(
             (labels["scopes"], labels["scope_source"]), (["billing"], "recall")
         )
-        self.assertNotIn("names issue", self.prompt("s1", "t2", "Close APS-504."))
+        self.assertNotIn("issue key", self.prompt("s1", "t2", "Close APS-504."))
 
     def test_no_issue_request_when_the_prompt_names_a_domain(self):
         text = self.prompt("s1", "t1", "Fix APS-504 in the billing export.")
-        self.assertNotIn("names issue", text)
+        self.assertNotIn("issue key", text)
         self.assertEqual(self.labels("s1")["scopes"], ["billing"])
+
+    def test_a_standard_name_is_not_an_issue_key(self):
+        for name in ("UTF-8", "SHA-256", "ISO-8601", "CVE-2024-1234"):
+            text = self.prompt(name, "t1", f"Read the notes about {name}.")
+            self.assertNotIn("issue key", text, name)
+        text = self.prompt("s1", "t1", "Read the UTF-8 notes of APS-504.")
+        self.assertIn("If APS-504 is an issue key", text)
 
     def test_no_issue_request_when_a_later_prompt_names_a_domain(self):
         self.prompt("s1", "t1", "Read APS-504.")
         text = self.prompt("s1", "t2", "Fix APS-504 in the billing export.")
-        self.assertNotIn("names issue", text)
+        self.assertNotIn("issue key", text)
         self.assertEqual(self.labels("s1")["scopes"], ["billing"])
 
     def test_a_lookup_without_a_domain_keeps_the_task_without_one(self):

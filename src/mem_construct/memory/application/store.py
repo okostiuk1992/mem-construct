@@ -16,9 +16,9 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
-    ISSUE_KEY,
     KINDS as KIND_WORDS,
     classify,
+    issue_key,
     label_words,
     overlapping_domain,
     rule_labels,
@@ -1398,7 +1398,7 @@ class Store:
                 "no_domain_with_issue_key": sum(
                     1
                     for task in no_domain_tasks
-                    if ISSUE_KEY.search(first_queries.get(task) or "")
+                    if issue_key(first_queries.get(task) or "")
                 ),
                 "domains_from_recall": sum(
                     1 for label in labels if label.get("scope_source") == "recall"

@@ -8,6 +8,13 @@ from typing import Any
 # The frozen classifier: keywords first, then module names as weak evidence when the
 # keywords find no domain. Each label records this name in classifier_override.
 MODULE_CLASSIFIER = "rules-modules"
+# An issue key of Jira and similar trackers, for example APS-504. Each project has its own
+# project key, so the pattern accepts each key.
+ISSUE_KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")
+# Names of standards and algorithms that have the form of a project key, as in UTF-8.
+NOT_PROJECT_KEYS = frozenset(
+    "AES CVE CWE HTTP IEC IEEE ISO PEP RFC RSA SHA SSL TLS UCS UTF X86".split()
+)
 KINDS = {
     "fix": "fix repair regression bug incorrect",
     "feature": "add implement introduce support create",
@@ -267,11 +274,15 @@ def classify(
     return result
 
 
+def issue_key(text: str) -> str | None:
+    """Return the first issue key in the text, or None when the text has no issue key."""
+    for match in ISSUE_KEY.finditer(text):
+        if match.group(1) not in NOT_PROJECT_KEYS:
+            return match.group()
+    return None
+
+
 def takes_lookup_domains(labels: Mapping[str, Any], scopes: Sequence[str]) -> bool:
     """Whether a task without a domain takes the domains that a lookup found."""
     has_no_domain = labels["scopes"] == ["unknown"]
     return has_no_domain and bool(scopes) and "unknown" not in scopes
-
-
-# An issue key of Jira and similar trackers, for example APS-504.
-ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")

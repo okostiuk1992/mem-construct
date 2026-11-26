@@ -732,6 +732,24 @@ class HandlerTests(ProjectFixture):
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
         self.assertEqual(task["first_query"], "Fix the refund\nexport.")
 
+    def test_dismiss_and_restore_a_task(self):
+        def dismiss(body):
+            return self.api("POST", "tasks/dismiss", body)
+
+        reply = dismiss({"task": "old", "dismissed": True})
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertTrue(reply.json()["dismissed"])
+        self.assertFalse(
+            dismiss({"task": "old", "dismissed": False}).json()["dismissed"]
+        )
+        self.assertEqual(dismiss({"task": "old", "dismissed": "yes"}).status, 400)
+        self.assertEqual(dismiss({"task": "nope", "dismissed": True}).status, 400)
+        # Dismissal hides a task only. Its verdict data and lookups stay.
+        self.s.recall("new", "refund rounding")
+        dismiss({"task": "new", "dismissed": True})
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual((task["dismissed"], task["lookups"]), (True, 1))
+
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()

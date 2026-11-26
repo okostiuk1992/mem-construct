@@ -15,6 +15,7 @@ const state = {
   skipped: new Set(),
   openRecord: null,
   openTask: null,
+  taskFilter: "needs",
   filters: { status: "", kind: "", domain: "", q: "" },
   renderCount: 0,
 };
@@ -751,18 +752,34 @@ async function tasksView() {
   const section = h("section", {}, h("h1", {}, "Tasks"),
     h("p", { class: "muted" }, "Each task that the prompt hook or an agent search started. Record a verdict after you check the result of a task."));
   const list = h("div", {});
-  section.append(list);
+  const show = h("select", {},
+    h("option", { value: "needs" }, "Needs a verdict"),
+    h("option", { value: "all" }, "All tasks"));
+  show.value = state.taskFilter;
+  show.addEventListener("change", () => { state.taskFilter = show.value; load(); });
+  section.append(h("div", { class: "filters" }, h("label", {}, h("span", {}, "Show"), show)), list);
 
   async function load() {
     const tasks = await projectApi("tasks");
-    list.replaceChildren(taskTable(tasks, load));
+    const shown = state.taskFilter === "all" ? tasks : tasks.filter(needsVerdict);
+    list.replaceChildren(taskTable(shown, load));
   }
   await load();
   return section;
 }
 
+// A dismissed task needs no verdict. A pending proposal waits for your decision.
+function needsVerdict(task) {
+  const pending = task.proposed_verdict && task.proposed_verdict.status === "pending";
+  return !task.dismissed && (!task.verdict || pending);
+}
+
 function taskTable(tasks, reload) {
-  if (!tasks.length) return empty("No task yet. The prompt hook starts a task for each agent session.");
+  if (!tasks.length) {
+    return empty(state.taskFilter === "all"
+      ? "No task yet. The prompt hook starts a task for each agent session."
+      : "No task needs a verdict. Select All tasks to see the others.");
+  }
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
@@ -777,7 +794,8 @@ function taskTable(tasks, reload) {
     h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
     h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
     h("td", { "data-label": "Verdict" }, h("span", { class: "tags" }, verdictTag(task.verdict),
-      task.proposed_verdict && task.proposed_verdict.status === "pending" ? tag("proposed", "candidate") : null)));
+      task.proposed_verdict && task.proposed_verdict.status === "pending" ? tag("proposed", "candidate") : null,
+      task.dismissed ? tag("dismissed") : null)));
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       reload();
@@ -819,7 +837,15 @@ function taskDetail(task, reload) {
     evidence.label,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
-      h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail")));
+      h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail"),
+      h("button", {
+        type: "button",
+        onclick: (event) => act(event.currentTarget, async () => {
+          await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
+          say(task.dismissed ? `Task ${task.id.slice(0, 8)} shows again.` : `Task ${task.id.slice(0, 8)} needs no verdict. Its data stays.`);
+          reload();
+        }),
+      }, task.dismissed ? "Restore" : "Dismiss: no verdict needed")));
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.

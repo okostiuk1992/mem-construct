@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REF
  domain TEXT NOT NULL, alias TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', UNIQUE(domain,alias));
 CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS verdict_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS dismissed_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));

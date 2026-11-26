@@ -167,6 +167,8 @@ class TaskListItem(TypedDict):
     delivered: list[int]
     verdict: TaskVerdict | None
     proposed_verdict: ProposedVerdict | None
+    # The user marked the task as one that needs no verdict. The data stays.
+    dismissed: bool
 
 
 # The task list shows the start of the first query. The full text stays in the store.
@@ -1615,6 +1617,10 @@ class Store:
             for row in self.db.execute("SELECT * FROM proposed_outcomes")
         }
 
+        dismissed = {
+            row[0] for row in self.db.execute("SELECT task FROM dismissed_tasks")
+        }
+
         items = []
         for row in self.db.execute(
             """SELECT t.id,t.labels,o.success,o.evidence,
@@ -1643,9 +1649,25 @@ class Store:
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,
                     proposed_verdict=proposals.get(row["id"]),
+                    dismissed=row["id"] in dismissed,
                 )
             )
         return items
+
+    def dismiss_task(self, task: str, dismissed: bool) -> None:
+        """Hide a task that needs no verdict, or show it again. Its data stays."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            if dismissed:
+                self.db.execute(
+                    "INSERT OR IGNORE INTO dismissed_tasks(task) VALUES(?)", (task,)
+                )
+            else:
+                self.db.execute("DELETE FROM dismissed_tasks WHERE task=?", (task,))
 
     def propose_outcome(
         self, task: str, success: bool, evidence: str, check: list[str] | None = None

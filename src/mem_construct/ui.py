@@ -492,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.record_outcome(digest, self.body())
             )
+        if parts == ["tasks", "dismiss"] and not get:
+            return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
         if parts == ["tasks", "verdict-decision"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.decide_verdict(digest, self.body())
@@ -639,6 +641,19 @@ class Handler(BaseHTTPRequestHandler):
             if not any(item["id"] == task for item in store.task_list()):
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
             store.outcome(task, verdict == "pass", evidence)
+            return next(item for item in store.task_list() if item["id"] == task)
+
+    def dismiss_task(self, digest: str, body: dict) -> TaskListItem:
+        """Hide a task that needs no verdict, or show it again."""
+        task = text_value(body, "task", 200)
+        dismissed = body.get("dismissed")
+        if task is None or not isinstance(dismissed, bool):
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST, "Give a task and dismissed as true or false."
+            )
+
+        with self.server.open_store(digest, vectors=False) as store:
+            store.dismiss_task(task, dismissed)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def decide_verdict(self, digest: str, body: dict) -> TaskListItem:

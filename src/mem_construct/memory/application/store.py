@@ -1654,6 +1654,55 @@ class Store:
             )
         return items
 
+    def judge_evidence(self, task: str) -> dict[str, Any]:
+        """Return what a judge reads for a task: its queries, labels, transcripts, and start.
+
+        Refuse a task that has a verdict or a pending proposed verdict.
+        """
+        row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
+        if row is None:
+            raise ValueError(f"Task {task} does not exist.")
+        if self.db.execute("SELECT 1 FROM outcomes WHERE task=?", (task,)).fetchone():
+            raise ValueError(f"Task {task} already has a verdict.")
+        pending = self.db.execute(
+            "SELECT 1 FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
+        ).fetchone()
+        if pending:
+            raise ValueError(f"Task {task} already has a pending proposed verdict.")
+
+        queries = [
+            r[0]
+            for r in self.db.execute(
+                "SELECT json_extract(result,'$.query') FROM events WHERE task=? ORDER BY seq",
+                (task,),
+            )
+        ]
+        transcripts = [
+            r[0]
+            for r in self.db.execute(
+                """SELECT transcript FROM host_turns WHERE task=? AND transcript IS NOT NULL
+                GROUP BY transcript ORDER BY min(rowid)""",
+                (task,),
+            )
+        ]
+        head = self.db.execute(
+            "SELECT head FROM task_heads WHERE task=?", (task,)
+        ).fetchone()
+        return {
+            "task": task,
+            "labels": json.loads(row["labels"]),
+            "queries": queries,
+            "transcripts": transcripts,
+            "start_head": head["head"] if head else None,
+        }
+
+    def commits_since(self, start: str) -> str:
+        """Return the subjects and changed files of the commits on top of start."""
+        try:
+            return git(self.root, "log", "--stat", "--format=%h %s", f"{start}..HEAD")
+        except subprocess.CalledProcessError:
+            return ""
+
     def dismiss_task(self, task: str, dismissed: bool) -> None:
         """Hide a task that needs no verdict, or show it again. Its data stays."""
         with self.db:

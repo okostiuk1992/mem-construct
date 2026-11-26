@@ -191,14 +191,14 @@ function checkResult(result) {
 }
 
 // Show the exact argument list, and run the check only when the user confirms it.
-function confirmCheck(preview) {
+function confirmCheck(preview, effect) {
   const dialog = $("#check-dialog");
   $("#check-cwd").textContent = preview.cwd;
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
   $("#check-line").textContent = preview.shell;
-  $("#check-effect").textContent = preview.purpose === "proposed"
+  $("#check-effect").textContent = effect || (preview.purpose === "proposed"
     ? "If the command exits with code 0, the candidate becomes active, and the store keeps the command for recheck."
-    : "The record does not change. A failed check shows that the claim can be out of date.";
+    : "The record does not change. A failed check shows that the claim can be out of date.");
   return new Promise((resolve) => {
     let answered = false;
     const answer = (value) => {
@@ -832,6 +832,7 @@ function taskDetail(task, reload) {
       ["Verdict evidence", optional(task.verdict && task.verdict.evidence)],
     ]),
     proposedVerdict(task, evidence, reload),
+    judgeAction(task, reload),
     h("div", { class: "callout calm" },
       h("p", {}, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
     evidence.label,
@@ -846,6 +847,29 @@ function taskDetail(task, reload) {
           reload();
         }),
       }, task.dismissed ? "Restore" : "Dismiss: no verdict needed")));
+}
+
+// Codex judges a task on request. Its verdict waits as a proposal for your decision.
+function judgeAction(task, reload) {
+  const pending = task.proposed_verdict && task.proposed_verdict.status === "pending";
+  if (task.verdict || pending) return null;
+  const request = (event) => act(event.currentTarget, async () => {
+    const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
+    const effect = `Codex reads ${preview.prompt_chars} characters of this task: its first query, commits, and transcript. `
+      + "Your Codex provider receives that text, and the transcript can hold sensitive data. "
+      + "Codex runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide.";
+    if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
+      say("Codex did not run.");
+      return;
+    }
+    say("Codex judges the task. This can take a few minutes.");
+    await projectApi("tasks/judge", { body: { task: task.id, confirmation: preview.confirmation } });
+    say(`Codex proposed a verdict for task ${task.id.slice(0, 8)}. Review it below.`);
+    refreshChrome();
+    reload();
+  });
+  return h("div", { class: "actions" },
+    h("button", { type: "button", onclick: request }, "Request a proposed verdict from Codex"));
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.

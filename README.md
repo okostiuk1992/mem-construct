@@ -144,10 +144,13 @@ A proposed verdict trains nothing until you decide. Review it on the **Tasks** p
 
 ```sh
 mem-construct verdicts list
+mem-construct verdicts request TASK
 mem-construct verdicts confirm TASK
 mem-construct verdicts change TASK 'What you checked.'
 mem-construct verdicts reject TASK
 ```
+
+`request` asks Codex to judge a task that has no verdict and no pending proposal. Codex reads the first query, the commits since the task started, and an excerpt of the task transcripts. It runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal like the proposal of an agent. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`. The **Tasks** page has the same action. It shows the command first, and it runs only after you confirm.
 
 `confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 

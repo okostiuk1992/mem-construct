@@ -33,7 +33,15 @@ from mem_construct.workspace.infrastructure.project import (
     store_digest,
 )
 from mem_construct.memory.domain.records import KINDS, STATUSES
-from mem_construct.workspace.infrastructure.settings import apply_settings
+from mem_construct.workspace.infrastructure.settings import (
+    apply_settings,
+    judge_codex_setting,
+)
+from mem_construct.agents.application.judge_verdict import (
+    build_judge_prompt,
+    save_judge_verdict,
+)
+from mem_construct.agents.infrastructure.judge import judge_command, run_judge
 from mem_construct.memory.application.store import (
     VERDICT_DECISIONS,
     Store,
@@ -100,6 +108,12 @@ class PendingCheck(TypedDict):
     memory: int
     purpose: str
     command: list[str]
+    expires: float
+
+
+class PendingJudge(TypedDict):
+    digest: str
+    task: str
     expires: float
 
 
@@ -304,6 +318,7 @@ class UIServer(ThreadingHTTPServer):
         # One store is open at a time. Checks run outside this lock.
         self.store_lock = threading.Lock()
         self.pending: dict[str, PendingCheck] = {}
+        self.pending_judges: dict[str, PendingJudge] = {}
         self.pending_lock = threading.Lock()
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -363,6 +378,41 @@ class UIServer(ThreadingHTTPServer):
                 expires=now + CONFIRMATION_SECONDS,
             )
         return confirmation
+
+    def confirm_judge_later(self, digest: str, task: str) -> str:
+        """Return a one-time confirmation for a judge run that the user sees now."""
+        confirmation = secrets.token_urlsafe(24)
+        now = time.monotonic()
+        with self.pending_lock:
+            for key in [
+                k for k, v in self.pending_judges.items() if v["expires"] < now
+            ]:
+                del self.pending_judges[key]
+            while len(self.pending_judges) >= CONFIRMATIONS_MAX:
+                del self.pending_judges[next(iter(self.pending_judges))]
+            self.pending_judges[confirmation] = PendingJudge(
+                digest=digest, task=task, expires=now + CONFIRMATION_SECONDS
+            )
+        return confirmation
+
+    def take_judge_confirmation(
+        self, confirmation: object, digest: str, task: str
+    ) -> None:
+        with self.pending_lock:
+            found = (
+                self.pending_judges.pop(confirmation, None)
+                if isinstance(confirmation, str)
+                else None
+            )
+        if (
+            found is None
+            or found["expires"] < time.monotonic()
+            or (found["digest"], found["task"]) != (digest, task)
+        ):
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Confirm the judge run again. A confirmation is good for one run of one task.",
+            )
 
     def take_confirmation(self, confirmation: object) -> PendingCheck:
         with self.pending_lock:
@@ -494,6 +544,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["tasks", "dismiss"] and not get:
             return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
+        if parts == ["tasks", "judge"] and get:
+            return self.send_json(
+                HTTPStatus.OK, self.preview_judge(digest, query.get("task"))
+            )
+        if parts == ["tasks", "judge"] and not get:
+            return self.send_json(HTTPStatus.OK, self.judge_task(digest, self.body()))
         if parts == ["tasks", "verdict-decision"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.decide_verdict(digest, self.body())
@@ -654,6 +710,43 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             store.dismiss_task(task, dismissed)
+            return next(item for item in store.task_list() if item["id"] == task)
+
+    def preview_judge(self, digest: str, task: str | None) -> dict:
+        """Show the Codex command and the evidence size, and issue a one-time confirmation."""
+        if not task:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
+        with self.server.open_store(digest, vectors=False) as store:
+            prompt = build_judge_prompt(store, task)
+            codex = judge_codex_setting()
+        placeholder = Path("<temporary folder>")
+        command = judge_command(
+            codex,
+            placeholder / "work",
+            placeholder / "schema.json",
+            placeholder / "answer.json",
+        )
+        return {
+            "task": task,
+            "command": command,
+            "shell": shlex.join(command),
+            "prompt_chars": len(prompt),
+            "confirmation": self.server.confirm_judge_later(digest, task),
+        }
+
+    def judge_task(self, digest: str, body: dict) -> TaskListItem:
+        """Run a confirmed judge outside the store lock, and save its proposed verdict."""
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
+        self.server.take_judge_confirmation(body.get("confirmation"), digest, task)
+
+        with self.server.open_store(digest, vectors=False) as store:
+            prompt = build_judge_prompt(store, task)
+            codex = judge_codex_setting()
+        verdict = run_judge(codex, prompt)
+        with self.server.open_store(digest, vectors=False) as store:
+            save_judge_verdict(store, task, verdict)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def decide_verdict(self, digest: str, body: dict) -> TaskListItem:

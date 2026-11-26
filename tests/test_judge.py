@@ -1,0 +1,207 @@
+"""Codex judges a task on request. Its verdict waits as a proposal for the user."""
+
+import json
+import os
+import stat
+import subprocess
+import sys
+from unittest.mock import patch
+
+from test_store import ProjectFixture
+
+from mem_construct.agents.application.judge_verdict import request_verdict_proposal
+from mem_construct.agents.infrastructure.judge import (
+    TRANSCRIPT_MAX_CHARS,
+    parse_verdict,
+    transcript_excerpt,
+)
+
+# The fake Codex records its arguments, its folder, and two settings, then answers.
+FAKE_CODEX = """#!{python}
+import json, os, sys
+args = sys.argv[1:]
+prompt = sys.stdin.read()
+with open({log!r}, "w") as log:
+    json.dump({{"args": args, "cwd": os.getcwd(), "prompt": prompt,
+               "reminder": os.environ.get("MEMORY_SUBMIT_REMINDER"),
+               "verdicts": os.environ.get("MEMORY_AGENT_VERDICTS")}}, log)
+if os.environ.get("FAKE_CODEX_FAIL"):
+    print("model refused", file=sys.stderr)
+    sys.exit(3)
+answer = args[args.index("--output-last-message") + 1]
+with open(answer, "w") as out:
+    out.write(os.environ.get("FAKE_CODEX_ANSWER") or json.dumps(
+        {{"verdict": "pass", "evidence": "make test passed.", "check": ["make", "test"]}}))
+"""
+
+CLAUDE_LINES = [
+    {"type": "user", "message": {"content": "Fix the refund export."}},
+    {
+        "type": "assistant",
+        "message": {
+            "content": [
+                {"type": "text", "text": "I run the tests."},
+                {"type": "tool_use", "name": "Bash", "input": {"command": "make test"}},
+            ]
+        },
+    },
+    {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "content": "12 passed"}]},
+    },
+    {"type": "api-request", "data": "ignored"},
+]
+CODEX_LINES = [
+    {
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": "Done."}],
+        },
+    },
+    {
+        "type": "response_item",
+        "payload": {"type": "function_call", "name": "shell", "arguments": "{}"},
+    },
+    {
+        "type": "response_item",
+        "payload": {"type": "function_call_output", "output": "ok"},
+    },
+]
+
+
+class JudgeTests(ProjectFixture):
+    def setUp(self):
+        super().setUp()
+        self.log = self.base / "codex-log.json"
+        self.codex = self.base / "codex"
+        self.codex.write_text(
+            FAKE_CODEX.format(python=sys.executable, log=str(self.log))
+        )
+        self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
+        transcript = self.base / "t.jsonl"
+        lines = [json.dumps(line) for line in CLAUDE_LINES] + ["not json"]
+        transcript.write_text("\n".join(lines))
+        self.s.record_host_turn("new", "new", "turn-1", str(transcript))
+        self.s.recall("new", "Fix the refund export.", "turn-1")
+
+    def test_transcript_excerpt_reads_both_hosts_and_keeps_the_ends(self):
+        claude = self.base / "t.jsonl"
+        codex = self.base / "c.jsonl"
+        codex.write_text("\n".join(json.dumps(line) for line in CODEX_LINES))
+        text = transcript_excerpt([str(claude), str(codex), str(self.base / "missing")])
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "USER: Fix the refund export.",
+                "ASSISTANT: I run the tests.",
+                'ASSISTANT: [tool Bash] {"command": "make test"}',
+                "USER: [tool result] 12 passed",
+                "ASSISTANT: Done.",
+                "ASSISTANT: [tool shell] {}",
+                "TOOL: [tool result] ok",
+            ],
+        )
+        long = self.base / "long.jsonl"
+        long.write_text(
+            json.dumps(
+                {
+                    "type": "user",
+                    "message": {"content": "start " + "x" * 99_000 + " end"},
+                }
+            )
+        )
+        clipped = transcript_excerpt([str(long)])
+        self.assertLess(len(clipped), TRANSCRIPT_MAX_CHARS + 100)
+        self.assertTrue(clipped.startswith("USER: start"))
+        self.assertTrue(clipped.endswith(" end"))
+
+    def test_parse_verdict_refuses_bad_answers(self):
+        for text in (
+            "not json",
+            '{"verdict": "maybe", "evidence": "x", "check": null}',
+            '{"verdict": "pass", "evidence": " ", "check": null}',
+            '{"verdict": "pass", "evidence": "x", "check": []}',
+        ):
+            with self.assertRaises(RuntimeError, msg=text):
+                parse_verdict(text)
+        self.assertEqual(
+            parse_verdict(
+                '{"verdict": "fail", "evidence": "Tests fail.", "check": null}'
+            ),
+            {"success": False, "evidence": "Tests fail.", "check": None},
+        )
+
+    def test_request_saves_a_pending_proposal_and_isolates_codex(self):
+        proposal = request_verdict_proposal(self.s, "new", str(self.codex))
+        self.assertEqual(
+            (proposal["success"], proposal["check"], proposal["status"]),
+            (True, ["make", "test"], "pending"),
+        )
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        [pending] = self.s.verdict_proposals()
+        self.assertEqual(
+            (pending["task"], pending["evidence"]), ("new", "make test passed.")
+        )
+
+        call = json.loads(self.log.read_text())
+        args = call["args"]
+        for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
+        self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
+        self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
+        self.assertIn("First query:\nFix the refund export.", call["prompt"])
+        self.assertIn("ASSISTANT: [tool Bash]", call["prompt"])
+
+        with self.assertRaisesRegex(ValueError, "pending proposed verdict"):
+            request_verdict_proposal(self.s, "new", str(self.codex))
+
+    def test_request_reports_a_failed_or_bad_judge(self):
+        with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
+            with self.assertRaisesRegex(RuntimeError, "status 3: model refused"):
+                request_verdict_proposal(self.s, "new", str(self.codex))
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": "no"}):
+            with self.assertRaisesRegex(RuntimeError, "JSON"):
+                request_verdict_proposal(self.s, "new", str(self.codex))
+        with self.assertRaisesRegex(RuntimeError, "did not start"):
+            request_verdict_proposal(self.s, "new", str(self.base / "no-codex"))
+        self.assertEqual(self.s.verdict_proposals(), [])
+
+    def test_cli_request_uses_the_judge_setting(self):
+        env = {**os.environ, "MEMORY_JUDGE_CODEX": str(self.codex)}
+        run = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mem_construct.cli",
+                "--project",
+                str(self.root),
+                "verdicts",
+                "request",
+                "new",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["status"], "pending")
+        again = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mem_construct.cli",
+                "--project",
+                str(self.root),
+                "verdicts",
+                "request",
+                "new",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("pending proposed verdict", again.stderr)

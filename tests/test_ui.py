@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
+from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
 from mem_construct.agents.infrastructure.install import install_repository
@@ -749,6 +750,31 @@ class HandlerTests(ProjectFixture):
         dismiss({"task": "new", "dismissed": True})
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
         self.assertEqual((task["dismissed"], task["lookups"]), (True, 1))
+
+    def test_judge_request_needs_a_one_time_confirmation(self):
+        log, codex = self.base / "codex-log.json", self.base / "codex"
+        codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
+        codex.chmod(0o700)
+        self.s.recall("new", "Fix the refund export.")
+        with patch.dict(os.environ, {"MEMORY_JUDGE_CODEX": str(codex)}):
+            preview = self.api("GET", "tasks/judge?task=new").json()
+            self.assertEqual(preview["command"][:2], [str(codex), "exec"])
+            self.assertGreater(preview["prompt_chars"], 0)
+            self.assertFalse(log.exists(), "The preview runs nothing.")
+
+            wrong = {"task": "old", "confirmation": preview["confirmation"]}
+            self.assertEqual(self.api("POST", "tasks/judge", wrong).status, 403)
+            body = {"task": "new", "confirmation": preview["confirmation"]}
+            # The wrong request used the confirmation, so it is gone.
+            self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
+
+            preview = self.api("GET", "tasks/judge?task=new").json()
+            body = {"task": "new", "confirmation": preview["confirmation"]}
+            reply = self.api("POST", "tasks/judge", body)
+            self.assertEqual(reply.status, 200, reply.body)
+            self.assertEqual(reply.json()["proposed_verdict"]["status"], "pending")
+            self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
+            self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
 
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])

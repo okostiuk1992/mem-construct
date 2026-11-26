@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.classification.domain.catalog import catalog_overlaps, classify
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
@@ -54,6 +55,7 @@ from mem_construct.workspace.infrastructure.settings import (
     PROFILES,
     SETTINGS_FILE,
     apply_settings,
+    judge_codex_setting,
     read_settings,
 )
 from mem_construct.memory.application.store import Store
@@ -259,10 +261,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "verdicts",
-        description="Review the verdicts that agents proposed. Confirm or change "
-        "records a verdict, which trains the recall policy. Reject records none.",
+        description="Review the verdicts that agents proposed. Request runs Codex as a "
+        "judge of a task and saves its verdict as a proposal. Confirm or change records "
+        "a verdict, which trains the recall policy. Reject records none.",
     )
-    p.add_argument("action", choices=("list", "confirm", "change", "reject"))
+    p.add_argument("action", choices=("list", "request", "confirm", "change", "reject"))
     p.add_argument("task", nargs="?")
     p.add_argument("evidence", nargs="?")
 
@@ -546,7 +549,16 @@ def run_verdicts(c: StoreCommand) -> object:
         return c.store.verdict_proposals()
     if not a.task:
         c.parser.error(f"verdicts {a.action} needs a task ID.")
-    return c.store.decide_verdict(a.task, a.action, a.evidence)
+    if a.action != "request":
+        return c.store.decide_verdict(a.task, a.action, a.evidence)
+
+    if a.evidence:
+        c.parser.error("verdicts request takes no evidence. The judge writes it.")
+    try:
+        return request_verdict_proposal(c.store, a.task, judge_codex_setting())
+    except (ValueError, RuntimeError) as exc:
+        print(f"mem-construct verdicts request: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
 
 
 def run_outcome(c: StoreCommand) -> object:

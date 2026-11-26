@@ -46,12 +46,13 @@ PROFILE_SETTINGS = (
     "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_SUBMIT_REMINDER",
     "MEMORY_AGENT_VERDICTS",
+    "MEMORY_JUDGE_CODEX",
     "MEMORY_SOCKET",
 )
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
 # Machine paths, not profile values. A new profile keeps them from the current file.
-MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET")
+MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET", "MEMORY_JUDGE_CODEX")
 PROFILES: dict[str, dict[str, str]] = {
     # The frozen configuration is always in effect. Each profile writes the stop hook
     # requests, so the settings file shows them and a user can turn them off there.
@@ -106,6 +107,14 @@ def agent_verdicts_setting() -> bool:
     """
     # On by default. A proposal changes nothing until the user decides.
     return switch_setting("MEMORY_AGENT_VERDICTS", "on")
+
+
+def judge_codex_setting() -> str:
+    """The Codex command that judges a task on request. The default is codex on PATH."""
+    value = os.getenv("MEMORY_JUDGE_CODEX", "codex").strip()
+    if not value:
+        raise ValueError("MEMORY_JUDGE_CODEX must name the Codex command.")
+    return value
 
 
 def submit_reminder_setting() -> bool:

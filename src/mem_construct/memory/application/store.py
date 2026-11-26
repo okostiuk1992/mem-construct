@@ -780,6 +780,10 @@ class Store:
 
             return self.inspect(memory)
 
+    def _families(self, ids: Iterable[str]) -> set[str]:
+        """Return the family of each domain: its parent, or the domain without a parent."""
+        return {self.nodes.get(k, {}).get("parent") or k for k in ids}
+
     def _rank(
         self,
         query: str,
@@ -823,21 +827,18 @@ class Store:
                 hits[r["id"]] = 1 / (i + 1)
                 rows[r["id"]] = r
 
-        def parents(ids: Iterable[str]) -> set[str]:
-            return {self.nodes.get(k, {}).get("parent") or k for k in ids}
-
         wanted = set(scopes) - {"unknown", "project"}
         eligible_scopes = set(requested)
         if eligible_scopes:
-            eligible_scopes.update(parents(requested))
+            eligible_scopes.update(self._families(requested))
             eligible_scopes.update(
                 s for s, node in self.nodes.items() if node.get("parent") in requested
             )
 
         scoped = set(eligible_scopes)
         if use_domains and wanted:
-            families = parents(wanted)
-            scoped.update(k for k in self.nodes if parents([k]) & families)
+            families = self._families(wanted)
+            scoped.update(k for k in self.nodes if self._families([k]) & families)
 
         if scoped:
             for r in self.db.execute(
@@ -854,7 +855,7 @@ class Store:
         for r in rows.values():
             ids = set(json.loads(r["scopes"]))
             exact = wanted & ids
-            related = parents(wanted) & parents(ids)
+            related = self._families(wanted) & self._families(ids)
             score = hits.get(r["id"], 0)
             matched_refs = (
                 references.intersection(reference_ids(r["example"]))
@@ -1251,20 +1252,16 @@ class Store:
 
     def _count_in_scope_records(self, scopes: Sequence[str]) -> int:
         """Count the active records that share a domain family with the lookup scopes."""
-
-        def families(ids: Iterable[str]) -> set[str]:
-            return {self.nodes.get(k, {}).get("parent") or k for k in ids}
-
-        wanted = families(set(scopes) - {"unknown", "project"})
+        wanted = self._families(set(scopes) - {"unknown", "project"})
         if not wanted:
             return 0
-        return sum(
-            1
-            for row in self.db.execute(
-                "SELECT scopes FROM memories WHERE status='active'"
-            )
-            if families(json.loads(row[0])) & wanted
-        )
+
+        in_family = wanted | {k for k in self.nodes if self._families([k]) & wanted}
+        return self.db.execute(
+            """SELECT count(*) FROM memories m WHERE m.status='active' AND EXISTS(
+            SELECT 1 FROM json_each(m.scopes) WHERE value IN (SELECT value FROM json_each(?)))""",
+            (json.dumps(sorted(in_family)),),
+        ).fetchone()[0]
 
     def head(self) -> str:
         try:

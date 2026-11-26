@@ -37,6 +37,7 @@ from mem_construct.embedding.infrastructure.embedder import (
     EMBEDDER_ID,
     embed,
 )
+from mem_construct.memory.domain.labels import NO_SCOPE_SOURCE, prompt_named_domain
 from mem_construct.memory.domain.policy import ucb_action
 from mem_construct.memory.domain.records import (
     STATUSES,
@@ -61,10 +62,6 @@ from mem_construct.workspace.infrastructure.settings import (
     vector_min_similarity,
 )
 
-# The scope sources of a label that the first prompt of the task gave.
-PROMPT_SCOPE_SOURCES = ("rules", "module_name", "explicit_tag")
-# A label from an older store can have no scope source.
-NO_SCOPE_SOURCE = "none"
 # Every new task uses this mode. Older stores can hold tasks of other modes.
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
 STOP_WORDS = frozenset(
@@ -181,14 +178,6 @@ class TaskListItem(TypedDict):
 FIRST_QUERY_PREVIEW = 300
 # Claude Code wraps pasted text in these tags. The preview shows only the pasted text.
 PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
-
-
-def prompt_named_domain(labels: Mapping[str, Any]) -> bool:
-    """Whether the first prompt of the task gave the domains of its label."""
-    return (
-        labels.get("scopes") != ["unknown"]
-        and labels.get("scope_source") in PROMPT_SCOPE_SOURCES
-    )
 
 
 def query_preview(query: str) -> str:

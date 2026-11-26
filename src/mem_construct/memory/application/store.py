@@ -557,10 +557,16 @@ class Store:
         row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
         if row is None:
             labels = classify(prompt, self.nodes, explicit=scopes)
+            # Read Git before the write transaction.
+            head = self.head()
             with self.db:
                 self.db.execute(
                     "INSERT OR IGNORE INTO tasks VALUES(?,?,?)",
                     (task, json.dumps(labels), MODE),
+                )
+                self.db.execute(
+                    "INSERT OR IGNORE INTO task_heads(task,head) VALUES(?,?)",
+                    (task, head),
                 )
             try:
                 record_project(self.root, self.folder)
@@ -571,6 +577,29 @@ class Store:
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
+
+    def has_task_commits(self, task: str) -> bool:
+        """Return whether HEAD has new commits on top of the HEAD where the task started.
+
+        A task from a store older than the task_heads table has no start, so it has no
+        known commits. A checkout of an unrelated branch is not a commit of the task.
+        """
+        row = self.db.execute(
+            "SELECT head FROM task_heads WHERE task=?", (task,)
+        ).fetchone()
+        if row is None:
+            return False
+
+        start, current = row["head"], self.head()
+        if current in (start, "unborn"):
+            return False
+        if start == "unborn":
+            return True
+        try:
+            git(self.root, "merge-base", "--is-ancestor", start, current)
+        except subprocess.CalledProcessError:
+            return False
+        return True
 
     def claim_submit_reminder(self, task: str) -> bool:
         """Record one submit reminder for the task, and return whether to send it.

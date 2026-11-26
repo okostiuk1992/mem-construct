@@ -70,6 +70,36 @@ class StopHookTests(RepositoryFixture):
         self.change()
         self.assertEqual(self.stop().stdout, "")
 
+    def commit(self, message: str = "Billing") -> None:
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-q", "-m", message)
+
+    def test_reminds_once_after_the_task_committed_its_change(self):
+        self.prompt()
+        self.change()
+        self.commit()
+        run = self.stop()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["decision"], "block")
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_no_reminder_after_a_checkout_without_task_commits(self):
+        git("-C", str(self.main), "branch", "-q", "start")
+        git("-C", str(self.main), "switch", "-q", "--orphan", "other")
+        git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "Other")
+        self.prompt()
+        git("-C", str(self.main), "switch", "-q", "start")
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_a_task_from_an_older_store_has_no_known_commits(self):
+        self.prompt()
+        db = self.folder / "store.sqlite3"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("DROP TABLE task_heads")
+        self.change()
+        self.commit()
+        self.assertEqual(self.stop().stdout, "")
+
     def test_the_setting_is_off_by_default(self):
         self.prompt(env=self.env)
         self.change()

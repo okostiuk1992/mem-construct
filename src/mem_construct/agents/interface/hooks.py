@@ -186,7 +186,8 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
     The hook asks once per task, and only when the task submitted nothing and changed
-    the worktree. It never asks again in a continuation that a stop hook started.
+    the worktree or committed. It never asks again in a continuation that a stop hook
+    started.
     """
     payload = parse_stop_request(request)
     if payload["stop_hook_active"]:
@@ -202,7 +203,9 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
         return None
 
     store = Store(project, vectors=False)
-    if not has_changes(store.root) or not store.claim_submit_reminder(task):
+    # A task that committed its work leaves a clean worktree.
+    changed = has_changes(store.root) or store.has_task_commits(task)
+    if not changed or not store.claim_submit_reminder(task):
         return None
     return submit_reminder(task)
 

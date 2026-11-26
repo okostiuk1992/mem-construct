@@ -126,10 +126,11 @@ The hook sends the request at most once for each task. It sends it only when all
 
 - The prompt hook started the task in the store.
 - The task submitted no record.
-- The worktree has changes. The agent files of the installer do not count, because Git ignores them.
+- The worktree has changes, or the task committed. The agent files of the installer do not count, because Git ignores them.
+  A task committed when HEAD has new commits on top of the HEAD where the task started. A checkout of another branch is not a commit.
 - The agent did not continue because of an earlier stop hook.
 
-A submission is a candidate, so it waits for `review` like other candidates. The setting is `off` by default. The `guarded` profile turns it on. With the setting `off`, the hook ends at once and sends nothing. The store keeps each sent request in the `submit_reminders` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
+A submission is a candidate, so it waits for `review` like other candidates. The setting is `off` by default. The `guarded` profile turns it on. With the setting `off`, the hook ends at once and sends nothing. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
 
 ### Claude Code
 

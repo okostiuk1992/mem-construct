@@ -45,7 +45,7 @@ DRAFT_SKIPPED_FOLDERS = {"tests", "test", "docs", "alembic", "migrations", "scri
 DRAFT_SKIPPED_FILES = {"__init__", "__main__", "conftest", "setup"}
 
 
-def tracked_python_files(root: Path) -> list[str]:
+def tracked_code_files(root: Path) -> list[str]:
     """Return the Python files that Git tracks, relative to the root."""
     files = subprocess.check_output(
         ["git", "-C", str(root), "ls-files", "-z", "--", "*.py"], text=True
@@ -60,7 +60,7 @@ def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
     package. Tests, migrations, scripts, and private modules are left out.
     """
     modules = []
-    for file in sorted(tracked_python_files(root)):
+    for file in sorted(tracked_code_files(root)):
         parts = Path(file).parts
         if parts[0] == "src":
             parts = parts[1:]
@@ -122,10 +122,10 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     return draft
 
 
-def tracked_python_names(root: Path) -> set[str]:
+def tracked_code_names(root: Path) -> set[str]:
     """Return the casefolded names of all tracked Python modules and their folders."""
     names: set[str] = set()
-    for file in tracked_python_files(root):
+    for file in tracked_code_files(root):
         path = Path(file)
         names.update(part.casefold() for part in path.parent.parts)
         names.add(path.stem.casefold())
@@ -146,7 +146,7 @@ def catalog_coverage(
     names = set(module_names(nodes))
     shared_names = {m.casefold() for m in shared}
     known = names | shared_names
-    present = tracked_python_names(root)
+    present = tracked_code_names(root)
 
     return {
         "uncovered_modules": [

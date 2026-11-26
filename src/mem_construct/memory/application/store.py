@@ -670,11 +670,11 @@ class Store:
             return False
         return True
 
-    def label_from_changes(self, task: str) -> dict[str, Any] | None:
-        """Label the task from the files that it changed, and return its labels.
+    def label_from_changes(self, task: str) -> None:
+        """Label the task from the files that it changed.
 
-        Return None for an unknown task. Write nothing when the files name no domain,
-        when the task changed more than MAX_CHANGED_FILES files, or when the label
+        Write nothing for an unknown task, when the task changed more than
+        MAX_CHANGED_FILES files, when the files name no domain, or when the label
         does not change. A task from a store without its start HEAD uses only the
         worktree changes.
         """
@@ -683,8 +683,11 @@ class Store:
         ).fetchone()
         # Read Git before the write transaction.
         paths = changed_files(self.root, row["head"] if row else None)
-        too_many = len(paths) > MAX_CHANGED_FILES
-        scopes = [] if too_many else path_scopes(paths, self.nodes)
+        if len(paths) > MAX_CHANGED_FILES:
+            return
+        scopes = path_scopes(paths, self.nodes)
+        if not scopes:
+            return
 
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -692,16 +695,13 @@ class Store:
                 "SELECT labels FROM tasks WHERE id=?", (task,)
             ).fetchone()
             if row is None:
-                return None
+                return
             labels = json.loads(row["labels"])
-            if not scopes:
-                return labels
             updated = changed_files_label(labels, scopes)
             if updated != labels:
                 self.db.execute(
                     "UPDATE tasks SET labels=? WHERE id=?", (json.dumps(updated), task)
                 )
-            return updated
 
     def claim_submit_reminder(self, task: str) -> bool:
         """Record one submit reminder for the task, and return whether to send it.
@@ -1530,7 +1530,7 @@ class Store:
                 shared = families & self._families(label["provisional_scopes"])
                 counts = provisional_confirmed if shared else provisional_replaced
                 source = label["provisional_source"]
-                counts[source] = counts.get(source, 0) + 1
+                counts[source] += 1
             changed = label.get("changed_scopes")
             if changed and not families & self._families(changed):
                 prompt_label_disagreed += 1
@@ -1576,10 +1576,8 @@ class Store:
                 "from_hook": count("SELECT count(DISTINCT task) FROM host_turns"),
                 "prompts": count("SELECT count(*) FROM host_turns"),
                 "no_domain": domains.get("unknown", 0),
-                "no_domain_with_issue_key": sum(
-                    1
-                    for task in no_domain_tasks
-                    if issue_key(first_queries.get(task) or "")
+                "no_domain_with_issue_key": len(
+                    issue_tasks.intersection(no_domain_tasks)
                 ),
                 "domains_from_recall": sum(
                     1
@@ -1708,11 +1706,14 @@ class Store:
         restored = {
             row[0] for row in self.db.execute("SELECT task FROM restored_tasks")
         }
-        chat_only = {
+        return dismissed | (self._chat_only_tasks() - restored)
+
+    def _chat_only_tasks(self) -> set[str]:
+        """Return the tasks that ended turns and never changed or committed files."""
+        return {
             row[0]
             for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
         }
-        return dismissed | (chat_only - restored)
 
     def task_list(self) -> list[TaskListItem]:
         """Return each task with its first query, lookups, deliveries, and verdict.
@@ -1738,10 +1739,7 @@ class Store:
         }
 
         dismissed = self._dismissed_tasks()
-        chat_only = {
-            row[0]
-            for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
-        }
+        chat_only = self._chat_only_tasks()
 
         items = []
         for row in self.db.execute(

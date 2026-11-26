@@ -176,7 +176,8 @@ def hook(request: object, *, host: str = "codex") -> str:
     # The lookup of a later prompt can give the task its domains. Read the labels after it.
     issue = issue_key(prompt)
     if issue and store.task_labels(task)["scopes"] == ["unknown"]:
-        text += "\n" + issue_request(task, issue)
+        # The issue text names the domain. Do not also ask for words of this prompt.
+        return text + "\n" + issue_request(task, issue)
 
     # A task with domains keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:

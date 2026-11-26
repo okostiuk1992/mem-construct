@@ -808,6 +808,11 @@ class AliasProposalTests(RepositoryFixture):
 
         return asyncio.run(exercise())
 
+    def test_an_issue_key_gets_the_issue_request_only(self):
+        text = self.prompt("s1", "Read APS-504.")
+        self.assertIn("If APS-504 is an issue key", text)
+        self.assertNotIn("propose_aliases", text)
+
     def test_proposal_review_and_effect(self):
         self.assertIn(
             "No catalog domain matched", self.prompt("s1", "Fix the tax rounding.")

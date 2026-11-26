@@ -134,6 +134,25 @@ The hook sends the request at most once for each task. It sends it only when all
 
 A submission is a candidate, so it waits for `review` like other candidates. The setting is `off` by default. The `guarded` profile turns it on. With the setting `off`, the hook ends at once and sends nothing. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
 
+### Agent verdicts
+
+A verdict trains the recall policy, so an agent cannot record one directly. With `MEMORY_AGENT_VERDICTS=on`, the MCP server adds the `propose_verdict` tool. An agent proposes pass or fail for a task, with evidence and an optional check command. Prefer an independent subagent as the judge. It reads the diff, the test output, and the requirements.
+
+The stop hook also asks once per task for a proposed verdict. It asks only when the task changed the worktree or committed, and the task has no verdict and no proposal. This request does not need `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply contains both requests.
+
+A proposed verdict trains nothing until you decide. Review it on the **Tasks** page of the UI, or with the `verdicts` command:
+
+```sh
+mem-construct verdicts list
+mem-construct verdicts confirm TASK
+mem-construct verdicts change TASK 'What you checked.'
+mem-construct verdicts reject TASK
+```
+
+`confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
+
+The setting is `off` by default, and no profile turns it on. Add `"MEMORY_AGENT_VERDICTS": "on"` to the `settings` object of the settings file, then start a new agent session.
+
 ### Claude Code
 
 Use `--agent claude` for Claude Code, or `--agent all` for Claude Code and Codex. The default of `install` is `codex`. The default of `uninstall` is `all`, because removal changes only the entries that the installer owns.
@@ -184,6 +203,7 @@ mem-construct report
 | `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. `hook_lookups_counted` counts hook lookups with a stored in-scope count. Lookups of an older store have no count. `hook_lookups_with_in_scope_records` counts the lookups that had an active record in scope. A lookup with domains has the records of their domain families in scope. A lookup without a domain has each active record in scope. `hook_misses` counts those lookups that delivered no record. |
 | `records` | Records for each status, accepted and rejected candidates, the acceptance rate, and active records with a stored check. |
 | `reminders` | Submit reminders that the stop hook sent, and the reminded tasks that then submitted a record. |
+| `verdict_proposals` | Proposed verdicts for each status, and the agreement rate of the decided proposals. |
 | `outcomes` | Tasks with a recorded verdict, and the tasks that passed or failed. |
 | `aliases` | Alias proposals for each status. |
 
@@ -231,7 +251,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
 | Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Tasks | Each task, the latest first, with its domains, first query, lookups, and delivered records. Select a row to record or change its verdict with evidence. A verdict trains the recall policy. |
+| Tasks | Each task, the latest first, with its domains, first query, lookups, and delivered records. Select a row to record or change its verdict with evidence. A verdict trains the recall policy. Confirm, change, or reject a verdict that an agent proposed. |
 | Metrics | The data of `report` and `stats`, and the pass rate of the tasks that received each record. A pass rate shows association only. |
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.

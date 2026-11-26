@@ -146,6 +146,17 @@ class TaskVerdict(TypedDict):
     evidence: str
 
 
+class ProposedVerdict(TypedDict):
+    success: bool
+    evidence: str
+    check: list[str] | None
+    status: str
+
+
+# What the user can do with a verdict that an agent proposed.
+VERDICT_DECISIONS = ("confirm", "change", "reject")
+
+
 class TaskListItem(TypedDict):
     id: str
     kind: str
@@ -155,6 +166,7 @@ class TaskListItem(TypedDict):
     lookups: int
     delivered: list[int]
     verdict: TaskVerdict | None
+    proposed_verdict: ProposedVerdict | None
 
 
 # The task list shows the start of the first query. The full text stays in the store.
@@ -654,6 +666,29 @@ class Store:
                 return False
             added = self.db.execute(
                 "INSERT OR IGNORE INTO submit_reminders(task) VALUES(?)", (task,)
+            )
+            return added.rowcount == 1
+
+    def claim_verdict_reminder(self, task: str) -> bool:
+        """Record one verdict request for the task, and return whether to send it.
+
+        Send no request for an unknown task, for a task with a verdict or a proposed
+        verdict, or for a task that already got one.
+        """
+        with self.db:
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                return False
+            judged = self.db.execute(
+                """SELECT 1 FROM outcomes WHERE task=?
+                UNION SELECT 1 FROM proposed_outcomes WHERE task=?""",
+                (task, task),
+            ).fetchone()
+            if judged:
+                return False
+            added = self.db.execute(
+                "INSERT OR IGNORE INTO verdict_reminders(task) VALUES(?)", (task,)
             )
             return added.rowcount == 1
 
@@ -1342,6 +1377,24 @@ class Store:
             self.db.execute("BEGIN")
             return self._report()
 
+    def _verdict_proposal_counts(self) -> dict[str, object]:
+        """Count proposed verdicts by status, and how often the user agreed."""
+        counts = dict(
+            self.db.execute(
+                "SELECT status,count(*) FROM proposed_outcomes GROUP BY status"
+            ).fetchall()
+        )
+        decided = sum(counts.get(s, 0) for s in ("confirmed", "changed", "rejected"))
+        return {
+            "pending": counts.get("pending", 0),
+            "confirmed": counts.get("confirmed", 0),
+            "changed": counts.get("changed", 0),
+            "rejected": counts.get("rejected", 0),
+            "agreement_rate": round(counts.get("confirmed", 0) / decided, 3)
+            if decided
+            else None,
+        }
+
     def _report(self) -> dict[str, dict[str, object]]:
         def count(sql: str) -> int:
             return self.db.execute(sql).fetchone()[0]
@@ -1472,6 +1525,7 @@ class Store:
                     WHERE EXISTS(SELECT 1 FROM memories m WHERE m.task=r.task)"""
                 ),
             },
+            "verdict_proposals": self._verdict_proposal_counts(),
             "outcomes": {
                 "judged": sum(verdicts.values()),
                 "passed": verdicts.get(1, 0),
@@ -1537,6 +1591,18 @@ class Store:
         ):
             delivered.setdefault(task, set()).add(memory)
 
+        proposals = {
+            row["task"]: ProposedVerdict(
+                success=bool(row["success"]),
+                evidence=row["evidence"],
+                check=json.loads(row["check_command"])
+                if row["check_command"]
+                else None,
+                status=row["status"],
+            )
+            for row in self.db.execute("SELECT * FROM proposed_outcomes")
+        }
+
         items = []
         for row in self.db.execute(
             """SELECT t.id,t.labels,o.success,o.evidence,
@@ -1566,9 +1632,97 @@ class Store:
                     lookups=row["lookups"],
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,
+                    proposed_verdict=proposals.get(row["id"]),
                 )
             )
         return items
+
+    def propose_outcome(
+        self, task: str, success: bool, evidence: str, check: list[str] | None = None
+    ) -> dict[str, object]:
+        """Record the verdict that an agent proposes for a task.
+
+        The proposal trains no recall policy. The user confirms, changes, or rejects it.
+        An agent can replace its proposal until the user decides.
+        """
+        if not evidence.strip() or type(success) is not bool:
+            raise ValueError("Supply a verdict and the evidence for it.")
+        if check is not None and (
+            not check or not all(isinstance(part, str) for part in check)
+        ):
+            raise ValueError("Supply the check command as a list of strings.")
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            written = self.db.execute(
+                """INSERT INTO proposed_outcomes(task,success,evidence,check_command)
+                VALUES(?,?,?,?) ON CONFLICT(task) DO UPDATE SET success=excluded.success,
+                evidence=excluded.evidence,check_command=excluded.check_command
+                WHERE proposed_outcomes.status='pending'""",
+                (task, success, evidence, json.dumps(check) if check else None),
+            )
+            if written.rowcount != 1:
+                raise ValueError(
+                    f"The user already decided the verdict of task {task}."
+                )
+        return {"task": task, "success": success, "status": "pending"}
+
+    def verdict_proposals(self, status: str = "pending") -> list[dict[str, Any]]:
+        return [
+            {
+                "task": row["task"],
+                "success": bool(row["success"]),
+                "evidence": row["evidence"],
+                "check": json.loads(row["check_command"])
+                if row["check_command"]
+                else None,
+                "status": row["status"],
+            }
+            for row in self.db.execute(
+                "SELECT * FROM proposed_outcomes WHERE status=? ORDER BY task",
+                (status,),
+            )
+        ]
+
+    def decide_verdict(
+        self, task: str, decision: str, evidence: str | None = None
+    ) -> dict[str, object]:
+        """Confirm, change, or reject the verdict that an agent proposed.
+
+        Confirm records the proposed verdict. Change records the opposite verdict and
+        needs the evidence of the user. Reject records no verdict. A retry after a
+        failure between the two writes records the same verdict again.
+        """
+        if decision not in VERDICT_DECISIONS:
+            raise ValueError(f"Select one of {', '.join(VERDICT_DECISIONS)}.")
+        if decision == "change" and not (evidence and evidence.strip()):
+            raise ValueError("Give your evidence for the changed verdict.")
+
+        row = self.db.execute(
+            "SELECT success,evidence,status FROM proposed_outcomes WHERE task=?",
+            (task,),
+        ).fetchone()
+        if row is None or row["status"] != "pending":
+            raise ValueError(f"Task {task} has no pending proposed verdict.")
+
+        success = bool(row["success"])
+        if decision == "confirm":
+            self.outcome(task, success, (evidence or "").strip() or row["evidence"])
+        if decision == "change":
+            success = not success
+            self.outcome(task, success, evidence or "")
+
+        status = {"confirm": "confirmed", "change": "changed", "reject": "rejected"}
+        with self.db:
+            self.db.execute(
+                "UPDATE proposed_outcomes SET status=? WHERE task=? AND status='pending'",
+                (status[decision], task),
+            )
+        return {"task": task, "decision": decision, "success": success}
 
     def outcome(
         self,

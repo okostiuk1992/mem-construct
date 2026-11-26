@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES
 CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
  domain TEXT NOT NULL, alias TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', UNIQUE(domain,alias));
 CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS verdict_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  in_scope_records INTEGER NOT NULL CHECK(in_scope_records>=0), PRIMARY KEY(task,event));
@@ -63,10 +67,11 @@ VECTOR_SCHEMA = (
 class StoreSummary(TypedDict):
     by_status: dict[str, int]
     pending_aliases: int
+    pending_verdicts: int
 
 
 def store_summary(folder: Path) -> StoreSummary:
-    """Count the records of each status and the pending alias proposals.
+    """Count the records of each status, the pending alias proposals, and pending verdicts.
 
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
@@ -74,6 +79,7 @@ def store_summary(folder: Path) -> StoreSummary:
     summary = StoreSummary(
         by_status={s: 0 for s in STATUSES},
         pending_aliases=0,
+        pending_verdicts=0,
     )
 
     path = folder / STORE_FILE
@@ -94,6 +100,10 @@ def store_summary(folder: Path) -> StoreSummary:
         if "alias_proposals" in tables:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
+            ).fetchone()[0]
+        if "proposed_outcomes" in tables:
+            summary["pending_verdicts"] = db.execute(
+                "SELECT count(*) FROM proposed_outcomes WHERE status='pending'"
             ).fetchone()[0]
     finally:
         db.close()

@@ -14,6 +14,7 @@ from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install import SERVER
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
+    agent_verdicts_setting,
     apply_settings,
     domain_proposals_setting,
     submit_reminder_setting,
@@ -78,6 +79,17 @@ def submit_reminder(task: str) -> str:
         "test command as check. Use kind=rule and an example for a business rule. Do not "
         "submit routine edits or records that memory already gave you. If you have "
         "nothing to submit, stop without further work."
+    )
+
+
+def verdict_request(task: str) -> str:
+    """Ask once per task for a proposed verdict. The user decides whether it counts."""
+    return (
+        "Before you stop: propose a verdict for this task. Prefer an independent "
+        "subagent that reads the diff, the test output, and the requirements. Call the "
+        f"{SERVER} propose_verdict tool once with task {task}, pass or fail, the evidence, "
+        "and the test command as check if a test proves it. If the task is not complete, "
+        "propose fail."
     )
 
 
@@ -200,9 +212,9 @@ def has_changes(root: Path) -> bool:
 def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
-    The hook asks once per task, and only when the task submitted nothing and changed
-    the worktree or committed. It never asks again in a continuation that a stop hook
-    started.
+    Each request goes once per task, and only when the task changed the worktree or
+    committed. The submit request also needs a task without a record. The hook never
+    asks again in a continuation that a stop hook started.
     """
     payload = parse_stop_request(request)
     if payload["stop_hook_active"]:
@@ -211,18 +223,23 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
-    if not submit_reminder_setting():
-        return None
-    if not store_exists(project):
+    ask_submit = submit_reminder_setting()
+    ask_verdict = agent_verdicts_setting()
+    if not (ask_submit or ask_verdict) or not store_exists(project):
         # The prompt hook creates the store. Without it, there is no task.
         return None
 
     store = Store(project, vectors=False)
     # A task that committed its work leaves a clean worktree.
-    changed = has_changes(store.root) or store.has_task_commits(task)
-    if not changed or not store.claim_submit_reminder(task):
+    if not (has_changes(store.root) or store.has_task_commits(task)):
         return None
-    return submit_reminder(task)
+
+    reasons = []
+    if ask_submit and store.claim_submit_reminder(task):
+        reasons.append(submit_reminder(task))
+    if ask_verdict and store.claim_verdict_reminder(task):
+        reasons.append(verdict_request(task))
+    return "\n".join(reasons) or None
 
 
 def is_stop_request(request: object) -> bool:

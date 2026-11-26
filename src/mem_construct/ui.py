@@ -34,7 +34,11 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.domain.records import KINDS, STATUSES
 from mem_construct.workspace.infrastructure.settings import apply_settings
-from mem_construct.memory.application.store import Store, TaskListItem
+from mem_construct.memory.application.store import (
+    VERDICT_DECISIONS,
+    Store,
+    TaskListItem,
+)
 from mem_construct.memory.infrastructure.database import store_summary
 
 STATIC_FILES = {
@@ -86,6 +90,7 @@ class Project(TypedDict):
     problem: str | None
     records: dict[str, int]
     pending_aliases: int
+    pending_verdicts: int
 
 
 class PendingCheck(TypedDict):
@@ -106,6 +111,7 @@ def describe_project(folder: Path) -> Project:
         problem=None,
         records={status: 0 for status in STATUSES},
         pending_aliases=0,
+        pending_verdicts=0,
     )
 
     try:
@@ -136,6 +142,7 @@ def describe_project(folder: Path) -> Project:
     else:
         project["records"] = summary["by_status"]
         project["pending_aliases"] = summary["pending_aliases"]
+        project["pending_verdicts"] = summary["pending_verdicts"]
     return project
 
 
@@ -483,6 +490,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.record_outcome(digest, self.body())
             )
+        if parts == ["tasks", "verdict-decision"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.decide_verdict(digest, self.body())
+            )
 
         if len(parts) >= 2 and parts[0] == "records":
             if not parts[1].isdigit() or not parts[1].isascii():
@@ -622,6 +633,18 @@ class Handler(BaseHTTPRequestHandler):
             if not any(item["id"] == task for item in store.task_list()):
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
             store.outcome(task, verdict == "pass", evidence)
+            return next(item for item in store.task_list() if item["id"] == task)
+
+    def decide_verdict(self, digest: str, body: dict) -> TaskListItem:
+        """Confirm, change, or reject the verdict that an agent proposed."""
+        task = text_value(body, "task", 200)
+        decision = choice_value(body, "decision", VERDICT_DECISIONS)
+        evidence = text_value(body, "evidence", 4000)
+        if task is None or decision is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a decision.")
+
+        with self.server.open_store(digest, vectors=False) as store:
+            store.decide_verdict(task, decision, evidence)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:

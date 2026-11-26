@@ -257,6 +257,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("command", nargs=argparse.REMAINDER)
 
+    p = sub.add_parser(
+        "verdicts",
+        description="Review the verdicts that agents proposed. Confirm or change "
+        "records a verdict, which trains the recall policy. Reject records none.",
+    )
+    p.add_argument("action", choices=("list", "confirm", "change", "reject"))
+    p.add_argument("task", nargs="?")
+    p.add_argument("evidence", nargs="?")
+
     p = sub.add_parser("outcome")
     p.add_argument("task")
     p.add_argument("verdict", choices=["pass", "fail"])
@@ -529,6 +538,17 @@ def run_report(c: StoreCommand) -> object:
     return c.store.report()
 
 
+def run_verdicts(c: StoreCommand) -> object:
+    a = c.args
+    if a.action == "list":
+        if a.task or a.evidence:
+            c.parser.error("verdicts list takes no task.")
+        return c.store.verdict_proposals()
+    if not a.task:
+        c.parser.error(f"verdicts {a.action} needs a task ID.")
+    return c.store.decide_verdict(a.task, a.action, a.evidence)
+
+
 def run_outcome(c: StoreCommand) -> object:
     # Only the outcome command reads Codex transcripts. Load that adapter only here.
     from mem_construct.codex import (
@@ -636,6 +656,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "stats": run_stats,
     "report": run_report,
     "outcome": run_outcome,
+    "verdicts": run_verdicts,
     "inspect": run_inspect,
     "trace": run_trace,
     "doctor": run_doctor,

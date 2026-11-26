@@ -725,6 +725,35 @@ class HandlerTests(ProjectFixture):
         )
         self.assertEqual(verdict({"verdict": "pass", "evidence": "x"}).status, 400)
 
+    def test_proposed_verdict_review(self):
+        self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
+        projects = self.request("GET", "api/projects").json()
+        self.assertEqual(projects[0]["pending_verdicts"], 1)
+
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual(
+            task["proposed_verdict"],
+            {
+                "success": True,
+                "evidence": "Tests pass.",
+                "check": ["make", "test"],
+                "status": "pending",
+            },
+        )
+        self.assertIsNone(task["verdict"])
+
+        def decide(body):
+            return self.api("POST", "tasks/verdict-decision", body)
+
+        self.assertEqual(decide({"task": "new", "decision": "maybe"}).status, 400)
+        self.assertEqual(decide({"task": "new", "decision": "change"}).status, 400)
+        reply = decide({"task": "new", "decision": "change", "evidence": "It fails."})
+        self.assertEqual(reply.status, 200, reply.body)
+        task = reply.json()
+        self.assertEqual(task["verdict"], {"success": False, "evidence": "It fails."})
+        self.assertEqual(task["proposed_verdict"]["status"], "changed")
+        self.assertEqual(decide({"task": "new", "decision": "confirm"}).status, 400)
+
     def test_metrics(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")

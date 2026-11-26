@@ -276,7 +276,11 @@ function updateChrome() {
     if (view === state.view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  const counts = { review: project ? project.records.candidate : 0, aliases: project ? project.pending_aliases : 0 };
+  const counts = {
+    review: project ? project.records.candidate : 0,
+    aliases: project ? project.pending_aliases : 0,
+    tasks: project ? project.pending_verdicts : 0,
+  };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const n = counts[badge.dataset.count];
     badge.textContent = n ? String(n) : "";
@@ -772,7 +776,8 @@ function taskTable(tasks, reload) {
     h("td", { "data-label": "First query" }, task.first_query || "—"),
     h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
     h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
-    h("td", { "data-label": "Verdict" }, verdictTag(task.verdict)));
+    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" }, verdictTag(task.verdict),
+      task.proposed_verdict && task.proposed_verdict.status === "pending" ? tag("proposed", "candidate") : null)));
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       reload();
@@ -808,12 +813,42 @@ function taskDetail(task, reload) {
       ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
       ["Verdict evidence", optional(task.verdict && task.verdict.evidence)],
     ]),
+    proposedVerdict(task, evidence, reload),
     h("div", { class: "callout calm" },
       h("p", {}, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
     evidence.label,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
       h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail")));
+}
+
+// A verdict that an agent proposed counts only after the user confirms or changes it.
+function proposedVerdict(task, evidence, reload) {
+  const proposal = task.proposed_verdict;
+  if (!proposal) return null;
+  const body = [
+    h("div", { class: "card-head" }, h("h3", {}, "Proposed by an agent"),
+      h("span", { class: "tags" }, tag(proposal.success ? "pass" : "fail"), tag(proposal.status, proposal.status === "pending" ? "candidate" : ""))),
+    facts([
+      ["Evidence", proposal.evidence],
+      ["Check", proposal.check ? commandList(proposal.check) : optional(null)],
+    ]),
+  ];
+  if (proposal.status === "pending") {
+    const decide = (decision) => (event) => act(event.currentTarget, async () => {
+      await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: evidence.input.value } });
+      say(`You chose ${decision} for the proposed verdict of task ${task.id.slice(0, 8)}.`);
+      refreshChrome();
+      reload();
+    });
+    body.push(
+      h("p", { class: "muted" }, "Confirm records the proposed verdict. Change records the opposite verdict and needs your evidence below. Reject records no verdict. Run the check yourself before you confirm."),
+      h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", onclick: decide("confirm") }, "Confirm"),
+        h("button", { type: "button", onclick: decide("change") }, `Change to ${proposal.success ? "fail" : "pass"}`),
+        h("button", { type: "button", onclick: decide("reject") }, "Reject")));
+  }
+  return h("div", { class: "card" }, ...body);
 }
 
 // Metrics.
@@ -855,6 +890,8 @@ async function metricsView() {
     stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
     stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
     stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from the Tasks page or memc outcome"),
+    stat("Agent verdicts you agreed with", percent(r.verdict_proposals.agreement_rate),
+      `${r.verdict_proposals.confirmed} confirmed, ${r.verdict_proposals.changed} changed, ${r.verdict_proposals.rejected} rejected, ${r.verdict_proposals.pending} pending`),
     stat("Records that no lookup delivered", retrieval.active_records_never_delivered, "Active records")));
   if (!outcomes.judged) {
     section.append(h("div", { class: "callout calm" },

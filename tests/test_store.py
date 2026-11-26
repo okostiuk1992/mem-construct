@@ -627,6 +627,58 @@ class ReportTests(ProjectFixture):
         deliveries = {r["id"]: r["deliveries"] for r in self.s.records()}
         self.assertEqual(deliveries[refund], 1)
 
+    def test_proposed_verdicts_count_only_after_a_decision(self):
+        for task in ("a", "b", "c"):
+            self.s.start(task, "refund")
+        self.s.propose_outcome("a", True, "Tests pass.", ["make", "test"])
+        # The agent can replace its proposal until the user decides.
+        self.s.propose_outcome("a", False, "One test fails.")
+        self.s.propose_outcome("b", True, "Looks done.")
+        self.s.propose_outcome("c", True, "Looks done.")
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.assertEqual(
+            [(p["task"], p["success"], p["check"]) for p in self.s.verdict_proposals()],
+            [("a", False, None), ("b", True, None), ("c", True, None)],
+        )
+
+        self.assertEqual(
+            json.loads(self.cli("verdicts", "confirm", "a"))["success"], False
+        )
+        self.s.decide_verdict("b", "change", "The export still fails.")
+        self.s.decide_verdict("c", "reject")
+        outcomes = dict(
+            self.s.db.execute("SELECT task,success FROM outcomes").fetchall()
+        )
+        self.assertEqual(outcomes, {"a": 0, "b": 0})
+        self.assertEqual(
+            self.s.one("SELECT evidence FROM outcomes WHERE task='a'")["evidence"],
+            "One test fails.",
+        )
+        self.assertEqual(
+            self.s.report()["verdict_proposals"],
+            {
+                "pending": 0,
+                "confirmed": 1,
+                "changed": 1,
+                "rejected": 1,
+                "agreement_rate": 0.333,
+            },
+        )
+        self.assertEqual(json.loads(self.cli("verdicts", "list")), [])
+
+        with self.assertRaisesRegex(ValueError, "already decided"):
+            self.s.propose_outcome("a", True, "Fixed now.")
+        with self.assertRaisesRegex(ValueError, "no pending proposed verdict"):
+            self.s.decide_verdict("a", "confirm")
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            self.s.propose_outcome("nope", True, "Done.")
+        self.s.start("d", "refund")
+        self.s.propose_outcome("d", True, "Done.")
+        with self.assertRaisesRegex(ValueError, "evidence for the changed verdict"):
+            self.s.decide_verdict("d", "change")
+        with self.assertRaisesRegex(ValueError, "check command"):
+            self.s.propose_outcome("d", True, "Done.", [])
+
     def test_report_counts_a_shared_turn_once(self):
         with patch.dict(os.environ, {"MEMORY_TASK": "bench"}):
             for session in ("s1", "s2"):

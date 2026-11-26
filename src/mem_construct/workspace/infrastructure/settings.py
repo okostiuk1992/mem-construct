@@ -45,6 +45,7 @@ PROFILE_SETTINGS = (
     "MEMORY_LEARNED_WORDING",
     "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_SUBMIT_REMINDER",
+    "MEMORY_AGENT_VERDICTS",
     "MEMORY_SOCKET",
 )
 # The settings of the frozen configuration stay valid in a settings file, with their
@@ -90,6 +91,14 @@ def domain_proposals_setting() -> bool:
     A proposal changes no retrieval until the user accepts it.
     """
     return switch_setting("MEMORY_DOMAIN_PROPOSALS")
+
+
+def agent_verdicts_setting() -> bool:
+    """Whether agents can propose a verdict for a task.
+
+    A proposed verdict trains no recall policy until the user confirms or changes it.
+    """
+    return switch_setting("MEMORY_AGENT_VERDICTS")
 
 
 def submit_reminder_setting() -> bool:

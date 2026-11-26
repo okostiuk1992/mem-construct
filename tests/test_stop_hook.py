@@ -1,15 +1,20 @@
 """The stop hook that asks the agent once per task to submit what it proved."""
 
+import asyncio
 import json
 import sqlite3
+import sys
 from contextlib import closing
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from test_repository_install import RepositoryFixture, git
 
 from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
 
 
-class StopHookTests(RepositoryFixture):
+class StopHookFixture(RepositoryFixture):
     def setUp(self):
         super().setUp()
         self.on = {**self.env, "MEMORY_SUBMIT_REMINDER": "on"}
@@ -47,6 +52,8 @@ class StopHookTests(RepositoryFixture):
     def change(self) -> None:
         (self.main / "billing.py").write_text("ROUND = 2\n")
 
+
+class StopHookTests(StopHookFixture):
     def test_reminds_once_after_a_change_without_a_submission(self):
         self.prompt()
         self.change()
@@ -216,3 +223,64 @@ class StopHookInstallTests(RepositoryFixture):
 
         self.cli(self.main, "uninstall", "--agent", "claude")
         self.assertEqual(self.hooks(settings), {"Stop": [user_stop]})
+
+
+class AgentVerdictTests(StopHookFixture):
+    def setUp(self):
+        super().setUp()
+        self.on = {**self.env, "MEMORY_AGENT_VERDICTS": "on"}
+
+    def tools(self, env, calls=()):
+        async def exercise():
+            server = StdioServerParameters(
+                command=sys.executable,
+                args=["-m", "mem_construct.cli", "--project", str(self.main), "mcp"],
+                env=env,
+            )
+            async with (
+                stdio_client(server) as streams,
+                ClientSession(*streams) as client,
+            ):
+                await client.initialize()
+                names = {t.name for t in (await client.list_tools()).tools}
+                replies = []
+                for args in calls:
+                    reply = await client.call_tool("propose_verdict", args)
+                    replies.append((reply.isError, reply.content[0].text))
+                return names, replies
+
+        return asyncio.run(exercise())
+
+    def test_asks_once_for_a_verdict_after_a_change(self):
+        self.prompt()
+        self.change()
+        reply = json.loads(self.stop().stdout)
+        self.assertIn("propose_verdict tool once with task s1", reply["reason"])
+        self.assertNotIn("submit tool", reply["reason"])
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_asks_for_both_when_both_settings_are_on(self):
+        both = {**self.on, "MEMORY_SUBMIT_REMINDER": "on"}
+        self.prompt(env=both)
+        self.change()
+        reason = json.loads(self.stop(env=both).stdout)["reason"]
+        self.assertIn("submit tool", reason)
+        self.assertIn("propose_verdict tool", reason)
+
+    def test_no_request_for_a_task_with_a_proposal(self):
+        self.prompt()
+        names, replies = self.tools(
+            self.on,
+            [
+                {"task": "s1", "verdict": "pass", "evidence": "Tests pass."},
+                {"task": "s1", "verdict": "maybe", "evidence": "Unsure."},
+            ],
+        )
+        self.assertIn("propose_verdict", names)
+        self.assertEqual([error for error, _ in replies], [False, True])
+        self.change()
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_the_tool_needs_the_setting(self):
+        names, _ = self.tools(self.env)
+        self.assertNotIn("propose_verdict", names)

@@ -165,7 +165,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     ask_aliases = domain_proposals_setting()
     store = Store(project)
     prompt = payload["prompt"]
-    labels = store.start(task, prompt)
+    store.start(task, prompt)
     store.record_host_turn(
         task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
     )
@@ -173,8 +173,9 @@ def hook(request: object, *, host: str = "codex") -> str:
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
 
+    # The lookup of a later prompt can give the task its domains. Read the labels after it.
     issue = ISSUE_KEY.search(prompt)
-    if issue and labels["scopes"] == ["unknown"]:
+    if issue and store.task_labels(task)["scopes"] == ["unknown"]:
         text += "\n" + issue_request(task, issue.group())
 
     # A task with domains keeps the labels of its first prompt. Classify this prompt again.

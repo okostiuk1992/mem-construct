@@ -1015,6 +1015,12 @@ class IssueFirstTests(RepositoryFixture):
         self.assertNotIn("names issue", text)
         self.assertEqual(self.labels("s1")["scopes"], ["billing"])
 
+    def test_no_issue_request_when_a_later_prompt_names_a_domain(self):
+        self.prompt("s1", "t1", "Read APS-504.")
+        text = self.prompt("s1", "t2", "Fix APS-504 in the billing export.")
+        self.assertNotIn("names issue", text)
+        self.assertEqual(self.labels("s1")["scopes"], ["billing"])
+
     def test_a_lookup_without_a_domain_keeps_the_task_without_one(self):
         self.prompt("s1", "t1", "Read APS-504.")
         run = self.cli(self.main, "recall", "s1", "Unify the recall label.")

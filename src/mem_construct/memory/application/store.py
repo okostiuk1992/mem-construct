@@ -578,6 +578,10 @@ class Store:
                 # The record only names the store in the UI. Recall works without it.
                 pass
 
+        return self.task_labels(task)
+
+    def task_labels(self, task: str) -> dict[str, Any]:
+        """Return the stored labels of a task."""
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )

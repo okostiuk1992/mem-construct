@@ -15,6 +15,14 @@ ISSUE_KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")
 NOT_PROJECT_KEYS = frozenset(
     "AES CVE CWE HTTP IEC IEEE ISO PEP RFC RSA SHA SSL TLS UCS UTF X86".split()
 )
+# A changed-files label keeps the domains that at least this share of the labeled
+# paths name, and at most PATH_SCOPE_LIMIT of them.
+PATH_SCOPE_SHARE = 0.5
+PATH_SCOPE_LIMIT = 3
+# A path divides into words at these characters, and before each capital letter.
+PATH_SEPARATORS = re.compile(
+    r"[/\-_.]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
+)
 KINDS = {
     "fix": "fix repair regression bug incorrect",
     "feature": "add implement introduce support create",
@@ -286,3 +294,35 @@ def takes_lookup_domains(labels: Mapping[str, Any], scopes: Sequence[str]) -> bo
     """Whether a task without a domain takes the domains that a lookup found."""
     has_no_domain = labels["scopes"] == ["unknown"]
     return has_no_domain and bool(scopes) and "unknown" not in scopes
+
+
+def path_text(path: str) -> str:
+    """Return the words of the folder names and the file name without its extension.
+
+    The text has no dots, because scope_text removes file names.
+    """
+    folders, _, name = path.rpartition("/")
+    stem = name.rsplit(".", 1)[0] if "." in name.lstrip(".") else name
+    return " ".join(w for w in PATH_SEPARATORS.split(f"{folders}/{stem}") if w)
+
+
+def path_scopes(paths: Iterable[str], nodes: dict[str, dict[str, Any]]) -> list[str]:
+    """Return the domains that the changed paths of a task name, or [] for no label.
+
+    One path can name more than one domain. A domain needs PATH_SCOPE_SHARE of the
+    paths that name a domain. A path that names no domain does not vote.
+    """
+    votes: dict[str, int] = {}
+    labeled = 0
+    for path in paths:
+        scopes = rule_labels(path_text(path), nodes)[1]
+        if scopes == ["unknown"]:
+            continue
+        labeled += 1
+        for key in scopes:
+            votes[key] = votes.get(key, 0) + 1
+
+    kept = [k for k, n in votes.items() if n >= labeled * PATH_SCOPE_SHARE]
+    kept = foreground(nodes, kept)
+    kept.sort(key=lambda k: (-votes[k], k))
+    return sorted(kept[:PATH_SCOPE_LIMIT])

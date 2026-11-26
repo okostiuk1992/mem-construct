@@ -325,3 +325,238 @@ class AgentVerdictTests(StopHookFixture):
         self.assertIn("propose_verdict", names)
         names, _ = self.tools({**self.env, "MEMORY_AGENT_VERDICTS": "off"})
         self.assertNotIn("propose_verdict", names)
+
+
+def mcp_calls(project, env, calls):
+    """Call MCP tools of the server of a project. Return (is_error, text) for each call."""
+
+    async def exercise():
+        server = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "mem_construct.cli", "--project", str(project), "mcp"],
+            env=env,
+        )
+        async with stdio_client(server) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            replies = []
+            for name, args in calls:
+                reply = await client.call_tool(name, args)
+                replies.append((reply.isError, reply.content[0].text))
+            return replies
+
+    return asyncio.run(exercise())
+
+
+class ChangedFilesLabelTests(StopHookFixture):
+    """A task takes its final label from the files that it changed."""
+
+    DOMAINS = {
+        "version": 1,
+        "domains": [
+            {"id": "billing", "name": "Billing"},
+            {"id": "shipping", "name": "Shipping"},
+            {"id": "returns", "name": "Returns"},
+        ],
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.catalog.write_text(json.dumps(self.DOMAINS))
+        self.on["MEMORY_CATALOG"] = str(self.catalog)
+        self.off = {
+            **self.on,
+            "MEMORY_SUBMIT_REMINDER": "off",
+            "MEMORY_AGENT_VERDICTS": "off",
+        }
+
+    def ask(self, text: str, session: str = "s1", cwd=None) -> None:
+        request = {
+            "cwd": str(cwd or self.main),
+            "session_id": session,
+            "turn_id": "turn-1",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": text,
+        }
+        run = self.cli(cwd or self.main, "hook", stdin=json.dumps(request), env=self.on)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def end(self, session: str = "s1", cwd=None, env=None) -> str:
+        request = {
+            "cwd": str(cwd or self.main),
+            "session_id": session,
+            "hook_event_name": "Stop",
+            "stop_hook_active": False,
+        }
+        run = self.cli(
+            cwd or self.main, "hook", stdin=json.dumps(request), env=env or self.on
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return run.stdout
+
+    def write(self, *paths: str, root=None) -> None:
+        for path in paths:
+            target = (root or self.main) / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("x = 1\n")
+
+    def labels(self, task: str = "s1") -> dict:
+        with closing(sqlite3.connect(self.folder / "store.sqlite3")) as db:
+            row = db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
+        return json.loads(row[0])
+
+    def report(self) -> dict:
+        run = self.cli(self.main, "report", env=self.on)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)["tasks"]
+
+    def test_an_issue_task_submits_a_record_with_the_domain_of_its_files(self):
+        for session, path in (
+            ("ts", "billing/export.ts"),
+            ("py", "billing/invoice_export.py"),
+            ("tf", "infra/billing/main.tf"),
+        ):
+            self.ask("Read APS-504.", session)
+            self.write(path)
+            run = self.cli(
+                self.main, "submit", session, f"A {session} note.", "Seen.", env=self.on
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            memory = json.loads(run.stdout)["id"]
+            record = self.cli(self.main, "inspect", str(memory), env=self.on)
+            self.assertEqual(
+                json.loads(json.loads(record.stdout)["scopes"]), ["billing"]
+            )
+            labels = self.labels(session)
+            self.assertEqual(
+                (labels["scopes"], labels["scope_source"]),
+                (["billing"], "changed_files"),
+                path,
+            )
+            (self.main / path).unlink()
+
+    def test_the_mcp_submit_tool_labels_the_task_first(self):
+        self.ask("Read APS-504.")
+        self.write("shipping/rates.ts")
+        [(error, text)] = mcp_calls(
+            self.main,
+            self.on,
+            [
+                (
+                    "submit",
+                    {"task": "s1", "text": "Rates round up.", "evidence": "Seen."},
+                )
+            ],
+        )
+        self.assertFalse(error, text)
+        self.assertEqual(self.labels()["scopes"], ["shipping"])
+
+    def test_the_stop_hook_labels_with_both_requests_off(self):
+        self.ask("Read APS-504.")
+        self.write("billing/export.ts")
+        self.assertEqual(self.end(env=self.off), "")
+        self.assertEqual(self.labels()["scope_source"], "changed_files")
+        with closing(sqlite3.connect(self.folder / "store.sqlite3")) as db:
+            stop = db.execute("SELECT worked FROM task_stops WHERE task='s1'")
+            self.assertEqual(stop.fetchone(), (1,))
+
+    def test_a_retry_of_the_stop_event_changes_nothing(self):
+        self.ask("Read APS-504.")
+        self.write("billing/export.ts")
+        self.end(env=self.off)
+        first = self.labels()
+        self.end(env=self.off)
+        self.assertEqual(self.labels(), first)
+
+    def test_a_chat_without_changes_keeps_the_task_without_a_domain(self):
+        self.ask("Read APS-504.")
+        self.end(env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["unknown"])
+
+    def test_a_prompt_label_stays_and_the_report_counts_a_disagreement(self):
+        self.ask("Fix the billing rounding.")
+        self.write("shipping/rates.ts")
+        self.end(env=self.off)
+        labels = self.labels()
+        self.assertEqual(
+            (labels["scopes"], labels["scope_source"], labels["changed_scopes"]),
+            (["billing"], "rules", ["shipping"]),
+        )
+        self.assertEqual(self.report()["prompt_label_disagreed"], 1)
+
+    def test_the_changed_files_confirm_or_replace_a_recall_label(self):
+        self.ask("Read APS-504.", "confirmed")
+        self.cli(
+            self.main, "recall", "confirmed", "Fix the billing export.", env=self.on
+        )
+        self.ask("Read APS-505.", "replaced")
+        self.cli(
+            self.main, "recall", "replaced", "Fix the shipping label.", env=self.on
+        )
+        self.assertEqual(self.labels("replaced")["scope_source"], "recall")
+        self.write("billing/export.ts")
+        self.end("confirmed", env=self.off)
+        self.end("replaced", env=self.off)
+
+        labels = self.labels("replaced")
+        self.assertEqual(
+            {k: labels[k] for k in ("scopes", "scope_source", "provisional_scopes")},
+            {
+                "scopes": ["billing"],
+                "scope_source": "changed_files",
+                "provisional_scopes": ["shipping"],
+            },
+        )
+        self.assertEqual(labels["provisional_source"], "recall")
+        tasks = self.report()
+        self.assertEqual(tasks["provisional_confirmed"]["recall"], 1)
+        self.assertEqual(tasks["provisional_replaced"]["recall"], 1)
+        self.assertEqual(tasks["prompt_label_disagreed"], 0)
+
+        # More files can update the label. It keeps the provisional label.
+        self.write("shipping/a.ts", "shipping/b.ts", "shipping/c.ts")
+        self.end("replaced", env=self.off)
+        labels = self.labels("replaced")
+        self.assertEqual(
+            (labels["scopes"], labels["provisional_scopes"]),
+            (["shipping"], ["shipping"]),
+        )
+        self.assertEqual(self.report()["provisional_confirmed"]["recall"], 2)
+
+    def test_a_store_without_the_start_head_uses_the_worktree_changes(self):
+        self.ask("Read APS-504.")
+        self.write("shipping/rates.ts")
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-q", "-m", "Rates")
+        self.write("billing/export.ts")
+        with closing(sqlite3.connect(self.folder / "store.sqlite3")) as db, db:
+            db.execute("DROP TABLE task_heads")
+        self.end(env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["billing"])
+
+    def test_the_committed_and_the_worktree_changes_count_from_the_start(self):
+        self.ask("Read APS-504.")
+        self.write("shipping/rates.ts", "shipping/fees.ts")
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-q", "-m", "Rates")
+        self.write("billing/export.ts")
+        self.end(env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["shipping"])
+
+    def test_more_than_fifty_files_give_no_label(self):
+        self.ask("Read APS-504.")
+        self.write(*(f"billing/part_{n}.ts" for n in range(51)))
+        self.end(env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["unknown"])
+
+    def test_no_label_when_no_domain_has_half_of_the_paths(self):
+        self.ask("Read APS-504.")
+        self.write("billing/a.ts", "shipping/b.ts", "returns/c.ts", "docs/notes.ts")
+        self.end(env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["unknown"])
+
+    def test_each_worktree_reads_only_its_own_changes(self):
+        self.ask("Read APS-504.", cwd=self.linked)
+        self.write("shipping/rates.ts")
+        self.write("billing/export.ts", root=self.linked)
+        self.end(cwd=self.linked, env=self.off)
+        self.assertEqual(self.labels()["scopes"], ["billing"])

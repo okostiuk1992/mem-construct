@@ -29,6 +29,41 @@ def git(cwd: str | Path, *args: str) -> str:
     ).strip()
 
 
+def git_paths(cwd: str | Path, *args: str) -> list[str]:
+    """Return the paths of a Git command that lists them with -z."""
+    return [path for path in git(cwd, *args, "-z").split("\0") if path]
+
+
+def is_ancestor(cwd: str | Path, start: str, head: str) -> bool:
+    """Whether start is an ancestor of head. A missing commit is not an ancestor."""
+    try:
+        git(cwd, "merge-base", "--is-ancestor", start, head)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def changed_files(root: str | Path, start: str | None) -> list[str]:
+    """Return the files that changed from the start commit of a task to the worktree.
+
+    The list includes the untracked files that Git does not ignore. Without a usable
+    start, it holds only the changes of the worktree from HEAD. A start is not usable
+    when it is None, "unborn", or not an ancestor of HEAD.
+    """
+    try:
+        head: str | None = git(root, "rev-parse", "--verify", "-q", "HEAD")
+    except subprocess.CalledProcessError:
+        head = None
+    if start in (None, "unborn") or head is None or not is_ancestor(root, start, head):
+        start = head
+
+    # An unborn branch has no commit, so its tracked changes are in the index.
+    since = [start] if start else ["--cached"]
+    tracked = git_paths(root, "diff", "--name-only", "--no-renames", *since)
+    untracked = git_paths(root, "ls-files", "--others", "--exclude-standard")
+    return sorted({*tracked, *untracked})
+
+
 def git_common_dir(cwd: str | Path) -> Path:
     """Return the Git folder that all worktrees of the repository share."""
     common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")

@@ -21,6 +21,7 @@ from mem_construct.classification.domain.catalog import (
     issue_key,
     label_words,
     overlapping_domain,
+    path_scopes,
     rule_labels,
     scope_ids,
     scope_text,
@@ -37,7 +38,12 @@ from mem_construct.embedding.infrastructure.embedder import (
     EMBEDDER_ID,
     embed,
 )
-from mem_construct.memory.domain.labels import NO_SCOPE_SOURCE, prompt_named_domain
+from mem_construct.memory.domain.labels import (
+    NO_SCOPE_SOURCE,
+    PROVISIONAL_SCOPE_SOURCES,
+    changed_files_label,
+    prompt_named_domain,
+)
 from mem_construct.memory.domain.policy import ucb_action
 from mem_construct.memory.domain.records import (
     STATUSES,
@@ -50,6 +56,7 @@ from mem_construct.memory.infrastructure.database import SCHEMA, VECTOR_SCHEMA
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     STORE_FILE,
+    changed_files,
     git,
     record_project,
     store_folder,
@@ -62,6 +69,9 @@ from mem_construct.workspace.infrastructure.settings import (
     vector_min_similarity,
 )
 
+# A task that changed more files than this gets no label from them. A large change,
+# such as a rename across the project, names too many domains.
+MAX_CHANGED_FILES = 50
 # Every new task uses this mode. Older stores can hold tasks of other modes.
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
 STOP_WORDS = frozenset(
@@ -660,6 +670,39 @@ class Store:
             return False
         return True
 
+    def label_from_changes(self, task: str) -> dict[str, Any] | None:
+        """Label the task from the files that it changed, and return its labels.
+
+        Return None for an unknown task. Write nothing when the files name no domain,
+        when the task changed more than MAX_CHANGED_FILES files, or when the label
+        does not change. A task from a store without its start HEAD uses only the
+        worktree changes.
+        """
+        row = self.db.execute(
+            "SELECT head FROM task_heads WHERE task=?", (task,)
+        ).fetchone()
+        # Read Git before the write transaction.
+        paths = changed_files(self.root, row["head"] if row else None)
+        too_many = len(paths) > MAX_CHANGED_FILES
+        scopes = [] if too_many else path_scopes(paths, self.nodes)
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT labels FROM tasks WHERE id=?", (task,)
+            ).fetchone()
+            if row is None:
+                return None
+            labels = json.loads(row["labels"])
+            if not scopes:
+                return labels
+            updated = changed_files_label(labels, scopes)
+            if updated != labels:
+                self.db.execute(
+                    "UPDATE tasks SET labels=? WHERE id=?", (json.dumps(updated), task)
+                )
+            return updated
+
     def claim_submit_reminder(self, task: str) -> bool:
         """Record one submit reminder for the task, and return whether to send it.
 
@@ -718,6 +761,9 @@ class Store:
         check_submission(text, evidence, kind, example)
 
         command = checked_command(check) if check is not None else None
+        if scopes is None:
+            # A record without scopes takes the domains of the task, so label it first.
+            self.label_from_changes(task)
         labels = json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
@@ -1472,6 +1518,21 @@ class Store:
         }
         worked_with_issue_key = (worked - self._dismissed_tasks()) & issue_tasks
 
+        # A changed-files label confirms a provisional label in the same family.
+        provisional_confirmed = dict.fromkeys(PROVISIONAL_SCOPE_SOURCES, 0)
+        provisional_replaced = dict.fromkeys(PROVISIONAL_SCOPE_SOURCES, 0)
+        prompt_label_disagreed = 0
+        for label in labels:
+            families = self._families(label["scopes"])
+            if "provisional_scopes" in label:
+                shared = families & self._families(label["provisional_scopes"])
+                counts = provisional_confirmed if shared else provisional_replaced
+                source = label["provisional_source"]
+                counts[source] = counts.get(source, 0) + 1
+            changed = label.get("changed_scopes")
+            if changed and not families & self._families(changed):
+                prompt_label_disagreed += 1
+
         delivered: set[int] = set()
         for row in events:
             delivered.update(json.loads(row["records"]))
@@ -1530,6 +1591,9 @@ class Store:
                 "worked_with_issue_key_no_domain": len(
                     worked_with_issue_key.intersection(no_domain_tasks)
                 ),
+                "provisional_confirmed": provisional_confirmed,
+                "provisional_replaced": provisional_replaced,
+                "prompt_label_disagreed": prompt_label_disagreed,
                 "by_domain": dict(
                     sorted(domains.items(), key=lambda item: (-item[1], item[0]))
                 ),

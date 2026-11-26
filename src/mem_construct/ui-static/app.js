@@ -923,6 +923,11 @@ function proposedVerdict(task, evidence, reload) {
 
 // Metrics.
 
+// Add the counts of an object, such as the counts for each source.
+function sum(counts) {
+  return Object.values(counts).reduce((total, n) => total + n, 0);
+}
+
 // Write a count with the singular or plural form of its noun.
 function counted(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
@@ -958,6 +963,8 @@ async function metricsView() {
     stat("Tasks without a domain", tasks.no_domain, `${counted(tasks.no_domain_with_issue_key, "names", "name")} an issue key. ${counted(tasks.domains_from_recall, "other task", "other tasks")} took domains from an agent recall.`),
     stat("Issue requests followed", `${tasks.issue_requests_followed} of ${tasks.issue_requests_sent}`, "Tasks that started from an issue key without a domain, and then made an agent search"),
     stat("Worked tasks with an issue key", tasks.worked_with_issue_key, `${tasks.worked_with_issue_key_no_domain} of them have no domain. Dismissed tasks do not count.`),
+    stat("Provisional labels confirmed", sum(tasks.provisional_confirmed), `${sum(tasks.provisional_replaced)} replaced. The changed files of the task confirm an agent recall label when they share a domain family.`),
+    stat("Prompt labels that disagreed", tasks.prompt_label_disagreed, "Tasks whose changed files name no domain family of the first prompt"),
     stat("Records without a domain", records.without_domain, "Candidate and active records with the scope unknown"),
     stat("Submit reminders", `${reminders.with_submission} of ${reminders.sent}`, "Reminded tasks that then submitted a record"),
     stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
@@ -975,6 +982,8 @@ async function metricsView() {
     smallTable("Records by status", Object.entries(records.by_status)),
     smallTable("Tasks by domain", Object.entries(tasks.by_domain).map(([id, n]) => [id === "unknown" ? "unknown (no domain matched)" : domainName(id), n])),
     smallTable("Tasks by domain source", Object.entries(tasks.by_scope_source)),
+    smallTable("Provisional labels by source", Object.keys(tasks.provisional_confirmed).map((source) =>
+      [source, `${tasks.provisional_confirmed[source]} confirmed, ${tasks.provisional_replaced[source]} replaced`])),
     smallTable("Alias proposals", Object.entries(r.aliases))));
 
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);

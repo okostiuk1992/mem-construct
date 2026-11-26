@@ -12,6 +12,8 @@ from mem_construct.classification.domain.catalog import (
     catalog_overlaps,
     checked_catalog,
     classify,
+    path_scopes,
+    path_text,
     rule_labels,
 )
 from mem_construct.agents.interface.hooks import context, hook
@@ -267,6 +269,44 @@ class MemoryTests(ProjectFixture):
         self.assertEqual(
             rule_labels("Apply the return policy to the order.", nodes)[1], ["returns"]
         )
+
+    def test_changed_paths_vote_for_domains(self):
+        nodes = {
+            "users": {"name": "Users", "aliases": ["user"], "background": True},
+            "quotas": {"name": "Quotas", "aliases": ["quota"]},
+            "billing": {"name": "Billing"},
+            "export": {"name": "Export"},
+            "tax": {"name": "Tax"},
+            "reports": {"name": "Reports"},
+        }
+        self.assertEqual(
+            path_text("src/UserQuota-api/quota_limits.test.ts"),
+            "src User Quota api quota limits test",
+        )
+        # A background domain drops out when another domain has the share.
+        self.assertEqual(
+            path_scopes(["users/quota.ts", "users/model.py", "README"], nodes),
+            ["quotas"],
+        )
+        self.assertEqual(path_scopes(["users/model.py"], nodes), ["users"])
+        # A path can name more than one domain. The label keeps 3 of the four.
+        self.assertEqual(
+            path_scopes(
+                ["billing/tax_export/Reports.py", "billing/tax/export_reports.ts"],
+                nodes,
+            ),
+            ["billing", "export", "reports"],
+        )
+        self.assertEqual(
+            path_scopes(
+                ["billing/tax_export/Reports.py", "billing/a.ts", "quota/b.ts"], nodes
+            ),
+            ["billing"],
+        )
+        self.assertEqual(
+            path_scopes(["billing/a.ts", "tax/b.ts", "quota/c"], nodes), []
+        )
+        self.assertEqual(path_scopes([], nodes), [])
 
     def test_background_domains_label_a_task_only_when_nothing_else_matches(self):
         nodes = {
@@ -551,6 +591,9 @@ class ReportTests(ProjectFixture):
                 "issue_requests_followed": 0,
                 "worked_with_issue_key": 0,
                 "worked_with_issue_key_no_domain": 0,
+                "provisional_confirmed": {"recall": 0, "recall_tag": 0},
+                "provisional_replaced": {"recall": 0, "recall_tag": 0},
+                "prompt_label_disagreed": 0,
                 "by_domain": None,
             },
         )

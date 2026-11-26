@@ -215,7 +215,7 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
     Each request goes once per task, and only when the task changed the worktree or
-    committed. The submit request also needs a task without a record. The hook never
+    committed. A task that changed files also takes a label from them. The submit request also needs a task without a record. The hook never
     asks again in a continuation that a stop hook started.
     """
     payload = parse_stop_request(request)
@@ -227,10 +227,11 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     apply_settings(project)
     ask_submit = submit_reminder_setting()
     ask_verdict = agent_verdicts_setting()
-    if not (ask_submit or ask_verdict) or not store_exists(project):
+    if not store_exists(project):
         # The prompt hook creates the store. Without it, there is no task.
         return None
 
+    # The stop and the label are recorded with both requests off.
     store = Store(project, vectors=False)
     # A task that committed its work leaves a clean worktree.
     worked = has_changes(store.root) or store.has_task_commits(task)
@@ -238,6 +239,7 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     store.record_stop(task, worked)
     if not worked:
         return None
+    store.label_from_changes(task)
 
     reasons = []
     if ask_submit and store.claim_submit_reminder(task):

@@ -10,10 +10,11 @@ import tempfile
 from pathlib import Path
 from typing import Any, TypedDict
 
-# The judge reads at most this many characters of the transcripts of a task. The start
-# holds the request, and the end holds the result, so the excerpt keeps both.
-TRANSCRIPT_MAX_CHARS = 60_000
-TRANSCRIPT_HEAD_CHARS = 15_000
+# The judge reads at most this many characters of the transcripts of a task. The user
+# requests and the agent answers come first, because they hold the task and its result.
+# Tool lines fill the rest of the space, the latest first.
+TRANSCRIPT_MAX_CHARS = 80_000
+MESSAGE_MAX_CHARS = 2000
 TOOL_TEXT_MAX_CHARS = 600
 JUDGE_TIMEOUT_SECONDS = 600
 EVIDENCE_MAX_CHARS = 4000
@@ -103,8 +104,8 @@ def line_entries(event: dict) -> list[tuple[str, str]]:
     return []
 
 
-def transcript_excerpt(paths: list[str]) -> str:
-    """Return the messages of the transcripts, clipped to TRANSCRIPT_MAX_CHARS.
+def read_transcript_lines(paths: list[str]) -> list[str]:
+    """Return one "ROLE: text" line per message or tool line, in transcript order.
 
     A missing file or a line that is not JSON is skipped. The judge then sees less.
     """
@@ -124,16 +125,57 @@ def transcript_excerpt(paths: list[str]) -> str:
                     lines.extend(
                         f"{role.upper()}: {text}" for role, text in line_entries(event)
                     )
+    return lines
 
-    text = "\n".join(lines)
-    if len(text) <= TRANSCRIPT_MAX_CHARS:
-        return text
-    tail = TRANSCRIPT_MAX_CHARS - TRANSCRIPT_HEAD_CHARS
-    return (
-        text[:TRANSCRIPT_HEAD_CHARS]
-        + "\n[… middle of the transcript omitted …]\n"
-        + text[-tail:]
-    )
+
+def is_tool_line(line: str) -> bool:
+    return line.split(": ", 1)[-1].startswith("[tool ")
+
+
+def select_lines(lines: list[str]) -> list[int]:
+    """Return the indexes of the lines that fit in TRANSCRIPT_MAX_CHARS.
+
+    Messages come first. If they do not all fit, the first and the latest messages stay.
+    Tool lines then fill the rest of the space, the latest first.
+    """
+    messages = [i for i, line in enumerate(lines) if not is_tool_line(line)]
+    tools = [i for i, line in enumerate(lines) if is_tool_line(line)]
+
+    kept: set[int] = set()
+    space = TRANSCRIPT_MAX_CHARS
+    # The first message is the request of the task.
+    for i in messages[:1] + messages[:0:-1]:
+        if len(lines[i]) + 1 > space:
+            break
+        kept.add(i)
+        space -= len(lines[i]) + 1
+    for i in reversed(tools):
+        if len(lines[i]) + 1 > space:
+            break
+        kept.add(i)
+        space -= len(lines[i]) + 1
+    return sorted(kept)
+
+
+def transcript_excerpt(paths: list[str]) -> str:
+    """Return the transcript lines that fit, in order, and mark each omitted stretch.
+
+    The markers come in addition to TRANSCRIPT_MAX_CHARS.
+    """
+    lines = [
+        line if is_tool_line(line) else clip(line, MESSAGE_MAX_CHARS)
+        for line in read_transcript_lines(paths)
+    ]
+    excerpt: list[str] = []
+    previous = -1
+    for i in select_lines(lines):
+        if i != previous + 1:
+            excerpt.append(f"[… {i - previous - 1} lines omitted …]")
+        excerpt.append(lines[i])
+        previous = i
+    if lines and previous != len(lines) - 1:
+        excerpt.append(f"[… {len(lines) - previous - 1} lines omitted …]")
+    return "\n".join(excerpt)
 
 
 def judge_command(codex: str, workdir: Path, schema: Path, answer: Path) -> list[str]:

@@ -11,6 +11,7 @@ from test_store import ProjectFixture
 
 from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.infrastructure.judge import (
+    MESSAGE_MAX_CHARS,
     TRANSCRIPT_MAX_CHARS,
     parse_verdict,
     transcript_excerpt,
@@ -105,17 +106,49 @@ class JudgeTests(ProjectFixture):
         )
         long = self.base / "long.jsonl"
         long.write_text(
-            json.dumps(
-                {
-                    "type": "user",
-                    "message": {"content": "start " + "x" * 99_000 + " end"},
-                }
-            )
+            json.dumps({"type": "user", "message": {"content": "start " + "x" * 9_000}})
         )
         clipped = transcript_excerpt([str(long)])
-        self.assertLess(len(clipped), TRANSCRIPT_MAX_CHARS + 100)
+        self.assertLessEqual(len(clipped), MESSAGE_MAX_CHARS + 10)
         self.assertTrue(clipped.startswith("USER: start"))
-        self.assertTrue(clipped.endswith(" end"))
+
+    def test_excerpt_keeps_agent_answers_before_old_tool_lines(self):
+        def say(role, text):
+            return {"type": role, "message": {"content": text}}
+
+        def tool(n):
+            block = {"type": "tool_result", "content": f"output {n} " + "y" * 500}
+            return {"type": "user", "message": {"content": [block]}}
+
+        events = [
+            say("user", "Pick the domains of ABC-1."),
+            say("assistant", "Domains: billing."),
+        ]
+        events += [tool(n) for n in range(400)]
+        events += [
+            say("user", "Now fix the export."),
+            say("assistant", "Fixed. Tests pass."),
+        ]
+        transcript = self.base / "mixed.jsonl"
+        transcript.write_text("\n".join(json.dumps(e) for e in events))
+
+        text = transcript_excerpt([str(transcript)])
+        self.assertLess(len(text), TRANSCRIPT_MAX_CHARS + 200)
+        for line in (
+            "USER: Pick the domains",
+            "ASSISTANT: Domains: billing.",
+            "ASSISTANT: Fixed.",
+        ):
+            self.assertIn(line, text)
+        # The latest tool lines stay. The oldest ones give way to the answers.
+        self.assertIn("output 399", text)
+        self.assertNotIn("output 0 ", text)
+        self.assertRegex(text, r"\[… \d+ lines omitted …\]")
+        lines = text.splitlines()
+        self.assertLess(
+            lines.index("ASSISTANT: Domains: billing."),
+            lines.index("USER: Now fix the export."),
+        )
 
     def test_parse_verdict_refuses_bad_answers(self):
         for text in (

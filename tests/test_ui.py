@@ -617,6 +617,7 @@ class HandlerTests(ProjectFixture):
         detail = self.api("GET", f"records/{rule}").json()
         self.assertEqual(detail["proof"], "Owner confirmed.")
         self.assertEqual(detail["example"], "Charge 10 gives 10.")
+        self.assertEqual(detail["deliveries"], 0)
         self.assertEqual(self.api("GET", "records/999").status, 404)
 
     def test_record_actions(self):
@@ -697,6 +698,8 @@ class HandlerTests(ProjectFixture):
         data = reply.json()
         self.assertEqual(data["report"]["tasks"]["total"], 2)
         self.assertEqual(data["report"]["outcomes"]["judged"], 1)
+        self.assertEqual(data["report"]["reminders"], {"sent": 0, "with_submission": 0})
+        self.assertIn("hook_misses", data["report"]["retrieval"])
         self.assertEqual(data["report"], self.s.report())
         self.assertEqual(data["stats"], self.s.utility())
         row = next(s for s in data["stats"] if s["id"] == memory)

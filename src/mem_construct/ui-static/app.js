@@ -677,6 +677,7 @@ function recordDetail(record, reload) {
       ["Domains", domainTags(record)],
       ["Task", record.task || "—"],
       ["Revision", h("code", {}, record.revision)],
+      ["Deliveries", `${record.deliveries} lookups delivered this record`],
       record.previous ? ["Status before forget", record.previous] : null,
       record.replaced_by ? ["Replaced by", `#${record.replaced_by}`] : null,
       ["Proposed check", commandList(record.proposed_check)],
@@ -751,14 +752,17 @@ function smallTable(title, rows) {
 async function metricsView() {
   const data = await projectApi("metrics");
   const r = data.report;
-  const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes;
+  const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
   const section = h("section", {}, h("h1", {}, "Metrics"),
     h("p", { class: "muted" }, "These numbers come from this store only: the same data as memc report and memc stats."));
   section.append(h("div", { class: "stats", role: "list" },
     stat("Tasks", tasks.total, `${tasks.from_hook} from the prompt hook, ${tasks.prompts} prompts`),
     stat("Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`, `${ratio(outcomes.judged, tasks.total)} of the tasks`),
     stat("Lookups that delivered a record", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`, `${ratio(retrieval.hook_lookups_with_records, retrieval.hook_lookups)} of the hook lookups`),
+    stat("Missed lookups", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`, `Hook lookups that had an in-scope record and delivered none. ${retrieval.hook_lookups_counted} of ${retrieval.hook_lookups} lookups have this count.`),
     stat("Agent searches", retrieval.agent_searches, `${retrieval.tasks_with_repeat_searches} tasks searched more than once`),
+    stat("Tasks without a domain", tasks.no_domain, `${tasks.no_domain_with_issue_key} start with an issue key. ${tasks.domains_from_recall} other tasks took domains from a later lookup.`),
+    stat("Submit reminders", `${reminders.with_submission} of ${reminders.sent}`, "Reminded tasks that then submitted a record"),
     stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
     stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
     stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from memc outcome"),

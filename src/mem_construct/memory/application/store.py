@@ -1251,10 +1251,16 @@ class Store:
             return result
 
     def _count_in_scope_records(self, scopes: Sequence[str]) -> int:
-        """Count the active records that share a domain family with the lookup scopes."""
+        """Count the active records that the lookup can find by its scopes.
+
+        A lookup with domains can find the records of their families. A lookup without a
+        domain searches the whole store, so it can find each active record.
+        """
         wanted = self._families(set(scopes) - {"unknown", "project"})
         if not wanted:
-            return 0
+            return self.one("SELECT count(*) AS n FROM memories WHERE status='active'")[
+                "n"
+            ]
 
         in_family = wanted | {k for k in self.nodes if self._families([k]) & wanted}
         return self.db.execute(

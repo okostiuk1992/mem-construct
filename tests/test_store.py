@@ -547,8 +547,9 @@ class ReportTests(ProjectFixture):
                 "hook_lookups": 3,
                 "hook_lookups_with_records": 2,
                 "hook_lookups_counted": 3,
-                "hook_lookups_with_in_scope_records": 2,
-                "hook_misses": 0,
+                # "Tidy the readme" names no domain, so each active record is in scope.
+                "hook_lookups_with_in_scope_records": 3,
+                "hook_misses": 1,
                 "agent_searches": 3,
                 "tasks_with_repeat_searches": 1,
                 "active_records_never_delivered": 1,
@@ -584,10 +585,9 @@ class ReportTests(ProjectFixture):
     def test_report_separates_misses_from_lookups_without_records(self):
         self.prompt("empty", "t1", "Fix a refund")
         self.record("Refunds need a reason code.", "r")
-        self.prompt("miss", "t1", "Fix the billing export")
+        # A lookup without a domain can find each active record, but its words find none.
+        self.prompt("miss", "t1", "Read APS-504.")
         self.prompt("hit", "t1", "Fix a refund reason")
-        # The ranking delivers a record of the domain family, so set a miss directly.
-        self.s.db.execute("UPDATE events SET records='[]' WHERE task='miss'")
         # A lookup of an older store has no in-scope count.
         self.s.db.execute("DELETE FROM lookup_coverage WHERE task='hit'")
         self.s.db.commit()

@@ -1596,6 +1596,24 @@ class Store:
 
         return result
 
+    def _dismissed_tasks(self) -> set[str]:
+        """Return the tasks that need no verdict.
+
+        The user dismissed them, or they are chat-only. A chat-only task is dismissed
+        until the user restores it.
+        """
+        dismissed = {
+            row[0] for row in self.db.execute("SELECT task FROM dismissed_tasks")
+        }
+        restored = {
+            row[0] for row in self.db.execute("SELECT task FROM restored_tasks")
+        }
+        chat_only = {
+            row[0]
+            for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
+        }
+        return dismissed | (chat_only - restored)
+
     def task_list(self) -> list[TaskListItem]:
         """Return each task with its first query, lookups, deliveries, and verdict.
 
@@ -1619,12 +1637,7 @@ class Store:
             for row in self.db.execute("SELECT * FROM proposed_outcomes")
         }
 
-        dismissed = {
-            row[0] for row in self.db.execute("SELECT task FROM dismissed_tasks")
-        }
-        restored = {
-            row[0] for row in self.db.execute("SELECT task FROM restored_tasks")
-        }
+        dismissed = self._dismissed_tasks()
         chat_only = {
             row[0]
             for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
@@ -1658,9 +1671,7 @@ class Store:
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,
                     proposed_verdict=proposals.get(row["id"]),
-                    # A chat-only task is dismissed until the user restores it.
-                    dismissed=row["id"] in dismissed
-                    or (row["id"] in chat_only and row["id"] not in restored),
+                    dismissed=row["id"] in dismissed,
                     chat_only=row["id"] in chat_only,
                 )
             )

@@ -25,22 +25,30 @@ class StopHookFixture(RepositoryFixture):
             "MEMORY_AGENT_VERDICTS": "off",
         }
 
-    def prompt(self, session: str = "s1", env=None) -> None:
+    def prompt(
+        self,
+        session: str = "s1",
+        env=None,
+        text: str = "Fix the billing rounding.",
+        cwd=None,
+    ) -> None:
+        cwd = cwd or self.main
         request = {
-            "cwd": str(self.main),
+            "cwd": str(cwd),
             "session_id": session,
             "turn_id": "turn-1",
             "hook_event_name": "UserPromptSubmit",
-            "prompt": "Fix the billing rounding.",
+            "prompt": text,
             "transcript_path": None,
         }
-        run = self.cli(self.main, "hook", stdin=json.dumps(request), env=env or self.on)
+        run = self.cli(cwd, "hook", stdin=json.dumps(request), env=env or self.on)
         self.assertEqual(run.returncode, 0, run.stderr)
 
-    def stop(self, session: str = "s1", active=False, env=None, **extra):
+    def stop(self, session: str = "s1", active=False, env=None, cwd=None, **extra):
+        cwd = cwd or self.main
         # The fields of the Codex stop.command.input schema.
         request = {
-            "cwd": str(self.main),
+            "cwd": str(cwd),
             "session_id": session,
             "turn_id": "turn-1",
             "hook_event_name": "Stop",
@@ -51,9 +59,7 @@ class StopHookFixture(RepositoryFixture):
             "transcript_path": None,
             **extra,
         }
-        return self.cli(
-            self.main, "hook", stdin=json.dumps(request), env=env or self.on
-        )
+        return self.cli(cwd, "hook", stdin=json.dumps(request), env=env or self.on)
 
     def change(self) -> None:
         (self.main / "billing.py").write_text("ROUND = 2\n")
@@ -349,27 +355,9 @@ class ChangedFilesLabelTests(StopHookFixture):
             "MEMORY_AGENT_VERDICTS": "off",
         }
 
-    def ask(self, text: str, session: str = "s1", cwd=None) -> None:
-        request = {
-            "cwd": str(cwd or self.main),
-            "session_id": session,
-            "turn_id": "turn-1",
-            "hook_event_name": "UserPromptSubmit",
-            "prompt": text,
-        }
-        run = self.cli(cwd or self.main, "hook", stdin=json.dumps(request), env=self.on)
-        self.assertEqual(run.returncode, 0, run.stderr)
-
-    def end(self, session: str = "s1", cwd=None, env=None) -> str:
-        request = {
-            "cwd": str(cwd or self.main),
-            "session_id": session,
-            "hook_event_name": "Stop",
-            "stop_hook_active": False,
-        }
-        run = self.cli(
-            cwd or self.main, "hook", stdin=json.dumps(request), env=env or self.on
-        )
+    def end(self, session: str = "s1", cwd=None) -> str:
+        """End a turn with both stop requests off, and return the hook output."""
+        run = self.stop(session, env=self.off, cwd=cwd)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
@@ -395,7 +383,7 @@ class ChangedFilesLabelTests(StopHookFixture):
             ("py", "billing/invoice_export.py"),
             ("tf", "infra/billing/main.tf"),
         ):
-            self.ask("Read APS-504.", session)
+            self.prompt(session, text="Read APS-504.")
             self.write(path)
             run = self.cli(
                 self.main, "submit", session, f"A {session} note.", "Seen.", env=self.on
@@ -415,7 +403,7 @@ class ChangedFilesLabelTests(StopHookFixture):
             (self.main / path).unlink()
 
     def test_the_mcp_submit_tool_labels_the_task_first(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("shipping/rates.ts")
         [(error, text)] = mcp_calls(
             self.main,
@@ -431,31 +419,31 @@ class ChangedFilesLabelTests(StopHookFixture):
         self.assertEqual(self.labels()["scopes"], ["shipping"])
 
     def test_the_stop_hook_labels_with_both_requests_off(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("billing/export.ts")
-        self.assertEqual(self.end(env=self.off), "")
+        self.assertEqual(self.end(), "")
         self.assertEqual(self.labels()["scope_source"], "changed_files")
         with closing(sqlite3.connect(self.folder / "store.sqlite3")) as db:
             stop = db.execute("SELECT worked FROM task_stops WHERE task='s1'")
             self.assertEqual(stop.fetchone(), (1,))
 
     def test_a_retry_of_the_stop_event_changes_nothing(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("billing/export.ts")
-        self.end(env=self.off)
+        self.end()
         first = self.labels()
-        self.end(env=self.off)
+        self.end()
         self.assertEqual(self.labels(), first)
 
     def test_a_chat_without_changes_keeps_the_task_without_a_domain(self):
-        self.ask("Read APS-504.")
-        self.end(env=self.off)
+        self.prompt(text="Read APS-504.")
+        self.end()
         self.assertEqual(self.labels()["scopes"], ["unknown"])
 
     def test_a_prompt_label_stays_and_the_report_counts_a_disagreement(self):
-        self.ask("Fix the billing rounding.")
+        self.prompt()
         self.write("shipping/rates.ts")
-        self.end(env=self.off)
+        self.end()
         labels = self.labels()
         self.assertEqual(
             (labels["scopes"], labels["scope_source"], labels["changed_scopes"]),
@@ -464,18 +452,18 @@ class ChangedFilesLabelTests(StopHookFixture):
         self.assertEqual(self.report()["prompt_label_disagreed"], 1)
 
     def test_the_changed_files_confirm_or_replace_a_recall_label(self):
-        self.ask("Read APS-504.", "confirmed")
+        self.prompt("confirmed", text="Read APS-504.")
         self.cli(
             self.main, "recall", "confirmed", "Fix the billing export.", env=self.on
         )
-        self.ask("Read APS-505.", "replaced")
+        self.prompt("replaced", text="Read APS-505.")
         self.cli(
             self.main, "recall", "replaced", "Fix the shipping label.", env=self.on
         )
         self.assertEqual(self.labels("replaced")["scope_source"], "recall")
         self.write("billing/export.ts")
-        self.end("confirmed", env=self.off)
-        self.end("replaced", env=self.off)
+        self.end("confirmed")
+        self.end("replaced")
 
         labels = self.labels("replaced")
         self.assertEqual(
@@ -494,7 +482,7 @@ class ChangedFilesLabelTests(StopHookFixture):
 
         # More files can update the label. It keeps the provisional label.
         self.write("shipping/a.ts", "shipping/b.ts", "shipping/c.ts")
-        self.end("replaced", env=self.off)
+        self.end("replaced")
         labels = self.labels("replaced")
         self.assertEqual(
             (labels["scopes"], labels["provisional_scopes"]),
@@ -503,40 +491,40 @@ class ChangedFilesLabelTests(StopHookFixture):
         self.assertEqual(self.report()["provisional_confirmed"]["recall"], 2)
 
     def test_a_store_without_the_start_head_uses_the_worktree_changes(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("shipping/rates.ts")
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-q", "-m", "Rates")
         self.write("billing/export.ts")
         with closing(sqlite3.connect(self.folder / "store.sqlite3")) as db, db:
             db.execute("DROP TABLE task_heads")
-        self.end(env=self.off)
+        self.end()
         self.assertEqual(self.labels()["scopes"], ["billing"])
 
     def test_the_committed_and_the_worktree_changes_count_from_the_start(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("shipping/rates.ts", "shipping/fees.ts")
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-q", "-m", "Rates")
         self.write("billing/export.ts")
-        self.end(env=self.off)
+        self.end()
         self.assertEqual(self.labels()["scopes"], ["shipping"])
 
     def test_more_than_fifty_files_give_no_label(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write(*(f"billing/part_{n}.ts" for n in range(51)))
-        self.end(env=self.off)
+        self.end()
         self.assertEqual(self.labels()["scopes"], ["unknown"])
 
     def test_no_label_when_no_domain_has_half_of_the_paths(self):
-        self.ask("Read APS-504.")
+        self.prompt(text="Read APS-504.")
         self.write("billing/a.ts", "shipping/b.ts", "returns/c.ts", "docs/notes.ts")
-        self.end(env=self.off)
+        self.end()
         self.assertEqual(self.labels()["scopes"], ["unknown"])
 
     def test_each_worktree_reads_only_its_own_changes(self):
-        self.ask("Read APS-504.", cwd=self.linked)
+        self.prompt(text="Read APS-504.", cwd=self.linked)
         self.write("shipping/rates.ts")
         self.write("billing/export.ts", root=self.linked)
-        self.end(cwd=self.linked, env=self.off)
+        self.end(cwd=self.linked)
         self.assertEqual(self.labels()["scopes"], ["billing"])

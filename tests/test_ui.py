@@ -689,6 +689,42 @@ class HandlerTests(ProjectFixture):
 
     # Metrics and the benchmark report.
 
+    def test_tasks_list_and_verdicts(self):
+        memory = self.record("Refunds round down.", "r")
+        self.s.recall("new", "refund rounding")
+        self.s.recall("new", "refund rounding again")
+
+        tasks = self.api("GET", "tasks").json()
+        self.assertEqual([t["id"] for t in tasks], ["new", "old"])
+        first = tasks[0]
+        self.assertEqual(
+            (first["first_query"], first["lookups"], first["delivered"]),
+            ("refund rounding", 2, [memory]),
+        )
+        self.assertIsNone(first["verdict"])
+        self.assertEqual((tasks[1]["lookups"], tasks[1]["first_query"]), (0, None))
+
+        def verdict(body):
+            return self.api("POST", "tasks/outcome", body)
+
+        reply = verdict({"task": "new", "verdict": "pass", "evidence": "Tests pass."})
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertEqual(
+            reply.json()["verdict"], {"success": True, "evidence": "Tests pass."}
+        )
+        changed = verdict({"task": "new", "verdict": "fail", "evidence": "A bug."})
+        self.assertEqual(changed.json()["verdict"]["success"], False)
+        self.assertEqual(self.s.report()["outcomes"]["failed"], 1)
+
+        self.assertEqual(verdict({"task": "new", "verdict": "pass"}).status, 400)
+        self.assertEqual(
+            verdict({"task": "new", "verdict": "maybe", "evidence": "x"}).status, 400
+        )
+        self.assertEqual(
+            verdict({"task": "nope", "verdict": "pass", "evidence": "x"}).status, 404
+        )
+        self.assertEqual(verdict({"verdict": "pass", "evidence": "x"}).status, 400)
+
     def test_metrics(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")

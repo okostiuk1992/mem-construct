@@ -34,7 +34,7 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.domain.records import KINDS, STATUSES
 from mem_construct.workspace.infrastructure.settings import apply_settings
-from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store import Store, TaskListItem
 from mem_construct.memory.infrastructure.database import store_summary
 
 STATIC_FILES = {
@@ -47,6 +47,7 @@ STATIC_FILES = {
 EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
 CHECK_PURPOSES = ("proposed", "saved")
+VERDICTS = ("pass", "fail")
 BODY_MAX_BYTES = 64_000
 SEARCH_MAX_CHARS = 200
 ALIAS_DECISIONS_MAX = 200
@@ -475,6 +476,13 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["metrics"] and get:
             return self.send_json(HTTPStatus.OK, self.metrics(digest))
+        if parts == ["tasks"] and get:
+            return self.send_json(HTTPStatus.OK, self.tasks(digest))
+        # The task ID is in the body. A session ID is free text, not a path segment.
+        if parts == ["tasks", "outcome"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.record_outcome(digest, self.body())
+            )
 
         if len(parts) >= 2 and parts[0] == "records":
             if not parts[1].isdigit() or not parts[1].isascii():
@@ -593,6 +601,28 @@ class Handler(BaseHTTPRequestHandler):
                 "stats": store.utility(),
                 "benchmark_report": self.server.benchmark_report is not None,
             }
+
+    def tasks(self, digest: str) -> list[TaskListItem]:
+        with self.server.open_store(digest, vectors=False) as store:
+            return store.task_list()
+
+    def record_outcome(self, digest: str, body: dict) -> TaskListItem:
+        """Record or change the verdict of a task. The verdict trains the recall policy."""
+        task = text_value(body, "task", 200)
+        verdict = choice_value(body, "verdict", VERDICTS)
+        evidence = text_value(body, "evidence", 4000)
+        if task is None or verdict is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a verdict.")
+        if evidence is None:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST, "Give evidence: what you checked."
+            )
+
+        with self.server.open_store(digest, vectors=False) as store:
+            if not any(item["id"] == task for item in store.task_list()):
+                raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
+            store.outcome(task, verdict == "pass", evidence)
+            return next(item for item in store.task_list() if item["id"] == task)
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:
         expect = choice_value(body, "expect", EXPECTED_STATUSES)

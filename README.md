@@ -187,7 +187,7 @@ mem-construct report
 | `outcomes` | Tasks with a recorded verdict, and the tasks that passed or failed. |
 | `aliases` | Alias proposals for each status. |
 
-An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts. Without `outcome`, the `outcomes` section stays at zero.
+An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts. Without `outcome` or the **Tasks** page of the UI, the `outcomes` section stays at zero.
 
 Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history. Completion of a Codex turn alone earns no reward.
 
@@ -231,6 +231,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
 | Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
+| Tasks | Each task, the latest first, with its domains, first query, lookups, and delivered records. Select a row to record or change its verdict with evidence. A verdict trains the recall policy. |
 | Metrics | The data of `report` and `stats`, and the pass rate of the tasks that received each record. A pass rate shows association only. |
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.

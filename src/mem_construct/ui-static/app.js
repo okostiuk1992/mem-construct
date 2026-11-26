@@ -2,7 +2,7 @@
 // Agents write the record text, so the page inserts it only as text, never as HTML.
 "use strict";
 
-const VIEWS = ["projects", "review", "records", "aliases", "metrics"];
+const VIEWS = ["projects", "review", "records", "aliases", "tasks", "metrics"];
 const STATUSES = ["candidate", "active", "superseded", "forgotten"];
 const HARNESS = "https://github.com/okostiuk1992/memory-harness";
 const THEMES = ["auto", "light", "dark"];
@@ -14,6 +14,7 @@ const state = {
   catalog: null,
   skipped: new Set(),
   openRecord: null,
+  openTask: null,
   filters: { status: "", kind: "", domain: "", q: "" },
   renderCount: 0,
 };
@@ -735,6 +736,86 @@ async function aliasesView() {
   return section;
 }
 
+// Tasks and their verdicts.
+
+function verdictTag(verdict) {
+  if (!verdict) return tag("no verdict");
+  return verdict.success ? tag("pass", "active") : tag("fail", "forgotten");
+}
+
+async function tasksView() {
+  const section = h("section", {}, h("h1", {}, "Tasks"),
+    h("p", { class: "muted" }, "Each task that the prompt hook or an agent search started. Record a verdict after you check the result of a task."));
+  const list = h("div", {});
+  section.append(list);
+
+  async function load() {
+    const tasks = await projectApi("tasks");
+    list.replaceChildren(taskTable(tasks, load));
+  }
+  await load();
+  return section;
+}
+
+function taskTable(tasks, reload) {
+  if (!tasks.length) return empty("No task yet. The prompt hook starts a task for each agent session.");
+  const body = h("tbody", {});
+  for (const task of tasks) {
+    const isOpen = state.openTask === task.id;
+    const row = h("tr", {
+      class: isOpen ? "selectable open" : "selectable",
+      tabindex: "0",
+      "aria-expanded": isOpen ? "true" : "false",
+    },
+    h("td", { "data-label": "Task" }, h("code", { title: task.id }, task.id.slice(0, 8))),
+    h("td", { "data-label": "Domains" }, h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))),
+    h("td", { "data-label": "First query" }, task.first_query || "—"),
+    h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
+    h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
+    h("td", { "data-label": "Verdict" }, verdictTag(task.verdict)));
+    const toggle = () => {
+      state.openTask = isOpen ? null : task.id;
+      reload();
+    };
+    row.addEventListener("click", toggle);
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
+    });
+    body.append(row);
+    if (isOpen) body.append(h("tr", { class: "detail" }, h("td", { colspan: "6" }, taskDetail(task, reload))));
+  }
+  return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+    h("caption", {}, `${counted(tasks.length, "task", "tasks")}. The latest lookup comes first. Select a row to record its verdict.`),
+    h("thead", {}, h("tr", {}, ["Task", "Domains", "First query", "Lookups", "Delivered", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
+    body));
+}
+
+function taskDetail(task, reload) {
+  const evidence = textField("Evidence: what you checked", task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
+  const record = (verdict) => (event) => act(event.currentTarget, async () => {
+    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: evidence.input.value } });
+    say(`Task ${task.id.slice(0, 8)} has the verdict ${verdict}.`);
+    reload();
+  });
+  return h("div", { class: "card" },
+    h("div", { class: "card-head" }, h("h3", {}, "Task"), verdictTag(task.verdict)),
+    facts([
+      ["ID", h("code", {}, task.id)],
+      ["Kind", task.kind],
+      ["Domains", h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))],
+      task.scope_source === "recall" ? ["Domain source", "A later lookup named the domains."] : null,
+      ["First query", optional(task.first_query)],
+      ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
+      ["Verdict evidence", optional(task.verdict && task.verdict.evidence)],
+    ]),
+    h("div", { class: "callout calm" },
+      h("p", {}, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
+    evidence.label,
+    h("div", { class: "actions" },
+      h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
+      h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail")));
+}
+
 // Metrics.
 
 // Write a count with the singular or plural form of its noun.
@@ -773,11 +854,11 @@ async function metricsView() {
     stat("Submit reminders", `${reminders.with_submission} of ${reminders.sent}`, "Reminded tasks that then submitted a record"),
     stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
     stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
-    stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from memc outcome"),
+    stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from the Tasks page or memc outcome"),
     stat("Records that no lookup delivered", retrieval.active_records_never_delivered, "Active records")));
   if (!outcomes.judged) {
     section.append(h("div", { class: "callout calm" },
-      h("p", {}, "No task has a verdict yet. Pass rates need verdicts. Record one with this command:"),
+      h("p", {}, "No task has a verdict yet. Pass rates need verdicts. Record one on the ", h("a", { href: `#/${state.digest}/tasks` }, "Tasks"), " page, or with this command:"),
       h("code", {}, "memc outcome TASK pass 'What you checked.'")));
   }
   section.append(h("div", { class: "grid2" },
@@ -823,6 +904,7 @@ const RENDERERS = {
   review: reviewView,
   records: recordsView,
   aliases: aliasesView,
+  tasks: tasksView,
   metrics: metricsView,
 };
 

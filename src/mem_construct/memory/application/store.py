@@ -141,6 +141,26 @@ class RecallResult(TypedDict):
     vector_scores: NotRequired[dict[str, float]]
 
 
+class TaskVerdict(TypedDict):
+    success: bool
+    evidence: str
+
+
+class TaskListItem(TypedDict):
+    id: str
+    kind: str
+    scopes: list[str]
+    scope_source: str | None
+    first_query: str | None
+    lookups: int
+    delivered: list[int]
+    verdict: TaskVerdict | None
+
+
+# The task list shows the start of the first query. The full text stays in the store.
+FIRST_QUERY_PREVIEW = 300
+
+
 class Store:
     def __init__(
         self,
@@ -1505,6 +1525,50 @@ class Store:
             )
 
         return result
+
+    def task_list(self) -> list[TaskListItem]:
+        """Return each task with its first query, lookups, deliveries, and verdict.
+
+        The task with the latest lookup comes first. A task without a lookup comes last.
+        """
+        delivered: dict[str, set[int]] = {}
+        for task, memory in self.db.execute(
+            "SELECT e.task,j.value FROM events e,json_each(e.records) j"
+        ):
+            delivered.setdefault(task, set()).add(memory)
+
+        items = []
+        for row in self.db.execute(
+            """SELECT t.id,t.labels,o.success,o.evidence,
+            (SELECT json_extract(result,'$.query') FROM events
+             WHERE task=t.id ORDER BY seq LIMIT 1) AS first_query,
+            (SELECT count(*) FROM events WHERE task=t.id) AS lookups,
+            (SELECT max(seq) FROM events WHERE task=t.id) AS last_seq
+            FROM tasks t LEFT JOIN outcomes o ON o.task=t.id
+            ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
+        ):
+            labels = json.loads(row["labels"])
+            first_query = row["first_query"]
+            verdict = (
+                None
+                if row["success"] is None
+                else TaskVerdict(success=bool(row["success"]), evidence=row["evidence"])
+            )
+            items.append(
+                TaskListItem(
+                    id=row["id"],
+                    kind=labels["kind"],
+                    scopes=labels["scopes"],
+                    scope_source=labels.get("scope_source"),
+                    first_query=first_query[:FIRST_QUERY_PREVIEW]
+                    if first_query
+                    else None,
+                    lookups=row["lookups"],
+                    delivered=sorted(delivered.get(row["id"], ())),
+                    verdict=verdict,
+                )
+            )
+        return items
 
     def outcome(
         self,

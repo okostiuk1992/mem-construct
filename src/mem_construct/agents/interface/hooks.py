@@ -6,6 +6,7 @@ returns the reply for the agent.
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
@@ -29,6 +30,8 @@ MEMORY_POLICY = (
     "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
     "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
 )
+# An issue key of Jira and similar trackers, for example APS-504.
+ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
 
 
 def has_rule(result: RecallResult) -> bool:
@@ -47,6 +50,15 @@ def memory_data(result: RecallResult) -> str:
 def context(result: RecallResult) -> str:
     guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
     return guidance + "\nProject memory:\n" + memory_data(result)
+
+
+def issue_request(task: str, issue: str) -> str:
+    """Ask for a lookup with the issue text, because the issue key names no domain."""
+    return (
+        f"This prompt names issue {issue}, but no catalog domain. After you read the issue, "
+        f"call the {SERVER} recall tool once with task {task}. Use the issue summary and "
+        "acceptance criteria as the query."
+    )
 
 
 def alias_request(task: str, nodes: dict) -> str:
@@ -156,7 +168,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     ask_aliases = domain_proposals_setting()
     store = Store(project)
     prompt = payload["prompt"]
-    store.start(task, prompt)
+    labels = store.start(task, prompt)
     store.record_host_turn(
         task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
     )
@@ -164,7 +176,11 @@ def hook(request: object, *, host: str = "codex") -> str:
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
 
-    # The task keeps the labels of its first prompt. Classify this prompt again.
+    issue = ISSUE_KEY.search(prompt)
+    if issue and labels["scopes"] == ["unknown"]:
+        text += "\n" + issue_request(task, issue.group())
+
+    # A task with domains keeps the labels of its first prompt. Classify this prompt again.
     if ask_aliases and store.nodes:
         if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
             text += "\n" + alias_request(task, store.nodes)

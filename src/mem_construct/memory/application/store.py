@@ -24,6 +24,7 @@ from mem_construct.classification.domain.catalog import (
     scope_ids,
     scope_text,
     tagged_scopes,
+    takes_lookup_domains,
     terms,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
@@ -1212,6 +1213,15 @@ class Store:
             }
             if vector_scores:
                 result["vector_scores"] = vector_scores
+
+            if seq and takes_lookup_domains(labels, scopes):
+                # A first prompt such as an issue key names no domain. The task takes the
+                # domains of the first later lookup that names them.
+                relabeled = {**labels, "scopes": scopes, "scope_source": "recall"}
+                self.db.execute(
+                    "UPDATE tasks SET labels=? WHERE id=?",
+                    (json.dumps(relabeled), task),
+                )
 
             self.db.execute(
                 "INSERT INTO events(task,event,state,action,records,result) VALUES(?,?,?,?,?,?)",

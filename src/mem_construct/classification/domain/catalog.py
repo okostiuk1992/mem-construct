@@ -2,7 +2,7 @@
 
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 # The frozen classifier: keywords first, then module names as weak evidence when the
@@ -265,3 +265,9 @@ def classify(
     result["requested_scopes"] = requested
     result["latency_ms"] = round((time.monotonic() - start) * 1000, 2)
     return result
+
+
+def takes_lookup_domains(labels: Mapping[str, Any], scopes: Sequence[str]) -> bool:
+    """Whether a task without a domain takes the domains that a lookup found."""
+    has_no_domain = labels["scopes"] == ["unknown"]
+    return has_no_domain and bool(scopes) and "unknown" not in scopes

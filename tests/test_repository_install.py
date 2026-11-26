@@ -969,6 +969,76 @@ class AliasProposalTests(RepositoryFixture):
         self.assertNotIn("propose_aliases", names)
 
 
+class IssueFirstTests(RepositoryFixture):
+    """A task that starts with an issue key takes the domains of a later lookup."""
+
+    def setUp(self):
+        super().setUp()
+        atomic(
+            self.folder / SETTINGS_FILE,
+            settings_text("default", {"MEMORY_CATALOG": str(self.catalog)}),
+        )
+
+    def prompt(self, session, turn, text):
+        request = {
+            "cwd": str(self.main),
+            "session_id": session,
+            "turn_id": turn,
+            "prompt": text,
+        }
+        run = self.cli(self.main, "hook", stdin=json.dumps(request))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
+
+    def labels(self, task):
+        store = Store(self.main, self.base / "state", vectors=False)
+        self.addCleanup(store.db.close)
+        row = store.db.execute("SELECT labels FROM tasks WHERE id=?", (task,))
+        return json.loads(row.fetchone()[0])
+
+    def test_an_issue_key_without_a_domain_asks_for_a_lookup_with_the_issue(self):
+        text = self.prompt("s1", "t1", "Read APS-504 and pick its domains.")
+        self.assertIn("names issue APS-504", text)
+        self.assertIn("recall tool once with task s1", text)
+        self.assertEqual(self.labels("s1")["scopes"], ["unknown"])
+
+        run = self.cli(self.main, "recall", "s1", "Unify the billing rounding label.")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        labels = self.labels("s1")
+        self.assertEqual(
+            (labels["scopes"], labels["scope_source"]), (["billing"], "recall")
+        )
+        self.assertNotIn("names issue", self.prompt("s1", "t2", "Close APS-504."))
+
+    def test_no_issue_request_when_the_prompt_names_a_domain(self):
+        text = self.prompt("s1", "t1", "Fix APS-504 in the billing export.")
+        self.assertNotIn("names issue", text)
+        self.assertEqual(self.labels("s1")["scopes"], ["billing"])
+
+    def test_a_lookup_without_a_domain_keeps_the_task_without_one(self):
+        self.prompt("s1", "t1", "Read APS-504.")
+        run = self.cli(self.main, "recall", "s1", "Unify the recall label.")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.labels("s1")["scopes"], ["unknown"])
+
+    def test_a_labeled_task_keeps_its_first_domains(self):
+        self.catalog.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "domains": [
+                        {"id": "billing", "name": "Billing"},
+                        {"id": "shipping", "name": "Shipping"},
+                    ],
+                }
+            )
+        )
+        self.prompt("s1", "t1", "Fix the billing export.")
+        run = self.cli(self.main, "recall", "s1", "Check the shipping label.")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.labels("s1")["scopes"], ["billing"])
+
+
 class CatalogCheckTests(RepositoryFixture):
     """catalog-check, the warning about a hidden catalog, and the command path."""
 

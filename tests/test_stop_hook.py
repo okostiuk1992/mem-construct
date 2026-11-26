@@ -17,7 +17,12 @@ from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
 class StopHookFixture(RepositoryFixture):
     def setUp(self):
         super().setUp()
-        self.on = {**self.env, "MEMORY_SUBMIT_REMINDER": "on"}
+        # Both requests are on by default. Each test class tests one of them.
+        self.on = {
+            **self.env,
+            "MEMORY_SUBMIT_REMINDER": "on",
+            "MEMORY_AGENT_VERDICTS": "off",
+        }
 
     def prompt(self, session: str = "s1", env=None) -> None:
         request = {
@@ -107,10 +112,20 @@ class StopHookTests(StopHookFixture):
         self.commit()
         self.assertEqual(self.stop().stdout, "")
 
-    def test_the_setting_is_off_by_default(self):
+    def test_both_requests_are_on_by_default_and_each_can_be_off(self):
         self.prompt(env=self.env)
         self.change()
-        self.assertEqual(self.stop(env=self.env).stdout, "")
+        reason = json.loads(self.stop(env=self.env).stdout)["reason"]
+        self.assertIn("submit tool", reason)
+        self.assertIn("propose_verdict tool", reason)
+
+        off = {
+            **self.env,
+            "MEMORY_SUBMIT_REMINDER": "off",
+            "MEMORY_AGENT_VERDICTS": "off",
+        }
+        self.prompt("s2", env=off)
+        self.assertEqual(self.stop("s2", env=off).stdout, "")
         bad = {**self.env, "MEMORY_SUBMIT_REMINDER": "yes"}
         run = self.stop(env=bad)
         self.assertEqual((run.returncode, run.stdout), (0, ""))
@@ -228,7 +243,11 @@ class StopHookInstallTests(RepositoryFixture):
 class AgentVerdictTests(StopHookFixture):
     def setUp(self):
         super().setUp()
-        self.on = {**self.env, "MEMORY_AGENT_VERDICTS": "on"}
+        self.on = {
+            **self.env,
+            "MEMORY_AGENT_VERDICTS": "on",
+            "MEMORY_SUBMIT_REMINDER": "off",
+        }
 
     def tools(self, env, calls=()):
         async def exercise():
@@ -281,6 +300,8 @@ class AgentVerdictTests(StopHookFixture):
         self.change()
         self.assertEqual(self.stop().stdout, "")
 
-    def test_the_tool_needs_the_setting(self):
+    def test_the_tool_is_on_by_default_and_can_be_off(self):
         names, _ = self.tools(self.env)
+        self.assertIn("propose_verdict", names)
+        names, _ = self.tools({**self.env, "MEMORY_AGENT_VERDICTS": "off"})
         self.assertNotIn("propose_verdict", names)

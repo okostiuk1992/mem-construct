@@ -457,8 +457,10 @@ class IntegrationTests(ProjectFixture):
             ):
                 await client.initialize()
                 tools = await client.list_tools()
+                # propose_verdict is on by default.
                 self.assertEqual(
-                    {tool.name for tool in tools.tools}, {"recall", "submit", "inspect"}
+                    {tool.name for tool in tools.tools},
+                    {"recall", "submit", "inspect", "propose_verdict"},
                 )
 
                 async def call(tool, **args):

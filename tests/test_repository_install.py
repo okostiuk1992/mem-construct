@@ -22,6 +22,7 @@ from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import store_folder
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
+    PROFILES,
     SETTINGS_FILE,
     apply_settings,
     settings_text,
@@ -101,7 +102,10 @@ class RepositoryInstallTests(RepositoryFixture):
             {
                 "version": 1,
                 "profile": "default",
-                "settings": {"MEMORY_CATALOG": str(self.catalog.resolve())},
+                "settings": {
+                    **PROFILES["default"],
+                    "MEMORY_CATALOG": str(self.catalog.resolve()),
+                },
             },
         )
 
@@ -171,7 +175,8 @@ class RepositoryInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--profile", "default")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
-            json.loads((self.folder / SETTINGS_FILE).read_text())["settings"], {}
+            json.loads((self.folder / SETTINGS_FILE).read_text())["settings"],
+            PROFILES["default"],
         )
 
     def test_guarded_profile_without_worker_changes_nothing(self):
@@ -191,7 +196,11 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
             json.loads(run.stdout)["settings"],
-            {"MEMORY_DOMAIN_PROPOSALS": "on", "MEMORY_SUBMIT_REMINDER": "on"},
+            {
+                "MEMORY_AGENT_VERDICTS": "on",
+                "MEMORY_DOMAIN_PROPOSALS": "on",
+                "MEMORY_SUBMIT_REMINDER": "on",
+            },
         )
         doctor = json.loads(self.cli(self.linked, "doctor").stdout)
         self.assertEqual(doctor["problems"], [])
@@ -633,7 +642,10 @@ class RepositoryInstallTests(RepositoryFixture):
         )
         self.cli(self.main, "install", "--profile", "default")
         saved = json.loads((self.folder / SETTINGS_FILE).read_text())["settings"]
-        self.assertEqual(saved, {"MEMORY_CATALOG": str(self.catalog.resolve())})
+        self.assertEqual(
+            saved,
+            {**PROFILES["default"], "MEMORY_CATALOG": str(self.catalog.resolve())},
+        )
 
     def test_catalog_draft(self):
         for name in (
@@ -726,6 +738,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(
             json.loads(run.stdout)["settings"],
             {
+                **PROFILES["default"],
                 "MEMORY_CATALOG": ".memory/domains.json",
                 "MEMORY_SOCKET": str(self.base / "w.sock"),
             },
@@ -741,7 +754,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
             json.loads(run.stdout)["settings"],
-            {"MEMORY_SOCKET": str(self.base / "w.sock")},
+            {**PROFILES["default"], "MEMORY_SOCKET": str(self.base / "w.sock")},
         )
 
     def test_doctor_reports_unreadable_files(self):
@@ -960,7 +973,8 @@ class AliasProposalTests(RepositoryFixture):
             names, _ = self.mcp_tools([])
         finally:
             self.env = saved
-        self.assertEqual(names, {"recall", "submit", "inspect"})
+        # MEMORY_AGENT_VERDICTS is on by default, so propose_verdict stays.
+        self.assertEqual(names, {"recall", "submit", "inspect", "propose_verdict"})
 
     def test_setting_off_adds_no_request_and_no_tool(self):
         atomic(

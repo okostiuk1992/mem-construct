@@ -53,9 +53,15 @@ PROFILE_SETTINGS = (
 # Machine paths, not profile values. A new profile keeps them from the current file.
 MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET")
 PROFILES: dict[str, dict[str, str]] = {
-    "default": {},
-    # The frozen configuration is always in effect. This profile also asks for aliases.
-    "guarded": {"MEMORY_DOMAIN_PROPOSALS": "on", "MEMORY_SUBMIT_REMINDER": "on"},
+    # The frozen configuration is always in effect. Each profile writes the stop hook
+    # requests, so the settings file shows them and a user can turn them off there.
+    "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_AGENT_VERDICTS": "on"},
+    # This profile also asks for aliases.
+    "guarded": {
+        "MEMORY_DOMAIN_PROPOSALS": "on",
+        "MEMORY_SUBMIT_REMINDER": "on",
+        "MEMORY_AGENT_VERDICTS": "on",
+    },
 }
 
 
@@ -77,9 +83,9 @@ def check_fixed_settings() -> None:
             raise ValueError(problem)
 
 
-def switch_setting(key: str) -> bool:
-    """Read an on or off setting. The default is "off"."""
-    value = os.getenv(key, "off")
+def switch_setting(key: str, default: str = "off") -> bool:
+    """Read an on or off setting."""
+    value = os.getenv(key, default)
     if value not in ("off", "on"):
         raise ValueError(f"{key} must be off or on.")
     return value == "on"
@@ -98,7 +104,8 @@ def agent_verdicts_setting() -> bool:
 
     A proposed verdict trains no recall policy until the user confirms or changes it.
     """
-    return switch_setting("MEMORY_AGENT_VERDICTS")
+    # On by default. A proposal changes nothing until the user decides.
+    return switch_setting("MEMORY_AGENT_VERDICTS", "on")
 
 
 def submit_reminder_setting() -> bool:
@@ -106,7 +113,8 @@ def submit_reminder_setting() -> bool:
 
     A submission stays a candidate until the user or a check verifies it.
     """
-    return switch_setting("MEMORY_SUBMIT_REMINDER")
+    # On by default. A submission stays a candidate until it is verified.
+    return switch_setting("MEMORY_SUBMIT_REMINDER", "on")
 
 
 def vector_min_similarity() -> float:

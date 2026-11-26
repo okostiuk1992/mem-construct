@@ -73,8 +73,8 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 
 | Profile | Settings |
 |---|---|
-| `default` | None. The frozen configuration applies. |
-| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on` and `MEMORY_SUBMIT_REMINDER=on`. The frozen configuration applies. |
+| `default` | `MEMORY_SUBMIT_REMINDER=on` and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
+| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`, `MEMORY_SUBMIT_REMINDER=on`, and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
 
 A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values.
 
@@ -132,7 +132,7 @@ The hook sends the request at most once for each task. It sends it only when all
   A task committed when HEAD has new commits on top of the HEAD where the task started. A pull or a checkout that moves HEAD forward from the start also counts. A checkout of a branch without the start HEAD does not count.
 - The agent did not continue because of an earlier stop hook.
 
-A submission is a candidate, so it waits for `review` like other candidates. The setting is `off` by default. The `guarded` profile turns it on. With the setting `off`, the hook ends at once and sends nothing. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
+A submission is a candidate, so it waits for `review` like other candidates. The setting is `on` by default, and both profiles write it to the settings file. Set it to `off` in the settings file to stop the request. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
 
 ### Agent verdicts
 
@@ -151,7 +151,7 @@ mem-construct verdicts reject TASK
 
 `confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 
-The setting is `off` by default, and no profile turns it on. Add `"MEMORY_AGENT_VERDICTS": "on"` to the `settings` object of the settings file, then start a new agent session.
+The setting is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook ends at once and sends nothing.
 
 ### Claude Code
 

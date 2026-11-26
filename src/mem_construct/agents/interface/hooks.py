@@ -6,12 +6,11 @@ returns the reply for the agent.
 
 import json
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
 
-from mem_construct.classification.domain.catalog import classify
+from mem_construct.classification.domain.catalog import ISSUE_KEY, classify
 from mem_construct.agents.infrastructure.install import SERVER
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
@@ -30,8 +29,6 @@ MEMORY_POLICY = (
     "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
     "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
 )
-# An issue key of Jira and similar trackers, for example APS-504.
-ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")
 
 
 def has_rule(result: RecallResult) -> bool:

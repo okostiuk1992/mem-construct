@@ -271,3 +271,7 @@ def takes_lookup_domains(labels: Mapping[str, Any], scopes: Sequence[str]) -> bo
     """Whether a task without a domain takes the domains that a lookup found."""
     has_no_domain = labels["scopes"] == ["unknown"]
     return has_no_domain and bool(scopes) and "unknown" not in scopes
+
+
+# An issue key of Jira and similar trackers, for example APS-504.
+ISSUE_KEY = re.compile(r"\b[A-Z][A-Z0-9]+-\d+\b")

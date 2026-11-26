@@ -535,6 +535,8 @@ class ReportTests(ProjectFixture):
                 "from_hook": 2,
                 "prompts": 3,
                 "no_domain": 1,
+                "no_domain_with_issue_key": 0,
+                "domains_from_recall": 0,
                 "by_domain": None,
             },
         )
@@ -544,6 +546,9 @@ class ReportTests(ProjectFixture):
             {
                 "hook_lookups": 3,
                 "hook_lookups_with_records": 2,
+                "hook_lookups_counted": 3,
+                "hook_lookups_with_in_scope_records": 2,
+                "hook_misses": 0,
                 "agent_searches": 3,
                 "tasks_with_repeat_searches": 1,
                 "active_records_never_delivered": 1,
@@ -570,10 +575,56 @@ class ReportTests(ProjectFixture):
                 "active_with_check": 0,
             },
         )
+        self.assertEqual(report["reminders"], {"sent": 0, "with_submission": 0})
         self.assertEqual(report["outcomes"], {"judged": 1, "passed": 1, "failed": 0})
         self.assertEqual(
             report["aliases"], {"pending": 1, "accepted": 0, "rejected": 0}
         )
+
+    def test_report_separates_misses_from_lookups_without_records(self):
+        self.prompt("empty", "t1", "Fix a refund")
+        self.record("Refunds need a reason code.", "r")
+        self.prompt("miss", "t1", "Fix the billing export")
+        self.prompt("hit", "t1", "Fix a refund reason")
+        # The ranking delivers a record of the domain family, so set a miss directly.
+        self.s.db.execute("UPDATE events SET records='[]' WHERE task='miss'")
+        # A lookup of an older store has no in-scope count.
+        self.s.db.execute("DELETE FROM lookup_coverage WHERE task='hit'")
+        self.s.db.commit()
+
+        retrieval = json.loads(self.cli("report"))["retrieval"]
+        self.assertEqual(
+            {k: retrieval[k] for k in retrieval if k.startswith("hook_")},
+            {
+                "hook_lookups": 3,
+                "hook_lookups_with_records": 1,
+                "hook_lookups_counted": 2,
+                "hook_lookups_with_in_scope_records": 1,
+                "hook_misses": 1,
+            },
+        )
+
+    def test_report_counts_issue_keys_relabels_reminders_and_deliveries(self):
+        refund = self.record("Refunds need a reason code.", "r")
+        self.prompt("ticket", "t1", "Read APS-504.")
+        self.prompt("relabeled", "t1", "Read APS-505.")
+        self.s.recall("relabeled", "Fix a refund reason")
+        self.s.db.execute("INSERT INTO submit_reminders(task) VALUES('ticket')")
+        self.s.db.execute("INSERT INTO submit_reminders(task) VALUES('relabeled')")
+        self.s.db.commit()
+        self.s.submit("relabeled", "Refund codes are numbers.", "Seen.", ["r"])
+
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            (
+                report["tasks"]["no_domain_with_issue_key"],
+                report["tasks"]["domains_from_recall"],
+            ),
+            (1, 1),
+        )
+        self.assertEqual(report["reminders"], {"sent": 2, "with_submission": 1})
+        deliveries = {r["id"]: r["deliveries"] for r in self.s.records()}
+        self.assertEqual(deliveries[refund], 1)
 
     def test_report_counts_a_shared_turn_once(self):
         with patch.dict(os.environ, {"MEMORY_TASK": "bench"}):

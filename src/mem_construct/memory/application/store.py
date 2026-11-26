@@ -16,6 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    ISSUE_KEY,
     KINDS as KIND_WORDS,
     classify,
     label_words,
@@ -481,7 +482,9 @@ class Store:
         for row in self.db.execute(
             """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
-            k.revision AS saved_check_revision FROM memories m
+            k.revision AS saved_check_revision,
+            (SELECT count(*) FROM events e, json_each(e.records) j
+             WHERE j.value=m.id) AS deliveries FROM memories m
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
             LEFT JOIN checks k ON k.memory=m.id ORDER BY m.id"""
@@ -1223,6 +1226,11 @@ class Store:
                     (json.dumps(relabeled), task),
                 )
 
+            # The report separates a miss from a lookup that had no record to find.
+            self.db.execute(
+                "INSERT INTO lookup_coverage(task,event,in_scope_records) VALUES(?,?,?)",
+                (task, event, self._count_in_scope_records(scopes)),
+            )
             self.db.execute(
                 "INSERT INTO events(task,event,state,action,records,result) VALUES(?,?,?,?,?,?)",
                 (
@@ -1236,6 +1244,23 @@ class Store:
             )
 
             return result
+
+    def _count_in_scope_records(self, scopes: Sequence[str]) -> int:
+        """Count the active records that share a domain family with the lookup scopes."""
+
+        def families(ids: Iterable[str]) -> set[str]:
+            return {self.nodes.get(k, {}).get("parent") or k for k in ids}
+
+        wanted = families(set(scopes) - {"unknown", "project"})
+        if not wanted:
+            return 0
+        return sum(
+            1
+            for row in self.db.execute(
+                "SELECT scopes FROM memories WHERE status='active'"
+            )
+            if families(json.loads(row[0])) & wanted
+        )
 
     def head(self) -> str:
         try:
@@ -1287,9 +1312,9 @@ class Store:
         def count(sql: str) -> int:
             return self.db.execute(sql).fetchone()[0]
 
-        labels = [
-            json.loads(row[0]) for row in self.db.execute("SELECT labels FROM tasks")
-        ]
+        task_rows = self.db.execute("SELECT id,labels FROM tasks").fetchall()
+        task_ids = [row[0] for row in task_rows]
+        labels = [json.loads(row[1]) for row in task_rows]
 
         domains: dict[str, int] = {}
         for label in labels:
@@ -1302,10 +1327,28 @@ class Store:
             # Two sessions of one MEMORY_TASK can send the same turn ID, and they
             # share one event. EXISTS counts that event once.
             """SELECT e.task,e.records,EXISTS(SELECT 1 FROM host_turns h
-            WHERE h.task=e.task AND h.turn=e.event) AS hook FROM events e"""
+            WHERE h.task=e.task AND h.turn=e.event) AS hook,
+            l.in_scope_records FROM events e
+            LEFT JOIN lookup_coverage l ON l.task=e.task AND l.event=e.event"""
         ).fetchall()
         hook = [row for row in events if row["hook"]]
         searches = [row for row in events if not row["hook"]]
+        # A lookup from a store older than lookup_coverage has no count.
+        covered = [row for row in hook if row["in_scope_records"] is not None]
+        in_scope = [row for row in covered if row["in_scope_records"]]
+        misses = [row for row in in_scope if not json.loads(row["records"])]
+
+        first_queries = dict(
+            self.db.execute(
+                """SELECT task,json_extract(result,'$.query') FROM events
+                WHERE seq IN (SELECT min(seq) FROM events GROUP BY task)"""
+            ).fetchall()
+        )
+        no_domain_tasks = [
+            task
+            for task, label in zip(task_ids, labels)
+            if label.get("scopes") == ["unknown"]
+        ]
 
         delivered: set[int] = set()
         for row in events:
@@ -1348,6 +1391,14 @@ class Store:
                 "from_hook": count("SELECT count(DISTINCT task) FROM host_turns"),
                 "prompts": count("SELECT count(*) FROM host_turns"),
                 "no_domain": domains.get("unknown", 0),
+                "no_domain_with_issue_key": sum(
+                    1
+                    for task in no_domain_tasks
+                    if ISSUE_KEY.search(first_queries.get(task) or "")
+                ),
+                "domains_from_recall": sum(
+                    1 for label in labels if label.get("scope_source") == "recall"
+                ),
                 "by_domain": dict(
                     sorted(domains.items(), key=lambda item: (-item[1], item[0]))
                 ),
@@ -1357,6 +1408,9 @@ class Store:
                 "hook_lookups_with_records": sum(
                     1 for row in hook if json.loads(row["records"])
                 ),
+                "hook_lookups_counted": len(covered),
+                "hook_lookups_with_in_scope_records": len(in_scope),
+                "hook_misses": len(misses),
                 "agent_searches": len(searches),
                 "tasks_with_repeat_searches": sum(
                     1 for n in per_task.values() if n > 1
@@ -1373,6 +1427,15 @@ class Store:
                 "active_with_check": count(
                     """SELECT count(*) FROM checks c JOIN memories m ON m.id=c.memory
                     WHERE m.status='active'"""
+                ),
+            },
+            "reminders": {
+                "sent": count("SELECT count(*) FROM submit_reminders"),
+                # The hook sends a reminder only to a task without a record, so each
+                # record of such a task came after its reminder.
+                "with_submission": count(
+                    """SELECT count(*) FROM submit_reminders r
+                    WHERE EXISTS(SELECT 1 FROM memories m WHERE m.task=r.task)"""
                 ),
             },
             "outcomes": {

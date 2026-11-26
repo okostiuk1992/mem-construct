@@ -180,9 +180,10 @@ mem-construct report
 
 | Section | Contents |
 |---|---|
-| `tasks` | Tasks, tasks and prompts from the hook, tasks without a domain, and tasks for each domain. |
-| `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. |
+| `tasks` | Tasks, tasks and prompts from the hook, tasks without a domain, and tasks for each domain. `no_domain_with_issue_key` counts tasks without a domain whose first prompt names an issue key. `domains_from_recall` counts tasks that took their domains from a later lookup. |
+| `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. `hook_lookups_counted` counts hook lookups with a stored in-scope count. Lookups of an older store have no count. `hook_lookups_with_in_scope_records` counts lookups when an active record shared a domain family with the lookup. `hook_misses` counts those lookups that delivered no record. |
 | `records` | Records for each status, accepted and rejected candidates, the acceptance rate, and active records with a stored check. |
+| `reminders` | Submit reminders that the stop hook sent, and the reminded tasks that then submitted a record. |
 | `outcomes` | Tasks with a recorded verdict, and the tasks that passed or failed. |
 | `aliases` | Alias proposals for each status. |
 

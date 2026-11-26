@@ -41,6 +41,8 @@ from mem_construct.embedding.infrastructure.embedder import (
 from mem_construct.memory.domain.labels import (
     NO_SCOPE_SOURCE,
     PROVISIONAL_SCOPE_SOURCES,
+    RECALL_SOURCE,
+    RECALL_TAG_SOURCE,
     changed_files_label,
     prompt_named_domain,
 )
@@ -1351,7 +1353,7 @@ class Store:
                 # A first prompt such as an issue key names no domain. The task takes the
                 # domains of the first agent recall that names them, with words or a tag.
                 tagged = tagged_scopes(query, self.nodes) is not None
-                source = "recall_tag" if tagged else "recall"
+                source = RECALL_TAG_SOURCE if tagged else RECALL_SOURCE
                 relabeled = {**labels, "scopes": scopes, "scope_source": source}
                 self.db.execute(
                     "UPDATE tasks SET labels=? WHERE id=?",

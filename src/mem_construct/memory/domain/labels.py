@@ -11,6 +11,13 @@ from typing import Any
 PROMPT_SCOPE_SOURCES = ("rules", "module_name", "explicit_tag")
 # A label from an older store can have no scope source.
 NO_SCOPE_SOURCE = "none"
+# The scope sources of an agent recall, with words or with a domain tag.
+RECALL_SOURCE = "recall"
+RECALL_TAG_SOURCE = "recall_tag"
+# The scope sources of a label that a later step can replace. The changed files of
+# the task can replace them.
+PROVISIONAL_SCOPE_SOURCES = (RECALL_SOURCE, RECALL_TAG_SOURCE)
+CHANGED_FILES_SOURCE = "changed_files"
 
 
 def prompt_named_domain(labels: Mapping[str, Any]) -> bool:
@@ -19,12 +26,6 @@ def prompt_named_domain(labels: Mapping[str, Any]) -> bool:
         labels.get("scopes") != ["unknown"]
         and labels.get("scope_source") in PROMPT_SCOPE_SOURCES
     )
-
-
-# The scope sources of a label that a later step can replace. An agent recall gives
-# them, and the changed files of the task can replace them.
-PROVISIONAL_SCOPE_SOURCES = ("recall", "recall_tag")
-CHANGED_FILES_SOURCE = "changed_files"
 
 
 def changed_files_label(labels: Mapping[str, Any], scopes: list[str]) -> dict[str, Any]:

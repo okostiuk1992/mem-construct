@@ -224,8 +224,9 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
     Each request goes once per task, and only when the task changed the worktree or
-    committed. A task that changed files also takes a label from them. The submit request also needs a task without a record. The hook never
-    asks again in a continuation that a stop hook started.
+    committed. A task that changed files also takes a label from them. The submit
+    request also needs a task without a record. The hook never asks again in a
+    continuation that a stop hook started.
     """
     payload = parse_stop_request(request)
     if payload["stop_hook_active"]:

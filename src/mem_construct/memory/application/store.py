@@ -167,8 +167,10 @@ class TaskListItem(TypedDict):
     delivered: list[int]
     verdict: TaskVerdict | None
     proposed_verdict: ProposedVerdict | None
-    # The user marked the task as one that needs no verdict. The data stays.
+    # The task needs no verdict, so the Tasks page hides it. The data stays.
     dismissed: bool
+    # The stop hook saw the task end turns, and it never changed or committed files.
+    chat_only: bool
 
 
 # The task list shows the start of the first query. The full text stays in the store.
@@ -1620,6 +1622,13 @@ class Store:
         dismissed = {
             row[0] for row in self.db.execute("SELECT task FROM dismissed_tasks")
         }
+        restored = {
+            row[0] for row in self.db.execute("SELECT task FROM restored_tasks")
+        }
+        chat_only = {
+            row[0]
+            for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
+        }
 
         items = []
         for row in self.db.execute(
@@ -1649,7 +1658,10 @@ class Store:
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,
                     proposed_verdict=proposals.get(row["id"]),
-                    dismissed=row["id"] in dismissed,
+                    # A chat-only task is dismissed until the user restores it.
+                    dismissed=row["id"] in dismissed
+                    or (row["id"] in chat_only and row["id"] not in restored),
+                    chat_only=row["id"] in chat_only,
                 )
             )
         return items
@@ -1703,8 +1715,24 @@ class Store:
         except subprocess.CalledProcessError:
             return ""
 
+    def record_stop(self, task: str, worked: bool) -> None:
+        """Record that a turn of the task ended, and whether the task changed files.
+
+        A task that worked once stays a task that worked. An unknown task is ignored.
+        """
+        with self.db:
+            self.db.execute(
+                """INSERT INTO task_stops(task,worked)
+                SELECT id,? FROM tasks WHERE id=?
+                ON CONFLICT(task) DO UPDATE SET worked=max(worked,excluded.worked)""",
+                (int(worked), task),
+            )
+
     def dismiss_task(self, task: str, dismissed: bool) -> None:
-        """Hide a task that needs no verdict, or show it again. Its data stays."""
+        """Hide a task that needs no verdict, or show it again. Its data stays.
+
+        A restore also shows a chat-only task, which is dismissed by default.
+        """
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute(
@@ -1715,8 +1743,12 @@ class Store:
                 self.db.execute(
                     "INSERT OR IGNORE INTO dismissed_tasks(task) VALUES(?)", (task,)
                 )
+                self.db.execute("DELETE FROM restored_tasks WHERE task=?", (task,))
             else:
                 self.db.execute("DELETE FROM dismissed_tasks WHERE task=?", (task,))
+                self.db.execute(
+                    "INSERT OR IGNORE INTO restored_tasks(task) VALUES(?)", (task,)
+                )
 
     def propose_outcome(
         self, task: str, success: bool, evidence: str, check: list[str] | None = None

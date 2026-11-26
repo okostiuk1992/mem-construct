@@ -776,6 +776,18 @@ class HandlerTests(ProjectFixture):
             self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
             self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
 
+    def test_a_chat_only_task_is_dismissed_until_restored(self):
+        self.s.record_stop("old", False)
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
+        self.assertEqual((task["chat_only"], task["dismissed"]), (True, True))
+        reply = self.api("POST", "tasks/dismiss", {"task": "old", "dismissed": False})
+        self.assertEqual(
+            (reply.json()["chat_only"], reply.json()["dismissed"]), (True, False)
+        )
+        reply = self.api("POST", "tasks/dismiss", {"task": "old", "dismissed": True})
+        self.assertTrue(reply.json()["dismissed"])
+        self.s.record_stop("nope", False)  # An unknown task is ignored.
+
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()

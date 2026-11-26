@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REF
 CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS verdict_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS dismissed_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS restored_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ worked INTEGER NOT NULL CHECK(worked IN (0,1)));
 CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));

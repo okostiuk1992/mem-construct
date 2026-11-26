@@ -233,7 +233,10 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
 
     store = Store(project, vectors=False)
     # A task that committed its work leaves a clean worktree.
-    if not (has_changes(store.root) or store.has_task_commits(task)):
+    worked = has_changes(store.root) or store.has_task_commits(task)
+    # A task that never changes or commits files is a chat. It needs no verdict.
+    store.record_stop(task, worked)
+    if not worked:
         return None
 
     reasons = []

@@ -12,6 +12,7 @@ from mcp.client.stdio import stdio_client
 from test_repository_install import RepositoryFixture, git
 
 from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
+from mem_construct.memory.application.store import Store
 
 
 class StopHookFixture(RepositoryFixture):
@@ -141,6 +142,25 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(
             json.loads(self.stop(env=self.env).stdout)["decision"], "block"
         )
+
+    def test_a_chat_only_task_is_dismissed_until_it_changes_files(self):
+        def task():
+            store = Store(self.main, self.base / "state", vectors=False)
+            self.addCleanup(store.db.close)
+            return next(t for t in store.task_list() if t["id"] == "s1")
+
+        self.prompt()
+        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual((task()["chat_only"], task()["dismissed"]), (True, True))
+
+        self.change()
+        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        self.assertEqual((task()["chat_only"], task()["dismissed"]), (False, False))
+        # A task that worked once stays a task that worked.
+        self.commit()
+        git("-C", str(self.main), "reset", "-q", "--hard", "HEAD~1")
+        self.stop()
+        self.assertFalse(task()["chat_only"])
 
     def test_unknown_task_or_store_sends_nothing_and_creates_nothing(self):
         self.change()

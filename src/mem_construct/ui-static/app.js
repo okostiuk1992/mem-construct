@@ -795,6 +795,7 @@ function taskTable(tasks, reload) {
     h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
     h("td", { "data-label": "Verdict" }, h("span", { class: "tags" }, verdictTag(task.verdict),
       task.proposed_verdict && task.proposed_verdict.status === "pending" ? tag("proposed", "candidate") : null,
+      task.chat_only ? tag("chat only") : null,
       task.dismissed ? tag("dismissed") : null)));
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
@@ -830,11 +831,19 @@ function taskDetail(task, reload) {
       ["First query", optional(task.first_query)],
       ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
       ["Verdict evidence", optional(task.verdict && task.verdict.evidence)],
+      task.chat_only ? ["Chat only", "This session changed and committed no files, so it is dismissed by default. Restore it if it needs a verdict."] : null,
     ]),
     proposedVerdict(task, evidence, reload),
     judgeAction(task, reload),
     h("div", { class: "callout calm" },
       h("p", {}, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
+    actionHelp([
+      ["Pass", "The task reached its goal. Memory keeps the choices that it made in this task."],
+      ["Fail", "The task did not reach its goal. Memory tries other choices in similar tasks."],
+      [task.dismissed ? "Restore" : "Dismiss", task.dismissed
+        ? "Show the task again, so that you can give it a verdict."
+        : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."],
+    ]),
     evidence.label,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
@@ -847,6 +856,11 @@ function taskDetail(task, reload) {
           reload();
         }),
       }, task.dismissed ? "Restore" : "Dismiss: no verdict needed")));
+}
+
+// A short, plain description of each action, next to its buttons.
+function actionHelp(rows) {
+  return h("dl", { class: "facts action-help" }, rows.map(([name, text]) => [h("dt", {}, name), h("dd", {}, text)]));
 }
 
 // Codex judges a task on request. Its verdict waits as a proposal for your decision.
@@ -869,7 +883,8 @@ function judgeAction(task, reload) {
     reload();
   });
   return h("div", { class: "actions" },
-    h("button", { type: "button", onclick: request }, "Request a proposed verdict from Codex"));
+    h("button", { type: "button", onclick: request }, "Request a proposed verdict from Codex"),
+    h("p", { class: "muted" }, "Codex reads this task and proposes pass or fail. You decide."));
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.
@@ -892,7 +907,12 @@ function proposedVerdict(task, evidence, reload) {
       reload();
     });
     body.push(
-      h("p", { class: "muted" }, "Confirm records the proposed verdict. Change records the opposite verdict and needs your evidence below. Reject records no verdict. Run the check yourself before you confirm."),
+      actionHelp([
+        ["Confirm", "Use the verdict of the agent."],
+        ["Change", "Use the opposite verdict. Write your evidence in the field below."],
+        ["Reject", "Use no verdict. Memory learns nothing from this proposal."],
+      ]),
+      h("p", { class: "muted" }, "Run the check yourself before you confirm."),
       h("div", { class: "actions" },
         h("button", { type: "button", class: "primary", onclick: decide("confirm") }, "Confirm"),
         h("button", { type: "button", onclick: decide("change") }, `Change to ${proposal.success ? "fail" : "pass"}`),

@@ -24,6 +24,15 @@ from mem_construct.codex import (
 from mem_construct.memory.application.store import Store
 
 
+LABELING_COUNTS = (
+    "by_scope_source",
+    "issue_requests_sent",
+    "issue_requests_followed",
+    "worked_with_issue_key",
+    "worked_with_issue_key_no_domain",
+)
+
+
 class ProjectFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -537,6 +546,11 @@ class ReportTests(ProjectFixture):
                 "no_domain": 1,
                 "no_domain_with_issue_key": 0,
                 "domains_from_recall": 0,
+                "by_scope_source": {"explicit_tag": 1, "rules": 3},
+                "issue_requests_sent": 0,
+                "issue_requests_followed": 0,
+                "worked_with_issue_key": 0,
+                "worked_with_issue_key_no_domain": 0,
                 "by_domain": None,
             },
         )
@@ -573,6 +587,7 @@ class ReportTests(ProjectFixture):
                 "accepted": 3,
                 "rejected": 1,
                 "acceptance_rate": 0.75,
+                "without_domain": 0,
                 "active_with_check": 0,
             },
         )
@@ -581,6 +596,70 @@ class ReportTests(ProjectFixture):
         self.assertEqual(
             report["aliases"], {"pending": 1, "accepted": 0, "rejected": 0}
         )
+
+    def drop_fixture_tasks(self) -> None:
+        self.s.db.execute("DELETE FROM task_heads")
+        self.s.db.execute("DELETE FROM tasks")
+        self.s.db.commit()
+
+    def test_report_of_an_empty_store_has_no_labeling_counts(self):
+        self.drop_fixture_tasks()
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            {k: report["tasks"][k] for k in LABELING_COUNTS},
+            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {}},
+        )
+        self.assertEqual(report["records"]["without_domain"], 0)
+
+    def test_report_of_an_earlier_store_has_no_labeling_counts(self):
+        # A label of an earlier store has no scope source, and the task has no stop.
+        old = {"kind": "other", "scopes": ["unknown"]}
+        self.drop_fixture_tasks()
+        self.s.db.execute(
+            "INSERT INTO tasks VALUES('early',?,?)", (json.dumps(old), "domain")
+        )
+        self.s.db.commit()
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            {k: report["tasks"][k] for k in LABELING_COUNTS},
+            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {"none": 1}},
+        )
+
+    def test_report_counts_labeling_for_each_scope_source(self):
+        self.drop_fixture_tasks()
+        self.prompt("rules", "t1", "Fix a refund")
+        self.prompt("module", "t1", "Edit shipping.py")
+        self.prompt("tagged", "t1", "Tidy APS-1 @domain(s)")
+        self.prompt("recall", "t1", "Read APS-504.")
+        self.s.recall("recall", "Fix a refund reason")
+        self.prompt("followed", "t1", "Read APS-505.")
+        self.s.recall("followed", "Tidy the notes")
+        self.prompt("ignored", "t1", "Read APS-506.")
+        self.prompt("dismissed", "t1", "Read APS-507.")
+        for task in ("tagged", "recall", "followed", "ignored", "dismissed"):
+            self.s.record_stop(task, True)
+        self.s.dismiss_task("dismissed", True)
+        self.s.submit("ignored", "APS tickets need a reviewer.", "Seen.")
+        self.s.submit("ignored", "APS codes are numbers.", "Seen.", ["s"])
+
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            {k: report["tasks"][k] for k in LABELING_COUNTS},
+            {
+                "by_scope_source": {
+                    "explicit_tag": 1,
+                    "module_name": 1,
+                    "recall": 1,
+                    "rules": 4,
+                },
+                # A first prompt with an explicit tag named its domain.
+                "issue_requests_sent": 4,
+                "issue_requests_followed": 2,
+                "worked_with_issue_key": 4,
+                "worked_with_issue_key_no_domain": 2,
+            },
+        )
+        self.assertEqual(report["records"]["without_domain"], 1)
 
     def test_report_separates_misses_from_lookups_without_records(self):
         self.prompt("empty", "t1", "Fix a refund")

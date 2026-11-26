@@ -61,6 +61,10 @@ from mem_construct.workspace.infrastructure.settings import (
     vector_min_similarity,
 )
 
+# The scope sources of a label that the first prompt of the task gave.
+PROMPT_SCOPE_SOURCES = ("rules", "module_name", "explicit_tag")
+# A label from an older store can have no scope source.
+NO_SCOPE_SOURCE = "none"
 # Every new task uses this mode. Older stores can hold tasks of other modes.
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
 STOP_WORDS = frozenset(
@@ -177,6 +181,14 @@ class TaskListItem(TypedDict):
 FIRST_QUERY_PREVIEW = 300
 # Claude Code wraps pasted text in these tags. The preview shows only the pasted text.
 PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
+
+
+def prompt_named_domain(labels: Mapping[str, Any]) -> bool:
+    """Whether the first prompt of the task gave the domains of its label."""
+    return (
+        labels.get("scopes") != ["unknown"]
+        and labels.get("scope_source") in PROMPT_SCOPE_SOURCES
+    )
 
 
 def query_preview(query: str) -> str:
@@ -1452,6 +1464,24 @@ class Store:
             for task, label in zip(task_ids, labels)
             if label.get("scopes") == ["unknown"]
         ]
+        by_scope_source: dict[str, int] = {}
+        for label in labels:
+            source = label.get("scope_source") or NO_SCOPE_SOURCE
+            by_scope_source[source] = by_scope_source.get(source, 0) + 1
+        issue_tasks = {
+            task for task in task_ids if issue_key(first_queries.get(task) or "")
+        }
+        # The hook asks for the issue text when the first prompt named no domain.
+        issue_requests = [
+            task
+            for task, label in zip(task_ids, labels)
+            if task in issue_tasks and not prompt_named_domain(label)
+        ]
+        worked = {
+            row[0]
+            for row in self.db.execute("SELECT task FROM task_stops WHERE worked=1")
+        }
+        worked_with_issue_key = (worked - self._dismissed_tasks()) & issue_tasks
 
         delivered: set[int] = set()
         for row in events:
@@ -1502,6 +1532,15 @@ class Store:
                 "domains_from_recall": sum(
                     1 for label in labels if label.get("scope_source") == "recall"
                 ),
+                "by_scope_source": dict(sorted(by_scope_source.items())),
+                "issue_requests_sent": len(issue_requests),
+                "issue_requests_followed": sum(
+                    1 for task in issue_requests if per_task.get(task)
+                ),
+                "worked_with_issue_key": len(worked_with_issue_key),
+                "worked_with_issue_key_no_domain": len(
+                    worked_with_issue_key.intersection(no_domain_tasks)
+                ),
                 "by_domain": dict(
                     sorted(domains.items(), key=lambda item: (-item[1], item[0]))
                 ),
@@ -1527,6 +1566,10 @@ class Store:
                 "acceptance_rate": round(accepted / (accepted + rejected), 3)
                 if accepted + rejected
                 else None,
+                "without_domain": count(
+                    """SELECT count(*) FROM memories
+                    WHERE status IN ('candidate','active') AND scopes='["unknown"]'"""
+                ),
                 "active_with_check": count(
                     """SELECT count(*) FROM checks c JOIN memories m ON m.id=c.memory
                     WHERE m.status='active'"""

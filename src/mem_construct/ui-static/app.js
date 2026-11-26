@@ -956,6 +956,9 @@ async function metricsView() {
     stat("Missed lookups", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`, `Hook lookups that had a record in scope and delivered none. A lookup without a domain has each active record in scope.${uncounted}`),
     stat("Agent searches", retrieval.agent_searches, `${counted(retrieval.tasks_with_repeat_searches, "task", "tasks")} searched more than once`),
     stat("Tasks without a domain", tasks.no_domain, `${counted(tasks.no_domain_with_issue_key, "names", "name")} an issue key. ${counted(tasks.domains_from_recall, "other task", "other tasks")} took domains from an agent recall.`),
+    stat("Issue requests followed", `${tasks.issue_requests_followed} of ${tasks.issue_requests_sent}`, "Tasks that started from an issue key without a domain, and then made an agent search"),
+    stat("Worked tasks with an issue key", tasks.worked_with_issue_key, `${tasks.worked_with_issue_key_no_domain} of them have no domain. Dismissed tasks do not count.`),
+    stat("Records without a domain", records.without_domain, "Candidate and active records with the scope unknown"),
     stat("Submit reminders", `${reminders.with_submission} of ${reminders.sent}`, "Reminded tasks that then submitted a record"),
     stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
     stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
@@ -971,6 +974,7 @@ async function metricsView() {
   section.append(h("div", { class: "grid2" },
     smallTable("Records by status", Object.entries(records.by_status)),
     smallTable("Tasks by domain", Object.entries(tasks.by_domain).map(([id, n]) => [id === "unknown" ? "unknown (no domain matched)" : domainName(id), n])),
+    smallTable("Tasks by domain source", Object.entries(tasks.by_scope_source)),
     smallTable("Alias proposals", Object.entries(r.aliases))));
 
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);

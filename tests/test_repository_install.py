@@ -1027,11 +1027,13 @@ class IssueFirstTests(RepositoryFixture):
         text = self.prompt("s1", "t1", "Read the UTF-8 notes of APS-504.")
         self.assertIn("If APS-504 is an issue key", text)
 
-    def test_no_issue_request_when_a_later_prompt_names_a_domain(self):
+    def test_a_later_prompt_does_not_relabel_the_task(self):
         self.prompt("s1", "t1", "Read APS-504.")
         text = self.prompt("s1", "t2", "Fix APS-504 in the billing export.")
         self.assertNotIn("issue key", text)
-        self.assertEqual(self.labels("s1")["scopes"], ["billing"])
+        # A long session can change the topic. Only an agent recall relabels a task.
+        self.assertEqual(self.labels("s1")["scopes"], ["unknown"])
+        self.assertIn("issue key", self.prompt("s1", "t3", "Close APS-504."))
 
     def test_a_lookup_without_a_domain_keeps_the_task_without_one(self):
         self.prompt("s1", "t1", "Read APS-504.")

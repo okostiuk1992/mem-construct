@@ -185,9 +185,11 @@ def hook(request: object, *, host: str = "codex") -> str:
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
 
-    # The lookup of a later prompt can give the task its domains. Read the labels after it.
+    # Ask for the issue text only while the task and this prompt both name no domain.
+    # An agent recall can give the task its domains, so read the labels after it.
     issue = issue_key(prompt)
-    if issue and store.task_labels(task)["scopes"] == ["unknown"]:
+    names_no_domain = classify(prompt, store.nodes)["scopes"] == ["unknown"]
+    if issue and names_no_domain and store.task_labels(task)["scopes"] == ["unknown"]:
         # The issue text names the domain. Do not also ask for words of this prompt.
         return text + "\n" + issue_request(task, issue)
 

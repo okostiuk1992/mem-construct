@@ -1284,9 +1284,14 @@ class Store:
             if vector_scores:
                 result["vector_scores"] = vector_scores
 
-            if seq and takes_lookup_domains(labels, scopes):
+            # The hook records its turn before its lookup. A later prompt of a long
+            # session can change the topic, so only an agent recall relabels a task.
+            from_hook = self.db.execute(
+                "SELECT 1 FROM host_turns WHERE task=? AND turn=?", (task, event)
+            ).fetchone()
+            if seq and not from_hook and takes_lookup_domains(labels, scopes):
                 # A first prompt such as an issue key names no domain. The task takes the
-                # domains of the first later lookup that names them.
+                # domains of the first agent recall that names them.
                 relabeled = {**labels, "scopes": scopes, "scope_source": "recall"}
                 self.db.execute(
                     "UPDATE tasks SET labels=? WHERE id=?",

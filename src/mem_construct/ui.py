@@ -53,6 +53,8 @@ OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
 CHECK_PURPOSES = ("proposed", "saved")
 VERDICTS = ("pass", "fail")
 BODY_MAX_BYTES = 64_000
+# A larger refused body is not read, and the connection closes.
+DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
 ALIAS_DECISIONS_MAX = 200
 SCOPES_MAX = 32
@@ -530,6 +532,10 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.LENGTH_REQUIRED, "Send a Content-Length."
             ) from None
         if not 0 <= length <= BODY_MAX_BYTES:
+            # Read a bounded part of the body before the reply. If unread data stays in
+            # the socket at close, the client can get a reset instead of this reply.
+            self.rfile.read(min(max(length, 0), DRAIN_MAX_BYTES))
+            self.close_connection = True
             raise HTTPProblem(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "The request is too large."
             )

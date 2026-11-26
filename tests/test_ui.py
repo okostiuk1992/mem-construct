@@ -725,6 +725,13 @@ class HandlerTests(ProjectFixture):
         )
         self.assertEqual(verdict({"verdict": "pass", "evidence": "x"}).status, 400)
 
+    def test_task_list_hides_pasted_content_tags(self):
+        self.s.recall(
+            "new", '<pasted_content id="c303">Fix the refund\nexport.</pasted_content>'
+        )
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual(task["first_query"], "Fix the refund\nexport.")
+
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()

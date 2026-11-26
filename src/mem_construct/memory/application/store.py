@@ -171,6 +171,13 @@ class TaskListItem(TypedDict):
 
 # The task list shows the start of the first query. The full text stays in the store.
 FIRST_QUERY_PREVIEW = 300
+# Claude Code wraps pasted text in these tags. The preview shows only the pasted text.
+PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
+
+
+def query_preview(query: str) -> str:
+    """Return the start of a query without the wrapper tags of pasted text."""
+    return PASTED_CONTENT_TAG.sub("", query).strip()[:FIRST_QUERY_PREVIEW]
 
 
 class Store:
@@ -1631,9 +1638,7 @@ class Store:
                     kind=labels["kind"],
                     scopes=labels["scopes"],
                     scope_source=labels.get("scope_source"),
-                    first_query=first_query[:FIRST_QUERY_PREVIEW]
-                    if first_query
-                    else None,
+                    first_query=query_preview(first_query) if first_query else None,
                     lookups=row["lookups"],
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,

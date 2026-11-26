@@ -599,7 +599,7 @@ function recordTable(records, reload) {
     if (isOpen) body.append(h("tr", { class: "detail" }, h("td", { colspan: "6" }, recordDetail(record, reload))));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-    h("caption", {}, `${records.length} records. Select a row to show its details and actions.`),
+    h("caption", {}, `${counted(records.length, "record", "records")}. Select a row to show its details and actions.`),
     h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Domains", "Claim", "Check"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }

@@ -706,6 +706,87 @@ class RepositoryInstallTests(RepositoryFixture):
         path.write_text(run.stdout)
         self.assertEqual(len(read_catalog(path)), 3)
 
+    def track(self, files: dict[str, str | bytes]) -> None:
+        for name, content in files.items():
+            path = self.main / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if isinstance(content, bytes):
+                path.write_bytes(content)
+            else:
+                path.write_text(content)
+        git("-C", str(self.main), "add", ".")
+
+    def draft(self) -> dict:
+        run = self.cli(self.main, "catalog-draft")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def test_catalog_draft_reads_the_source_files_of_each_language(self):
+        self.track(
+            {
+                "web/rates/price_rules.ts": "export const x = 1;\n",
+                "infra/network.tf": 'resource "x" "y" {}\n',
+                "web/rates/logo.bin": b"\x00\x01\x02binary",
+                "web/README.md": "# Web\n",
+                "web/config.yaml": "a: 1\n",
+                "web/rates/x.test.ts": "test();\n",
+                "web/rates/y.spec.ts": "test();\n",
+                "web/_private.ts": "x;\n",
+                "web/.eslintrc": "{}\n",
+                "web/Dockerfile": "FROM x\n",
+                "web/rates/types.d.ts": "type T = 1;\n",
+            }
+        )
+        domains = {d["id"]: d for d in self.draft()["domains"]}
+        self.assertEqual(
+            domains,
+            {
+                "rates": {"id": "rates", "name": "Rates"},
+                "price_rules": {
+                    "id": "price_rules",
+                    "name": "Price rules",
+                    "parent": "rates",
+                    "source": "web/rates/price_rules.ts",
+                },
+                "types": {
+                    "id": "types",
+                    "name": "Types",
+                    "parent": "rates",
+                    "source": "web/rates/types.d.ts",
+                },
+                "network": {
+                    "id": "network",
+                    "name": "Network",
+                    "source": "infra/network.tf",
+                },
+            },
+        )
+
+    def test_files_of_other_languages_keep_the_python_domains(self):
+        python = {
+            "pkg/billing.py": "",
+            "pkg/apis/ledger.py": "",
+            "pkg/apis/price.py": "",
+            "pkg/shipping.py": "",
+        }
+        self.track(python)
+        before = self.draft()["domains"]
+        # These names come first by path, and they would give other parents.
+        self.track(
+            {
+                "app/billing.ts": "x;\n",
+                "app/apis.ts": "x;\n",
+                "app/ledger/ledger.tf": "x\n",
+                "app/quotes.ts": "x;\n",
+            }
+        )
+        after = self.draft()
+        ids = {d["id"] for d in before}
+        self.assertEqual([d for d in after["domains"] if d["id"] in ids], before)
+        self.assertEqual(
+            [d["id"] for d in after["domains"] if d["id"] not in ids], ["quotes"]
+        )
+
     def test_catalog_draft_keeps_one_parent_level(self):
         for name in ("a_pkg/y/x.py", "b_pkg/x/m.py", "pkg/project/z.py", "pkg/s/s.py"):
             path = self.main / name
@@ -1357,6 +1438,51 @@ class CatalogCheckTests(RepositoryFixture):
             [{"domain": "billing", "alias": "old_invoices"}],
         )
         self.assertEqual(report["stale_shared_modules"], ["gone"])
+
+    def test_a_stale_alias_for_a_file_of_each_type(self):
+        for name in (
+            "pkg/ledger.py",
+            "web/price_rules.ts",
+            "infra/network_rules.tf",
+            "infra/config_file.yaml",
+        ):
+            path = self.main / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x\n")
+        git("-C", str(self.main), "add", ".")
+        aliases = ["price_rules", "network_rules", "old_ledger", "old_rates", "old_net"]
+        self.catalog.write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "shared_modules": ["ledger"],
+                    "domains": [
+                        {"id": "web", "name": "Web", "aliases": aliases},
+                        {"id": "infra", "name": "Infra", "aliases": ["config_file"]},
+                    ],
+                }
+            )
+        )
+        # A file of a removed module of each type leaves its alias stale.
+        for name in ("pkg/old_ledger.py", "web/old_rates.ts", "infra/old_net.tf"):
+            (self.main / name).write_text("x\n")
+        git("-C", str(self.main), "add", ".")
+        # A configuration file is not a source file, so its name does not count.
+        config = {"domain": "infra", "alias": "config_file"}
+        report = json.loads(self.cli(self.main, "catalog-check").stdout)
+        self.assertEqual(report["stale_module_aliases"], [config])
+        git("-C", str(self.main), "rm", "-qf", "pkg/old_ledger.py", "web/old_rates.ts")
+        git("-C", str(self.main), "rm", "-qf", "infra/old_net.tf")
+        report = json.loads(self.cli(self.main, "catalog-check").stdout)
+        self.assertEqual(
+            report["stale_module_aliases"],
+            [
+                {"domain": "web", "alias": "old_ledger"},
+                {"domain": "web", "alias": "old_rates"},
+                {"domain": "web", "alias": "old_net"},
+                config,
+            ],
+        )
 
     def test_coverage_compares_names_like_the_classifier(self):
         for name in (

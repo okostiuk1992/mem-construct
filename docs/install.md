@@ -101,7 +101,7 @@ This command adds the links `~/.local/bin/mem-construct` and `~/.local/bin/memc`
 memc catalog-draft > ~/memory/my-repo-domains.json
 ```
 
-The draft has one domain for each tracked Python module. Edit it:
+The draft has one domain for each tracked source file of each programming language. Edit it:
 
 1. Add a description and aliases to each domain, in the words that your tasks use.
 2. Mark a domain that most tasks mention with `"background": true`, for example `users` or `api`.

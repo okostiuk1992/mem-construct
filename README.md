@@ -53,7 +53,15 @@ mem-construct install --all-worktrees --profile guarded --catalog ~/memory/platf
 mem-construct doctor
 ```
 
-`catalog-draft` prints one domain for each Python module that Git tracks. A module in a subpackage gets the subpackage as its parent domain. The draft leaves out tests, migrations, and private modules. Add descriptions and aliases in the words that your tasks use before you install the catalog. The `source` field is a note, and the classifier does not read it. A draft works when each module holds one business area. When a few large modules hold many areas, use the draft only as a list of module names. Write business domains yourself, and keep each module name as an alias of its domain.
+`catalog-draft` prints one domain for each source file that Git tracks. A source file passes all of these checks:
+
+1. Git tracks the file. Git ignores build output and dependencies, so they are not source files.
+2. Git reads the file as text. A binary file is not a source file.
+3. The file name has an extension, and it does not start with a dot.
+4. The extension is not a format for documents, data, or configuration: md, rst, txt, adoc, json, yaml, yml, toml, ini, cfg, conf, env, properties, xml, csv, tsv, lock, or svg.
+5. The file is not in a folder for tests, documents, migrations, or scripts. It is not a test file or a private file. A test file name starts with `test_`, or it contains `_test.`, `.test.`, or `.spec.`. A private file name starts with `_`.
+
+No check names a programming language, so a file of a new language is a source file. The domain ID is the file name before its first dot. A file in a subpackage gets the subpackage as its parent domain. When two files give the same domain, the draft keeps the first file. The files of the most common extension come first, so the main language of the project keeps its domains. Add descriptions and aliases in the words that your tasks use before you install the catalog. The `source` field is a note, and the classifier does not read it. A draft works when each module holds one business area. When a few large modules hold many areas, use the draft only as a list of module names. Write business domains yourself, and keep each module name as an alias of its domain.
 
 Check the catalog after each change:
 
@@ -65,7 +73,7 @@ The report names each ID, name, or alias that also labels another domain. A chil
 
 Mark a domain with `"background": true` when it is a data-model noun or a technical layer that most tasks mention, for example users, orgs, api, or database. A background domain labels a task only when no other domain matches. For example, "Add an endpoint for the quota of a cluster user" gets only `quotas`. Without background domains, it gets users, clusters, quotas, and api, and the first lookup must cover four domains. A task that names only background domains still gets them. A module name in the prompt then also counts. An alias of a domain can contain the name of a background domain, because the rules then drop the background domain.
 
-The report also checks the modules of the project. `uncovered_modules` lists the tracked modules that no domain ID, name, or alias names. Add the module name as an alias of its domain. A large module can hold the rules of many domains. List such a module or package in the top-level `shared_modules` array of the catalog, and the report leaves it out. A module is also covered when a domain names its package folder. The report compares names without case. It treats each alias in snake_case as a module name. `stale_module_aliases` lists each such alias that names no tracked module or folder, for example after a rename. `stale_shared_modules` does the same for `shared_modules`. Run `catalog-check` after you add, rename, or remove a module.
+The report also checks the modules of the project. A module is a source file, as `catalog-draft` defines it. `uncovered_modules` lists the tracked modules that no domain ID, name, or alias names. Add the module name as an alias of its domain. A large module can hold the rules of many domains. List such a module or package in the top-level `shared_modules` array of the catalog, and the report leaves it out. A module is also covered when a domain names its package folder. The report compares names without case. It treats each alias in snake_case as a module name. `stale_module_aliases` lists each such alias that names no tracked code file or folder, for example after a rename. A code file passes checks 1 to 4 of `catalog-draft`, so a test or a script also counts. `stale_shared_modules` does the same for `shared_modules`. Run `catalog-check` after you add, rename, or remove a module.
 
 A committed `.memory/domains.json` is the best home for a catalog, because the team reviews it and every worktree gets it. If `MEMORY_CATALOG` points to another file while the repository tracks `.memory/domains.json`, `install` and `doctor` report a warning. Run `install --profile PROFILE --no-catalog` to use the tracked file. The install result and `doctor` show the full command in `command`. Use it when the command is not on your `PATH`.
 

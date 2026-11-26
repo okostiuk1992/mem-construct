@@ -1,8 +1,13 @@
-"""Read the domain catalog file, and compare the catalog with the Python files that Git tracks."""
+"""Read the domain catalog file, and compare the catalog with the source files that Git tracks.
+
+A source file is a tracked code file that can hold project rules. No check names a
+programming language.
+"""
 
 import json
 import re
 import subprocess
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -43,33 +48,81 @@ DRAFT_SKIPPED_FOLDERS = {"tests", "test", "docs", "alembic", "migrations", "scri
 
 
 DRAFT_SKIPPED_FILES = {"__init__", "__main__", "conftest", "setup"}
+# The extensions of formats for documents, data, and configuration. A file of another
+# format that Git reads as text is code. The list names formats, not languages, so a
+# file of a new language is code with no change here.
+NON_CODE_EXTENSIONS = frozenset(
+    "md rst txt adoc json yaml yml toml ini cfg conf env properties xml csv tsv lock svg".split()
+)
+# Parts of a file name that mark a test file, for example x.test.ts or x_test.go.
+TEST_FILE_MARKS = ("_test.", ".test.", ".spec.")
+
+
+def is_code_file(path: str, eol_info: str) -> bool:
+    """Whether a tracked file is code: text, with an extension, and not a data format.
+
+    eol_info is the index field of git ls-files --eol. It is -text for a binary file.
+    """
+    name = path.rpartition("/")[2]
+    if eol_info == "i/-text" or name.startswith(".") or "." not in name:
+        return False
+    return name.rpartition(".")[2].casefold() not in NON_CODE_EXTENSIONS
 
 
 def tracked_code_files(root: Path) -> list[str]:
-    """Return the Python files that Git tracks, relative to the root."""
-    files = subprocess.check_output(
-        ["git", "-C", str(root), "ls-files", "-z", "--", "*.py"], text=True
+    """Return the code files that Git tracks, relative to the root.
+
+    Git leaves out ignored files, such as build output and dependencies.
+    """
+    rows = subprocess.check_output(
+        ["git", "-C", str(root), "ls-files", "-z", "--eol"], text=True
     ).split("\0")
-    return [file for file in files if file]
+    files = []
+    for row in rows:
+        # Each row has the end-of-line fields, a tab, and the path.
+        info, tab, path = row.partition("\t")
+        if tab and is_code_file(path, info.split()[0]):
+            files.append(path)
+    return files
+
+
+def module_name(file: str) -> str:
+    """Return the file name before its first dot. A Python module name has no dot."""
+    return file.rpartition("/")[2].split(".", 1)[0]
+
+
+def is_test_or_private(name: str) -> bool:
+    """Whether a file name marks a test file or a private file."""
+    return name.startswith(("_", "test_")) or any(m in name for m in TEST_FILE_MARKS)
+
+
+def main_extension_first(files: list[str]) -> list[str]:
+    """Sort the files by path, with the files of the most common extension first.
+
+    A draft keeps the first file of a domain. The main language of a project then
+    gives the same domains when the project also has files of other languages.
+    """
+    counts = Counter(file.rpartition(".")[2] for file in files)
+    return sorted(files, key=lambda f: (-counts[f.rpartition(".")[2]], f))
 
 
 def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Return each tracked Python module that can hold project rules.
+    """Return each tracked source file that can hold project rules.
 
     Each item is the file, the module name, and the subpackage folders below the
-    package. Tests, migrations, scripts, and private modules are left out.
+    package. Tests, migrations, scripts, and private files are left out.
     """
     modules = []
-    for file in sorted(tracked_code_files(root)):
+    for file in main_extension_first(tracked_code_files(root)):
         parts = Path(file).parts
         if parts[0] == "src":
             parts = parts[1:]
-        module = Path(parts[-1]).stem
+        module = module_name(file)
         if (
             len(parts) < 2
             or DRAFT_SKIPPED_FOLDERS.intersection(parts[:-1])
             or module in DRAFT_SKIPPED_FILES
-            or module.startswith(("_", "test_"))
+            or is_test_or_private(parts[-1])
         ):
             continue
         modules.append((file, module, tuple(parts[1:-1])))
@@ -78,7 +131,7 @@ def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
 
 
 def draft_catalog(root: Path) -> dict[str, Any]:
-    """Propose one domain for each Python module that Git tracks, for the user to edit.
+    """Propose one domain for each source file that Git tracks, for the user to edit.
 
     A module in a subpackage gets the subpackage as its parent domain. The catalog allows
     one parent level, so a deeper module uses its first subpackage as the parent. The
@@ -123,12 +176,14 @@ def draft_catalog(root: Path) -> dict[str, Any]:
 
 
 def tracked_code_names(root: Path) -> set[str]:
-    """Return the casefolded names of all tracked Python modules and their folders."""
+    """Return the casefolded names of all tracked code files and their folders.
+
+    Tests and scripts count, because an alias can name them.
+    """
     names: set[str] = set()
     for file in tracked_code_files(root):
-        path = Path(file)
-        names.update(part.casefold() for part in path.parent.parts)
-        names.add(path.stem.casefold())
+        names.update(part.casefold() for part in Path(file).parent.parts)
+        names.add(module_name(file).casefold())
     return names
 
 

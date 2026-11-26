@@ -477,17 +477,24 @@ class Store:
         return record
 
     def records(self) -> list[dict]:
-        """Return each record like inspect, with the check that verified it, oldest first."""
+        """Return each record like inspect, oldest first.
+
+        Each record also has the check that verified it, and the number of lookups that
+        delivered it.
+        """
         records = []
         for row in self.db.execute(
-            """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            # One pass on the events counts the deliveries of all records.
+            """WITH delivered AS (SELECT j.value AS memory, count(*) AS n
+            FROM events e, json_each(e.records) j GROUP BY j.value)
+            SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
             k.revision AS saved_check_revision,
-            (SELECT count(*) FROM events e, json_each(e.records) j
-             WHERE j.value=m.id) AS deliveries FROM memories m
+            coalesce(d.n, 0) AS deliveries FROM memories m
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
-            LEFT JOIN checks k ON k.memory=m.id ORDER BY m.id"""
+            LEFT JOIN checks k ON k.memory=m.id
+            LEFT JOIN delivered d ON d.memory=m.id ORDER BY m.id"""
         ):
             record = dict(row)
             for key in ("proposed_check", "saved_check"):

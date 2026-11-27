@@ -59,7 +59,11 @@ from mem_construct.memory.domain.sources import (
     check_source,
     linked_source,
 )
-from mem_construct.memory.infrastructure.database import SCHEMA, VECTOR_SCHEMA
+from mem_construct.memory.infrastructure.database import (
+    DISMISSED_TASKS,
+    SCHEMA,
+    VECTOR_SCHEMA,
+)
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     STORE_FILE,
@@ -1809,13 +1813,7 @@ class Store:
         The user dismissed them, or they are chat-only. A chat-only task is dismissed
         until the user restores it.
         """
-        dismissed = {
-            row[0] for row in self.db.execute("SELECT task FROM dismissed_tasks")
-        }
-        restored = {
-            row[0] for row in self.db.execute("SELECT task FROM restored_tasks")
-        }
-        return dismissed | (self._chat_only_tasks() - restored)
+        return {row[0] for row in self.db.execute(DISMISSED_TASKS)}
 
     def _chat_only_tasks(self) -> set[str]:
         """Return the tasks that ended turns and never changed or committed files."""

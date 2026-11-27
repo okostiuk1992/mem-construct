@@ -60,6 +60,13 @@ END;
 """
 
 
+# The tasks that need no verdict. The user dismissed them, or they are chat-only.
+# A chat-only task ended turns and never changed or committed files. It stays
+# dismissed until the user restores it.
+DISMISSED_TASKS = """SELECT task FROM dismissed_tasks
+UNION SELECT task FROM task_stops
+ WHERE worked=0 AND task NOT IN (SELECT task FROM restored_tasks)"""
+
 # The vector index is derived from active records. sources holds the digest of the text
 # that each vector encodes, so a changed example or embedder triggers a new vector.
 VECTOR_SCHEMA = (

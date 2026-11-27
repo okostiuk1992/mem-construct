@@ -572,10 +572,11 @@ def command_state(agents: tuple[str, ...]) -> dict[str, object]:
     return {"command_on_path": True}
 
 
-# The reminder hook prints what waits for the user after a pull or a branch change.
-# It reads the store and the catalog only. It never runs a check.
+# The reminder hook prints what waits for the user after a pull, after a branch
+# change, and before a push. It reads the store and the catalog only. It never runs
+# a check. It never blocks the push, because the store does not go with the push.
 HOOK_SIGNATURE = "# mem-construct reminder hook"
-GIT_HOOKS = ("post-merge", "post-checkout")
+GIT_HOOKS = ("post-merge", "post-checkout", "pre-push")
 
 
 def hooks_folder(project: str | Path) -> Path:

@@ -60,7 +60,7 @@ Only active records go into recall. A forgotten record keeps its audit history. 
 3. With the `guarded` profile, the stop hook asks the agent once per task to submit what a test proved. Without it, ask the agent yourself.
 4. Review the candidates when the reminder line tells you to.
 
-The reminder line comes after `git pull` or a branch change:
+The reminder line comes after `git pull` or a branch change, and before `git push`:
 
 ```text
 mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)

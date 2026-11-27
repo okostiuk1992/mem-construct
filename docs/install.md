@@ -17,7 +17,7 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | Stop hook | An agent hook that runs when the agent ends a turn. With the `guarded` profile, it asks the agent once per task to submit what a test proved. |
 | MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
-| Git reminder hooks | Optional `post-merge` and `post-checkout` hooks. They print one line when records or catalog work wait for you. |
+| Git reminder hooks | Optional `post-merge`, `post-checkout`, and `pre-push` hooks. They print one line when records or catalog work wait for you. |
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
         codex[".codex/ hooks and MCP config"]
         claude[".claude/settings.local.json and .mcp.json"]
         catalog[".memory/domains.json (or a private catalog)"]
-        githooks[".git/hooks: post-merge, post-checkout"]
+        githooks[".git/hooks: post-merge, post-checkout, pre-push"]
     end
     subgraph state["~/.local/state/mem-construct/REPOSITORY-ID/"]
         db[("store.sqlite3: records, FTS5, sqlite-vec")]

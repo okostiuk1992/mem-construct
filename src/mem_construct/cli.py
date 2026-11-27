@@ -110,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--git-hooks",
             action="store_true",
-            help="Add or remove the post-merge and post-checkout reminder hooks.",
+            help="Add or remove the post-merge, post-checkout, and pre-push reminder hooks.",
         )
         p.add_argument(
             "--agent",

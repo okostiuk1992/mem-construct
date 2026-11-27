@@ -73,12 +73,13 @@ class ReminderTests(RepositoryFixture):
         foreign.unlink()
         run = self.cli(self.linked, "install", "--git-hooks")
         self.assertEqual(run.returncode, 0, run.stderr)
-        for name in ("post-merge", "post-checkout"):
+        for name in ("post-merge", "post-checkout", "pre-push"):
             hook = self.hooks / name
             self.assertIn("mem-construct reminder hook", hook.read_text())
             self.assertTrue(os.access(hook, os.X_OK))
         self.cli(self.main, "uninstall", "--git-hooks")
         self.assertFalse((self.hooks / "post-merge").exists())
+        self.assertFalse((self.hooks / "pre-push").exists())
 
     def test_hooks_path_inside_the_worktree_is_refused(self):
         git("-C", str(self.main), "config", "core.hooksPath", ".githooks")
@@ -185,3 +186,28 @@ class ReminderTests(RepositoryFixture):
         )
         self.assertEqual(change.returncode, 0, change.stderr)
         self.assertIn("no reminder", change.stderr)
+
+    def test_hook_reminds_before_a_push_and_never_blocks_it(self):
+        remote = self.base / "remote.git"
+        git("init", "-q", "--bare", str(remote))
+        self.cli(self.main, "install", "--git-hooks")
+        store = self.store()
+        store.start("t", "Fix the ledger.")
+        store.submit("t", "New rule.", "Seen.", ["unknown"])
+        push = subprocess.run(
+            ["git", "-C", str(self.main), "push", "-q", str(remote), "HEAD:main"],
+            capture_output=True,
+            text=True,
+            env=self.env,
+        )
+        self.assertEqual(push.returncode, 0, push.stderr)
+        self.assertIn("1 candidates to review", push.stdout + push.stderr)
+        heads = [
+            subprocess.run(
+                ["git", "-C", str(repo), "rev-parse", ref],
+                capture_output=True,
+                text=True,
+            ).stdout
+            for repo, ref in ((remote, "main"), (self.main, "HEAD"))
+        ]
+        self.assertEqual(heads[0], heads[1])

@@ -96,13 +96,13 @@ mem-construct install --link-command --git-hooks
 
 `--link-command` adds the links `~/.local/bin/mem-construct` and `~/.local/bin/memc` to the command of this installation. Most shells have this folder on the `PATH`. The result reports `on_path`. The installer refuses to replace a file, or a link to another installation. `uninstall --link-command` removes only the links to this installation. Later, `doctor` reports `command_on_path`: whether `mem-construct` and `memc` on your `PATH` run the same installation as the hooks. If it does not, `command_hint` tells you what to do. For example, it names another installation that takes the name, or a missing `PATH` folder.
 
-`--git-hooks` adds `post-merge` and `post-checkout` hooks to the shared Git hooks folder, so every worktree gets them. After a pull or a branch change, a hook runs `mem-construct remind`. That command prints one line only when something waits for you:
+`--git-hooks` adds `post-merge`, `post-checkout`, and `pre-push` hooks to the shared Git hooks folder, so every worktree gets them. After a pull or a branch change, and before a push, a hook runs `mem-construct remind`. That command prints one line only when something waits for you:
 
 ```text
 mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)
 ```
 
-The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
+The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
 
 ### Maintain the catalog
 

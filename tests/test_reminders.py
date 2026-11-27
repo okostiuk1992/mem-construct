@@ -81,11 +81,56 @@ class ReminderTests(RepositoryFixture):
         self.assertFalse((self.hooks / "post-merge").exists())
         self.assertFalse((self.hooks / "pre-push").exists())
 
+    def test_install_adds_the_git_hooks_by_default(self):
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            [Path(p).name for p in json.loads(run.stdout)["git_hooks"]],
+            ["post-merge", "post-checkout", "pre-push"],
+        )
+        self.assertIn(
+            "mem-construct reminder hook", (self.hooks / "pre-push").read_text()
+        )
+
+        # uninstall removes them by default, and --no-git-hooks keeps them.
+        self.cli(self.main, "uninstall", "--no-git-hooks")
+        self.assertTrue((self.hooks / "pre-push").exists())
+        self.cli(self.main, "uninstall")
+        self.assertFalse((self.hooks / "pre-push").exists())
+
+        run = self.cli(self.main, "install", "--no-git-hooks")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotIn("git_hooks", json.loads(run.stdout))
+        self.assertFalse((self.hooks / "pre-push").exists())
+
+    def test_a_team_hook_refuses_the_default_and_names_the_way_out(self):
+        team = self.hooks / "pre-push"
+        team.write_text("#!/bin/sh\nmake lint\n")
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("pre-push exists", run.stderr)
+        self.assertIn("--no-git-hooks", run.stderr)
+        self.assertFalse((self.main / ".codex").exists())
+
+        run = self.cli(self.main, "install", "--no-git-hooks")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        # uninstall keeps a hook that install did not write.
+        self.assertEqual(self.cli(self.main, "uninstall").returncode, 0)
+        self.assertEqual(team.read_text(), "#!/bin/sh\nmake lint\n")
+
     def test_hooks_path_inside_the_worktree_is_refused(self):
         git("-C", str(self.main), "config", "core.hooksPath", ".githooks")
         run = self.cli(self.main, "install", "--git-hooks")
         self.assertEqual(run.returncode, 1)
         self.assertIn("core.hooksPath points to", run.stderr)
+        self.assertIn("--no-git-hooks", run.stderr)
+
+        # Install never writes there, so uninstall has nothing to remove there.
+        self.assertEqual(self.cli(self.main, "install", "--no-git-hooks").returncode, 0)
+        run = self.cli(self.main, "uninstall")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(run.stdout)["git_hooks"], [])
+        self.assertFalse((self.main / ".codex/hooks.json").exists())
 
     def test_link_of_another_install_and_a_blocked_folder(self):
         other = self.base / "other/bin/mem-construct"

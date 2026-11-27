@@ -18,7 +18,7 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | Push hook | An agent `PostToolUse` hook that runs after a shell command of the agent. After `git push`, it shows you the reminder line. |
 | MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
-| Git reminder hooks | Optional `post-merge`, `post-checkout`, and `pre-push` hooks. They print one line when records or catalog work wait for you. |
+| Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when records or catalog work wait for you. |
 
 ```mermaid
 flowchart LR
@@ -123,7 +123,7 @@ Run this command in the target repository.
 
 ```sh
 memc install --all-worktrees --agent all --profile guarded \
-  --catalog ~/memory/my-repo-domains.json --git-hooks
+  --catalog ~/memory/my-repo-domains.json
 ```
 
 | Option | Effect |
@@ -132,7 +132,7 @@ memc install --all-worktrees --agent all --profile guarded \
 | `--agent all` | Installs for Codex and Claude Code. Use `codex` or `claude` for one agent. |
 | `--profile guarded` | Turns on alias proposals and submit reminders. |
 | `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
-| `--git-hooks` | Adds the reminder hooks. |
+| `--no-git-hooks` | Skips the Git reminder hooks. Install adds them by default. Use it when the repository has its own `post-merge`, `post-checkout`, or `pre-push` hook, or a `core.hooksPath` outside `.git`. |
 
 The installer checks the catalog, sqlite-vec, and the worker before it writes. If a check fails, it changes no file. It adds its agent files to `info/exclude`, so Git does not commit them.
 
@@ -154,4 +154,4 @@ The installer does not approve these items for you.
 ## Update or remove
 
 - To update, pull MemConstruct, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
-- To remove the integration, run `memc uninstall --link-command --git-hooks`. The store and its settings file stay.
+- To remove the integration, run `memc uninstall --link-command`. It also removes the Git reminder hooks. The store and its settings file stay.

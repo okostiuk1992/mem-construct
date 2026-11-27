@@ -601,20 +601,19 @@ HOOK_SIGNATURE = "# mem-construct reminder hook"
 GIT_HOOKS = ("post-merge", "post-checkout", "pre-push")
 
 
-def hooks_folder(project: str | Path) -> Path:
+def hooks_folder(project: str | Path) -> tuple[Path, bool]:
+    """Return the hooks folder, and whether it is in the Git folder of the repository.
+
+    Outside it, core.hooksPath points into the worktree, where the hooks are team
+    files, or to a folder that other repositories share. Install never writes there.
+    """
     folder = Path(
         git(project, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
     )
     common = Path(
         git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
     )
-    if not folder.resolve().is_relative_to(common.resolve()):
-        # core.hooksPath points into the worktree, where the hooks are team files,
-        # or to a folder that other repositories share.
-        raise ValueError(
-            f"core.hooksPath points to {folder}. Add the reminder there yourself."
-        )
-    return folder
+    return folder, folder.resolve().is_relative_to(common.resolve())
 
 
 def hook_script(name: str) -> str:
@@ -623,15 +622,27 @@ def hook_script(name: str) -> str:
     command = shlex.join([sys.executable, "-m", "mem_construct.cli"])
     return (
         "#!/bin/sh\n"
-        f"{HOOK_SIGNATURE}. `mem-construct uninstall --git-hooks` removes it.\n"
+        f"{HOOK_SIGNATURE}. `mem-construct uninstall` removes it.\n"
         + guard
         + f'{command} --project "$(git rev-parse --show-toplevel)" remind || true\n'
     )
 
 
+# Install adds the Git hooks by default, so each refusal names the way to skip them.
+SKIP_GIT_HOOKS = "Or use --no-git-hooks to skip the reminder hooks."
+
+
 def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | None]]:
     """Plan the hook files. Refuse to replace a hook that install did not write."""
-    folder = hooks_folder(project)
+    folder, owned_folder = hooks_folder(project)
+    if not owned_folder:
+        if remove:
+            # Install never writes outside the Git folder, so there is nothing to remove.
+            return []
+        raise ValueError(
+            f"core.hooksPath points to {folder}. Add the reminder there yourself. "
+            + SKIP_GIT_HOOKS
+        )
     writes: list[tuple[Path, str | None]] = []
     for name in GIT_HOOKS:
         path = folder / name
@@ -640,7 +651,9 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
         if path.exists() and not owned:
             if remove:
                 continue
-            raise ValueError(f"{path} exists. Add the reminder to it yourself.")
+            raise ValueError(
+                f"{path} exists. Add the reminder to it yourself. " + SKIP_GIT_HOOKS
+            )
         text = None if remove else hook_script(name)
         if not unchanged(path, text):
             writes.append((path, text))
@@ -682,7 +695,7 @@ def install_repository(
     agents: tuple[str, ...] = ("codex",),
     git_exclude: bool = True,
     link_command: bool = False,
-    git_hooks: bool = False,
+    git_hooks: bool = True,
 ) -> dict[str, object]:
     """Install or remove the integration, and write the repository settings.
 
@@ -766,7 +779,10 @@ def install_repository(
         if text is not None:
             path.chmod(0o755)
     if git_hooks:
-        result["git_hooks"] = [str(hooks_folder(project) / name) for name in GIT_HOOKS]
+        # Removal skips a hooks folder outside the Git folder, so it lists no hook.
+        git_folder, owned_folder = hooks_folder(project)
+        names = GIT_HOOKS if owned_folder else ()
+        result["git_hooks"] = [str(git_folder / name) for name in names]
     if link_command:
         result.update(update_links(remove))
     result["command"] = cli_command()

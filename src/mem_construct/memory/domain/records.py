@@ -4,6 +4,32 @@ The store applies these rules before it writes a record. This module uses only t
 standard library, so a test or an adapter can check a value without a store.
 """
 
+from typing import NotRequired, TypedDict
+
+
+class RecordChangedError(ValueError):
+    """The candidate no longer matches the content that the user reviewed."""
+
+
+class RecordSnapshot(TypedDict):
+    proof: NotRequired[str]
+    status: str
+    text: str
+    evidence: str
+    proposed_example: str | None
+    example: str | None
+    proposed_check: list[str] | None
+    kind: str
+    scopes: str
+
+
+class RecordImprovement(TypedDict):
+    text: str
+    evidence: str
+    example: str | None
+    check: list[str] | None
+
+
 # A pitfall records a verified failure cause, for example a helper that a fresh checkout leaves unchanged.
 KINDS = ("fact", "procedure", "decision", "fix", "rule", "pitfall")
 # A record starts as a candidate. Only a verification makes it active.

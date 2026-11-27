@@ -15,13 +15,13 @@ import subprocess
 import threading
 import time
 import webbrowser
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypeVar, TypedDict
 from urllib.parse import parse_qs, urlsplit
 
 from mem_construct.memory.application.checks import accept_check
@@ -32,17 +32,35 @@ from mem_construct.workspace.infrastructure.project import (
     read_project,
     store_digest,
 )
-from mem_construct.memory.domain.records import KINDS, STATUSES
+from mem_construct.memory.domain.records import (
+    KINDS,
+    STATUSES,
+    RecordImprovement,
+    RecordChangedError,
+)
+from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
     judge_codex_setting,
 )
+from mem_construct.agents.application.summarize_task import (
+    PreparedSummary,
+    prepare_summary,
+)
+from mem_construct.agents.infrastructure.summary import run_summary_generation
+from mem_construct.agents.infrastructure.record_improvement import (
+    run_record_improvement,
+)
 from mem_construct.agents.application.judge_verdict import (
     build_judge_prompt,
+    prepare_judge,
     save_judge_verdict,
 )
 from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
+    PreparedRecordReview,
+    prepare_record_review,
+    prepare_record_improvement,
     save_record_review,
 )
 from mem_construct.agents.infrastructure.judge import (
@@ -55,6 +73,8 @@ from mem_construct.memory.application.store import (
     ProposedReview,
     Store,
     TaskListItem,
+    TaskSummary,
+    TaskSummaryContent,
 )
 from mem_construct.memory.infrastructure.database import store_summary
 
@@ -95,10 +115,19 @@ REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
 
 
 class HTTPProblem(Exception):
-    def __init__(self, status: HTTPStatus, message: str) -> None:
+    def __init__(
+        self,
+        status: HTTPStatus,
+        message: str,
+        *,
+        code: str | None = None,
+        recover: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
         self.message = message
+        self.code = code
+        self.recover = recover
 
 
 class Project(TypedDict):
@@ -112,20 +141,68 @@ class Project(TypedDict):
     pending_verdicts: int
 
 
-class PendingCheck(TypedDict):
+class PendingConfirmation(TypedDict):
+    expires: float
+
+
+ConfirmationState = TypeVar("ConfirmationState", bound=PendingConfirmation)
+
+
+class PendingDelete(PendingConfirmation):
+    digest: str
+    memory: int
+    record_version: str
+    effects_version: str
+
+
+class PendingTaskDelete(PendingConfirmation):
+    digest: str
+    task: str
+    effects_version: str
+
+
+class PendingCheck(PendingConfirmation):
     digest: str
     memory: int
     purpose: str
     command: list[str]
-    expires: float
+    record_version: str
 
 
 # A judge run has one subject: a task, or a candidate record.
-class PendingJudge(TypedDict):
+class PendingJudge(PendingConfirmation):
     digest: str
     task: str | None
     memory: int | None
+
+
+class PendingProposal(TypedDict):
+    digest: str
     expires: float
+    busy: bool
+
+
+ProposalState = TypeVar("ProposalState", bound=PendingProposal)
+
+
+class PendingSummary(PendingProposal):
+    task: str
+    prepared: PreparedSummary
+    current_summary: TaskSummary | None
+    codex: str
+    reassess: bool
+    proposal: TaskSummaryContent | None
+    result: dict[str, object] | None
+
+
+class PendingRecordAssistance(PendingProposal):
+    memory: int
+    mode: str
+    prepared: PreparedRecordReview
+    current_record: dict
+    codex: str
+    proposal: RecordImprovement | None
+    result: dict[str, object] | None
 
 
 def judge_preview(codex: str, prompt: str) -> dict[str, object]:
@@ -346,6 +423,10 @@ class UIServer(ThreadingHTTPServer):
         self.store_lock = threading.Lock()
         self.pending: dict[str, PendingCheck] = {}
         self.pending_judges: dict[str, PendingJudge] = {}
+        self.pending_deletions: dict[str, PendingDelete] = {}
+        self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
+        self.pending_summaries: dict[str, PendingSummary] = {}
+        self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -385,47 +466,84 @@ class UIServer(ThreadingHTTPServer):
                 for key in applied:
                     os.environ.pop(key, None)
 
+    def _keep_confirmation(
+        self, confirmations: dict[str, ConfirmationState], pending: ConfirmationState
+    ) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.pending_lock:
+            now = time.monotonic()
+            for key in [
+                key for key, item in confirmations.items() if item["expires"] < now
+            ]:
+                del confirmations[key]
+            while len(confirmations) >= CONFIRMATIONS_MAX:
+                del confirmations[next(iter(confirmations))]
+            confirmations[token] = pending
+        return token
+
     def confirm_later(
-        self, digest: str, memory: int, purpose: str, command: list[str]
+        self,
+        digest: str,
+        memory: int,
+        purpose: str,
+        command: list[str],
+        record_version: str,
     ) -> str:
         """Return a one-time confirmation for a check that the user sees now."""
-        confirmation = secrets.token_urlsafe(24)
-        now = time.monotonic()
-        with self.pending_lock:
-            for key in [k for k, v in self.pending.items() if v["expires"] < now]:
-                del self.pending[key]
-            while len(self.pending) >= CONFIRMATIONS_MAX:
-                del self.pending[next(iter(self.pending))]
-
-            self.pending[confirmation] = PendingCheck(
+        return self._keep_confirmation(
+            self.pending,
+            PendingCheck(
                 digest=digest,
                 memory=memory,
                 purpose=purpose,
                 command=command,
-                expires=now + CONFIRMATION_SECONDS,
-            )
-        return confirmation
+                record_version=record_version,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
 
     def confirm_judge_later(
         self, digest: str, task: str | None = None, memory: int | None = None
     ) -> str:
         """Return a one-time confirmation for a judge run that the user sees now."""
-        confirmation = secrets.token_urlsafe(24)
-        now = time.monotonic()
-        with self.pending_lock:
-            for key in [
-                k for k, v in self.pending_judges.items() if v["expires"] < now
-            ]:
-                del self.pending_judges[key]
-            while len(self.pending_judges) >= CONFIRMATIONS_MAX:
-                del self.pending_judges[next(iter(self.pending_judges))]
-            self.pending_judges[confirmation] = PendingJudge(
+        return self._keep_confirmation(
+            self.pending_judges,
+            PendingJudge(
                 digest=digest,
                 task=task,
                 memory=memory,
-                expires=now + CONFIRMATION_SECONDS,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
+
+    def confirm_deletion_later(
+        self, digest: str, memory: int, version: str, effects_version: str
+    ) -> str:
+        """Bind a separate deletion confirmation to the displayed record and effects."""
+        return self._keep_confirmation(
+            self.pending_deletions,
+            PendingDelete(
+                digest=digest,
+                memory=memory,
+                record_version=version,
+                effects_version=effects_version,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
+
+    def take_deletion_confirmation(self, token: object) -> PendingDelete:
+        with self.pending_lock:
+            pending = (
+                self.pending_deletions.pop(token, None)
+                if isinstance(token, str)
+                else None
             )
-        return confirmation
+        if pending is None or pending["expires"] < time.monotonic():
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Preview the deletion again. A confirmation permits one deletion attempt.",
+            )
+        return pending
 
     def take_judge_confirmation(
         self,
@@ -450,6 +568,101 @@ class UIServer(ThreadingHTTPServer):
                 HTTPStatus.FORBIDDEN,
                 "Confirm the judge run again. A confirmation is good for one run of one task or record.",
             )
+
+    def _keep_proposal(
+        self,
+        proposals: dict[str, ProposalState],
+        pending: ProposalState,
+        capacity_message: str,
+    ) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.pending_lock:
+            now = time.monotonic()
+            expired = [
+                key
+                for key, item in proposals.items()
+                if item["expires"] < now and not item["busy"]
+            ]
+            for key in expired:
+                del proposals[key]
+            if len(proposals) >= CONFIRMATIONS_MAX:
+                raise HTTPProblem(HTTPStatus.CONFLICT, capacity_message)
+            proposals[token] = pending
+        return token
+
+    @contextmanager
+    def _claim_proposal(
+        self,
+        proposals: dict[str, ProposalState],
+        token: object,
+        matches: Callable[[ProposalState], bool],
+        invalid_message: str,
+        busy_message: str,
+    ) -> Iterator[ProposalState]:
+        with self.pending_lock:
+            pending = proposals.get(token) if isinstance(token, str) else None
+            if pending is None or not matches(pending):
+                raise HTTPProblem(
+                    HTTPStatus.FORBIDDEN,
+                    invalid_message,
+                    code="proposal_expired",
+                    recover="regenerate",
+                )
+            if pending["busy"]:
+                raise HTTPProblem(HTTPStatus.CONFLICT, busy_message)
+            if pending["expires"] < time.monotonic():
+                raise HTTPProblem(
+                    HTTPStatus.FORBIDDEN,
+                    invalid_message,
+                    code="proposal_expired",
+                    recover="regenerate",
+                )
+            pending["busy"] = True
+        try:
+            yield pending
+        finally:
+            with self.pending_lock:
+                pending["busy"] = False
+
+    def keep_summary_preview(self, pending: PendingSummary) -> str:
+        return self._keep_proposal(
+            self.pending_summaries,
+            pending,
+            "Too many summary proposals are open. Try again later.",
+        )
+
+    @contextmanager
+    def claim_summary(
+        self, token: object, digest: str, task: str
+    ) -> Iterator[PendingSummary]:
+        with self._claim_proposal(
+            self.pending_summaries,
+            token,
+            lambda pending: (pending["digest"], pending["task"]) == (digest, task),
+            "Generate a new summary proposal for this task.",
+            "This summary request is still running.",
+        ) as pending:
+            yield pending
+
+    def keep_record_preview(self, pending: PendingRecordAssistance) -> str:
+        return self._keep_proposal(
+            self.pending_record_assistance,
+            pending,
+            "Too many record proposals are open. Try again later.",
+        )
+
+    @contextmanager
+    def claim_record_assistance(
+        self, token: object, digest: str, memory: int
+    ) -> Iterator[PendingRecordAssistance]:
+        with self._claim_proposal(
+            self.pending_record_assistance,
+            token,
+            lambda pending: (pending["digest"], pending["memory"]) == (digest, memory),
+            "Request a new Codex proposal for this record.",
+            "This record request is still running.",
+        ) as pending:
+            yield pending
 
     def take_confirmation(self, confirmation: object) -> PendingCheck:
         with self.pending_lock:
@@ -499,7 +712,28 @@ class Handler(BaseHTTPRequestHandler):
             query = {k: v[-1] for k, v in parse_qs(url.query).items()}
             self.route(method, rest, query)
         except HTTPProblem as exc:
-            self.send_json(exc.status, {"error": exc.message})
+            self.send_json(
+                exc.status,
+                {
+                    "error": exc.message,
+                    **({"code": exc.code} if exc.code else {}),
+                    **({"recover": exc.recover} if exc.recover else {}),
+                },
+            )
+        except (SummaryChangedError, RecordChangedError) as exc:
+            code = (
+                "summary_changed"
+                if isinstance(exc, SummaryChangedError)
+                else "record_changed"
+            )
+            self.send_json(
+                HTTPStatus.BAD_REQUEST,
+                {
+                    "error": str(exc),
+                    "code": code,
+                    "recover": "regenerate",
+                },
+            )
         except ValueError as exc:
             # The Store refused the change. Its message names the rule.
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -561,7 +795,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog"] and get:
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["candidates"] and get:
-            return self.send_json(HTTPStatus.OK, self.candidates(digest))
+            return self.send_json(HTTPStatus.OK, self.candidates(digest, query))
         if parts == ["records"] and get:
             return self.send_json(HTTPStatus.OK, self.records(digest, query))
         if parts == ["aliases"] and get:
@@ -573,12 +807,30 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["metrics"] and get:
             return self.send_json(HTTPStatus.OK, self.metrics(digest))
         if parts == ["tasks"] and get:
-            return self.send_json(HTTPStatus.OK, self.tasks(digest))
+            return self.send_json(HTTPStatus.OK, self.tasks(digest, query))
         # The task ID is in the body. A session ID is free text, not a path segment.
+        if parts == ["tasks", "summary", "preview"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.preview_summary(digest, self.body())
+            )
+        if parts == ["tasks", "summary", "generate"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.generate_summary(digest, self.body())
+            )
+        if parts == ["tasks", "summary", "apply"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.apply_summary(digest, self.body())
+            )
         if parts == ["tasks", "outcome"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.record_outcome(digest, self.body())
             )
+        if parts == ["tasks", "delete-preview"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.preview_task_deletion(digest, self.body())
+            )
+        if parts == ["tasks", "delete"] and not get:
+            return self.send_json(HTTPStatus.OK, self.delete_task(digest, self.body()))
         if parts == ["tasks", "dismiss"] and not get:
             return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
         if parts == ["tasks", "judge"] and get:
@@ -600,10 +852,38 @@ class Handler(BaseHTTPRequestHandler):
             if action == [] and get:
                 with self.server.open_store(digest, vectors=False) as store:
                     return self.send_json(HTTPStatus.OK, find_record(store, memory))
+            if action == ["delete-preview"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.preview_deletion(digest, memory, self.body())
+                )
+            if action == ["delete"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.delete_record(digest, memory, self.body())
+                )
+            if action == ["assistance", "preview"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK,
+                    self.preview_record_assistance(digest, memory, self.body()),
+                )
+            if action == ["assistance", "generate"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK,
+                    self.generate_record_assistance(digest, memory, self.body()),
+                )
+            if action == ["assistance", "apply"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK,
+                    self.apply_record_improvement(digest, memory, self.body()),
+                )
             if action == ["check"] and get:
                 return self.send_json(
                     HTTPStatus.OK,
-                    self.preview_check(digest, memory, query.get("purpose")),
+                    self.preview_check(
+                        digest,
+                        memory,
+                        query.get("purpose"),
+                        text_value(query, "record_version", 128),
+                    ),
                 )
             if action == ["check"] and not get:
                 return self.send_json(
@@ -672,18 +952,42 @@ class Handler(BaseHTTPRequestHandler):
                 "kinds": list(KINDS),
             }
 
-    def candidates(self, digest: str) -> list[dict]:
+    def candidates(self, digest: str, query: dict[str, str]) -> list[dict]:
+        visibility = (
+            choice_value(query, "visibility", ("current", "history", "all"))
+            or "current"
+        )
         with self.server.open_store(digest, vectors=False) as store:
-            return store.candidates()
+            current = store.candidates() if visibility != "history" else []
+            if visibility == "current":
+                return current
+            history = [
+                record
+                for record in store.records()
+                if record["status"] == "forgotten" and record["previous"] == "candidate"
+            ]
+            return current + history
 
     def records(self, digest: str, query: dict[str, str]) -> list[dict]:
         status = choice_value(query, "status", STATUSES)
+        visibility = choice_value(query, "visibility", ("current", "history", "all"))
+        visibility = visibility or ("all" if status else "current")
+        visible_statuses = (
+            ("candidate", "active")
+            if visibility == "current"
+            else ("forgotten", "superseded")
+            if visibility == "history"
+            else STATUSES
+        )
         kind = choice_value(query, "kind", KINDS)
         domain = text_value(query, "domain", 100)
         text = text_value(query, "q", SEARCH_MAX_CHARS)
         with self.server.open_store(digest, vectors=False) as store:
             return [
-                r for r in store.records() if matches(r, status, kind, domain, text)
+                r
+                for r in store.records()
+                if r["status"] in visible_statuses
+                and matches(r, status, kind, domain, text)
             ]
 
     def aliases(self, digest: str) -> list[dict]:
@@ -722,9 +1026,71 @@ class Handler(BaseHTTPRequestHandler):
                 "benchmark_report": self.server.benchmark_report is not None,
             }
 
-    def tasks(self, digest: str) -> list[TaskListItem]:
+    def tasks(self, digest: str, query: dict[str, str]) -> list[TaskListItem]:
+        visibility = (
+            choice_value(query, "visibility", ("current", "history", "all")) or "all"
+        )
         with self.server.open_store(digest, vectors=False) as store:
-            return store.task_list()
+            tasks = store.task_list()
+            if visibility == "all":
+                return tasks
+            return [
+                task for task in tasks if task["dismissed"] == (visibility == "history")
+            ]
+
+    def preview_task_deletion(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task ID.")
+        with self.server.open_store(digest, vectors=False) as store:
+            preview = store.task_deletion_preview(task)
+        token = None
+        if preview["allowed"]:
+            token = self.server._keep_confirmation(
+                self.server.pending_task_deletions,
+                PendingTaskDelete(
+                    digest=digest,
+                    task=task,
+                    effects_version=preview["effects_version"],
+                    expires=time.monotonic() + CONFIRMATION_SECONDS,
+                ),
+            )
+        return {**preview, "confirmation": token, "confirmation_text": f"DELETE {task}"}
+
+    def delete_task(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        version = text_value(body, "effects_version", 128)
+        literal = text_value(body, "confirmation_text", 210)
+        token = body.get("confirmation")
+        with self.server.pending_lock:
+            pending = (
+                self.server.pending_task_deletions.pop(token, None)
+                if isinstance(token, str)
+                else None
+            )
+        if pending is None or pending["expires"] < time.monotonic():
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Preview the task deletion again. A confirmation permits one deletion attempt.",
+            )
+        if (pending["digest"], pending["task"], pending["effects_version"]) != (
+            digest,
+            task,
+            version,
+        ):
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "This confirmation belongs to another task, project, or deletion preview.",
+            )
+        if literal != f"DELETE {task}":
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                f"Type DELETE {task} exactly, then preview the deletion again.",
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            return store.delete_task(
+                pending["task"], expected_effects_version=pending["effects_version"]
+            )
 
     def record_outcome(self, digest: str, body: dict) -> TaskListItem:
         """Record or change the verdict of a task. The verdict trains the recall policy."""
@@ -757,6 +1123,120 @@ class Handler(BaseHTTPRequestHandler):
             store.dismiss_task(task, dismissed)
             return next(item for item in store.task_list() if item["id"] == task)
 
+    def preview_summary(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        context = text_value(body, "additional_context", 8000) or ""
+        reassess = body.get("reassess", False)
+        if task is None or type(reassess) is not bool:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST, "Give a task and a boolean reassess choice."
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            prepared = prepare_summary(store, task, context)
+            current = next(item for item in store.task_list() if item["id"] == task)
+            if reassess and current["verdict"]:
+                raise ValueError(
+                    "This task already has a final verdict. Update its summary only."
+                )
+            if (
+                reassess
+                and current["proposed_verdict"]
+                and current["proposed_verdict"]["snapshot_unavailable"]
+            ):
+                raise ValueError(
+                    "Restore the assessment worktree before requesting reassessment."
+                )
+            codex = judge_codex_setting()
+        token = self.server.keep_summary_preview(
+            PendingSummary(
+                digest=digest,
+                task=task,
+                prepared=prepared,
+                current_summary=current["summary"],
+                codex=codex,
+                reassess=reassess,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+                busy=False,
+                proposal=None,
+                result=None,
+            )
+        )
+        return {
+            "task": task,
+            "token": token,
+            "reassess": reassess,
+            **judge_preview(codex, prepared.prompt),
+        }
+
+    def generate_summary(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
+        with self.server.claim_summary(body.get("token"), digest, task) as pending:
+            if pending["proposal"] is None:
+                pending["proposal"] = run_summary_generation(
+                    pending["codex"], pending["prepared"].prompt
+                )
+            pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+            return {
+                "proposal": pending["proposal"],
+                "current_summary": pending["current_summary"],
+                "base_revision": pending["prepared"].base_revision,
+                "covered_turn": pending["prepared"].covered_turn,
+                "reassess": pending["reassess"],
+            }
+
+    def apply_summary(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
+        with self.server.claim_summary(body.get("token"), digest, task) as pending:
+            if pending["result"] is not None:
+                return pending["result"]
+            proposal = pending["proposal"]
+            if proposal is None:
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "Generate and review the summary before applying it.",
+                )
+            with self.server.open_store(digest, vectors=False) as store:
+                store.update_task_summary(
+                    task,
+                    proposal,
+                    covered_turn=pending["prepared"].covered_turn,
+                    expected_revision=pending["prepared"].base_revision,
+                    supersede_pending=pending["reassess"],
+                )
+                current = next(item for item in store.task_list() if item["id"] == task)
+            result: dict[str, object] = {"task": current, "reassessment_error": None}
+            pending["result"] = result
+            if pending["reassess"]:
+                try:
+                    with self.server.open_store(digest, vectors=False) as store:
+                        prepared = prepare_judge(store, task)
+                    verdict = run_judge(pending["codex"], prepared.prompt)
+                    with self.server.open_store(digest, vectors=False) as store:
+                        save_judge_verdict(
+                            store,
+                            task,
+                            verdict,
+                            assessment_context=prepared.assessment_context,
+                        )
+                        result["task"] = next(
+                            item for item in store.task_list() if item["id"] == task
+                        )
+                except (
+                    ValueError,
+                    OSError,
+                    RuntimeError,
+                    sqlite3.Error,
+                    subprocess.SubprocessError,
+                    HTTPProblem,
+                ) as exc:
+                    result["reassessment_error"] = str(exc)
+            pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+            return result
+
     def preview_judge(self, digest: str, task: str | None) -> dict:
         """Show the Codex command and the evidence size, and issue a one-time confirmation."""
         if not task:
@@ -769,6 +1249,161 @@ class Handler(BaseHTTPRequestHandler):
             **judge_preview(codex, prompt),
             "confirmation": self.server.confirm_judge_later(digest, task),
         }
+
+    def preview_deletion(
+        self, digest: str, memory: int, body: dict
+    ) -> dict[str, object]:
+        version = text_value(body, "record_version", 128)
+        if version is None:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST, "Supply the displayed record version."
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            preview = store.deletion_preview(memory)
+            if preview["record_version"] != version:
+                raise RecordChangedError(
+                    "The record changed. Read its current content before deleting it."
+                )
+        return {
+            **preview,
+            "confirmation": self.server.confirm_deletion_later(
+                digest, memory, version, preview["effects_version"]
+            )
+            if preview["allowed"]
+            else None,
+            "confirmation_text": f"DELETE {memory}",
+        }
+
+    def delete_record(self, digest: str, memory: int, body: dict) -> dict[str, object]:
+        version = text_value(body, "record_version", 128)
+        literal = text_value(body, "confirmation_text", 100)
+        pending = self.server.take_deletion_confirmation(body.get("confirmation"))
+        if (pending["digest"], pending["memory"], pending["record_version"]) != (
+            digest,
+            memory,
+            version,
+        ):
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "This confirmation belongs to another record version or project.",
+            )
+        if literal != f"DELETE {memory}":
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                f"Type DELETE {memory} exactly, then preview the deletion again.",
+            )
+        with self.server.open_store(digest, vectors=True) as store:
+            return store.delete_record(
+                memory,
+                expected_version=pending["record_version"],
+                expected_effects_version=pending["effects_version"],
+            )
+
+    def preview_record_assistance(
+        self, digest: str, memory: int, body: dict
+    ) -> dict[str, object]:
+        mode = choice_value(body, "mode", ("review", "improve"))
+        context = text_value(body, "additional_context", 8000) or ""
+        if mode is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Choose review or improve.")
+        with self.server.open_store(digest, vectors=False) as store:
+            prepared = (
+                prepare_record_review(store, memory, context)
+                if mode == "review"
+                else prepare_record_improvement(store, memory, context)
+            )
+            current = find_record(store, memory)
+            codex = judge_codex_setting()
+        token = self.server.keep_record_preview(
+            PendingRecordAssistance(
+                digest=digest,
+                memory=memory,
+                mode=mode,
+                prepared=prepared,
+                current_record=current,
+                codex=codex,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+                busy=False,
+                proposal=None,
+                result=None,
+            )
+        )
+        return {
+            "memory": memory,
+            "token": token,
+            "mode": mode,
+            **judge_preview(codex, prepared.prompt),
+        }
+
+    def generate_record_assistance(
+        self, digest: str, memory: int, body: dict
+    ) -> dict[str, object]:
+        with self.server.claim_record_assistance(
+            body.get("token"), digest, memory
+        ) as pending:
+            if pending["result"] is not None:
+                return pending["result"]
+            if pending["mode"] == "review":
+                review = run_record_judge(pending["codex"], pending["prepared"].prompt)
+                with self.server.open_store(digest, vectors=False) as store:
+                    saved = save_record_review(
+                        store,
+                        memory,
+                        review,
+                        expected_version=pending["prepared"].record_version,
+                        record_snapshot=pending["prepared"].record_snapshot,
+                    )
+                    current = find_record(store, memory)
+                response: dict[str, object] = {"review": saved, "record": current}
+                pending["result"] = response
+                pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+                return response
+            if pending["proposal"] is None:
+                pending["proposal"] = run_record_improvement(
+                    pending["codex"], pending["prepared"].prompt
+                )
+            pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+            return {
+                "proposal": pending["proposal"],
+                "current_record": pending["current_record"],
+                "record_version": pending["prepared"].record_version,
+            }
+
+    def apply_record_improvement(
+        self, digest: str, memory: int, body: dict
+    ) -> dict[str, object]:
+        with self.server.claim_record_assistance(
+            body.get("token"), digest, memory
+        ) as pending:
+            if pending["mode"] != "improve":
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "A review recommendation cannot replace record content.",
+                )
+            if pending["result"] is not None:
+                return pending["result"]
+            if pending["proposal"] is None:
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "Generate and compare improvements before applying them.",
+                )
+            with self.server.open_store(digest, vectors=False) as store:
+                if pending["current_record"]["status"] == "active":
+                    current = store.create_record_revision(
+                        memory,
+                        pending["proposal"],
+                        expected_version=pending["prepared"].record_version,
+                    )
+                else:
+                    current = store.apply_record_improvement(
+                        memory,
+                        pending["proposal"],
+                        expected_version=pending["prepared"].record_version,
+                    )
+            response: dict[str, object] = {"record": current}
+            pending["result"] = response
+            pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+            return response
 
     def preview_record_judge(self, digest: str, memory: int) -> dict:
         """Show the Codex command and the evidence size, and issue a one-time confirmation."""
@@ -788,11 +1423,17 @@ class Handler(BaseHTTPRequestHandler):
         )
 
         with self.server.open_store(digest, vectors=False) as store:
-            prompt = build_record_judge_prompt(store, memory)
+            prepared = prepare_record_review(store, memory)
             codex = judge_codex_setting()
-        review = run_record_judge(codex, prompt)
+        review = run_record_judge(codex, prepared.prompt)
         with self.server.open_store(digest, vectors=False) as store:
-            return save_record_review(store, memory, review)
+            return save_record_review(
+                store,
+                memory,
+                review,
+                expected_version=prepared.record_version,
+                record_snapshot=prepared.record_snapshot,
+            )
 
     def judge_task(self, digest: str, body: dict) -> TaskListItem:
         """Run a confirmed judge outside the store lock, and save its proposed verdict."""
@@ -802,11 +1443,13 @@ class Handler(BaseHTTPRequestHandler):
         self.server.take_judge_confirmation(body.get("confirmation"), digest, task)
 
         with self.server.open_store(digest, vectors=False) as store:
-            prompt = build_judge_prompt(store, task)
+            prepared = prepare_judge(store, task)
             codex = judge_codex_setting()
-        verdict = run_judge(codex, prompt)
+        verdict = run_judge(codex, prepared.prompt)
         with self.server.open_store(digest, vectors=False) as store:
-            save_judge_verdict(store, task, verdict)
+            save_judge_verdict(
+                store, task, verdict, assessment_context=prepared.assessment_context
+            )
             return next(item for item in store.task_list() if item["id"] == task)
 
     def decide_verdict(self, digest: str, body: dict) -> TaskListItem:
@@ -827,6 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
         example = text_value(body, "example", 4000) if operation == "verify" else None
         replaces = int_value(body, "replaces") if operation == "verify" else None
         scopes = scopes_value(body) if operation == "scope" else None
+        expected_version = text_value(body, "record_version", 128)
 
         if operation == "verify" and proof is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a proof: what you checked.")
@@ -836,15 +1480,23 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=vectors) as store:
             find_record(store, memory)
             store.edit(
-                memory, operation, proof or "", replaces, scopes, example, expect
+                memory,
+                operation,
+                proof or "",
+                replaces,
+                scopes,
+                example,
+                expect,
+                expected_version=expected_version,
             )
             return find_record(store, memory)
 
     def check_of(self, record: dict, purpose: str | None) -> list[str]:
         if purpose == "proposed":
-            if record["status"] != "candidate":
+            if record["status"] not in ("candidate", "active"):
                 raise HTTPProblem(
-                    HTTPStatus.CONFLICT, "Only a candidate runs its proposed check."
+                    HTTPStatus.CONFLICT,
+                    "Only a candidate or active record runs its suggested check.",
                 )
             command = record["proposed_check"]
         elif purpose == "saved":
@@ -864,10 +1516,25 @@ class Handler(BaseHTTPRequestHandler):
             )
         return command
 
-    def preview_check(self, digest: str, memory: int, purpose: str | None) -> dict:
+    def preview_check(
+        self,
+        digest: str,
+        memory: int,
+        purpose: str | None,
+        expected_version: str | None = None,
+    ) -> dict:
         """Show the exact argument list, and issue a one-time confirmation for it."""
         with self.server.open_store(digest, vectors=False) as store:
-            command = self.check_of(find_record(store, memory), purpose)
+            record = find_record(store, memory)
+            if (
+                expected_version is not None
+                and record["record_version"] != expected_version
+            ):
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "The record changed. Reload it before running its check.",
+                )
+            command = self.check_of(record, purpose)
             root = str(store.root)
         assert purpose is not None
         return {
@@ -876,7 +1543,9 @@ class Handler(BaseHTTPRequestHandler):
             "command": command,
             "shell": shlex.join(command),
             "cwd": root,
-            "confirmation": self.server.confirm_later(digest, memory, purpose, command),
+            "confirmation": self.server.confirm_later(
+                digest, memory, purpose, command, record["record_version"]
+            ),
         }
 
     def run_check(self, digest: str, memory: int, body: dict) -> dict:
@@ -904,6 +1573,11 @@ class Handler(BaseHTTPRequestHandler):
             current = self.check_of(record, purpose)
             root = store.root
             revision = store.head()
+        if record["record_version"] != pending["record_version"]:
+            raise HTTPProblem(
+                HTTPStatus.CONFLICT,
+                "The record changed after you read it. Review the check again.",
+            )
         if not command == pending["command"] == current:
             raise HTTPProblem(
                 HTTPStatus.CONFLICT,
@@ -935,7 +1609,14 @@ class Handler(BaseHTTPRequestHandler):
         elif result["exit_code"] == 0:
             with self.server.open_store(digest, vectors=True) as store:
                 try:
-                    accept_check(store, memory, command, example, "candidate")
+                    accept_check(
+                        store,
+                        memory,
+                        command,
+                        example,
+                        record["status"],
+                        expected_version=record["record_version"],
+                    )
                     result["verified"] = True
                 except ValueError as exc:
                     result["error"] = (

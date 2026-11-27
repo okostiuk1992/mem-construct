@@ -14,8 +14,11 @@ const state = {
   catalog: null,
   skipped: new Set(),
   openRecord: null,
+  recordVisibility: "current",
   openTask: null,
   taskFilter: "needs",
+  taskVisibility: "current",
+  reviewVisibility: "current",
   filters: { status: "", kind: "", domain: "", q: "" },
   renderCount: 0,
 };
@@ -56,7 +59,10 @@ async function api(path, options = {}) {
     throw new Error(`The server sent status ${response.status} without data.`);
   }
   if (!response.ok) {
-    throw new Error(data && data.error ? data.error : `The server sent status ${response.status}.`);
+    const error = new Error(data && data.error ? data.error : `The server sent status ${response.status}.`);
+    error.code = data?.code;
+    error.recover = data?.recover;
+    throw error;
   }
   return data;
 }
@@ -103,7 +109,7 @@ function tag(text, kind) {
 
 function domainName(id) {
   const found = state.catalog && state.catalog.domains.find((d) => d.id === id);
-  return found && found.name !== id ? `${id} (${found.name})` : id;
+  return found?.name || (id === "project" ? "Project" : id === "unknown" ? "Unclassified" : id);
 }
 
 function domainTags(record) {
@@ -205,7 +211,7 @@ function confirmCheck(preview, effect) {
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
   $("#check-line").textContent = preview.shell;
   $("#check-effect").textContent = effect || (preview.purpose === "proposed"
-    ? "If the command exits with code 0, the candidate becomes active, and the store keeps the command for recheck."
+    ? "If the command exits with code 0, it verifies the displayed record. A candidate becomes active. An active record keeps its existing proof. The store keeps the successful command for recheck."
     : "The record does not change. A failed check shows that the claim can be out of date.");
   return new Promise((resolve) => {
     let answered = false;
@@ -226,8 +232,9 @@ function confirmCheck(preview, effect) {
   });
 }
 
-async function runCheck(memory, purpose, example) {
-  const preview = await projectApi(`records/${memory}/check?purpose=${purpose}`);
+async function runCheck(memory, purpose, example, recordVersion) {
+  const version = recordVersion ? `&record_version=${encodeURIComponent(recordVersion)}` : "";
+  const preview = await projectApi(`records/${memory}/check?purpose=${purpose}${version}`);
   if (!(await confirmCheck(preview))) {
     say("The command did not run.");
     return null;
@@ -332,6 +339,9 @@ async function render() {
     state.catalog = null;
     state.skipped = new Set();
     state.openRecord = null;
+    state.recordVisibility = "current";
+    state.taskVisibility = "current";
+    state.reviewVisibility = "current";
   }
   state.view = route.view;
   const view = $("#view");
@@ -414,11 +424,29 @@ function projectsView() {
 // Review queue.
 
 async function reviewView() {
-  const [candidates] = await Promise.all([projectApi("candidates"), loadCatalog()]);
+  const [candidates, history] = await Promise.all([projectApi("candidates"), projectApi("candidates?visibility=history"), loadCatalog()]);
   const section = h("section", {});
   const waiting = candidates.filter((c) => !state.skipped.has(c.id));
   const head = h("div", { class: "card-head" }, h("h1", {}, "Review queue"));
-  section.append(head);
+  section.append(head, h("div", { class: "record-views", role: "group", "aria-label": "Review views" },
+    [["current", `Current (${candidates.length})`], ["history", `History (${history.length})`]].map(([view, label]) =>
+      h("button", { type: "button", "aria-pressed": String(state.reviewVisibility === view), onclick: () => { state.reviewVisibility = view; render(); } }, label))));
+  if (state.reviewVisibility === "history") {
+    section.append(h("p", { class: "muted" }, "Archived and rejected candidates stay out of retrieval. Restore a candidate to review it again."));
+    if (!history.length) { section.append(empty("No archived candidates.")); }
+    for (const record of history) {
+      section.append(h("article", { class: "card" }, h("h2", {}, `Record #${record.id}`),
+        h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence]]), recordReviewHistory(record),
+        h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
+          await projectApi(`records/${record.id}/restore`, { body: { record_version: record.record_version } });
+          state.skipped.delete(record.id);
+          state.reviewVisibility = "current";
+          say(`Record ${record.id} was restored as an unverified candidate.`);
+          refreshChrome(); render();
+        }) }, "Restore as candidate")));
+    }
+    return section;
+  }
   if (!candidates.length) {
     section.append(empty("No candidates wait for review."));
     return section;
@@ -438,33 +466,213 @@ async function reviewView() {
   return section;
 }
 
-// A review that Codex proposed for a candidate. It is advice, and it changes no record.
+// A recommendation never replaces independent verification.
 function proposedReview(proposal) {
-  return h("div", { class: "card inset current" },
-    h("div", { class: "card-head" }, h("h3", {}, "Proposed by Codex"),
-      tag(proposal.accept ? "accept" : "reject", proposal.accept ? "active" : "forgotten")),
+  return h("div", { class: "card inset" },
+    h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? "Earlier Codex recommendation" : "Codex recommendation"),
+      h("span", { class: "tags" }, tag(proposal.accept ? "accept" : "reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten"),
+        proposal.stale ? tag("stale", "candidate") : null)),
     h("p", {}, proposal.evidence),
-    h("p", { class: "muted" }, "Codex read the transcript of the task, not the repository. The record changes only when you decide."));
+    h("p", { class: "muted" }, proposal.stale
+      ? "The candidate changed after this review. Ask Codex to review the current version, or verify it independently."
+      : "Codex reviewed the supplied task evidence. Accepting the candidate still requires your proof or a passing check."),
+    h("small", { class: "muted" }, proposal.record_version
+      ? `Assessed version ${proposal.record_version.slice(0, 12)}` : "This older recommendation has no recorded version."));
 }
 
-// Codex reviews a candidate on request. Its answer replaces the request button.
-function reviewRequest(record, slot) {
-  const request = (event) => act(event.currentTarget, async () => {
-    const preview = await projectApi(`records/${record.id}/judge`);
-    const effect = `Codex reads ${preview.prompt_chars} characters: the claim, its evidence, the commits, and the transcript of its task. `
-      + "Your Codex provider receives this text. Codex proposes accept or reject. The record changes only when you decide.";
-    if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
-      say("The command did not run.");
+function assessedRecordContent(snapshot) {
+  return facts([
+    ["Status", snapshot.status], ["Kind", snapshot.kind], ["Domains", domains(snapshot).join(", ")],
+    ["Claim", snapshot.text], ["Evidence", snapshot.evidence],
+    ["Recorded proof", snapshot.proof || "No proof was captured."],
+    ["Proposed example", snapshot.proposed_example || "None recorded."],
+    ["Verified example", snapshot.example || "None recorded."],
+    ["Proposed check", snapshot.proposed_check ? h("code", { class: "command" }, shellLine(snapshot.proposed_check)) : "None recorded."],
+  ]);
+}
+
+function recordReviewHistory(record) {
+  if (!record.review_history?.length) { return null; }
+  return h("details", {}, h("summary", {}, `Review history (${record.review_history.length})`),
+    h("ol", {}, record.review_history.map((entry) => h("li", {},
+      h("strong", {}, entry.event === "recommendation" ? `Codex recommended ${entry.accept ? "accept" : "reject"}`
+        : entry.event === "accepted" ? "Record accepted" : "Record rejected"),
+      h("p", {}, entry.evidence),
+      h("small", { class: "muted" }, entry.record_version ? `Record version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
+      entry.record_snapshot ? h("details", {}, h("summary", {}, "Assessed content"), assessedRecordContent(entry.record_snapshot))
+        : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry.")))));
+}
+
+function reviewControls(record, slot) {
+  return h("div", { class: "card-body" }, record.proposed_review ? proposedReview(record.proposed_review) : null,
+    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => recordAssistanceDialog(record, (changed) => refreshReviewedCandidate(record, changed, slot)) }, "Ask Codex"), h("span", { class: "muted" }, "Review again or propose improvements. You decide what to apply.")),
+    recordReviewHistory(record));
+}
+
+function refreshReviewedCandidate(record, changed, slot) {
+  if (record.record_version !== changed.record_version) {
+    render();
+    say("The candidate changed during review. Its content and verification form were reloaded; enter proof for the new version.");
+    return true;
+  }
+  Object.assign(record, changed);
+  slot.replaceChildren(reviewControls(record, slot));
+  return false;
+}
+
+function proposalFieldValue(key, value) {
+  if (value === null || value === undefined || value === "") { return "Not set."; }
+  if (key === "check") { return h("code", { class: "command" }, shellLine(value)); }
+  if (Array.isArray(value)) { return summaryItems(value); }
+  return h("p", { class: "proposal-text" }, value);
+}
+
+function proposalComparison(current, proposed, fields) {
+  const changed = [];
+  const unchanged = [];
+  for (const [key, label] of fields) {
+    const before = current?.[key] ?? null;
+    const after = proposed[key] ?? null;
+    if (JSON.stringify(before) === JSON.stringify(after)) {
+      unchanged.push([label, proposalFieldValue(key, after)]);
+      continue;
+    }
+    changed.push(h("section", { class: "proposal-field" },
+      h("div", { class: "card-head" }, h("h3", {}, label), tag("changed", "candidate")),
+      h("div", { class: "proposal-values" },
+        h("div", {}, h("strong", {}, "Current"), proposalFieldValue(key, before)),
+        h("div", { class: "proposal-new" }, h("strong", {}, "Proposed"), proposalFieldValue(key, after)))));
+  }
+  return { changed: changed.length, node: h("div", { class: "proposal-diff" },
+    changed.length ? changed : h("p", {}, "No changes proposed."),
+    unchanged.length ? h("details", {}, h("summary", {}, `Unchanged fields (${unchanged.length})`), facts(unchanged)) : null) };
+}
+
+function recordAssistanceDialog(record, reviewed, options = {}) {
+  const revision = options.revision === true;
+  const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
+  context.input.maxLength = 8000;
+  const mode = h("select", {}, h("option", { value: "review", disabled: revision }, "Review again"), h("option", { value: "improve" }, revision ? "Propose revision" : "Propose improvements"));
+  if (revision) { mode.value = "improve"; }
+  const status = h("p", { role: "status", "aria-live": "polite" });
+  const comparison = h("div", { class: "proposal-comparison" });
+  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : "Ask Codex");
+  const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask Codex about record #${record.id}`),
+      h("p", {}, revision
+        ? "Apply creates a separate revision candidate. The active record stays unchanged until the revision is independently verified."
+        : "Request another recommendation or propose changes to the claim, evidence, example, and check. Codex does not verify or activate the candidate."),
+      h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
+      h("div", { class: "actions" }, cancel, submit)));
+  let busy = false;
+  let token = null;
+  let generated = false;
+  let complete = false;
+  let revisionCandidate = null;
+  const resetProposal = () => {
+    token = null;
+    generated = false;
+    context.input.disabled = false;
+    mode.disabled = false;
+    submit.textContent = "Generate again";
+  };
+  dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
+  dialog.addEventListener("close", () => dialog.remove());
+  cancel.onclick = () => dialog.close();
+  submit.onclick = async () => {
+    if (complete) {
+      dialog.close();
+      if (revisionCandidate !== null) {
+        state.recordVisibility = "current";
+        state.filters = { status: "candidate", kind: "", domain: "", q: "" };
+        state.openRecord = revisionCandidate;
+        location.hash = `#/${state.digest}/records`;
+        render();
+      }
       return;
     }
-    say("Codex reviews the record. Wait for its answer.");
-    const proposal = await projectApi(`records/${record.id}/judge`, { body: { confirmation: preview.confirmation } });
-    say(`Codex proposes to ${proposal.accept ? "accept" : "reject"} record ${record.id}.`);
-    slot.replaceChildren(proposedReview(proposal));
-  });
-  return h("div", { class: "actions" },
-    h("button", { type: "button", onclick: request }, "Request a review from Codex"),
-    h("span", { class: "muted" }, "Codex proposes accept or reject. You decide."));
+    busy = true;
+    cancel.disabled = true;
+    submit.disabled = true;
+    status.textContent = generated ? "Applying the improvements…" : "Preparing the Codex request…";
+    try {
+      if (!generated) {
+        if (!token) {
+          const preview = await projectApi(`records/${record.id}/assistance/preview`, { body: { mode: mode.value, additional_context: context.input.value } });
+          const effect = `Your Codex provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
+            + "This can include sensitive data. Codex runs read-only in an empty temporary folder. "
+            + (preview.mode === "improve" ? revision
+              ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active record stays unchanged. No suggested check runs."
+              : "Proposed changes wait for comparison and Apply. No suggested check runs, and the record remains a candidate."
+              : "Codex saves a recommendation. It does not accept, reject, or verify the candidate.");
+          if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
+            status.textContent = "The Codex request was cancelled.";
+            return;
+          }
+          token = preview.token;
+          context.input.disabled = true;
+          mode.disabled = true;
+        }
+        status.textContent = "Codex is reading the supplied evidence. This can take a few minutes.";
+        const result = await projectApi(`records/${record.id}/assistance/generate`, { body: { token } });
+        if (mode.value === "review") {
+          const candidateChanged = reviewed(result.record);
+          comparison.replaceChildren(proposedReview(result.review));
+          complete = true;
+          cancel.hidden = true;
+          submit.textContent = "Close";
+          status.textContent = result.review.retained_current
+            ? "A newer recommendation remains current. This older result was saved in Review history."
+              + (candidateChanged ? " The candidate and verification form were reloaded." : "")
+            : candidateChanged
+              ? "The candidate changed during review. Its content and verification form were reloaded. Close this dialog and verify the new version."
+              : "The recommendation is saved. The candidate still needs independent verification.";
+        } else {
+          const difference = proposalComparison({ text: result.current_record.text, evidence: result.current_record.evidence,
+            example: result.current_record.proposed_example, check: result.current_record.proposed_check }, result.proposal,
+            [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]]);
+          comparison.replaceChildren(difference.node);
+          if (difference.changed) {
+            generated = true;
+            submit.textContent = revision ? "Create revision candidate" : "Apply improvements";
+            status.textContent = revision
+              ? "Review the changed fields. Apply creates a revision candidate and leaves the active record unchanged."
+              : "Review the changed fields. Apply keeps the record as a candidate. Cancel leaves its content unchanged.";
+          } else {
+            resetProposal();
+            status.textContent = "No changes proposed. Update the context and generate again, or cancel without changing the candidate.";
+          }
+        }
+      } else {
+        const result = await projectApi(`records/${record.id}/assistance/apply`, { body: { token } });
+        complete = true;
+        cancel.hidden = true;
+        revisionCandidate = revision ? result.record.id : null;
+        submit.textContent = revision ? "Review revision candidate" : "Close";
+        status.textContent = revision
+          ? `Revision candidate #${result.record.id} was created for record #${record.id}. The original remains active until the revision is independently verified.`
+          : "The improvements were saved. The record remains a candidate; no check ran. Verify the updated claim independently.";
+        if (options.reload) { options.reload(); } else { render(); }
+        refreshChrome();
+      }
+    } catch (error) {
+      if (error.recover === "regenerate") {
+        resetProposal();
+        comparison.replaceChildren();
+        status.textContent = `${error.message} Select Generate again. Your context and request choice are preserved.`;
+      } else {
+        status.textContent = error.message;
+      }
+    } finally {
+      busy = false;
+      cancel.disabled = false;
+      submit.disabled = false;
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  context.input.focus();
 }
 
 function candidateCard(record) {
@@ -496,7 +704,7 @@ function candidateCard(record) {
     class: "primary",
     onclick: (event) => act(event.currentTarget, async () => {
       needExample("A rule needs an example before its check can verify it.");
-      const result = await runCheck(record.id, "proposed", exampleValue());
+      const result = await runCheck(record.id, "proposed", exampleValue(), record.record_version);
       if (!result) return;
       results.replaceChildren(checkResult(result));
       if (result.verified) {
@@ -506,7 +714,7 @@ function candidateCard(record) {
         for (const b of buttons) b.disabled = true;
       }
     }),
-  }, "Run the check") : null;
+  }, "Run suggested check") : null;
   const accept = h("button", {
     type: "button",
     class: record.proposed_check ? "" : "primary",
@@ -517,7 +725,7 @@ function candidateCard(record) {
       }
       needExample("A rule needs an example.");
       await projectApi(`records/${record.id}/verify`, {
-        body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate" },
+        body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
       });
       finish(`Record ${record.id} is active.`);
     }),
@@ -527,11 +735,10 @@ function candidateCard(record) {
     type: "button",
     onclick: (event) => act(event.currentTarget, async () => {
       const changed = await projectApi(`records/${record.id}/scope`, {
-        body: { scopes: picker.values(), expect: "candidate" },
+        body: { scopes: picker.values(), expect: "candidate", record_version: record.record_version },
       });
-      say(`Domains: ${domains(changed).join(", ")}`);
-      domainCell.replaceChildren(domainTags(changed));
-      domainEditor.open = false;
+      say(`Domains saved: ${domains(changed).join(", ")}. The candidate and verification form were reloaded.`);
+      render();
     }),
   }, "Save the domains");
   const domainEditor = h("details", { class: "domain-editor" },
@@ -542,8 +749,8 @@ function candidateCard(record) {
     type: "button",
     class: "danger",
     onclick: (event) => act(event.currentTarget, async () => {
-      await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate" } });
-      finish(`Record ${record.id} is rejected. Restore it on the Records page if you change your mind.`);
+      await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
+      finish(`Record ${record.id} is rejected. Restore it from Review History if you change your mind.`);
     }),
   }, "Reject");
   const skip = h("button", {
@@ -551,13 +758,17 @@ function candidateCard(record) {
     class: "quiet",
     onclick: () => { state.skipped.add(record.id); render(); },
   }, "Skip");
-  buttons.push(accept, saveDomains, reject, skip);
+  const archive = h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
+    await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
+    finish(`Record ${record.id} was archived in Review History. The rejection decision was recorded.`);
+  }) }, "Archive");
+  buttons.push(accept, saveDomains, reject, archive, skip);
   if (run) buttons.push(run);
 
   const proposal = h("div", {});
-  proposal.append(record.proposed_review ? proposedReview(record.proposed_review) : reviewRequest(record, proposal));
+  proposal.append(reviewControls(record, proposal));
   const checkOption = run ? h("div", { class: "card inset option" },
-    h("h3", {}, "Run the proposed check"),
+    h("h3", {}, "Run the suggested check"),
     h("p", { class: "muted" }, "If the command exits with code 0, the record becomes active."),
     h("code", { class: "command" }, shellLine(record.proposed_check)),
     h("div", { class: "actions" }, run)) : null;
@@ -569,8 +780,10 @@ function candidateCard(record) {
   card.append(
     h("div", { class: "card-head" },
       h("span", { class: "tags" }, tag(`#${record.id}`), tag(record.kind), tag("candidate", "candidate")),
-      h("span", { class: "muted", title: `Task ${record.task}` },
-        `Task ${String(record.task).slice(0, 8)} · revision ${String(record.revision).slice(0, 12)}`)),
+      h("span", { class: "muted", title: record.task ? `Task ${record.task}` : null },
+        record.task ? `Task ${record.task.slice(0, 8)} · ` : "",
+        `Revision ${String(record.revision).slice(0, 12)}`)),
+    record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until this candidate is independently verified.") : null,
     h("p", { class: "claim" }, record.text),
     facts([
       ["Evidence", record.evidence],
@@ -585,11 +798,12 @@ function candidateCard(record) {
           : "Review uses this example when you accept the record or run its check.")),
       h("div", { class: run ? "grid2" : "" }, checkOption, proofOption),
       results,
-      h("div", { class: "actions" }, reject, skip),
+      h("div", { class: "actions" }, reject, archive, skip),
       actionHelp([
         ...(run ? [["Run the check", "The command runs in the repository. If it exits with code 0, the record becomes active, and the store keeps the check."]] : []),
         ["Accept", "The record becomes active with your proof. No command runs."],
-        ["Reject", "The record stays out of retrieval. You can restore it on the Records page."],
+        ["Reject", "Record a rejection and move the candidate to History. It stays out of retrieval."],
+        ["Archive", "Move the candidate to History and record a rejection. Restore it later for independent review."],
         ["Skip", "The candidate stays in the queue. It shows again when you reload the page."],
       ])),
   );
@@ -598,10 +812,51 @@ function candidateCard(record) {
 
 // Record table.
 
+function recordStatusLabel(status) {
+  return { active: "Active", candidate: "Candidate", forgotten: "Archived", superseded: "Superseded" }[status] || status;
+}
+
+function recordVisibilityMatches(record, visibility) {
+  if (visibility === "all") { return true; }
+  return visibility === "current" ? ["active", "candidate"].includes(record.status) : ["forgotten", "superseded"].includes(record.status);
+}
+
+function recordReference(id) {
+  return h("button", { type: "button", class: "quiet record-reference", onclick: () => {
+    state.recordVisibility = "all";
+    state.filters = { status: "", kind: "", domain: "", q: "" };
+    state.openRecord = id;
+    location.hash = `#/${state.digest}/records`;
+    render();
+  } }, `Record #${id}`);
+}
+
 async function recordsView() {
   const catalog = await loadCatalog();
   const section = h("section", {}, h("h1", {}, "Records"));
   const table = h("div", {});
+  const visibilityButtons = new Map();
+  const statusSelect = h("select", {});
+  const updateStatusOptions = () => {
+    const statuses = STATUSES.filter(status => recordVisibilityMatches({ status }, state.recordVisibility));
+    if (!statuses.includes(state.filters.status)) { state.filters.status = ""; }
+    statusSelect.replaceChildren(h("option", { value: "" }, "All statuses"), ...statuses.map(status => h("option", { value: status }, recordStatusLabel(status))));
+    statusSelect.value = state.filters.status;
+  };
+  updateStatusOptions();
+  statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; loadTable(); });
+  const views = h("div", { class: "record-views", role: "group", "aria-label": "Record views" });
+  for (const [visibility, label] of [["current", "Current"], ["history", "History"], ["all", "All records"]]) {
+    const button = h("button", { type: "button", "aria-pressed": state.recordVisibility === visibility ? "true" : "false", onclick: () => {
+      state.recordVisibility = visibility;
+      state.filters.status = "";
+      state.openRecord = null;
+      updateStatusOptions();
+      loadTable();
+    } }, label);
+    visibilityButtons.set(visibility, { button, label });
+    views.append(button);
+  }
   const select = (label, key, options) => {
     const node = h("select", {}, h("option", { value: "" }, "All"), options.map(([value, text]) => h("option", { value }, text)));
     node.value = state.filters[key];
@@ -616,74 +871,237 @@ async function recordsView() {
     timer = setTimeout(() => { state.filters.q = search.value.trim(); loadTable(); }, 250);
   });
   const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
-  section.append(h("div", { class: "filters" },
-    select("Status", "status", STATUSES.map((s) => [s, s])),
-    select("Kind", "kind", catalog.kinds.map((k) => [k, k])),
-    select("Domain", "domain", domainOptions),
-    h("label", {}, h("span", {}, "Search"), search)));
-  section.append(table);
+  section.append(views, h("p", { class: "muted" }, "Current contains active records and candidates. History contains archived and superseded records."),
+    h("div", { class: "filters" }, h("label", {}, h("span", {}, "Status"), statusSelect),
+      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions),
+      h("label", {}, h("span", {}, "Search"), search)),
+    h("p", { class: "muted" }, "View counts follow the search, kind, and domain filters."), table);
 
+  let loadNumber = 0;
   async function loadTable() {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(state.filters)) if (value) params.set(key, value);
+    updateStatusOptions();
+    const load = ++loadNumber;
+    const params = new URLSearchParams({ visibility: "all" });
+    for (const [key, value] of Object.entries(state.filters)) {
+      if (key !== "status" && value) { params.set(key, value); }
+    }
     let records;
     try {
       records = await projectApi(`records?${params}`);
     } catch (error) {
-      table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message)));
+      if (load === loadNumber) { table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message))); }
       return;
     }
-    table.replaceChildren(recordTable(records, loadTable));
+    if (load !== loadNumber) { return; }
+    for (const [visibility, { button, label }] of visibilityButtons) {
+      button.textContent = `${label} (${records.filter(record => recordVisibilityMatches(record, visibility)).length})`;
+      button.setAttribute("aria-pressed", state.recordVisibility === visibility ? "true" : "false");
+    }
+    const shown = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
+      && (!state.filters.status || record.status === state.filters.status));
+    table.replaceChildren(recordTable(shown, loadTable));
   }
   await loadTable();
   return section;
 }
 
+function automatedCheckLabel(record) {
+  if (record.saved_check) { return "Previously passed"; }
+  return record.proposed_check ? "Suggested check" : "No check";
+}
+
 function recordTable(records, reload) {
-  if (!records.length) return empty("No record matches the filters.");
+  if (!records.length) { return empty("No record matches the filters."); }
   const body = h("tbody", {});
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
-    const row = h("tr", {
-      class: isOpen ? "selectable open" : "selectable",
-      tabindex: "0",
-      "aria-expanded": isOpen ? "true" : "false",
-    },
-    h("td", { class: "n", "data-label": "ID" }, `#${record.id}`),
-    h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(record.status, record.status), record.pinned ? tag("pinned", "pinned") : null)),
-    h("td", { "data-label": "Kind" }, record.kind),
-    h("td", { "data-label": "Domains" }, domainTags(record)),
-    h("td", { "data-label": "Claim" }, record.text),
-    h("td", { "data-label": "Check" }, record.saved_check ? "Saved" : record.proposed_check ? "Proposed" : "None"));
     const toggle = () => {
       state.openRecord = isOpen ? null : record.id;
       reload();
     };
+    const expand = h("button", {
+      type: "button", class: "quiet record-expand", "aria-expanded": isOpen ? "true" : "false",
+      "aria-controls": `record-detail-${record.id}`, "aria-label": `${isOpen ? "Hide" : "Show"} details for record ${record.id}`,
+      onclick: (event) => { event.stopPropagation(); toggle(); },
+    }, isOpen ? "Hide details" : "Show details");
+    const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
+      h("td", { class: "n", "data-label": "ID" }, `#${record.id}`),
+      h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
+      h("td", { "data-label": "Kind" }, record.kind),
+      h("td", { "data-label": "Domains" }, domainTags(record)),
+      h("td", { "data-label": "Claim" }, h("p", { class: "record-claim" }, record.text), expand),
+      h("td", { "data-label": "Automated check" }, automatedCheckLabel(record)));
     row.addEventListener("click", toggle);
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
-    });
     body.append(row);
-    if (isOpen) body.append(h("tr", { class: "detail" }, h("td", { colspan: "6" }, recordDetail(record, reload))));
+    if (isOpen) {
+      body.append(h("tr", { class: "detail", id: `record-detail-${record.id}` }, h("td", { colspan: "6" }, recordDetail(record, reload))));
+    }
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-    h("caption", {}, `${counted(records.length, "record", "records")}. Select a row to show its details and actions.`),
-    h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Domains", "Claim", "Check"].map((t) => h("th", { scope: "col" }, t)))),
-    body));
+    h("caption", {}, `${counted(records.length, "record", "records")}. Show details to read the full claim and its verification evidence.`),
+    h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Domains", "Claim", "Automated check"].map((t) => h("th", { scope: "col" }, t)))), body));
+}
+
+function verificationEvidence(record) {
+  return h("section", { class: "card-body" }, h("h3", {}, "Verification evidence"), facts([
+    ["Recorded proof", record.proof || "No verification proof is recorded."],
+    ["Verified example", record.example || "No verified example is recorded."],
+    ["Automated check", automatedCheckLabel(record)],
+    record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
+      h("p", { class: "muted" }, record.saved_check_revision
+        ? `The successful check was recorded at revision ${record.saved_check_revision}.` : "The successful check has no recorded revision."),
+      h("p", { class: "muted" }, "This records an earlier success. Run Recheck for a current result."))] : null,
+  ]));
+}
+
+async function deleteRecordDialog(record, reload) {
+  const digest = state.digest;
+  const endpoint = `projects/${digest}/records/${record.id}`;
+  const preview = await api(`${endpoint}/delete-preview`, { body: { record_version: record.record_version } });
+  const dialog = h("dialog", { class: "delete-record-dialog", "aria-labelledby": "delete-record-title" });
+  const phrase = textField(`Type ${preview.confirmation_text} to confirm`, "");
+  phrase.input.autocomplete = "off";
+  const error = h("p", { role: "alert" });
+  let busy = false;
+  let failed = false;
+  const close = () => { if (!busy) { dialog.close(); dialog.remove(); } };
+  const cancel = h("button", { type: "button", onclick: close }, "Cancel");
+  const remove = h("button", { type: "button", class: "danger", disabled: true, onclick: async () => {
+    if (busy || failed || !preview.allowed || phrase.input.value !== preview.confirmation_text) { return; }
+    busy = true;
+    remove.disabled = true;
+    cancel.disabled = true;
+    phrase.input.disabled = true;
+    try {
+      await api(`${endpoint}/delete`, { body: {
+        record_version: preview.record_version,
+        confirmation: preview.confirmation,
+        confirmation_text: phrase.input.value,
+      } });
+      busy = false;
+      close();
+      if (state.digest === digest) {
+        state.openRecord = null;
+        say(`Record ${preview.memory} was permanently deleted.`);
+        refreshChrome();
+        await reload();
+      }
+    } catch (failure) {
+      failed = true;
+      error.textContent = `${failure.message} Close this dialog and refresh the records before trying again.`;
+    } finally {
+      busy = false;
+      cancel.disabled = false;
+    }
+  } }, "Delete permanently");
+  phrase.input.addEventListener("input", () => {
+    remove.disabled = busy || failed || !preview.allowed || phrase.input.value !== preview.confirmation_text;
+  });
+  dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
+  dialog.append(h("div", { class: "dialog-body" },
+    h("h2", { id: "delete-record-title" }, `Permanently delete record #${preview.memory}?`),
+    h("blockquote", { class: "delete-record-claim" }, preview.text),
+    h("p", {}, "This action cannot be undone. It deletes this record and the associated data listed below."),
+    h("ul", { class: "delete-record-effects" }, preview.effects.map(effect => h("li", {}, effect))),
+    !preview.allowed ? h("p", { class: "callout" }, `Deletion is blocked by records: ${preview.blockers.map(id => `#${id}`).join(", ")}.`) : phrase.label,
+    error, h("div", { class: "actions" }, cancel, preview.allowed ? remove : null)));
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+}
+
+async function deleteTaskDialog(task, reload, trigger) {
+  const digest = state.digest;
+  const endpoint = `projects/${digest}/tasks`;
+  const preview = await api(`${endpoint}/delete-preview`, { body: { task: task.id } });
+  const dialog = h("dialog", {
+    class: "delete-task-dialog", "aria-labelledby": "delete-task-title", "aria-describedby": "delete-task-message",
+  });
+  const body = h("div", { class: "dialog-body" },
+    h("h2", { id: "delete-task-title" }, preview.allowed ? "Delete task permanently?" : "Task deletion blocked"),
+    h("p", { class: "muted" }, preview.title || task.summary?.title || task.first_query || "Untitled task"));
+  const close = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    trigger?.focus();
+  });
+  if (!preview.allowed) {
+    body.append(h("p", { id: "delete-task-message" }, "This task is no longer dismissed. Dismiss it before permanent deletion."));
+    dialog.append(body, h("div", { class: "task-delete-footer" },
+      h("div", { class: "actions" }, h("button", { type: "button", autofocus: true, onclick: close }, "Close"))));
+    document.body.append(dialog);
+    dialog.showModal();
+    return;
+  }
+  const phrase = textField(`Type ${preview.confirmation_text} to confirm`, "");
+  phrase.input.autocomplete = "off";
+  phrase.input.spellcheck = false;
+  const error = h("p", { role: "alert" });
+  let busy = false;
+  let failed = false;
+  const cancel = h("button", { type: "button", autofocus: true, onclick: close }, "Cancel");
+  const remove = h("button", { type: "button", class: "danger", disabled: true, onclick: async () => {
+    if (busy || failed || phrase.input.value !== preview.confirmation_text) { return; }
+    busy = true;
+    remove.disabled = true;
+    cancel.disabled = true;
+    phrase.input.disabled = true;
+    try {
+      await api(`${endpoint}/delete`, { body: {
+        task: task.id,
+        effects_version: preview.effects_version,
+        confirmation: preview.confirmation,
+        confirmation_text: phrase.input.value,
+      } });
+      busy = false;
+      close();
+      if (state.digest === digest) {
+        state.openTask = null;
+        say(`Task ${preview.task} was permanently deleted.`);
+        refreshChrome();
+        await reload();
+      }
+    } catch (failure) {
+      failed = true;
+      error.textContent = `${failure.message} Close this dialog and refresh the tasks before trying again.`;
+    } finally {
+      busy = false;
+      cancel.disabled = false;
+    }
+  } }, "Delete permanently");
+  phrase.input.addEventListener("input", () => {
+    remove.disabled = busy || failed || phrase.input.value !== preview.confirmation_text;
+  });
+  dialog.addEventListener("cancel", event => { if (busy) { event.preventDefault(); } });
+  const counts = Object.entries(preview.owned_counts).filter(([, count]) => count > 0);
+  body.append(h("p", { id: "delete-task-message" }, "This deletes the task and its stored history. You cannot undo this action."),
+    preview.preserved_records.length ? h("div", { class: "task-delete-records" },
+      h("h3", {}, "Memory records to keep"),
+      h("p", {}, "Each record loses its task link."),
+      h("div", { class: "tags" }, preview.preserved_records.map(id => tag(`#${id}`)))) : null,
+    h("details", { class: "task-delete-effects" }, h("summary", {}, "Deletion details"),
+      h("ul", {}, preview.effects.map(effect => h("li", {}, effect))),
+      counts.length ? facts(counts.map(([name, count]) => [name.replaceAll("_", " "), String(count)])) : null),
+    phrase.label);
+  dialog.append(body, h("div", { class: "task-delete-footer" }, error,
+    h("div", { class: "actions" }, cancel, remove)));
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function recordDetail(record, reload) {
   const box = h("div", { class: "card" });
   const results = h("div", {});
   const changed = (message) => { say(message); refreshChrome(); reload(); };
-  const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body });
+  const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const actions = h("div", { class: "actions" });
   const forms = h("div", { class: "grid2" });
+  const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
 
   if (record.status === "candidate" || record.status === "active") {
     const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
-    const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
-    const replaces = textField("Replaces active record ID (optional)", "", { type: "text", inputmode: "numeric" });
+    const replaces = textField(record.revision_of ? "Source record replaced after verification" : "Replaces active record ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
+    replaces.input.readOnly = Boolean(record.revision_of);
     forms.append(h("div", { class: "card" },
       h("h3", {}, record.status === "active" ? "Verify again" : "Verify"),
       proof.label, example.label, replaces.label,
@@ -720,47 +1138,79 @@ function recordDetail(record, reload) {
     ? button("Unpin", "", async () => { await post("unpin"); changed(`Record ${record.id} is not pinned.`); })
     : button("Pin", "", async () => { await post("pin"); changed(`Record ${record.id} is pinned.`); }));
   if (record.status === "active" || record.status === "candidate") {
-    actions.append(button("Forget", "danger", async () => {
+    actions.append(button("Archive", "", async () => {
       await post("forget", { expect: record.status });
-      changed(`Record ${record.id} is forgotten. Restore puts it back.`);
+      changed(`Record ${record.id} was archived. Find it in History to restore it.`);
     }));
   }
-  if (record.status === "forgotten") {
-    actions.append(button("Restore", "", async () => { await post("restore"); changed(`Record ${record.id} is restored.`); }));
+  if (["forgotten", "superseded"].includes(record.status)) {
+    actions.append(button(record.status === "superseded" ? "Restore as candidate" : "Restore", "", async () => {
+      const restored = await post("restore");
+      state.recordVisibility = "current";
+      state.filters.status = "";
+      state.openRecord = restored.id;
+      changed(`Record ${record.id} was restored as ${recordStatusLabel(restored.status).toLowerCase()}.`);
+    }));
   }
   if (record.status === "active" && record.saved_check) {
     actions.append(button("Recheck", "warn", async () => {
-      const result = await runCheck(record.id, "saved", null);
+      const result = await runCheck(record.id, "saved", null, record.record_version);
       if (result) results.replaceChildren(checkResult(result));
     }));
   }
-  if (record.status === "candidate" && record.proposed_check) {
-    actions.append(h("a", { href: `#/${state.digest}/review` }, "Run its proposed check in the review queue"));
+  if (["candidate", "active"].includes(record.status) && record.proposed_check) {
+    actions.append(button("Run suggested check", "primary", async () => {
+      const suppliedExample = example.input.value.trim();
+      if (record.kind === "rule" && !suppliedExample) {
+        example.input.focus();
+        throw new Error("A rule needs an example before its suggested check can verify it.");
+      }
+      const result = await runCheck(record.id, "proposed", suppliedExample, record.record_version);
+      if (result) {
+        results.replaceChildren(checkResult(result));
+        if (result.verified) {
+          refreshChrome();
+          results.append(h("button", { type: "button", onclick: reload }, "Reload verification evidence"));
+        }
+      }
+    }));
+  }
+  if (record.status === "active") {
+    actions.append(button("Propose revision", "", () => recordAssistanceDialog(record, () => false, { revision: true, reload })));
   }
 
   box.append(
     h("div", { class: "card-head" }, h("h3", {}, `Record #${record.id}`),
-      h("span", { class: "tags" }, tag(record.status, record.status), tag(record.kind), record.pinned ? tag("pinned", "pinned") : null)),
+      h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), tag(record.kind), record.pinned ? tag("pinned", "pinned") : null)),
     facts([
       ["Claim", record.text],
       ["Evidence", record.evidence],
-      ["Proof", optional(record.proof)],
-      ["Verified example", optional(record.example)],
       ["Proposed example", optional(record.proposed_example)],
       ["Domains", domainTags(record)],
-      ["Task", record.task || "—"],
-      ["Revision", h("code", {}, record.revision)],
+      ["Domain IDs", h("code", {}, domains(record).join(", "))],
+      ["Task", record.task || "No linked task"],
+      ["Submission revision", h("code", {}, record.revision)],
       ["Deliveries", `${counted(record.deliveries, "lookup", "lookups")} delivered this record`],
-      record.previous ? ["Status before forget", record.previous] : null,
-      record.replaced_by ? ["Replaced by", `#${record.replaced_by}`] : null,
-      ["Proposed check", commandList(record.proposed_check)],
-      ["Saved check", record.saved_check
-        ? h("div", {}, commandList(record.saved_check), h("p", { class: "muted" }, `Saved at ${String(record.saved_check_revision).slice(0, 12)}`))
-        : optional(null)],
+      record.revision_of ? ["Revision of", h("span", {}, recordReference(record.revision_of), ". Verification replaces that source only if its captured version is still active.")] : null,
+      record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
+      record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
+      ["Suggested check", commandList(record.proposed_check)],
     ]),
+    verificationEvidence(record),
+    recordReviewHistory(record),
     actions,
+    actionHelp([
+      ...(record.proposed_check && ["candidate", "active"].includes(record.status)
+        ? [["Run suggested check", "A passing check activates a candidate. An active record keeps its proof and saves the successful command."]] : []),
+      ...(record.saved_check && record.status === "active"
+        ? [["Recheck", "Run the saved command and report its result without changing verification."]] : []),
+    ]),
     results,
     forms,
+    ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
+      h("summary", {}, "Permanent removal"),
+      h("p", {}, "Permanent deletion cannot be undone. Review the record and its deletion effects before confirming."),
+      button("Delete permanently…", "danger", () => deleteRecordDialog(record, reload))) : null,
   );
   return box;
 }
@@ -817,19 +1267,27 @@ function verdictTag(verdict) {
 
 async function tasksView() {
   const section = h("section", {}, h("h1", {}, "Tasks"),
-    h("p", { class: "muted" }, "Each task that the prompt hook or an agent search started. Record a verdict after you check the result of a task."));
+    h("p", { class: "muted" }, "Current contains tasks that are not dismissed. History contains dismissed tasks and preserves their verdicts."));
   const list = h("div", {});
-  const show = h("select", {},
-    h("option", { value: "needs" }, "Needs a verdict"),
-    h("option", { value: "all" }, "All tasks"));
+  const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
+  const show = h("select", {}, h("option", { value: "needs" }, "Needs a verdict"), h("option", { value: "all" }, "All tasks in this view"));
   show.value = state.taskFilter;
   show.addEventListener("change", () => { state.taskFilter = show.value; load(); });
-  section.append(h("div", { class: "filters" }, h("label", {}, h("span", {}, "Show"), show)), list);
-
+  section.append(views, h("div", { class: "filters" }, h("label", {}, h("span", {}, "Show"), show)), list);
+  let loadNumber = 0;
   async function load() {
-    const tasks = await projectApi("tasks");
-    const shown = state.taskFilter === "all" ? tasks : tasks.filter(needsVerdict);
-    list.replaceChildren(taskTable(shown, load));
+    const request = ++loadNumber;
+    const tasks = await projectApi("tasks?visibility=all");
+    if (request !== loadNumber) { return; }
+    views.replaceChildren(...[["current", false], ["history", true]].map(([view, dismissed]) =>
+      h("button", { type: "button", "aria-pressed": String(state.taskVisibility === view), onclick: () => {
+        state.taskVisibility = view;
+        state.openTask = null;
+        load();
+      } }, `${dismissed ? "History" : "Current"} (${tasks.filter(task => Boolean(task.dismissed) === dismissed).length})`)));
+    const selected = tasks.filter(task => Boolean(task.dismissed) === (state.taskVisibility === "history"));
+    const shown = state.taskFilter === "all" ? selected : selected.filter(task => !task.verdict || Boolean(pendingProposal(task)));
+    list.replaceChildren(shown.length ? taskTable(shown, load) : empty("No tasks match this view and verdict filter. Select All tasks in this view to see the others."));
   }
   await load();
   return section;
@@ -866,12 +1324,15 @@ function taskTable(tasks, reload) {
     },
     h("td", { "data-label": "Task" }, h("code", { title: task.id }, task.id.slice(0, 8))),
     h("td", { "data-label": "Domains" }, h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))),
-    h("td", { "data-label": "First query" }, task.first_query || "—"),
+    h("td", { "data-label": "Summary" }, task.summary
+      ? h("div", {}, h("strong", {}, task.summary.title), h("p", { class: "muted" }, task.summary.current_state))
+      : task.first_query || "No summary yet."),
     h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
     h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
     h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
       task.verdict || !pendingProposal(task) ? verdictTag(task.verdict) : null,
       pendingProposal(task) ? tag(`${verdictName(task.proposed_verdict)} proposed`, "candidate") : null,
+      pendingProposal(task)?.stale ? tag("stale", "candidate") : null,
       task.chat_only ? tag("chat only") : null,
       task.dismissed ? tag("dismissed") : null)));
     const toggle = () => {
@@ -887,13 +1348,17 @@ function taskTable(tasks, reload) {
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
     h("caption", {}, `${counted(tasks.length, "task", "tasks")}. The latest lookup comes first. Select a row to record its verdict.`),
-    h("thead", {}, h("tr", {}, ["Task", "Domains", "First query", "Lookups", "Delivered", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
+    h("thead", {}, h("tr", {}, ["Task", "Domains", "Summary", "Lookups", "Delivered", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }
 
 function taskDetail(task, reload) {
   return h("div", { class: "card" },
-    h("div", { class: "card-head" }, h("h3", {}, "Task"), verdictTag(task.verdict)),
+    h("div", { class: "card-head" }, h("h3", {}, task.summary?.title || "Task"),
+      h("div", { class: "actions" }, verdictTag(task.verdict),
+        h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary"))),
+    taskSummary(task),
+    taskMilestones(task),
     facts([
       ["ID", h("code", {}, task.id)],
       ["Kind", task.kind],
@@ -905,8 +1370,173 @@ function taskDetail(task, reload) {
       task.chat_only ? ["Chat only", "This session changed and committed no files, so it is dismissed by default. Restore it if it needs a verdict."] : null,
     ]),
     proposedVerdict(task),
+    verdictHistory(task),
     judgeAction(task, reload),
-    verdictForm(task, reload));
+    verdictForm(task, reload),
+    task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
+      h("p", {}, "Check whether you can permanently delete this task and its stored history."),
+      h("button", { type: "button", onclick: event => {
+        const trigger = event.currentTarget;
+        return act(trigger, () => deleteTaskDialog(task, reload, trigger));
+      } }, "Review deletion…")) : null);
+}
+
+function summaryItems(items) {
+  return items.length ? h("ul", { class: "summary-list" }, items.map((item) => h("li", {}, item))) : "None recorded.";
+}
+
+function taskSummary(task) {
+  const summary = task.summary;
+  if (!summary) {
+    return h("p", { class: "muted" }, "No summary yet. An agent can save the goal, current state, decisions, changes, validation, and remaining work.");
+  }
+  return h("section", { class: "task-summary" },
+    h("div", { class: "card-head" }, h("h4", {}, "Current summary"),
+      summary.revision === undefined ? null : tag(`revision ${summary.revision}`)),
+    facts([
+      ["Goal", summary.goal],
+      ["Current state", summary.current_state],
+      ["Decisions", summaryItems(summary.decisions)],
+      ["Changes", summaryItems(summary.changes)],
+      ["Validation", summaryItems(summary.validation)],
+      ["Remaining work", summaryItems(summary.remaining)],
+      ["Covered turn", summary.covered_turn ? h("code", {}, summary.covered_turn) : "Not recorded."],
+    ]),
+    h("p", { class: "muted" }, "This summary supports the next iteration. It does not verify a memory or train the recall policy."));
+}
+
+function updateSummaryDialog(task, reload) {
+  const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
+  context.input.maxLength = 8000;
+  const reassess = h("select", {},
+    h("option", { value: "summary" }, "Update summary only"),
+    h("option", { value: "reassess", disabled: Boolean(task.verdict || task.proposed_verdict?.snapshot_unavailable) }, "Update summary and reassess"));
+  const status = h("p", { role: "status", "aria-live": "polite" });
+  const comparison = h("div", { class: "proposal-comparison" });
+  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
+  const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
+    h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, "Update task summary"),
+      h("p", {}, "Codex proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal."),
+      context.label, h("label", {}, h("span", {}, "After applying the summary"), reassess),
+      task.verdict ? h("p", { class: "muted" }, "This task already has a final verdict. You can update its summary only.") : null,
+      task.proposed_verdict?.snapshot_unavailable ? h("p", { class: "muted" }, "Restore the assessment worktree before requesting reassessment.") : null,
+      comparison, status, h("div", { class: "actions" }, cancel, submit)));
+  let busy = false;
+  let token = null;
+  let generated = false;
+  let applied = false;
+  const resetProposal = () => {
+    token = null;
+    generated = false;
+    context.input.disabled = false;
+    reassess.disabled = false;
+    submit.textContent = "Generate again";
+  };
+  dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
+  dialog.addEventListener("close", () => dialog.remove());
+  cancel.onclick = () => dialog.close();
+  submit.onclick = async () => {
+    if (applied) { dialog.close(); return; }
+    busy = true;
+    cancel.disabled = true;
+    submit.disabled = true;
+    status.textContent = generated ? "Applying the summary…" : "Preparing the summary proposal…";
+    try {
+      if (!generated) {
+        if (!token) {
+          const preview = await projectApi("tasks/summary/preview", { body: {
+            task: task.id, additional_context: context.input.value, reassess: reassess.value === "reassess",
+          } });
+          const effect = `Your Codex provider receives ${preview.prompt_chars} characters of task evidence and context. `
+            + "This can include sensitive data. Codex runs read-only in an empty temporary folder. "
+            + (preview.reassess ? "After you apply the summary, a second Codex run proposes a verdict. You must decide that verdict separately." : "The generated summary waits for your review and Apply.");
+          if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
+            status.textContent = "Generation was cancelled. Nothing was saved.";
+            return;
+          }
+          token = preview.token;
+          context.input.disabled = true;
+          reassess.disabled = true;
+        }
+        status.textContent = "Codex is generating a proposal. This can take a few minutes.";
+        const result = await projectApi("tasks/summary/generate", { body: { task: task.id, token } });
+        const difference = proposalComparison(result.current_summary, { ...result.proposal, covered_turn: result.covered_turn },
+          [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"], ["decisions", "Decisions"],
+            ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"], ["covered_turn", "Covered turn"]]);
+        comparison.replaceChildren(difference.node);
+        if (difference.changed) {
+          generated = true;
+          submit.textContent = result.reassess ? "Apply and reassess" : "Apply summary";
+          status.textContent = "Review the changed fields. Apply saves the proposal; Cancel leaves the summary unchanged.";
+        } else {
+          resetProposal();
+          status.textContent = result.reassess
+            ? pendingProposal(task) && !task.proposed_verdict.stale
+              ? "No changes proposed. The existing pending verdict is unchanged. Cancel to review it in the task."
+              : "No changes proposed. Cancel and use the task assessment action to request a verdict."
+            : "No changes proposed. Update the context and generate again, or cancel without changing the summary.";
+        }
+      } else {
+        const result = await projectApi("tasks/summary/apply", { body: { task: task.id, token } });
+        applied = true;
+        cancel.hidden = true;
+        submit.textContent = "Close";
+        status.textContent = result.reassessment_error
+          ? `The summary was saved, but reassessment failed: ${result.reassessment_error}. Close this dialog to retry assessment from the task.`
+          : reassess.value === "reassess" ? "The summary was saved. Review the pending verdict proposal in the task." : "The summary was saved.";
+        reload();
+        refreshChrome();
+      }
+    } catch (error) {
+      if (error.recover === "regenerate") {
+        resetProposal();
+        comparison.replaceChildren();
+        status.textContent = `${error.message} Select Generate again. Your context and request choice are preserved.`;
+      } else {
+        status.textContent = error.message;
+      }
+    } finally {
+      busy = false;
+      cancel.disabled = false;
+      submit.disabled = false;
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  context.input.focus();
+}
+
+function taskMilestones(task) {
+  if (!task.milestones?.length) {
+    return null;
+  }
+  return h("section", { class: "task-milestones" },
+    h("h4", {}, "Milestone assessments"),
+    h("p", { class: "muted" }, "These assessments record progress. They do not train the recall policy."),
+    h("ol", {}, task.milestones.map((milestone) => h("li", {},
+      h("div", { class: "card-head" }, h("strong", {}, milestone.title), tag(milestone.status, milestone.status === "passed" ? "active" : "candidate")),
+      h("p", {}, milestone.evidence),
+      h("small", { class: "muted" }, `Summary revision ${milestone.summary_revision} · Snapshot `,
+        h("code", { title: milestone.code_snapshot }, milestone.code_snapshot.slice(0, 12)))))));
+}
+
+function verdictHistory(task) {
+  if (!task.verdict_history?.length) {
+    return null;
+  }
+  return h("details", {},
+    h("summary", {}, `Decision history (${task.verdict_history.length})`),
+    h("ol", {}, task.verdict_history.map((assessment) => h("li", {},
+      h("p", {}, tag(assessment.status), ` Proposed ${verdictName(assessment)}`),
+      facts([
+        ["Assessment evidence", assessment.evidence],
+        assessment.decision_evidence ? ["Decision evidence", assessment.decision_evidence] : null,
+        ["Scope", assessment.code_snapshot
+          ? h("span", {}, `Summary revision ${assessment.summary_revision} · Turn revision ${assessment.turn_revision} · Snapshot `,
+            h("code", { title: assessment.code_snapshot }, assessment.code_snapshot.slice(0, 12)))
+          : "This older assessment has no recorded snapshot."],
+      ])))));
 }
 
 // One set of verdict buttons. A pending proposal gets a decision. Without it, you
@@ -940,12 +1570,13 @@ function verdictForm(task, reload) {
     class: "quiet",
     onclick: (event) => act(event.currentTarget, async () => {
       await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
+      if (task.dismissed) { state.taskVisibility = "current"; state.taskFilter = "all"; }
       say(task.dismissed ? `Task ${short} shows again.` : `Task ${short} needs no verdict. Its data stays.`);
       reload();
     }),
   }, task.dismissed ? "Restore" : "Dismiss: no verdict needed");
   const dismissHelp = [task.dismissed ? "Restore" : "Dismiss", task.dismissed
-    ? "Show the task again, so that you can give it a verdict."
+    ? "Return the task to Current without changing its verdict."
     : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."];
 
   let buttons;
@@ -954,8 +1585,8 @@ function verdictForm(task, reload) {
     const proposed = verdictName(proposal);
     const opposite = proposal.success ? "fail" : "pass";
     buttons = [
-      h("button", { type: "button", class: "primary", onclick: decide("confirm") }, `Confirm ${proposed}`),
-      h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
+      h("button", { type: "button", class: "primary", disabled: proposal.stale, onclick: decide("confirm") }, `Confirm ${proposed}`),
+      h("button", { type: "button", disabled: proposal.stale, onclick: decide("change") }, `Change to ${opposite}`),
       h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
     ];
     help = [
@@ -977,6 +1608,9 @@ function verdictForm(task, reload) {
     h("div", {},
       h("h3", {}, proposal ? "Your decision" : "Your verdict"),
       h("p", { class: "muted" }, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
+    proposal?.stale ? h("p", { class: "muted" }, proposal.snapshot_unavailable
+      ? "The assessment worktree is unavailable. Restore it and refresh this page before you confirm, change, or reassess this proposal."
+      : "This proposal is stale. Request a new assessment before you confirm or change it.") : null,
     evidence.label,
     h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss),
     actionHelp([...help, dismissHelp]));
@@ -989,10 +1623,13 @@ function actionHelp(rows) {
 
 // Codex judges a task on request. Its verdict waits as a proposal for your decision.
 function judgeAction(task, reload) {
-  if (task.verdict || pendingProposal(task)) return null;
+  if (task.verdict || (pendingProposal(task) && !task.proposed_verdict.stale)) {
+    return null;
+  }
+  const snapshotUnavailable = Boolean(task.proposed_verdict?.snapshot_unavailable);
   const request = (event) => act(event.currentTarget, async () => {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
-    const effect = `Codex reads ${preview.prompt_chars} characters of this task: its first query, commits, and transcript. `
+    const effect = `Codex reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
       + "Your Codex provider receives that text, and the transcript can hold sensitive data. "
       + "Codex runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide.";
     if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
@@ -1006,8 +1643,12 @@ function judgeAction(task, reload) {
     reload();
   });
   return h("div", { class: "actions" },
-    h("button", { type: "button", onclick: request }, "Request a proposed verdict from Codex"),
-    h("p", { class: "muted" }, "Codex reads this task and proposes pass or fail. You decide."));
+    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, pendingProposal(task)?.stale ? "Reassess the current task" : "Request a proposed verdict from Codex"),
+    h("p", { class: "muted" }, snapshotUnavailable
+      ? (pendingProposal(task)
+        ? "Restore the assessment worktree and refresh this page to enable reassessment. You can still reject the proposal."
+        : "Restore the assessment worktree and refresh this page to request a new assessment.")
+      : "Codex reads this task and proposes pass or fail. You decide."));
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.
@@ -1017,8 +1658,17 @@ function proposedVerdict(task) {
   const pending = proposal.status === "pending";
   return h("div", { class: pending ? "card inset current" : "card inset" },
     h("div", { class: "card-head" }, h("h3", {}, "Proposed by an agent"),
-      h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""))),
+      h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""),
+        pending && proposal.stale ? tag("stale", "candidate") : null)),
     facts([
+      ["Assessment scope", proposal.code_snapshot
+        ? h("span", {}, `Summary revision ${proposal.summary_revision} · Turn revision ${proposal.turn_revision} · Snapshot `,
+          h("code", { title: proposal.code_snapshot }, proposal.code_snapshot.slice(0, 12)))
+        : "This older proposal has no recorded revision or code snapshot."],
+      pending && proposal.stale ? ["Stale proposal", proposal.snapshot_unavailable
+        ? "The assessment worktree is unavailable. Restore it and refresh this page before you confirm, change, or reassess this proposal."
+        : "The task changed after this assessment. Request a new assessment before you decide."] : null,
+      !pending ? ["Historical snapshot", "This recorded decision applies to the saved assessment. MemConstruct does not check its current freshness."] : null,
       ["Evidence", h("p", {}, proposal.evidence)],
       ["Check", proposal.check
         ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),
@@ -1169,6 +1819,9 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const view = state.view === "projects" ? "review" : state.view;
     state.filters = { status: "", kind: "", domain: "", q: "" };
+    state.recordVisibility = "current";
+    state.taskVisibility = "current";
+    state.reviewVisibility = "current";
     location.hash = `#/${digest}/${view}`;
   });
   window.addEventListener("hashchange", render);

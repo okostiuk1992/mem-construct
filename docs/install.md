@@ -115,6 +115,7 @@ memc catalog-check --prompt "Fix the refund rounding."
 ```
 
 Fix each entry in `overlaps`, `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
+Mark each domain in `broad_domains` as background.
 A committed `.memory/domains.json` is the best place for the catalog, because the team reviews it. Keep a private catalog outside the repository.
 
 ### 5. Install into the repository

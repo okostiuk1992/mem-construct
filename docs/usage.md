@@ -96,9 +96,51 @@ memc ui
 
 1. Select a project on the **Projects** page or in the header.
 2. On **Review**, decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
-3. On **Records**, filter the records. Select a row to verify, pin, change the domains, forget, restore, or recheck the record.
+3. On **Records**, filter the records. Select a row to verify, pin, change the domains, archive, restore, or recheck the record.
 4. On **Aliases**, select one or more proposals. Then accept or reject them.
 5. On **Metrics**, read the counts of the store and the pass rate of each record.
+
+On **Review**, select **Ask Codex** to add optional context and choose **Review again** or **Propose improvements**.
+A recommendation never replaces independent verification. You can request another review after any recommendation.
+
+For improvements, compare the highlighted changes to the claim, evidence, example, and check.
+Expand **Unchanged fields** when you need the complete context.
+An identical proposal shows **No changes proposed** and offers no Apply action.
+Select **Apply improvements** to save the proposal, or **Cancel** to leave the content unchanged.
+Apply keeps the record as a candidate. It does not run the proposed check or make the record available for retrieval.
+If the candidate changes or the proposal expires, select **Generate again**.
+The dialog preserves your additional context and request choice. A temporary model failure lets you retry the same request.
+
+Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
+**Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.
+Expand **Assessed content** to see the exact saved fields. Older entries explicitly identify unavailable content.
+Accept the candidate only with your independent proof or a passing check that you explicitly run.
+
+On **Records**, **Current** shows active records and candidates. **History** shows archived and superseded records.
+**All records** shows both groups. View counts follow the search, kind, and domain filters.
+Select **Archive** to remove a record from Current without deleting it. The API operation remains `forget`.
+**Restore** returns an archived record to its previous state. **Restore as candidate** returns a superseded record for independent verification.
+Follow **Revision of** or **Replaced by** to open the related record.
+
+Permanent deletion is available only for archived and superseded records under **Permanent removal**.
+Review the claim and deletion effects. Type the displayed confirmation phrase before selecting **Delete permanently**.
+Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
+Permanent deletion cannot be undone. **Reject** on Review still archives the candidate and records the rejection.
+
+On **Records**, select **Show details** to expand a compact claim and read its verification evidence.
+Domain names appear in the table. Expanded details retain the technical domain IDs.
+The **Automated check** column distinguishes **Suggested check**, **Previously passed**, and **No check**.
+A previous success does not establish that the check passes now.
+Details show the actual verification proof and the recorded successful command and revision.
+
+Select **Run suggested check** to check a candidate or active record with its suggested command.
+A successful run activates a candidate. For an active record, it preserves the existing proof and records the successful command.
+Select **Recheck** to run a previously successful command without changing the record's verification state.
+Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
+
+For an active record, select **Propose revision** and review the generated field changes.
+**Create revision candidate** creates a separate candidate and leaves the source active.
+The candidate identifies its source. Independent verification replaces the source only if its captured version remains active.
 
 Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
 
@@ -144,6 +186,8 @@ flowchart LR
 1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Reject others with `memc aliases reject 4`.
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
+   Mark each domain in `broad_domains` as background.
+   Rescope each record in `background_scoped_records` with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
 5. Commit catalog changes through a pull request.
 
@@ -154,6 +198,55 @@ memc recheck
 ```
 
 `recheck` runs the stored check of each active record again. It exits with status 1 when a check fails, and it does not change the record. Run it after a contract change or before a release. Then forget or replace each record that failed.
+
+## Maintain context for a long task
+
+Keep one current summary for the task. Update it after a milestone, a scope change, or a correction from the user.
+The summary records the title, goal, current state, decisions, changes, validation, and remaining work.
+Include the last covered chat turn when the host supplies its identifier.
+Each changed summary receives a revision number.
+
+Agents can use `update_task_summary` and `get_task_summary` through MCP.
+After an upgrade, reconnect the MCP server to load the new tools. Restart a running `memc ui` process to load updated handlers.
+Use `record_milestone` for an intermediate assessment with the status `passed`, `partial`, or `blocked`.
+A milestone records its evidence and the assessed summary revision and repository snapshot.
+Milestones do not finalize the task or train the recall policy.
+
+The CLI provides the same operations:
+
+```sh
+memc task-summary TASK
+memc task-summary TASK --title 'Compact patient history' --goal 'Improve caller navigation.' --current-state 'The controls are implemented.' --decision 'Keep history private to the operator.' --change 'Combine history navigation and search.' --validation 'The extension tests passed.' --remaining 'Check the layout in Chrome.' --covered-turn TURN
+memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser check remains.'
+```
+
+A summary update replaces its structured content. Include the decisions and remaining work that still apply.
+The Tasks page shows the latest summary and the milestone assessments.
+Select **Update summary** to ask Codex for a proposed replacement.
+Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
+Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
+The proposal distinguishes user-reported validation from tool results.
+If another update changes the saved revision or the proposal expires, select **Generate again**.
+The dialog preserves your context and reassessment choice. Comparisons highlight changed fields and collapse unchanged fields.
+An identical summary has no Apply action. Review the existing pending verdict or use the task assessment action when available.
+Optional reassessment runs after the summary is applied. It produces a pending verdict and never confirms success automatically.
+The judge receives this context with the task evidence.
+The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
+The judge prompt contains at most 120,000 characters.
+It includes up to 20 recent milestones within a 12,000-character budget and reports the number of omitted entries.
+It marks omitted text in long queries, commit evidence, and transcripts. It never truncates structured JSON.
+If an older summary exceeds the limit, replace it with a shorter summary before requesting an assessment.
+
+New verdict proposals identify the summary revision and repository snapshot that they assess.
+The snapshot includes uncommitted changes. It identifies repository state without storing file contents in the proposal.
+If the assessed state changes, the proposal becomes stale. Request another assessment before confirming or changing its verdict.
+Older proposals without this context remain visible as unversioned proposals.
+A rejected proposal can receive another assessment. The rejection remains in its assessment history.
+If the assessed worktree is unavailable, restore that worktree before requesting another assessment.
+Decided proposals retain their recorded assessment metadata. Only pending proposals need comparison with the current repository state.
+
+Task summaries and milestones are agent reports. They do not become verified memory records automatically.
+Submit reusable knowledge separately, with evidence that supports its claim.
 
 ## Monitor the use
 
@@ -176,3 +269,19 @@ memc outcome TASK pass 'All settlement checks passed.'
 | A task gets the wrong domains. | Run `memc catalog-check --prompt "<the prompt>"`. Add aliases, or mark background domains. |
 | The agent gets an old record. | Run `memc recheck`. Then forget or replace the record. |
 | A new worktree has no memory. | Run the install command again with `--all-worktrees`. |
+
+### Task and review history
+
+Tasks opens in **Current**. **History** contains dismissed tasks and preserves their summaries, assessments, and verdicts.
+The verdict filter applies within each view. Select **All tasks in this view** to see completed tasks.
+**Restore** returns a dismissed task to Current without changing its verdict.
+
+For a dismissed task, open **Permanent removal** and select **Review deletion…**.
+Review the task and the records that the store will keep.
+Type the displayed confirmation phrase before selecting **Delete permanently**.
+Deletion removes the task, its stored history, and the links from its memory records.
+The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
+
+Review **History** contains archived and rejected candidates. **Restore as candidate** returns them for independent verification.
+**Skip** hides a candidate temporarily. **Archive** moves it to History and records a rejection, like **Reject**.
+Archiving a candidate does not accept or reject a task verdict.

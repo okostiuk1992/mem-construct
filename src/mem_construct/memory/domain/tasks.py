@@ -1,0 +1,55 @@
+"""Define task summaries and assessment snapshots."""
+
+from typing import NotRequired, TypedDict
+
+
+TASK_SUMMARY_MAX_CHARS = 24_000
+TASK_COVERED_TURN_MAX_CHARS = 200
+
+
+class SummaryChangedError(ValueError):
+    """The stored summary no longer matches the generated proposal."""
+
+
+class TaskSummaryContent(TypedDict):
+    title: str
+    goal: str
+    current_state: str
+    decisions: list[str]
+    changes: list[str]
+    validation: list[str]
+    remaining: list[str]
+
+
+class TaskSummary(TaskSummaryContent):
+    revision: int
+    covered_turn: str | None
+
+
+class AssessmentContext(TypedDict):
+    worktree_root: NotRequired[str]
+    summary_revision: int
+    code_snapshot: str
+    turn_revision: int
+
+
+class Milestone(AssessmentContext):
+    id: int
+    task: str
+    title: str
+    evidence: str
+    status: str
+
+
+class VerdictHistoryItem(TypedDict):
+    seq: int
+    task: str
+    success: bool
+    evidence: str
+    check: list[str] | None
+    status: str
+    decision_evidence: str | None
+    summary_revision: int | None
+    code_snapshot: str | None
+    turn_revision: int | None
+    root: str | None

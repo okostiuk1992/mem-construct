@@ -2,8 +2,9 @@
 
 import re
 import time
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from typing import Any, TypedDict
 
 # The frozen classifier: keywords first, then module names as weak evidence when the
 # keywords find no domain. Each label records this name in classifier_override.
@@ -19,6 +20,10 @@ NOT_PROJECT_KEYS = frozenset(
 # paths name, and at most PATH_SCOPE_LIMIT of them.
 PATH_SCOPE_SHARE = 0.5
 PATH_SCOPE_LIMIT = 3
+# A foreground domain that labels at least this share of the labeled texts is broad.
+BROAD_DOMAIN_SHARE = 0.5
+# A broad-domain share needs at least this many labeled texts.
+BROAD_DOMAIN_MIN_TEXTS = 5
 # A path divides into words at these characters, and before each capital letter.
 PATH_SEPARATORS = re.compile(
     r"[/\-_.]+|(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])"
@@ -187,6 +192,66 @@ def foreground(nodes: dict[str, dict[str, Any]], labels: list[str]) -> list[str]
     """
     kept = [k for k in labels if not is_background(nodes, k)]
     return kept if kept else labels
+
+
+class BroadDomain(TypedDict):
+    domain: str
+    labeled: int
+    texts: int
+
+
+def broad_domains(
+    nodes: dict[str, dict[str, Any]], labels: Iterable[Sequence[str]]
+) -> list[BroadDomain]:
+    """Return each foreground domain that labels at least half of the labeled texts.
+
+    Such a domain usually names the project or one of its runtime surfaces, for example
+    extension. Most texts contain that word, so the domain labels them beside their
+    feature domain. Mark it background, so that it labels a text only when no other
+    domain matches. A domain of a project with one feature can also appear here.
+    """
+    labeled = [set(scopes) for scopes in labels if scopes != ["unknown"]]
+    if len(labeled) < BROAD_DOMAIN_MIN_TEXTS:
+        return []
+
+    counts = Counter(
+        key
+        for scopes in labeled
+        for key in scopes
+        if key in nodes and not is_background(nodes, key)
+    )
+    return [
+        {"domain": key, "labeled": count, "texts": len(labeled)}
+        for key, count in counts.most_common()
+        if count >= BROAD_DOMAIN_SHARE * len(labeled)
+    ]
+
+
+class BackgroundScopedRecord(TypedDict):
+    memory: int
+    scopes: list[str]
+    suggested_scopes: list[str]
+
+
+def background_scoped_records(
+    nodes: dict[str, dict[str, Any]], records: Iterable[tuple[int, list[str]]]
+) -> list[BackgroundScopedRecord]:
+    """Return each record whose stored scopes put a background domain beside another.
+
+    The classifier drops such a background domain from a task label. A stored scope
+    keeps it, so a task about the background domain alone recalls the record. A record
+    keeps its scopes after a catalog change, so mem-construct scope must narrow them.
+    A record that names a removed domain is left out, because mem-construct scope
+    refuses an unknown domain ID.
+    """
+    found: list[BackgroundScopedRecord] = []
+    for memory, scopes in records:
+        if not nodes.keys() >= set(scopes):
+            continue
+        kept = foreground(nodes, scopes)
+        if kept != scopes:
+            found.append({"memory": memory, "scopes": scopes, "suggested_scopes": kept})
+    return found
 
 
 def rule_labels(prompt: str, nodes: dict[str, dict[str, Any]]) -> tuple[str, list[str]]:

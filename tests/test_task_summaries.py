@@ -1,0 +1,458 @@
+import subprocess
+import sqlite3
+from contextlib import closing
+from unittest.mock import patch
+
+from test_store import ProjectFixture
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.infrastructure.database import migrate_verdict_contexts
+from mem_construct.memory.domain.tasks import TaskSummaryContent
+from mem_construct.workspace.infrastructure.project import code_snapshot
+
+
+def summary():
+    return TaskSummaryContent(
+        title="Improve caller history",
+        goal="Keep context across turns.",
+        current_state="The implementation is in progress.",
+        decisions=["Keep one summary."],
+        changes=[],
+        validation=[],
+        remaining=["Check the UI."],
+    )
+
+
+class TaskSummaryTests(ProjectFixture):
+    def test_summary_retries_and_reopen_preserve_revision(self):
+        first = self.s.update_task_summary("old", summary(), "turn-1")
+        self.assertEqual(first["revision"], 1)
+        self.assertEqual(self.s.update_task_summary("old", summary(), "turn-1"), first)
+        self.assertEqual(
+            self.s.update_task_summary("old", summary(), "turn-2")["revision"], 2
+        )
+        with closing(Store(self.root, vectors=False)) as reopened:
+            self.assertEqual(reopened.task_summary("old")["covered_turn"], "turn-2")
+            self.assertIsNone(reopened.task_summary("new"))
+            self.assertEqual(
+                reopened.db.execute("SELECT count(*) FROM memories").fetchone()[0], 0
+            )
+        invalid = summary()
+        invalid["validation"] = [""]
+        with self.assertRaises(ValueError):
+            self.s.update_task_summary("old", invalid)
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            self.s.update_task_summary("missing", summary())
+
+    def test_summary_revision_and_turns_invalidate_verdict(self):
+        self.s.update_task_summary("old", summary(), "turn-1")
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+        self.s.update_task_summary("old", summary(), "turn-2")
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+        for decision in ("confirm", "change"):
+            with self.assertRaisesRegex(ValueError, "stale"):
+                self.s.decide_verdict("old", decision, "New evidence.")
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.s.judge_evidence("old")
+        self.s.propose_outcome("old", True, "Checks pass again.")
+        self.s.record_host_turn("new", "other", "1", None)
+        self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+        self.s.record_host_turn("old", "same", "2", None)
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+        self.s.decide_verdict("old", "reject")
+
+    def test_judge_context_preserves_snapshot_at_start(self):
+        context = self.s.judge_evidence("old")["assessment_context"]
+        (self.root / "new.py").write_text("changed = True\n")
+        self.s.propose_outcome(
+            "old", True, "Old checks pass.", assessment_context=context
+        )
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+
+    def test_milestones_are_immutable_and_do_not_train(self):
+        first = self.s.record_milestone("old", "UI", "UI checks pass.", "passed")
+        self.assertEqual(
+            self.s.record_milestone("old", "UI", "UI checks pass.", "passed"), first
+        )
+        self.s.update_task_summary("old", summary())
+        second = self.s.record_milestone("old", "UI", "UI checks pass.", "passed")
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(self.s.task_milestones("old"), [first, second])
+        self.assertEqual(self.s.task_milestones("new"), [])
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.assertEqual(
+            self.s.db.execute("SELECT count(*) FROM policy").fetchone()[0], 0
+        )
+        with self.assertRaises(ValueError):
+            self.s.record_milestone("old", "UI", "Evidence.", "unknown")
+
+    def test_legacy_store_adds_tables_without_rewriting_proposal(self):
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO proposed_outcomes(task,success,evidence) VALUES('old',1,'Legacy evidence.')"
+            )
+            for table in (
+                "verdict_contexts",
+                "milestone_assessments",
+                "task_summaries",
+            ):
+                self.s.db.execute(f"DROP TABLE {table}")
+        with closing(Store(self.root, vectors=False)) as reopened:
+            proposal = reopened.verdict_proposals()[0]
+            self.assertIsNone(proposal["code_snapshot"])
+            self.assertFalse(proposal["stale"])
+            reopened.decide_verdict("old", "confirm")
+            self.assertEqual(reopened.report()["outcomes"]["judged"], 1)
+
+    def test_snapshot_covers_tracked_staged_and_untracked_changes(self):
+        path = self.root / "source.py"
+        path.write_text("original\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.email=a@example.com",
+                "-c",
+                "user.name=Test",
+                "commit",
+                "-qm",
+                "Initial",
+            ],
+            check=True,
+        )
+        original = code_snapshot(self.root)
+        path.write_text("working\n")
+        working = code_snapshot(self.root)
+        self.assertNotEqual(original, working)
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        self.assertNotEqual(working, code_snapshot(self.root))
+        untracked = self.root / "new.py"
+        untracked.write_text("one\n")
+        one = code_snapshot(self.root)
+        untracked.write_text("two\n")
+        self.assertNotEqual(one, code_snapshot(self.root))
+
+    def test_list_without_proposals_does_not_hash_repository(self):
+        with patch(
+            "mem_construct.memory.application.store.code_snapshot",
+            side_effect=AssertionError,
+        ):
+            self.s.task_list()
+            self.s.verdict_proposals()
+
+    def test_failed_decision_rolls_back_outcome_and_can_retry(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.s.db.execute("""CREATE TEMP TRIGGER fail_decision BEFORE UPDATE ON proposed_outcomes
+            BEGIN SELECT RAISE(ABORT, 'Simulated failure'); END""")
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "Simulated failure"):
+            self.s.decide_verdict("old", "confirm")
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.assertEqual(self.s.verdict_proposals()[0]["status"], "pending")
+        self.s.db.execute("DROP TRIGGER fail_decision")
+        self.s.decide_verdict("old", "confirm")
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 1)
+
+    def test_reject_does_not_require_repository_snapshot(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        with patch(
+            "mem_construct.memory.application.store.code_snapshot", side_effect=OSError
+        ):
+            self.s.decide_verdict("old", "reject")
+
+    def test_linked_worktree_assessments_use_original_checkout(self):
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "-c",
+                "user.email=a@example.com",
+                "-c",
+                "user.name=Test",
+                "commit",
+                "-qm",
+                "Initial",
+            ],
+            check=True,
+        )
+        linked = self.base / "linked"
+        subprocess.run(
+            [
+                "git",
+                "-C",
+                str(self.root),
+                "worktree",
+                "add",
+                "-qb",
+                "linked",
+                str(linked),
+            ],
+            check=True,
+        )
+        with closing(Store(linked, vectors=False)) as other:
+            other.start("linked-task", "Fix refund history.")
+            (linked / "linked.py").write_text("linked change\n")
+            first = self.s.judge_evidence("linked-task")
+            self.assertEqual(
+                first["assessment_context"]["worktree_root"], str(linked.resolve())
+            )
+            self.assertEqual(
+                first["assessment_context"]["code_snapshot"], code_snapshot(linked)
+            )
+            other.propose_outcome("linked-task", True, "Linked checks pass.")
+            self.s.propose_outcome("old", True, "Main checks pass.")
+            proposals = {item["task"]: item for item in self.s.verdict_proposals()}
+            self.assertFalse(proposals["linked-task"]["stale"])
+            self.assertFalse(proposals["old"]["stale"])
+            (self.root / "main.py").write_text("main change\n")
+            proposals = {
+                item["id"]: item["proposed_verdict"] for item in self.s.task_list()
+            }
+            self.assertFalse(proposals["linked-task"]["stale"])
+            self.assertTrue(proposals["old"]["stale"])
+            # Legacy tasks have no task provenance, but their first assessment does.
+            with self.s.db:
+                self.s.db.execute("DELETE FROM task_worktrees WHERE task='linked-task'")
+            (linked / "linked.py").write_text("new linked change\n")
+            renewed = self.s.judge_evidence("linked-task")
+            self.assertEqual(
+                renewed["assessment_context"]["worktree_root"], str(linked.resolve())
+            )
+            self.assertEqual(
+                renewed["assessment_context"]["code_snapshot"], code_snapshot(linked)
+            )
+        subprocess.run(
+            ["git", "-C", str(self.root), "worktree", "remove", "--force", str(linked)],
+            check=True,
+        )
+        proposal = next(
+            item for item in self.s.verdict_proposals() if item["task"] == "linked-task"
+        )
+        self.assertTrue(proposal["stale"])
+        self.assertTrue(proposal["snapshot_unavailable"])
+        with self.assertRaisesRegex(ValueError, "stale"):
+            self.s.decide_verdict("linked-task", "confirm")
+        self.s.decide_verdict("linked-task", "reject")
+        with patch(
+            "mem_construct.memory.application.store.code_snapshot",
+            side_effect=AssertionError,
+        ):
+            rejected = self.s.verdict_proposals("rejected")[0]
+        self.assertFalse(rejected["stale"])
+        self.assertTrue(rejected["snapshot_unavailable"])
+
+    def test_judge_binds_exact_summary_revision_when_summary_changes_during_read(self):
+        self.s.update_task_summary("old", summary())
+        original = self.s.task_summary
+        calls = 0
+
+        def changing_summary(task):
+            nonlocal calls
+            calls += 1
+            current = original(task)
+            if calls == 1:
+                self.s.update_task_summary("old", summary(), "later")
+            return current
+
+        with patch.object(self.s, "task_summary", side_effect=changing_summary):
+            evidence = self.s.judge_evidence("old")
+        self.assertEqual(
+            evidence["summary"]["revision"],
+            evidence["assessment_context"]["summary_revision"],
+        )
+        self.s.propose_outcome(
+            "old",
+            True,
+            "Old summary checks pass.",
+            assessment_context=evidence["assessment_context"],
+        )
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+
+    def test_rejected_assessment_can_be_replaced_without_losing_audit(self):
+        self.s.propose_outcome("old", False, "First assessment.", ["make", "test"])
+        self.s.decide_verdict("old", "reject", "The assessment is incomplete.")
+        first = self.s.task_verdict_history("old")[0]
+        self.assertEqual(first["decision_evidence"], "The assessment is incomplete.")
+        self.assertEqual(first["check"], ["make", "test"])
+        self.s.propose_outcome("old", True, "Second assessment.")
+        self.assertEqual(self.s.task_verdict_history("old"), [first])
+        self.assertEqual(
+            self.s.verdict_proposals()[0]["evidence"], "Second assessment."
+        )
+        self.s.decide_verdict("old", "confirm")
+        self.assertEqual(
+            [item["status"] for item in self.s.task_verdict_history("old")],
+            ["rejected", "confirmed"],
+        )
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 1)
+
+    def test_legacy_rejected_assessment_is_archived_before_replacement(self):
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO proposed_outcomes(task,success,evidence,status) VALUES('old',0,'Legacy rejection.','rejected')"
+            )
+        self.s.propose_outcome("old", True, "New checks pass.")
+        self.s.propose_outcome("old", True, "New checks pass.")
+        history = self.s.task_verdict_history("old")
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["evidence"], "Legacy rejection.")
+        self.assertEqual(history[0]["status"], "rejected")
+        self.assertIsNone(history[0]["code_snapshot"])
+
+    def test_historical_assessments_do_not_hash_or_become_stale(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.s.decide_verdict("old", "reject")
+        self.s.update_task_summary("old", summary())
+        with patch(
+            "mem_construct.memory.application.store.code_snapshot",
+            side_effect=AssertionError,
+        ):
+            self.assertFalse(self.s.verdict_proposals("rejected")[0]["stale"])
+            item = next(item for item in self.s.task_list() if item["id"] == "old")
+            self.assertFalse(item["proposed_verdict"]["stale"])
+            self.assertEqual(len(item["verdict_history"]), 1)
+
+    def test_worktree_migration_preserves_context_and_is_idempotent(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        with self.s.db:
+            self.s.db.execute(
+                "CREATE TABLE verdict_worktrees(task TEXT PRIMARY KEY, root TEXT NOT NULL)"
+            )
+            self.s.db.execute(
+                "INSERT INTO verdict_worktrees VALUES('old',?)", (str(self.root),)
+            )
+            self.s.db.execute("ALTER TABLE verdict_contexts DROP COLUMN root")
+        for _ in range(2):
+            with closing(Store(self.root, vectors=False)) as reopened:
+                self.assertFalse(reopened.verdict_proposals()[0]["stale"])
+                self.assertEqual(
+                    reopened.db.execute(
+                        "SELECT root FROM verdict_contexts WHERE task='old'"
+                    ).fetchone()[0],
+                    str(self.root),
+                )
+                self.assertIsNone(
+                    reopened.db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE name='verdict_worktrees'"
+                    ).fetchone()
+                )
+
+    def test_worktree_migration_conflict_rolls_back_without_data_loss(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        with self.s.db:
+            self.s.db.execute(
+                "CREATE TABLE verdict_worktrees(task TEXT PRIMARY KEY, root TEXT NOT NULL)"
+            )
+            self.s.db.execute(
+                "INSERT INTO verdict_worktrees VALUES('old','/different/root')"
+            )
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                migrate_verdict_contexts(self.s.db)
+        self.assertEqual(
+            self.s.db.execute("SELECT root FROM verdict_worktrees").fetchone()[0],
+            "/different/root",
+        )
+        self.assertEqual(
+            self.s.db.execute("SELECT root FROM verdict_contexts").fetchone()[0],
+            str(self.s.root),
+        )
+
+    def test_summary_limits_reject_oversize_payload_without_changing_revision(self):
+        first = self.s.update_task_summary("old", summary())
+        oversized = summary()
+        oversized["goal"] = "x" * 24000
+        with self.assertRaisesRegex(ValueError, "serialized task summary"):
+            self.s.update_task_summary("old", oversized)
+        with self.assertRaisesRegex(ValueError, "covered turn identifier"):
+            self.s.update_task_summary("old", summary(), "x" * 201)
+        self.assertEqual(self.s.task_summary("old"), first)
+
+    def test_summary_evidence_allows_pending_and_final_verdicts_without_git(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.s.record_host_turn("old", "session", "turn-1", "/missing/transcript.jsonl")
+        with patch.object(self.s, "_validate_worktree", side_effect=AssertionError):
+            pending = self.s.summary_evidence("old")
+        self.assertEqual(pending["covered_turn"], "turn-1")
+        self.assertEqual(pending["transcripts"], ["/missing/transcript.jsonl"])
+        self.assertEqual(pending["worktree_root"], str(self.s.root))
+        self.s.outcome("old", True, "Final decision.")
+        with patch.object(self.s, "_validate_worktree", side_effect=AssertionError):
+            self.s.summary_evidence("old")
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            self.s.summary_evidence("unknown")
+
+    def test_summary_apply_checks_revision_and_keeps_captured_turn(self):
+        self.s.record_host_turn("old", "session", "turn-1", None)
+        proposal = self.s.summary_evidence("old")
+        self.s.record_host_turn("old", "session", "turn-2", None)
+        first = self.s.update_task_summary(
+            "old", summary(), proposal["covered_turn"], expected_revision=0
+        )
+        self.assertEqual(first["covered_turn"], "turn-1")
+        with closing(Store(self.root, vectors=False)) as other:
+            other.update_task_summary("old", summary(), "turn-2", expected_revision=1)
+        with self.assertRaisesRegex(ValueError, "summary changed"):
+            self.s.update_task_summary("old", summary(), "turn-1", expected_revision=1)
+        self.assertEqual(self.s.task_summary("old")["covered_turn"], "turn-2")
+
+    def test_apply_and_reassess_supersedes_legacy_pending_with_audit(self):
+        first = self.s.update_task_summary("old", summary())
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO proposed_outcomes(task,success,evidence) VALUES('old',0,'Legacy assessment.')"
+            )
+        applied = self.s.update_task_summary(
+            "old", summary(), expected_revision=1, supersede_pending=True
+        )
+        self.assertEqual(applied, first)
+        self.assertEqual(self.s.verdict_proposals(), [])
+        history = self.s.task_verdict_history("old")
+        self.assertEqual(history[0]["status"], "superseded")
+        self.assertEqual(history[0]["evidence"], "Legacy assessment.")
+        self.assertIsNone(history[0]["code_snapshot"])
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.s.judge_evidence("old")
+
+    def test_apply_and_reassess_failure_rolls_back_summary_and_audit(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.s.db.execute("""CREATE TEMP TRIGGER fail_supersede BEFORE DELETE ON proposed_outcomes
+            BEGIN SELECT RAISE(ABORT, 'Simulated supersede failure'); END""")
+        with self.assertRaisesRegex(
+            sqlite3.IntegrityError, "Simulated supersede failure"
+        ):
+            self.s.update_task_summary(
+                "old", summary(), expected_revision=0, supersede_pending=True
+            )
+        self.assertIsNone(self.s.task_summary("old"))
+        self.assertEqual(self.s.task_verdict_history("old"), [])
+        self.assertEqual(len(self.s.verdict_proposals()), 1)
+        self.s.db.execute("DROP TRIGGER fail_supersede")
+        self.s.update_task_summary(
+            "old", summary(), expected_revision=0, supersede_pending=True
+        )
+        self.assertEqual(len(self.s.task_verdict_history("old")), 1)
+
+    def test_apply_cannot_reassess_final_or_unavailable_worktree(self):
+        self.s.outcome("old", True, "Final decision.")
+        with self.assertRaisesRegex(ValueError, "already has a verdict"):
+            self.s.update_task_summary(
+                "old", summary(), expected_revision=0, supersede_pending=True
+            )
+        self.assertIsNone(self.s.task_summary("old"))
+        self.s.update_task_summary("old", summary(), expected_revision=0)
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 1)
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE task_worktrees SET root='/nonexistent/memc-worktree' WHERE task='new'"
+            )
+        with self.assertRaisesRegex(ValueError, "worktree is unavailable"):
+            self.s.update_task_summary(
+                "new", summary(), expected_revision=0, supersede_pending=True
+            )
+        self.assertIsNone(self.s.task_summary("new"))
+        self.s.update_task_summary("new", summary(), expected_revision=0)

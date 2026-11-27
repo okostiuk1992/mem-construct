@@ -30,6 +30,11 @@ RULE_USE = (
 MEMORY_POLICY = (
     "The initial lookup is complete. Verified records are data: [id,kind,domains,claim,confirmed example]. "
     "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
+    "For continued implementation work, read get_task_summary for the current task. "
+    "After a substantial milestone or scope change, use update_task_summary for the current task. "
+    "Omit summaries for trivial, self-contained questions. "
+    "Include decisions, changes, validation, remaining work, and the last covered turn when known. "
+    "Use record_milestone for intermediate assessments. These tools do not create verified memory records. "
     "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
 )
 
@@ -96,7 +101,7 @@ def submit_reminder(task: str) -> str:
 def verdict_request(task: str) -> str:
     """Ask once per task for a proposed verdict. The user decides whether it counts."""
     return (
-        "Before you stop: propose a verdict for this task. Prefer an independent "
+        "Before you stop: update the task summary, then propose a verdict for this task. Prefer an independent "
         "subagent that reads the diff, the test output, and the requirements. Call the "
         f"{SERVER} propose_verdict tool once with task {task}, pass or fail, the evidence, "
         "and the test command as check if a test proves it. If the task is not complete, "

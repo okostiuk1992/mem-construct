@@ -7,7 +7,6 @@ adapter, and returns the result to print.
 import argparse
 import json
 import os
-import re
 import shlex
 import sqlite3
 import subprocess
@@ -48,7 +47,13 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 from mem_construct.memory.application.checks import run_check
-from mem_construct.memory.interface.review import reminder, review
+from mem_construct.memory.interface.review import (
+    RECENT_TASKS,
+    catalog_labels,
+    catalog_scope_problems,
+    reminder,
+    review,
+)
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
     PROFILE_SETTINGS,
@@ -158,7 +163,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--prompt", action="append", default=[], help="A prompt to label.")
     p.add_argument(
-        "--recent", type=int, default=50, help="The number of recent tasks to label."
+        "--recent",
+        type=int,
+        default=RECENT_TASKS,
+        help="The number of recent tasks to label.",
     )
 
     sub.add_parser(
@@ -270,6 +278,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("action", choices=("list", "request", "confirm", "change", "reject"))
     p.add_argument("task", nargs="?")
     p.add_argument("evidence", nargs="?")
+
+    p = sub.add_parser(
+        "task-summary",
+        description="Read or replace the overall task summary. Omitted lists become empty.",
+    )
+    p.add_argument("task")
+    p.add_argument("--title")
+    p.add_argument("--goal")
+    p.add_argument("--current-state")
+    for field in ("decision", "change", "validation", "remaining"):
+        p.add_argument("--" + field, action="append", default=[])
+    p.add_argument("--covered-turn")
+
+    p = sub.add_parser(
+        "milestone",
+        description="Record an intermediate assessment without training recall.",
+    )
+    p.add_argument("task")
+    p.add_argument("title")
+    p.add_argument("status", choices=("passed", "partial", "blocked"))
+    p.add_argument("evidence")
 
     p = sub.add_parser("outcome")
     p.add_argument("task")
@@ -497,17 +526,8 @@ def run_review(c: StoreCommand) -> None:
 
 def run_catalog_check(c: StoreCommand) -> object:
     a, store = c.args, c.store
-
-    def labels(text: str) -> list[str]:
-        # A domain tag skips the catalog words, and it can name an old domain.
-        text = re.sub(r"@domain\([^)]*\)", " ", text)
-        scopes = classify(text, store.nodes)["scopes"]
-        if not isinstance(scopes, list):
-            raise TypeError("The classifier returned no scope list.")
-        return [str(scope) for scope in scopes]
-
     recent = store.recent_prompts(a.recent)
-    unmatched = [text for text in recent if labels(text) == ["unknown"]]
+    unmatched = [text for text in recent if catalog_labels(store, text) == ["unknown"]]
     path = store.catalog_path()
 
     return {
@@ -515,7 +535,10 @@ def run_catalog_check(c: StoreCommand) -> object:
         "domains": len(store.nodes),
         "overlaps": catalog_overlaps(store.nodes),
         **catalog_coverage(store.root, store.nodes, shared_modules(path)),
-        "prompts": [{"prompt": text, "scopes": labels(text)} for text in a.prompt],
+        **catalog_scope_problems(store, a.recent),
+        "prompts": [
+            {"prompt": text, "scopes": catalog_labels(store, text)} for text in a.prompt
+        ],
         "recent": {
             "tasks": len(recent),
             "unmatched": len(unmatched),
@@ -561,6 +584,43 @@ def run_verdicts(c: StoreCommand) -> object:
     except (ValueError, RuntimeError) as exc:
         print(f"mem-construct verdicts request: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
+
+
+def run_task_summary(c: StoreCommand) -> object:
+    a = c.args
+    if a.title is None and a.goal is None:
+        if (
+            a.current_state
+            or a.decision
+            or a.change
+            or a.validation
+            or a.remaining
+            or a.covered_turn
+        ):
+            c.parser.error(
+                "A summary update needs --title, --goal, and --current-state."
+            )
+        return c.store.task_summary(a.task)
+    if a.title is None or a.goal is None or a.current_state is None:
+        c.parser.error("A summary update needs --title, --goal, and --current-state.")
+    return c.store.update_task_summary(
+        a.task,
+        {
+            "title": a.title,
+            "goal": a.goal,
+            "current_state": a.current_state,
+            "decisions": a.decision,
+            "changes": a.change,
+            "validation": a.validation,
+            "remaining": a.remaining,
+        },
+        a.covered_turn,
+    )
+
+
+def run_milestone(c: StoreCommand) -> object:
+    a = c.args
+    return c.store.record_milestone(a.task, a.title, a.evidence, a.status)
 
 
 def run_outcome(c: StoreCommand) -> object:
@@ -671,6 +731,8 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "report": run_report,
     "outcome": run_outcome,
     "verdicts": run_verdicts,
+    "task-summary": run_task_summary,
+    "milestone": run_milestone,
     "inspect": run_inspect,
     "trace": run_trace,
     "doctor": run_doctor,

@@ -9,12 +9,22 @@ from mem_construct.memory.domain.records import STATUSES
 from mem_construct.workspace.infrastructure.project import STORE_FILE
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, labels TEXT NOT NULL, mode TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
+MEMORIES_SCHEMA = """CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
  text TEXT NOT NULL, evidence TEXT NOT NULL, revision TEXT NOT NULL, scopes TEXT NOT NULL,
  kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'candidate', pinned INTEGER NOT NULL DEFAULT 0,
- previous TEXT, replaced_by INTEGER REFERENCES memories(id), proof TEXT, UNIQUE(task,text));
+ previous TEXT, replaced_by INTEGER REFERENCES memories(id), proof TEXT,
+ revision_of INTEGER REFERENCES memories(id), revision_source_version TEXT,
+ is_revision INTEGER NOT NULL DEFAULT 0 CHECK(is_revision IN (0,1)),
+ CHECK((revision_of IS NULL) = (revision_source_version IS NULL)));"""
+
+
+SCHEMA = (
+    """
+CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, labels TEXT NOT NULL, mode TEXT NOT NULL);
+"""
+    + MEMORIES_SCHEMA
+    + """
+CREATE TABLE IF NOT EXISTS record_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), value INTEGER NOT NULL);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  state TEXT NOT NULL, action TEXT NOT NULL, records TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(task,event));
@@ -41,7 +51,22 @@ CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES ta
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));
 CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
- accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL);
+ accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
+CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id),
+ event TEXT NOT NULL, accept INTEGER, evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
+CREATE TABLE IF NOT EXISTS task_worktrees(task TEXT PRIMARY KEY REFERENCES tasks(id), root TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT);
+CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
+ task TEXT NOT NULL REFERENCES tasks(id), title TEXT NOT NULL, evidence TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('passed','partial','blocked')),
+ summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL,
+ UNIQUE(task,title,evidence,status,summary_revision,code_snapshot,turn_revision));
+CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES proposed_outcomes(task),
+ summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL, root TEXT);
+CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
+ success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
+ decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  in_scope_records INTEGER NOT NULL CHECK(in_scope_records>=0), PRIMARY KEY(task,event));
@@ -60,6 +85,7 @@ CREATE TRIGGER IF NOT EXISTS unindex_example AFTER DELETE ON examples BEGIN
  UPDATE search SET text=(SELECT text FROM memories WHERE id=old.memory) WHERE rowid=old.memory;
 END;
 """
+)
 
 
 # The tasks that need no verdict. The user dismissed them, or they are chat-only.
@@ -135,3 +161,158 @@ def store_summary(folder: Path) -> StoreSummary:
     finally:
         db.close()
     return summary
+
+
+def migrate_verdict_contexts(db: sqlite3.Connection) -> None:
+    """Move legacy worktree provenance into the assessment context atomically."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(verdict_contexts)")}
+        if "root" not in columns:
+            db.execute("ALTER TABLE verdict_contexts ADD COLUMN root TEXT")
+        legacy = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verdict_worktrees'"
+        ).fetchone()
+        if legacy:
+            legacy_columns = {
+                row[1] for row in db.execute("PRAGMA table_info(verdict_worktrees)")
+            }
+            if legacy_columns != {"task", "root"}:
+                raise ValueError("Cannot migrate unknown verdict worktree columns.")
+            conflicts = db.execute("""SELECT 1 FROM verdict_worktrees w LEFT JOIN verdict_contexts c ON c.task=w.task
+                WHERE c.task IS NULL OR (c.root IS NOT NULL AND c.root!=w.root) LIMIT 1""").fetchone()
+            if conflicts:
+                raise ValueError(
+                    "Cannot migrate conflicting verdict worktree provenance."
+                )
+            db.execute("""UPDATE verdict_contexts SET root=(SELECT root FROM verdict_worktrees w
+                WHERE w.task=verdict_contexts.task) WHERE root IS NULL""")
+            db.execute("DROP TABLE verdict_worktrees")
+
+
+def migrate_review_versions(db: sqlite3.Connection) -> None:
+    """Add assessed record versions without changing existing recommendations."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(proposed_reviews)")}
+        if "record_version" not in columns:
+            db.execute("ALTER TABLE proposed_reviews ADD COLUMN record_version TEXT")
+
+        for table in ("proposed_reviews", "record_review_history"):
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if "record_snapshot" not in columns:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN record_snapshot TEXT")
+
+
+def migrate_record_revisions(db: sqlite3.Connection) -> None:
+    """Keep ordinary claim deduplication while allowing linked revision candidates."""
+    if db.in_transaction:
+        raise ValueError(
+            "Finish the current transaction before migrating record revisions."
+        )
+    columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+    legacy_columns = {
+        "id",
+        "task",
+        "text",
+        "evidence",
+        "revision",
+        "scopes",
+        "kind",
+        "status",
+        "pinned",
+        "previous",
+        "replaced_by",
+        "proof",
+    }
+    revision_columns = {"revision_of", "revision_source_version"}
+    if columns not in (
+        legacy_columns,
+        legacy_columns | revision_columns,
+        legacy_columns | revision_columns | {"is_revision"},
+    ):
+        raise ValueError("Cannot migrate unknown memory columns.")
+    index = db.execute(
+        "SELECT tbl_name,sql FROM sqlite_master WHERE type='index' AND name='ordinary_memory_claim'"
+    ).fetchone()
+    if index is not None:
+        indexed_columns = [
+            row[2] for row in db.execute("PRAGMA index_info(ordinary_memory_claim)")
+        ]
+        unique = any(
+            row[1] == "ordinary_memory_claim" and row[2] == 1
+            for row in db.execute("PRAGMA index_list(memories)")
+        )
+        if (
+            not unique
+            or index[0] != "memories"
+            or indexed_columns != ["task", "text"]
+            or not any(
+                " ".join(index[1].upper().split()).endswith(predicate)
+                for predicate in ("WHERE REVISION_OF IS NULL", "WHERE IS_REVISION=0")
+            )
+        ):
+            raise ValueError("Cannot replace an incompatible ordinary memory index.")
+        if "is_revision" in columns and " ".join(index[1].upper().split()).endswith(
+            "WHERE IS_REVISION=0"
+        ):
+            return
+    foreign_keys = db.execute("PRAGMA foreign_keys").fetchone()[0]
+    legacy_alter = db.execute("PRAGMA legacy_alter_table").fetchone()[0]
+    db.execute("PRAGMA foreign_keys=OFF")
+    db.execute("PRAGMA legacy_alter_table=ON")
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            # Recheck after obtaining the writer lock for concurrent openers.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+            if not revision_columns <= columns:
+                objects = [
+                    row[0]
+                    for row in db.execute("""SELECT sql FROM sqlite_master
+                    WHERE tbl_name='memories' AND type IN ('index','trigger') AND sql IS NOT NULL""")
+                ]
+                db.execute(
+                    MEMORIES_SCHEMA.replace(
+                        "IF NOT EXISTS memories(", "memories_revision_migration("
+                    )
+                )
+                names = ",".join(sorted(legacy_columns))
+                db.execute(
+                    f"INSERT INTO memories_revision_migration({names}) SELECT {names} FROM memories"
+                )
+                db.execute("DROP TABLE memories")
+                db.execute("ALTER TABLE memories_revision_migration RENAME TO memories")
+                for sql in objects:
+                    db.execute(sql)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(memories)")}
+            if "is_revision" not in columns:
+                db.execute(
+                    "ALTER TABLE memories ADD COLUMN is_revision INTEGER NOT NULL DEFAULT 0 CHECK(is_revision IN (0,1))"
+                )
+            db.execute(
+                "UPDATE memories SET is_revision=1 WHERE revision_of IS NOT NULL"
+            )
+            db.execute("DROP INDEX IF EXISTS ordinary_memory_claim")
+            db.execute(
+                "CREATE UNIQUE INDEX ordinary_memory_claim ON memories(task,text) WHERE is_revision=0"
+            )
+            if db.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                raise ValueError(
+                    "Record revision migration found invalid foreign keys."
+                )
+    finally:
+        db.execute(f"PRAGMA legacy_alter_table={legacy_alter}")
+        db.execute(f"PRAGMA foreign_keys={foreign_keys}")
+
+
+def migrate_record_ids(db: sqlite3.Connection) -> None:
+    """Keep a permanent allocation high-water mark after records are purged."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "INSERT OR IGNORE INTO record_id_sequence SELECT 1,coalesce(max(id),0) FROM memories"
+        )
+        db.execute(
+            "UPDATE record_id_sequence SET value=max(value,(SELECT coalesce(max(id),0) FROM memories)) WHERE singleton=1"
+        )

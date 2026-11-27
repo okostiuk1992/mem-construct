@@ -47,8 +47,21 @@ from mem_construct.memory.domain.labels import (
     prompt_named_domain,
 )
 from mem_construct.memory.domain.policy import ucb_action
+from mem_construct.memory.domain.tasks import (
+    AssessmentContext,
+    TASK_SUMMARY_MAX_CHARS,
+    TASK_COVERED_TURN_MAX_CHARS,
+    VerdictHistoryItem,
+    Milestone,
+    TaskSummary,
+    TaskSummaryContent,
+    SummaryChangedError,
+)
 from mem_construct.memory.domain.records import (
     STATUSES,
+    RecordImprovement,
+    RecordSnapshot,
+    RecordChangedError,
     VERIFIABLE_STATUSES,
     check_submission,
     checked_command,
@@ -63,12 +76,18 @@ from mem_construct.memory.infrastructure.database import (
     DISMISSED_TASKS,
     SCHEMA,
     VECTOR_SCHEMA,
+    migrate_verdict_contexts,
+    migrate_review_versions,
+    migrate_record_revisions,
+    migrate_record_ids,
 )
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     STORE_FILE,
     changed_files,
+    code_snapshot,
     git,
+    git_common_dir,
     record_project,
     store_folder,
 )
@@ -154,6 +173,62 @@ def reference_ids(text: str) -> set[str]:
     }
 
 
+RECORD_SNAPSHOT_FIELDS = frozenset(
+    (
+        "status",
+        "text",
+        "evidence",
+        "proposed_example",
+        "example",
+        "proposed_check",
+        "kind",
+        "scopes",
+    )
+)
+
+
+def _record_snapshot(record: Mapping[str, Any]) -> RecordSnapshot:
+    """Copy the assessed fields without sharing mutable command arguments."""
+    snapshot = {field: record[field] for field in RECORD_SNAPSHOT_FIELDS}
+    if snapshot["proposed_check"] is not None:
+        snapshot["proposed_check"] = list(snapshot["proposed_check"])
+    if record.get("proof") is not None:
+        snapshot["proof"] = record["proof"]
+    return cast(RecordSnapshot, snapshot)
+
+
+def _record_version(record: Mapping[str, Any]) -> str:
+    """Identify the exact mutable fields and status assessed by a review."""
+    return hashlib.sha256(
+        json.dumps(
+            _record_snapshot(record), sort_keys=True, ensure_ascii=False
+        ).encode()
+    ).hexdigest()
+
+
+def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
+    """Validate a supplied snapshot and bind it to the assessed record version."""
+    if not RECORD_SNAPSHOT_FIELDS <= set(snapshot) or set(
+        snapshot
+    ) - RECORD_SNAPSHOT_FIELDS - {"proof"}:
+        raise ValueError("Supply every assessed record field and no extra fields.")
+    text_fields = ("status", "text", "evidence", "kind", "scopes")
+    if not all(isinstance(snapshot.get(field), str) for field in text_fields):
+        raise ValueError("Supply text for the assessed record fields.")
+    if not all(
+        snapshot.get(field) is None or isinstance(snapshot.get(field), str)
+        for field in ("example", "proposed_example")
+    ):
+        raise ValueError("Supply text or null for the assessed examples.")
+    if "proof" in snapshot and not isinstance(snapshot["proof"], str):
+        raise ValueError("Supply text for the assessed verification proof.")
+    if snapshot["proposed_check"] is not None:
+        checked_command(snapshot["proposed_check"])
+    if _record_version(snapshot) != version:
+        raise ValueError("The assessed record snapshot does not match its version.")
+    return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
+
+
 class RecallResult(TypedDict):
     task: str
     event: str
@@ -173,6 +248,11 @@ class TaskVerdict(TypedDict):
 
 
 class ProposedVerdict(TypedDict):
+    snapshot_unavailable: bool
+    stale: bool
+    summary_revision: int | None
+    code_snapshot: str | None
+    turn_revision: int | None
     success: bool
     evidence: str
     check: list[str] | None
@@ -180,6 +260,9 @@ class ProposedVerdict(TypedDict):
 
 
 class ProposedReview(TypedDict):
+    retained_current: NotRequired[bool]
+    record_version: str | None
+    stale: bool
     accept: bool
     evidence: str
 
@@ -198,10 +281,24 @@ class TaskListItem(TypedDict):
     delivered: list[int]
     verdict: TaskVerdict | None
     proposed_verdict: ProposedVerdict | None
+    summary: TaskSummary | None
+    milestones: list[Milestone]
+    verdict_history: list[VerdictHistoryItem]
     # The task needs no verdict, so the Tasks page hides it. The data stays.
     dismissed: bool
     # The stop hook saw the task end turns, and it never changed or committed files.
     chat_only: bool
+
+
+class TaskDeletionPreview(TypedDict):
+    task: str
+    title: str
+    dismissed: bool
+    allowed: bool
+    preserved_records: list[int]
+    effects: list[str]
+    owned_counts: dict[str, int]
+    effects_version: str
 
 
 # The task list shows the start of the first query. The full text stays in the store.
@@ -213,6 +310,14 @@ PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
 def query_preview(query: str) -> str:
     """Return the start of a query without the wrapper tags of pasted text."""
     return PASTED_CONTENT_TAG.sub("", query).strip()[:FIRST_QUERY_PREVIEW]
+
+
+def record_list(ids: list[int]) -> str:
+    """Name the records of a deletion effect, for example "records #5 and #7"."""
+    names = [f"#{memory}" for memory in ids]
+    if len(names) == 1:
+        return f"record {names[0]}"
+    return f"records {', '.join(names[:-1])} and {names[-1]}"
 
 
 def delivery_cost(record: dict[str, Any]) -> int:
@@ -277,6 +382,10 @@ class Store:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        migrate_verdict_contexts(self.db)
+        migrate_review_versions(self.db)
+        migrate_record_revisions(self.db)
+        migrate_record_ids(self.db)
 
         if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
             with self.db:
@@ -293,7 +402,7 @@ class Store:
             self._open_vectors()
             self.index_vectors()
 
-    def _open_vectors(self) -> None:
+    def _load_vector_extension(self) -> None:
         try:
             import sqlite_vec
         except ImportError as exc:
@@ -309,6 +418,9 @@ class Store:
             sqlite_vec.load(self.db)
         finally:
             self.db.enable_load_extension(False)
+
+    def _open_vectors(self) -> None:
+        self._load_vector_extension()
 
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -584,6 +696,7 @@ class Store:
         )
         if record and record["proposed_check"]:
             record["proposed_check"] = json.loads(record["proposed_check"])
+        record["record_version"] = _record_version(record)
         return record
 
     def records(self) -> list[dict]:
@@ -610,6 +723,8 @@ class Store:
             for key in ("proposed_check", "saved_check"):
                 if record[key]:
                     record[key] = json.loads(record[key])
+            record["record_version"] = _record_version(record)
+            record["review_history"] = self.record_review_history(record["id"])
             records.append(record)
 
         return records
@@ -625,16 +740,56 @@ class Store:
                 "SELECT id FROM memories WHERE status='candidate' ORDER BY id"
             )
         ]
-        proposals = {
-            row["memory"]: ProposedReview(
-                accept=bool(row["accept"]), evidence=row["evidence"]
+        candidates = []
+        for memory in ids:
+            record = self.inspect(memory)
+            proposal = self.db.execute(
+                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+            ).fetchone()
+            candidates.append(
+                {
+                    **record,
+                    "proposed_review": self._proposed_review(proposal, record)
+                    if proposal
+                    else None,
+                    "review_history": self.record_review_history(memory),
+                }
             )
-            for row in self.db.execute("SELECT * FROM proposed_reviews")
-        }
+        return candidates
+
+    def _proposed_review(
+        self, proposal: sqlite3.Row, record: dict[str, Any]
+    ) -> ProposedReview:
+        version = proposal["record_version"]
+        return ProposedReview(
+            accept=bool(proposal["accept"]),
+            evidence=proposal["evidence"],
+            record_version=version,
+            stale=version is not None and version != record["record_version"],
+        )
+
+    def record_review_history(self, memory: int) -> list[dict[str, Any]]:
         return [
-            {**self.inspect(memory), "proposed_review": proposals.get(memory)}
-            for memory in ids
+            {
+                **dict(row),
+                "accept": bool(row["accept"]) if row["accept"] is not None else None,
+                "record_snapshot": json.loads(row["record_snapshot"])
+                if row["record_snapshot"]
+                else None,
+            }
+            for row in self.db.execute(
+                "SELECT * FROM record_review_history WHERE memory=? ORDER BY seq",
+                (memory,),
+            )
         ]
+
+    def _archive_legacy_review(self, memory: int) -> None:
+        self.db.execute(
+            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot FROM proposed_reviews
+            WHERE memory=? AND NOT EXISTS(SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation')""",
+            (memory, memory),
+        )
 
     def candidate_count(self) -> int:
         """Count the records that wait for review."""
@@ -700,6 +855,10 @@ class Store:
                 self.db.execute(
                     "INSERT OR IGNORE INTO task_heads(task,head) VALUES(?,?)",
                     (task, head),
+                )
+                self.db.execute(
+                    "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
+                    (task, str(self.root)),
                 )
             try:
                 record_project(self.root, self.folder)
@@ -815,6 +974,16 @@ class Store:
             )
             return added.rowcount == 1
 
+    def _allocate_record_id(self) -> int:
+        """Reserve a never-reused ID inside the caller's write transaction."""
+        memory = self.db.execute(
+            "SELECT max(value,(SELECT coalesce(max(id),0) FROM memories))+1 FROM record_id_sequence WHERE singleton=1"
+        ).fetchone()[0]
+        self.db.execute(
+            "UPDATE record_id_sequence SET value=? WHERE singleton=1", (memory,)
+        )
+        return int(memory)
+
     def submit(
         self,
         task: str,
@@ -846,10 +1015,20 @@ class Store:
         revision = self.head()
 
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            allocated = self._allocate_record_id()
             cur = self.db.execute(
-                """INSERT OR IGNORE INTO memories(task,text,evidence,revision,scopes,kind)
-               VALUES(?,?,?,?,?,?)""",
-                (task, text.strip(), evidence, revision, json.dumps(ids), kind),
+                """INSERT OR IGNORE INTO memories(id,task,text,evidence,revision,scopes,kind)
+               VALUES(?,?,?,?,?,?,?)""",
+                (
+                    allocated,
+                    task,
+                    text.strip(),
+                    evidence,
+                    revision,
+                    json.dumps(ids),
+                    kind,
+                ),
             )
             if cur.rowcount:
                 self.db.execute(
@@ -863,7 +1042,7 @@ class Store:
                     )
 
             row = self.one(
-                "SELECT id,status FROM memories WHERE task=? AND text=?",
+                "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
                 (task, text.strip()),
             )
             if source is not None:
@@ -887,6 +1066,168 @@ class Store:
                 row["proposed_check"] = json.loads(stored[0]) if stored else None
             return row
 
+    def create_record_revision(
+        self, memory: int, improvement: RecordImprovement, *, expected_version: str
+    ) -> dict[str, Any]:
+        """Create a linked candidate while leaving its verified source unchanged."""
+        if not isinstance(expected_version, str) or not expected_version:
+            raise ValueError("Supply the assessed record version.")
+        if set(improvement) != {"text", "evidence", "example", "check"}:
+            raise ValueError("Supply all record improvement fields.")
+        text, evidence, example = (
+            improvement["text"],
+            improvement["evidence"],
+            improvement["example"],
+        )
+        if (
+            not isinstance(text, str)
+            or not isinstance(evidence, str)
+            or (example is not None and not isinstance(example, str))
+        ):
+            raise ValueError(
+                "Supply text for the claim, evidence, and optional example."
+            )
+        command = (
+            checked_command(improvement["check"])
+            if improvement["check"] is not None
+            else None
+        )
+        revision = self.head()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            original = self.inspect(memory)
+            if original["status"] != "active":
+                raise ValueError(f"Record {memory} is not active.")
+            if original["record_version"] != expected_version:
+                raise RecordChangedError(
+                    "The original record changed. Generate a new revision proposal."
+                )
+            check_submission(text, evidence, original["kind"], example)
+            for row in self.db.execute(
+                """SELECT id FROM memories WHERE revision_of=? AND revision_source_version=?
+                AND status='candidate' AND text=? AND evidence=? AND kind=? AND scopes=?""",
+                (
+                    memory,
+                    expected_version,
+                    text.strip(),
+                    evidence,
+                    original["kind"],
+                    original["scopes"],
+                ),
+            ):
+                draft = self.inspect(row["id"])
+                if (
+                    draft["proposed_example"]
+                    == (example.strip() if example is not None else None)
+                    and draft["proposed_check"] == command
+                ):
+                    return draft
+            inserted = self.db.execute(
+                """INSERT INTO memories(id,task,text,evidence,revision,scopes,kind,pinned,revision_of,revision_source_version,is_revision)
+                VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
+                (
+                    self._allocate_record_id(),
+                    original["task"],
+                    text.strip(),
+                    evidence,
+                    revision,
+                    original["scopes"],
+                    original["kind"],
+                    original["pinned"],
+                    memory,
+                    expected_version,
+                ),
+            )
+            candidate = inserted.lastrowid
+            assert candidate is not None
+            self.db.execute(
+                "INSERT INTO search(rowid,text) VALUES(?,?)", (candidate, text.strip())
+            )
+            if example is not None:
+                self.db.execute(
+                    "INSERT INTO examples(memory,proposed) VALUES(?,?)",
+                    (candidate, example.strip()),
+                )
+            if command is not None:
+                self.db.execute(
+                    "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
+                    (candidate, json.dumps(command)),
+                )
+            self.db.execute(
+                "INSERT INTO record_sources(memory,source,part) SELECT ?,source,part FROM record_sources WHERE memory=?",
+                (candidate, memory),
+            )
+            return self.inspect(candidate)
+
+    def apply_record_improvement(
+        self, memory: int, improvement: RecordImprovement, *, expected_version: str
+    ) -> dict[str, Any]:
+        """Apply reviewed edits to a candidate without verifying or activating it."""
+        if not isinstance(expected_version, str) or not expected_version:
+            raise ValueError("Supply the assessed record version.")
+        if set(improvement) != {"text", "evidence", "example", "check"}:
+            raise ValueError("Supply all record improvement fields.")
+        text, evidence, example = (
+            improvement["text"],
+            improvement["evidence"],
+            improvement["example"],
+        )
+        if (
+            not isinstance(text, str)
+            or not isinstance(evidence, str)
+            or (example is not None and not isinstance(example, str))
+        ):
+            raise ValueError(
+                "Supply text for the claim, evidence, and optional example."
+            )
+        command = (
+            checked_command(improvement["check"])
+            if improvement["check"] is not None
+            else None
+        )
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if record["status"] != "candidate":
+                raise ValueError(f"Record {memory} is not a candidate.")
+            if record["record_version"] != expected_version:
+                raise RecordChangedError(
+                    "The record changed. Generate a new improvement proposal."
+                )
+            check_submission(text, evidence, record["kind"], example)
+            try:
+                self.db.execute(
+                    "UPDATE memories SET text=?,evidence=?,proof=NULL WHERE id=?",
+                    (text.strip(), evidence, memory),
+                )
+            except sqlite3.IntegrityError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+                    raise
+                raise ValueError(
+                    "Another record from this task already has this claim."
+                ) from exc
+            if example is None:
+                self.db.execute("DELETE FROM examples WHERE memory=?", (memory,))
+            else:
+                self.db.execute(
+                    """INSERT INTO examples(memory,proposed) VALUES(?,?)
+                    ON CONFLICT(memory) DO UPDATE SET proposed=excluded.proposed,verified=NULL""",
+                    (memory, example.strip()),
+                )
+            if command is None:
+                self.db.execute("DELETE FROM proposed_checks WHERE memory=?", (memory,))
+            else:
+                self.db.execute(
+                    """INSERT INTO proposed_checks(memory,command) VALUES(?,?)
+                    ON CONFLICT(memory) DO UPDATE SET command=excluded.command""",
+                    (memory, json.dumps(command)),
+                )
+            self.db.execute("DELETE FROM checks WHERE memory=?", (memory,))
+            self.db.execute(
+                "UPDATE search SET text=? WHERE rowid=?", (text.strip(), memory)
+            )
+            return self.inspect(memory)
+
     def edit(
         self,
         memory: int,
@@ -896,8 +1237,13 @@ class Store:
         scopes: list[str] | None = None,
         example: str | None = None,
         expect: str | None = None,
+        expected_version: str | None = None,
     ) -> dict[str, Any]:
         """Change a record. With expect, refuse when another process changed its status."""
+        if expected_version is not None and (
+            not isinstance(expected_version, str) or not expected_version
+        ):
+            raise ValueError("Supply the assessed record version.")
         indexed = None
         if operation in ("verify", "restore"):
             # Embed outside the write transaction. The record can only become active here.
@@ -913,8 +1259,29 @@ class Store:
             row = self.inspect(memory)
             if expect is not None and (row is None or row["status"] != expect):
                 raise ValueError(f"The record is no longer {expect}.")
+            if (
+                expected_version is not None
+                and row["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The record changed. Review its current content before deciding."
+                )
 
             if operation == "verify":
+                if row["status"] == "candidate" and row["revision_of"] is not None:
+                    if replaces is not None and replaces != row["revision_of"]:
+                        raise ValueError(
+                            "A revision can replace only its linked original record."
+                        )
+                    original = self.inspect(row["revision_of"])
+                    if (
+                        original["status"] != "active"
+                        or original["record_version"] != row["revision_source_version"]
+                    ):
+                        raise RecordChangedError(
+                            "The original record changed. Generate a new revision before verification."
+                        )
+                    replaces = row["revision_of"]
                 if example is not None:
                     if not usable_example(example):
                         raise ValueError(
@@ -964,14 +1331,39 @@ class Store:
                     "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
                     (memory,),
                 )
-            elif operation == "restore" and row["status"] == "forgotten":
+            elif operation == "restore" and row["status"] in (
+                "forgotten",
+                "superseded",
+            ):
+                restored = self._restored_record_status(row)
                 self.db.execute(
-                    "UPDATE memories SET status=previous,previous=NULL WHERE id=?",
-                    (memory,),
+                    "UPDATE memories SET status=?,previous=NULL WHERE id=?",
+                    (restored, memory),
                 )
+                if restored == "candidate" and row["previous"] != "candidate":
+                    self.db.execute(
+                        "UPDATE memories SET revision_of=NULL,revision_source_version=NULL WHERE id=?",
+                        (memory,),
+                    )
             else:
                 raise ValueError("Invalid operation for this record.")
 
+            if row["status"] == "candidate" and operation in ("verify", "forget"):
+                self._archive_legacy_review(memory)
+                self.db.execute(
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+                    VALUES(?,?,?,?,?,?)""",
+                    (
+                        memory,
+                        "accepted" if operation == "verify" else "rejected",
+                        operation == "verify",
+                        proof,
+                        row["record_version"],
+                        json.dumps(
+                            _record_snapshot(row), sort_keys=True, ensure_ascii=False
+                        ),
+                    ),
+                )
             if replaces is not None and operation == "verify":
                 self._drop_vector(replaces)
             if operation == "forget":
@@ -980,6 +1372,235 @@ class Store:
                 self._put_vector(memory, *indexed)
 
             return self.inspect(memory)
+
+    def _restored_record_status(self, record: dict[str, Any]) -> str:
+        if (
+            record["status"] == "superseded"
+            or record["previous"] != "active"
+            or record["replaced_by"] is not None
+        ):
+            return "candidate"
+        related = self.db.execute(
+            """WITH RECURSIVE chain(id) AS (
+            SELECT ? UNION SELECT m.replaced_by FROM memories m JOIN chain c ON m.id=c.id WHERE m.replaced_by IS NOT NULL
+            UNION SELECT m.id FROM memories m JOIN chain c ON m.replaced_by=c.id
+            UNION SELECT m.revision_of FROM memories m JOIN chain c ON m.id=c.id WHERE m.revision_of IS NOT NULL
+            UNION SELECT m.id FROM memories m JOIN chain c ON m.revision_of=c.id)
+            SELECT 1 FROM memories m JOIN chain c ON c.id=m.id WHERE m.status='active' AND m.id!=? LIMIT 1""",
+            (record["id"], record["id"]),
+        ).fetchone()
+        return "candidate" if related else "active"
+
+    def _replacement_reaches(self, start: int, wanted: int) -> bool:
+        visited: set[int] = set()
+        current: int | None = start
+        while current is not None:
+            if current == wanted or current in visited:
+                return True
+            visited.add(current)
+            row = self.db.execute(
+                "SELECT replaced_by FROM memories WHERE id=?", (current,)
+            ).fetchone()
+            if row is None:
+                return True
+            current = row["replaced_by"]
+        return False
+
+    def deletion_preview(self, memory: int) -> dict[str, Any]:
+        """Describe exact owned data and relationship effects without changing them."""
+        record = self.inspect(memory)
+        dependencies = [
+            dict(row)
+            for row in self.db.execute(
+                """SELECT id,status,previous,revision_of,revision_source_version,replaced_by
+            FROM memories WHERE revision_of=? OR replaced_by=? ORDER BY id""",
+                (memory, memory),
+            )
+        ]
+        revisions = [row for row in dependencies if row["revision_of"] == memory]
+        blockers = [
+            row["id"]
+            for row in revisions
+            if row["status"] == "candidate"
+            or (
+                row["status"] == "forgotten"
+                and row["previous"] not in ("active", "superseded")
+            )
+        ]
+        detached = [row["id"] for row in revisions if row["id"] not in blockers]
+        target = record["replaced_by"]
+        if target is not None and self._replacement_reaches(target, memory):
+            target = None
+        redirected, cleared = [], []
+        for row in dependencies:
+            if row["replaced_by"] != memory:
+                continue
+            if target is not None and not self._replacement_reaches(target, row["id"]):
+                redirected.append(row["id"])
+            else:
+                cleared.append(row["id"])
+        tables = {
+            row[0]
+            for row in self.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        owned = {
+            table: self.db.execute(
+                f"SELECT count(*) FROM {table} WHERE memory=?", (memory,)
+            ).fetchone()[0]
+            if table in tables
+            else 0
+            for table in (
+                "examples",
+                "checks",
+                "proposed_checks",
+                "proposed_reviews",
+                "record_review_history",
+                "record_sources",
+                "vector_sources",
+            )
+        }
+        events = [
+            row[0]
+            for row in self.db.execute(
+                """SELECT DISTINCT e.seq FROM events e,json_each(e.result,'$.records') r
+            WHERE json_extract(r.value,'$.id')=? ORDER BY e.seq""",
+                (memory,),
+            )
+        ]
+        eligible = record["status"] in ("forgotten", "superseded")
+        effects = [
+            "Permanently remove this record, its examples, checks, reviews, source links, and search/vector entries.",
+            f"Remove its cached content from {len(events)} delivery {'event' if len(events) == 1 else 'events'}; keep the historical delivery IDs.",
+        ]
+        if detached:
+            effects.append(
+                f"Detach completed revision links from {record_list(detached)}; keep their content and status."
+            )
+        if redirected:
+            effects.append(
+                f"Redirect replacement links from {record_list(redirected)} to record #{target}."
+            )
+        if cleared:
+            effects.append(f"Clear replacement links from {record_list(cleared)}.")
+        if blockers:
+            effects.append(
+                f"Deletion is blocked by revision candidates {', '.join(map(str, blockers))}."
+            )
+        if not eligible:
+            effects.append("Archive this record before permanent deletion.")
+        plan = {
+            "record_version": record["record_version"],
+            "target_links": [
+                record["previous"],
+                record["replaced_by"],
+                record["revision_of"],
+                record["revision_source_version"],
+            ],
+            "dependencies": dependencies,
+            "replacement_target": target,
+            "redirected": redirected,
+            "cleared": cleared,
+            "owned": owned,
+            "events": events,
+        }
+        return {
+            "memory": memory,
+            "text": record["text"],
+            "status": record["status"],
+            "record_version": record["record_version"],
+            "effects_version": hashlib.sha256(
+                json.dumps(plan, sort_keys=True).encode()
+            ).hexdigest(),
+            "allowed": eligible and not blockers,
+            "blockers": blockers,
+            "effects": effects,
+            "detached_revision_ids": detached,
+            "redirected_replacement_ids": redirected,
+            "cleared_replacement_ids": cleared,
+            "replacement_target": target,
+            "owned_counts": owned,
+            "cached_event_ids": events,
+        }
+
+    def delete_record(
+        self, memory: int, *, expected_version: str, expected_effects_version: str
+    ) -> dict[str, Any]:
+        """Purge one archived record and its approved effects in one transaction."""
+        if not expected_version or not expected_effects_version:
+            raise ValueError(
+                "Supply the confirmed record and deletion effect versions."
+            )
+        if self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='vectors' AND type='table'"
+        ).fetchone():
+            self._load_vector_extension()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            plan = self.deletion_preview(memory)
+            if (
+                plan["record_version"] != expected_version
+                or plan["effects_version"] != expected_effects_version
+            ):
+                raise RecordChangedError(
+                    "The record or deletion effects changed. Review a new deletion preview."
+                )
+            if not plan["allowed"]:
+                raise ValueError(
+                    "Only archived records without dependent revision candidates can be permanently deleted."
+                )
+            self.db.execute(
+                "UPDATE record_id_sequence SET value=max(value,?) WHERE singleton=1",
+                (memory,),
+            )
+            for child in plan["detached_revision_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET revision_of=NULL,revision_source_version=NULL WHERE id=?",
+                    (child,),
+                )
+            for parent in plan["redirected_replacement_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET replaced_by=? WHERE id=?",
+                    (plan["replacement_target"], parent),
+                )
+            for parent in plan["cleared_replacement_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET replaced_by=NULL WHERE id=?", (parent,)
+                )
+            for seq in plan["cached_event_ids"]:
+                row = self.db.execute(
+                    "SELECT result FROM events WHERE seq=?", (seq,)
+                ).fetchone()
+                payload = json.loads(row["result"])
+                payload["records"] = [
+                    item for item in payload["records"] if item["id"] != memory
+                ]
+                payload.get("vector_scores", {}).pop(str(memory), None)
+                self.db.execute(
+                    "UPDATE events SET result=? WHERE seq=?", (json.dumps(payload), seq)
+                )
+            tables = {
+                row[0]
+                for row in self.db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            for table in (
+                "examples",
+                "checks",
+                "proposed_checks",
+                "proposed_reviews",
+                "record_review_history",
+                "record_sources",
+                "vectors",
+                "vector_sources",
+            ):
+                if table in tables:
+                    self.db.execute(f"DELETE FROM {table} WHERE memory=?", (memory,))
+            self.db.execute("DELETE FROM search WHERE rowid=?", (memory,))
+            self.db.execute("DELETE FROM memories WHERE id=?", (memory,))
+        return {"memory": memory, "deleted": True}
 
     def _families(self, ids: Iterable[str]) -> set[str]:
         """Return the family of each domain: its parent, or the domain without a parent."""
@@ -1221,11 +1842,19 @@ class Store:
         # Preserve the historical event. A retried delivery must use current verified evidence.
         refreshed = []
         for previous in result["records"]:
+            if not self.db.execute(
+                "SELECT 1 FROM memories WHERE id=?", (previous["id"],)
+            ).fetchone():
+                continue
             record = self.inspect(previous["id"])
             while record["replaced_by"] and record["status"] in (
                 "superseded",
                 "forgotten",
             ):
+                if not self.db.execute(
+                    "SELECT 1 FROM memories WHERE id=?", (record["replaced_by"],)
+                ).fetchone():
+                    break
                 record = self.inspect(record["replaced_by"])
             if record["status"] != "active":
                 continue
@@ -1531,6 +2160,29 @@ class Store:
             return git(self.root, "rev-parse", "HEAD")
         except subprocess.CalledProcessError:
             return "unborn"
+
+    def save_active_check(
+        self, memory: int, command: list[str], *, expected_version: str
+    ) -> dict[str, Any]:
+        """Save a successful check without replacing an active record's proof."""
+        checked = checked_command(command)
+        revision = self.head()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if (
+                record["status"] != "active"
+                or record["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The record changed while the check ran. Its result was not saved."
+                )
+            self.db.execute(
+                """INSERT INTO checks(memory,command,revision) VALUES(?,?,?)
+                ON CONFLICT(memory) DO UPDATE SET command=excluded.command,revision=excluded.revision""",
+                (memory, json.dumps(checked), revision),
+            )
+            return self.inspect(memory)
 
     def save_check(self, memory: int, command: list[str]) -> None:
         """Keep the command that verified a record, so a later recheck can detect drift."""
@@ -1839,6 +2491,276 @@ class Store:
             for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
         }
 
+    def task_summary(self, task: str) -> TaskSummary | None:
+        row = self.db.execute(
+            "SELECT * FROM task_summaries WHERE task=?", (task,)
+        ).fetchone()
+        if row is None:
+            return None
+        return cast(
+            TaskSummary,
+            {
+                **json.loads(row["content"]),
+                "revision": row["revision"],
+                "covered_turn": row["covered_turn"],
+            },
+        )
+
+    def update_task_summary(
+        self,
+        task: str,
+        summary: TaskSummaryContent,
+        covered_turn: str | None = None,
+        *,
+        expected_revision: int | None = None,
+        supersede_pending: bool = False,
+    ) -> TaskSummary:
+        """Replace the task summary without creating a retrieval record."""
+        if expected_revision is not None and (
+            type(expected_revision) is not int or expected_revision < 0
+        ):
+            raise ValueError("Supply a nonnegative expected summary revision.")
+        if type(supersede_pending) is not bool:
+            raise ValueError("Supply a boolean pending-assessment option.")
+        reassessment_root = self._task_worktree(task) if supersede_pending else None
+        if reassessment_root is not None:
+            try:
+                self._validate_worktree(reassessment_root)
+            except (OSError, subprocess.CalledProcessError) as exc:
+                raise ValueError("The assessment worktree is unavailable.") from exc
+        text_fields = ("title", "goal", "current_state")
+        list_fields = ("decisions", "changes", "validation", "remaining")
+        if set(summary) != {*text_fields, *list_fields}:
+            raise ValueError("Supply all task summary fields.")
+        for key in text_fields:
+            value = summary[key]  # type: ignore[literal-required]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Supply nonempty text for {key}.")
+        for key in list_fields:
+            value = summary[key]  # type: ignore[literal-required]
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) and item.strip() for item in value
+            ):
+                raise ValueError(f"Supply a list of nonempty strings for {key}.")
+        if covered_turn is not None and (
+            not isinstance(covered_turn, str) or not covered_turn.strip()
+        ):
+            raise ValueError("Supply a nonempty covered turn identifier.")
+        if covered_turn is not None and len(covered_turn) > TASK_COVERED_TURN_MAX_CHARS:
+            raise ValueError(
+                f"Limit the covered turn identifier to {TASK_COVERED_TURN_MAX_CHARS} characters."
+            )
+        content = json.dumps(summary, sort_keys=True)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            previous = self.task_summary(task)
+            revision = previous["revision"] if previous else 0
+            if expected_revision is not None and expected_revision != revision:
+                raise SummaryChangedError(
+                    "The task summary changed. Generate a new summary proposal."
+                )
+            if supersede_pending:
+                if self.db.execute(
+                    "SELECT 1 FROM outcomes WHERE task=?", (task,)
+                ).fetchone():
+                    raise ValueError(f"Task {task} already has a verdict.")
+                if self._task_worktree(task) != reassessment_root:
+                    raise ValueError(
+                        "The assessment worktree changed. Generate a new summary proposal."
+                    )
+            unchanged = (
+                previous is not None
+                and all(previous.get(key) == value for key, value in summary.items())
+                and previous["covered_turn"] == covered_turn
+            )
+            next_revision = previous["revision"] + int(not unchanged) if previous else 1
+            serialized = json.dumps(
+                {**summary, "revision": next_revision, "covered_turn": covered_turn},
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            if len(serialized) > TASK_SUMMARY_MAX_CHARS:
+                raise ValueError(
+                    f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
+                )
+            self.db.execute(
+                """INSERT INTO task_summaries VALUES(?,1,?,?) ON CONFLICT(task)
+                DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
+                covered_turn=excluded.covered_turn
+                WHERE task_summaries.content!=excluded.content
+                OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
+                (task, content, covered_turn),
+            )
+            if supersede_pending:
+                self._supersede_pending_verdict(task)
+            result = self.task_summary(task)
+            assert result is not None
+        return result
+
+    def _supersede_pending_verdict(self, task: str) -> None:
+        """Archive a pending assessment inside the summary transaction."""
+        pending = self.db.execute(
+            "SELECT 1 FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
+        ).fetchone()
+        if not pending:
+            return
+        self._archive_verdict(
+            task, "Superseded by an applied task summary.", status="superseded"
+        )
+        self.db.execute(
+            "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
+            (task, str(self._task_worktree(task))),
+        )
+        self.db.execute("DELETE FROM verdict_contexts WHERE task=?", (task,))
+        self.db.execute("DELETE FROM proposed_outcomes WHERE task=?", (task,))
+
+    def _task_worktree(self, task: str) -> Path:
+        row = self.db.execute(
+            "SELECT root FROM task_worktrees WHERE task=?", (task,)
+        ).fetchone()
+        if row is None:
+            row = self.db.execute(
+                "SELECT root FROM verdict_contexts WHERE task=? AND root IS NOT NULL",
+                (task,),
+            ).fetchone()
+        return Path(row["root"]) if row else self.root
+
+    def _validate_worktree(self, root: Path) -> None:
+        if not root.is_absolute() or git_common_dir(root) != git_common_dir(self.root):
+            raise ValueError("The assessment worktree belongs to another repository.")
+
+    def assessment_context(self, task: str) -> AssessmentContext:
+        return self._assessment_context(task, self.task_summary(task))
+
+    def _assessment_context(
+        self, task: str, summary: TaskSummary | None
+    ) -> AssessmentContext:
+        root = self._task_worktree(task)
+        self._validate_worktree(root)
+        turn = self.db.execute(
+            "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
+        ).fetchone()[0]
+        return AssessmentContext(
+            summary_revision=summary["revision"] if summary else 0,
+            code_snapshot=code_snapshot(root),
+            turn_revision=turn,
+            worktree_root=str(root),
+        )
+
+    def _verdict_snapshots(self, task: str | None = None) -> dict[str, str | None]:
+        snapshots: dict[str, str | None] = {}
+        rows = self.db.execute(
+            """SELECT coalesce(c.root,?) AS root FROM verdict_contexts c
+            JOIN proposed_outcomes p ON p.task=c.task
+            WHERE p.status='pending' AND (? IS NULL OR c.task=?)""",
+            (str(self.root), task, task),
+        )
+        for row in rows:
+            name = row["root"]
+            if name in snapshots:
+                continue
+            try:
+                root = Path(name)
+                self._validate_worktree(root)
+                snapshots[name] = code_snapshot(root)
+            except (OSError, ValueError, subprocess.CalledProcessError):
+                snapshots[name] = None
+        return snapshots
+
+    def task_milestones(self, task: str) -> list[Milestone]:
+        return [
+            cast(Milestone, dict(row))
+            for row in self.db.execute(
+                "SELECT * FROM milestone_assessments WHERE task=? ORDER BY id", (task,)
+            )
+        ]
+
+    def record_milestone(
+        self, task: str, title: str, evidence: str, status: str
+    ) -> Milestone:
+        """Record an immutable assessment without training the recall policy."""
+        if (
+            not title.strip()
+            or not evidence.strip()
+            or status not in ("passed", "partial", "blocked")
+        ):
+            raise ValueError(
+                "Supply a title, evidence, and a passed, partial, or blocked status."
+            )
+        context = self.assessment_context(task)
+        values = (
+            task,
+            title,
+            evidence,
+            status,
+            context["summary_revision"],
+            context["code_snapshot"],
+            context["turn_revision"],
+        )
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            self.db.execute(
+                """INSERT OR IGNORE INTO milestone_assessments
+                (task,title,evidence,status,summary_revision,code_snapshot,turn_revision) VALUES(?,?,?,?,?,?,?)""",
+                values,
+            )
+            row = self.db.execute(
+                """SELECT * FROM milestone_assessments WHERE
+                task=? AND title=? AND evidence=? AND status=? AND summary_revision=? AND code_snapshot=? AND turn_revision=?""",
+                values,
+            ).fetchone()
+        return cast(Milestone, dict(row))
+
+    def _proposed_verdict(
+        self, row: sqlite3.Row, snapshots: dict[str, str | None] | None = None
+    ) -> ProposedVerdict:
+        context = self.db.execute(
+            """SELECT c.task,c.summary_revision,c.code_snapshot,c.turn_revision,coalesce(c.root,?) AS root
+            FROM verdict_contexts c WHERE c.task=?""",
+            (str(self.root), row["task"]),
+        ).fetchone()
+        stale = False
+        unavailable = False
+        if context is not None and row["status"] == "rejected":
+            root = Path(context["root"])
+            unavailable = not root.is_dir() or not (root / ".git").exists()
+        if context is not None and row["status"] == "pending":
+            if snapshots is None:
+                snapshots = self._verdict_snapshots(row["task"])
+            snapshot = snapshots.get(context["root"])
+            unavailable = snapshot is None
+            summary = self.task_summary(row["task"])
+            turn = self.db.execute(
+                "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?",
+                (row["task"],),
+            ).fetchone()[0]
+            stale = (
+                unavailable
+                or context["code_snapshot"] != snapshot
+                or context["summary_revision"]
+                != (summary["revision"] if summary else 0)
+                or context["turn_revision"] != turn
+            )
+        return ProposedVerdict(
+            success=bool(row["success"]),
+            evidence=row["evidence"],
+            check=json.loads(row["check_command"]) if row["check_command"] else None,
+            status=row["status"],
+            stale=stale,
+            snapshot_unavailable=unavailable,
+            summary_revision=context["summary_revision"] if context else None,
+            code_snapshot=context["code_snapshot"] if context else None,
+            turn_revision=context["turn_revision"] if context else None,
+        )
+
     def task_list(self) -> list[TaskListItem]:
         """Return each task with its first query, lookups, deliveries, and verdict.
 
@@ -1850,15 +2772,9 @@ class Store:
         ):
             delivered.setdefault(task, set()).add(memory)
 
+        snapshots = self._verdict_snapshots()
         proposals = {
-            row["task"]: ProposedVerdict(
-                success=bool(row["success"]),
-                evidence=row["evidence"],
-                check=json.loads(row["check_command"])
-                if row["check_command"]
-                else None,
-                status=row["status"],
-            )
+            row["task"]: self._proposed_verdict(row, snapshots)
             for row in self.db.execute("SELECT * FROM proposed_outcomes")
         }
 
@@ -1893,6 +2809,9 @@ class Store:
                     delivered=sorted(delivered.get(row["id"], ())),
                     verdict=verdict,
                     proposed_verdict=proposals.get(row["id"]),
+                    summary=self.task_summary(row["id"]),
+                    milestones=self.task_milestones(row["id"]),
+                    verdict_history=self.task_verdict_history(row["id"]),
                     dismissed=row["id"] in dismissed,
                     chat_only=row["id"] in chat_only,
                 )
@@ -1910,21 +2829,51 @@ class Store:
         if self.db.execute("SELECT 1 FROM outcomes WHERE task=?", (task,)).fetchone():
             raise ValueError(f"Task {task} already has a verdict.")
         pending = self.db.execute(
-            "SELECT 1 FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
+            "SELECT * FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
         ).fetchone()
-        if pending:
+        if pending and not self._proposed_verdict(pending)["stale"]:
             raise ValueError(f"Task {task} already has a pending proposed verdict.")
 
+        summary = self.task_summary(task)
+        context = self._assessment_context(task, summary)
+        evidence = self._task_evidence(task, json.loads(row["labels"]), summary)
+        evidence["assessment_context"] = context
+        return evidence
+
+    def summary_evidence(self, task: str) -> dict[str, Any]:
+        """Return summary inputs without judging the task or accessing its worktree."""
+        row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
+        if row is None:
+            raise ValueError(f"Task {task} does not exist.")
+        return self._task_evidence(
+            task, json.loads(row["labels"]), self.task_summary(task)
+        )
+
+    def _task_evidence(
+        self, task: str, labels: dict[str, Any], summary: TaskSummary | None
+    ) -> dict[str, Any]:
+        turn = self.db.execute(
+            "SELECT turn FROM host_turns WHERE task=? ORDER BY rowid DESC LIMIT 1",
+            (task,),
+        ).fetchone()
         queries = [
-            r[0]
-            for r in self.db.execute(
+            row[0]
+            for row in self.db.execute(
                 "SELECT json_extract(result,'$.query') FROM events WHERE task=? ORDER BY seq",
                 (task,),
             )
         ]
         return {
             "task": task,
-            "labels": json.loads(row["labels"]),
+            "summary": summary,
+            "worktree_root": str(self._task_worktree(task)),
+            "covered_turn": turn["turn"]
+            if turn
+            else summary["covered_turn"]
+            if summary
+            else None,
+            "milestones": self.task_milestones(task),
+            "labels": labels,
             "queries": queries,
             "transcripts": self._task_transcripts(task),
             "start_head": self._task_start_head(task),
@@ -1947,55 +2896,102 @@ class Store:
         ).fetchone()
         return head["head"] if head else None
 
-    def review_evidence(self, memory: int) -> dict[str, Any]:
-        """Return what a judge reads for a candidate: the record, and the transcripts and
-        the start of its task.
-
-        Refuse a record that is not a candidate, or that has a proposed review.
-        """
+    def review_evidence(
+        self, memory: int, *, allow_active: bool = False
+    ) -> dict[str, Any]:
+        """Return current candidate evidence for an initial or repeated recommendation."""
         record = self.inspect(memory)
-        if record["status"] != "candidate":
+        if record["status"] != "candidate" and not (
+            allow_active and record["status"] == "active"
+        ):
             raise ValueError(f"Record {memory} is not a candidate.")
-        proposed = self.db.execute(
-            "SELECT 1 FROM proposed_reviews WHERE memory=?", (memory,)
-        ).fetchone()
-        if proposed:
-            raise ValueError(f"Record {memory} already has a proposed review.")
-
+        task = record["task"]
         return {
             "record": record,
-            "transcripts": self._task_transcripts(record["task"]),
-            "start_head": self._task_start_head(record["task"]),
+            "record_version": record["record_version"],
+            "record_snapshot": _record_snapshot(record),
+            "task_summary": self.task_summary(task) if task else None,
+            "transcripts": self._task_transcripts(task),
+            "start_head": self._task_start_head(task),
+            "worktree_root": str(self._task_worktree(task)) if task else str(self.root),
         }
 
     def propose_review(
-        self, memory: int, accept: bool, evidence: str
+        self,
+        memory: int,
+        accept: bool,
+        evidence: str,
+        *,
+        expected_version: str | None = None,
+        record_snapshot: RecordSnapshot | None = None,
     ) -> ProposedReview:
-        """Record the decision that a judge proposes for a candidate.
-
-        The proposal changes no record. The user accepts or rejects the candidate.
-        A new proposal replaces the earlier one while the record is a candidate.
-        """
+        """Archive recommendations without letting late results replace current advice."""
         if type(accept) is not bool or not evidence.strip():
             raise ValueError("Supply a decision and the evidence for it.")
-
+        if expected_version is not None and (
+            not isinstance(expected_version, str) or not expected_version
+        ):
+            raise ValueError("Supply the assessed record version.")
+        if record_snapshot is not None and expected_version is None:
+            raise ValueError("Supply the version captured with the assessed snapshot.")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            written = self.db.execute(
-                """INSERT INTO proposed_reviews(memory,accept,evidence)
-                SELECT id,?,? FROM memories WHERE id=? AND status='candidate'
-                ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,
-                evidence=excluded.evidence""",
-                (accept, evidence, memory),
-            )
-            if written.rowcount != 1:
+            record = self.inspect(memory)
+            if record["status"] != "candidate":
                 raise ValueError(f"Record {memory} is not a candidate.")
-        return ProposedReview(accept=accept, evidence=evidence)
+            version = (
+                expected_version
+                if expected_version is not None
+                else record["record_version"]
+            )
+            snapshot = record_snapshot
+            if snapshot is None and version == record["record_version"]:
+                snapshot = _record_snapshot(record)
+            serialized = (
+                _checked_record_snapshot(snapshot, version)
+                if snapshot is not None
+                else None
+            )
+            self._archive_legacy_review(memory)
+            archived = self.db.execute(
+                """SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation'
+                AND accept=? AND evidence=? AND record_version IS ? AND record_snapshot IS ? LIMIT 1""",
+                (memory, accept, evidence, version, serialized),
+            ).fetchone()
+            if not archived:
+                self.db.execute(
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+                    VALUES(?,'recommendation',?,?,?,?)""",
+                    (memory, accept, evidence, version, serialized),
+                )
+            previous = self.db.execute(
+                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+            ).fetchone()
+            late = version != record["record_version"]
+            if (
+                late
+                and previous is not None
+                and previous["record_version"] == record["record_version"]
+            ):
+                retained = self._proposed_review(previous, record)
+                retained["retained_current"] = True
+                return retained
+            self.db.execute(
+                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot) VALUES(?,?,?,?,?)
+                ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,evidence=excluded.evidence,
+                record_version=excluded.record_version,record_snapshot=excluded.record_snapshot""",
+                (memory, accept, evidence, version, serialized),
+            )
+            return ProposedReview(
+                accept=accept, evidence=evidence, record_version=version, stale=late
+            )
 
-    def commits_since(self, start: str) -> str:
+    def commits_since(self, start: str, *, worktree_root: str | None = None) -> str:
         """Return the subjects and changed files of the commits on top of start."""
+        root = Path(worktree_root) if worktree_root else self.root
+        self._validate_worktree(root)
         try:
-            return git(self.root, "log", "--stat", "--format=%h %s", f"{start}..HEAD")
+            return git(root, "log", "--stat", "--format=%h %s", f"{start}..HEAD")
         except subprocess.CalledProcessError:
             return ""
 
@@ -2034,8 +3030,107 @@ class Store:
                     "INSERT OR IGNORE INTO restored_tasks(task) VALUES(?)", (task,)
                 )
 
+    def task_deletion_preview(self, task: str) -> TaskDeletionPreview:
+        """Describe permanent deletion without changing the task or its records."""
+        row = self.db.execute("SELECT * FROM tasks WHERE id=?", (task,)).fetchone()
+        if row is None:
+            raise ValueError(f"Task {task} does not exist.")
+        owned = {}
+        for table in (
+            "verdict_contexts",
+            "verdict_history",
+            "proposed_outcomes",
+            "outcomes",
+            "events",
+            "lookup_coverage",
+            "costs",
+            "host_turns",
+            "alias_proposals",
+            "submit_reminders",
+            "verdict_reminders",
+            "dismissed_tasks",
+            "restored_tasks",
+            "task_stops",
+            "task_worktrees",
+            "task_summaries",
+            "milestone_assessments",
+            "task_heads",
+        ):
+            owned[table] = sorted(
+                (
+                    dict(item)
+                    for item in self.db.execute(
+                        f"SELECT * FROM {table} WHERE task=?", (task,)
+                    )
+                ),
+                key=lambda item: json.dumps(item, sort_keys=True),
+            )
+        memories = [
+            dict(item)
+            for item in self.db.execute(
+                "SELECT * FROM memories WHERE task=? ORDER BY id", (task,)
+            )
+        ]
+        title = task
+        if owned["events"]:
+            first = min(owned["events"], key=lambda item: item["seq"])
+            title = query_preview(json.loads(first["result"]).get("query", "")) or task
+        if owned["task_summaries"]:
+            title = (
+                json.loads(owned["task_summaries"][0]["content"]).get("title") or title
+            )
+        dismissed = task in self._dismissed_tasks()
+        preserved_records = [item["id"] for item in memories]
+        counts = {table: len(rows) for table, rows in owned.items()}
+        bound = {"task": dict(row), "owned": owned, "memories": memories}
+        version = hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
+        effects = ["Permanently delete this task and its stored task data."]
+        if not dismissed:
+            effects.append("Dismiss this task before permanent deletion.")
+        if preserved_records:
+            effects.append("Keep the memory records and remove their links to this task.")
+        effects.append("Keep other tasks and the trained recall policy.")
+        effects.append("External transcripts, files, and backups remain unchanged.")
+        return {
+            "task": task,
+            "title": title,
+            "dismissed": dismissed,
+            "allowed": dismissed,
+            "preserved_records": preserved_records,
+            "effects": effects,
+            "owned_counts": counts,
+            "effects_version": version,
+        }
+
+    def delete_task(
+        self, task: str, *, expected_effects_version: str
+    ) -> dict[str, Any]:
+        """Delete a dismissed task and keep its memory records."""
+        if not expected_effects_version:
+            raise ValueError("Supply the confirmed task deletion effect version.")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            preview = self.task_deletion_preview(task)
+            if preview["effects_version"] != expected_effects_version:
+                raise ValueError(
+                    "The task or deletion effects changed. Review a new deletion preview."
+                )
+            if not preview["allowed"]:
+                raise ValueError("Dismiss this task before permanent deletion.")
+            self.db.execute("UPDATE memories SET task=NULL WHERE task=?", (task,))
+            for table in preview["owned_counts"]:
+                self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
+            self.db.execute("DELETE FROM tasks WHERE id=?", (task,))
+        return {"task": task, "deleted": True}
+
     def propose_outcome(
-        self, task: str, success: bool, evidence: str, check: list[str] | None = None
+        self,
+        task: str,
+        success: bool,
+        evidence: str,
+        check: list[str] | None = None,
+        *,
+        assessment_context: AssessmentContext | None = None,
     ) -> dict[str, object]:
         """Record the verdict that an agent proposes for a task.
 
@@ -2049,36 +3144,78 @@ class Store:
         ):
             raise ValueError("Supply the check command as a list of strings.")
 
+        context = assessment_context or self.assessment_context(task)
+        assessment_root = Path(context.get("worktree_root", str(self.root)))
+        self._validate_worktree(assessment_root)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute(
                 "SELECT 1 FROM tasks WHERE id=?", (task,)
             ).fetchone():
                 raise ValueError(f"Task {task} does not exist.")
+            previous = self.db.execute(
+                "SELECT status FROM proposed_outcomes WHERE task=?", (task,)
+            ).fetchone()
+            if previous and previous["status"] == "rejected":
+                archived = self.db.execute(
+                    "SELECT 1 FROM verdict_history WHERE task=? LIMIT 1", (task,)
+                ).fetchone()
+                if not archived:
+                    self._archive_verdict(task, None)
             written = self.db.execute(
                 """INSERT INTO proposed_outcomes(task,success,evidence,check_command)
                 VALUES(?,?,?,?) ON CONFLICT(task) DO UPDATE SET success=excluded.success,
-                evidence=excluded.evidence,check_command=excluded.check_command
-                WHERE proposed_outcomes.status='pending'""",
+                evidence=excluded.evidence,check_command=excluded.check_command,status='pending'
+                WHERE proposed_outcomes.status IN ('pending','rejected')""",
                 (task, success, evidence, json.dumps(check) if check else None),
             )
             if written.rowcount != 1:
                 raise ValueError(
                     f"The user already decided the verdict of task {task}."
                 )
+            self.db.execute(
+                """INSERT INTO verdict_contexts(task,summary_revision,code_snapshot,turn_revision,root)
+                VALUES(?,?,?,?,?) ON CONFLICT(task)
+                DO UPDATE SET summary_revision=excluded.summary_revision,
+                code_snapshot=excluded.code_snapshot,turn_revision=excluded.turn_revision,root=excluded.root""",
+                (
+                    task,
+                    context["summary_revision"],
+                    context["code_snapshot"],
+                    context["turn_revision"],
+                    str(assessment_root),
+                ),
+            )
         return {"task": task, "success": success, "status": "pending"}
 
+    def _archive_verdict(
+        self, task: str, decision_evidence: str | None, *, status: str | None = None
+    ) -> None:
+        """Preserve an assessment and decision inside the caller transaction."""
+        self.db.execute(
+            """INSERT INTO verdict_history
+            (task,success,evidence,check_command,status,decision_evidence,summary_revision,code_snapshot,turn_revision,root)
+            SELECT p.task,p.success,p.evidence,p.check_command,coalesce(?,p.status),?,c.summary_revision,c.code_snapshot,c.turn_revision,c.root
+            FROM proposed_outcomes p LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
+            (status, decision_evidence, task),
+        )
+
+    def task_verdict_history(self, task: str) -> list[VerdictHistoryItem]:
+        history = []
+        for row in self.db.execute(
+            "SELECT * FROM verdict_history WHERE task=? ORDER BY seq", (task,)
+        ):
+            item = dict(row)
+            item["success"] = bool(item["success"])
+            command = item.pop("check_command")
+            item["check"] = json.loads(command) if command else None
+            history.append(cast(VerdictHistoryItem, item))
+        return history
+
     def verdict_proposals(self, status: str = "pending") -> list[dict[str, Any]]:
+        snapshots = self._verdict_snapshots() if status == "pending" else {}
         return [
-            {
-                "task": row["task"],
-                "success": bool(row["success"]),
-                "evidence": row["evidence"],
-                "check": json.loads(row["check_command"])
-                if row["check_command"]
-                else None,
-                "status": row["status"],
-            }
+            {"task": row["task"], **self._proposed_verdict(row, snapshots)}
             for row in self.db.execute(
                 "SELECT * FROM proposed_outcomes WHERE status=? ORDER BY task",
                 (status,),
@@ -2091,34 +3228,45 @@ class Store:
         """Confirm, change, or reject the verdict that an agent proposed.
 
         Confirm records the proposed verdict. Change records the opposite verdict and
-        needs the evidence of the user. Reject records no verdict. A retry after a
-        failure between the two writes records the same verdict again.
+        needs the evidence of the user. Reject records no verdict.
+        The outcome and proposal decision commit in one transaction.
         """
         if decision not in VERDICT_DECISIONS:
             raise ValueError(f"Select one of {', '.join(VERDICT_DECISIONS)}.")
         if decision == "change" and not (evidence and evidence.strip()):
             raise ValueError("Give your evidence for the changed verdict.")
 
-        row = self.db.execute(
-            "SELECT success,evidence,status FROM proposed_outcomes WHERE task=?",
-            (task,),
-        ).fetchone()
-        if row is None or row["status"] != "pending":
-            raise ValueError(f"Task {task} has no pending proposed verdict.")
-
-        success = bool(row["success"])
-        if decision == "confirm":
-            self.outcome(task, success, (evidence or "").strip() or row["evidence"])
-        if decision == "change":
-            success = not success
-            self.outcome(task, success, evidence or "")
-
-        status = {"confirm": "confirmed", "change": "changed", "reject": "rejected"}
+        snapshots = self._verdict_snapshots(task) if decision != "reject" else {}
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT * FROM proposed_outcomes WHERE task=?",
+                (task,),
+            ).fetchone()
+            if row is None or row["status"] != "pending":
+                raise ValueError(f"Task {task} has no pending proposed verdict.")
+
+            if decision != "reject" and self._proposed_verdict(row, snapshots)["stale"]:
+                raise ValueError(
+                    "The proposed verdict is stale. Request a new assessment."
+                )
+
+            success = bool(row["success"])
+            if decision == "confirm":
+                self._write_outcome(
+                    task, success, (evidence or "").strip() or row["evidence"]
+                )
+            if decision == "change":
+                success = not success
+                self._write_outcome(task, success, evidence or "")
+
+            status = {"confirm": "confirmed", "change": "changed", "reject": "rejected"}
             self.db.execute(
                 "UPDATE proposed_outcomes SET status=? WHERE task=? AND status='pending'",
                 (status[decision], task),
             )
+            self._archive_verdict(task, evidence)
+
         return {"task": task, "decision": decision, "success": success}
 
     def outcome(
@@ -2144,13 +3292,15 @@ class Store:
                     (task, uncached_tokens),
                 )
 
-            steps = self.one("SELECT count(*) AS n FROM events WHERE task=?", (task,))[
-                "n"
-            ]
-            self.db.execute(
-                """INSERT INTO outcomes(task,success,evidence,steps) VALUES(?,?,?,?)
-                ON CONFLICT(task) DO UPDATE SET success=excluded.success,evidence=excluded.evidence""",
-                (task, success, evidence, steps),
-            )
+            self._write_outcome(task, success, evidence)
 
         return {"task": task, "success": success}
+
+    def _write_outcome(self, task: str, success: bool, evidence: str) -> None:
+        """Write an outcome inside the caller transaction."""
+        steps = self.one("SELECT count(*) AS n FROM events WHERE task=?", (task,))["n"]
+        self.db.execute(
+            """INSERT INTO outcomes(task,success,evidence,steps) VALUES(?,?,?,?)
+            ON CONFLICT(task) DO UPDATE SET success=excluded.success,evidence=excluded.evidence""",
+            (task, success, evidence, steps),
+        )

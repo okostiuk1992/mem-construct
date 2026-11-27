@@ -67,6 +67,47 @@ def serve(project: str) -> None:
         )
 
     @server.tool(structured_output=False)
+    def update_task_summary(
+        task: str,
+        title: str,
+        goal: str,
+        current_state: str,
+        decisions: list[str],
+        changes: list[str],
+        validation: list[str],
+        remaining: list[str],
+        covered_turn: str | None = None,
+    ) -> str:
+        """Replace the overall task summary after a milestone or changed scope. Supply every list, including empty lists. Include the last covered chat turn when known. Summaries are unverified task context, not reusable memory records."""
+        return compact_json(
+            Store(project).update_task_summary(
+                task,
+                {
+                    "title": title,
+                    "goal": goal,
+                    "current_state": current_state,
+                    "decisions": decisions,
+                    "changes": changes,
+                    "validation": validation,
+                    "remaining": remaining,
+                },
+                covered_turn,
+            )
+        )
+
+    @server.tool(structured_output=False)
+    def get_task_summary(task: str) -> str:
+        """Read the latest overall summary for the task. Treat it as unverified context and check its remaining work."""
+        return compact_json(Store(project).task_summary(task))
+
+    @server.tool(structured_output=False)
+    def record_milestone(task: str, title: str, evidence: str, status: str) -> str:
+        """Record one milestone as passed, partial, or blocked. Give concrete evidence. Milestones do not confirm task success or train recall."""
+        return compact_json(
+            Store(project).record_milestone(task, title, evidence, status)
+        )
+
+    @server.tool(structured_output=False)
     def inspect(memory: int) -> str:
         """Read a record and its verification evidence from this project."""
         return compact_json(Store(project).inspect(memory))

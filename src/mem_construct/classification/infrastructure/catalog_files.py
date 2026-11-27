@@ -169,6 +169,14 @@ def draft_catalog(root: Path) -> dict[str, Any]:
         node["source"] = file
         domains[module] = node
 
+    # A top-level folder with code in its subfolders, such as extension/src, is a
+    # surface of the project. Most tasks there name it, so its domain labels a task only
+    # when no other domain matches. A flat feature package, such as billing/billing.go,
+    # has no subfolder and stays a feature domain.
+    surfaces = {Path(f).parts[0] for f in tracked_code_files(root) if f.count("/") > 1}
+    for key in surfaces.intersection(domains):
+        domains[key]["background"] = True
+
     draft: dict[str, Any] = {"version": 1, "domains": list(domains.values())}
     if skipped:
         draft["skipped_files"] = skipped

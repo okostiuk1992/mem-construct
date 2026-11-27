@@ -5,16 +5,29 @@ that the user chose to run passes. A proposed command never runs without a key p
 """
 
 import json
+import re
 import shlex
 import subprocess
 from collections.abc import Callable
+from typing import TypedDict
 
+from mem_construct.classification.domain.catalog import (
+    BackgroundScopedRecord,
+    BroadDomain,
+    background_scoped_records,
+    broad_domains,
+    classify,
+)
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
     shared_modules,
 )
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
+
+# The number of recent tasks whose first prompts show how the catalog labels tasks.
+RECENT_TASKS = 50
 
 ACTIONS = {
     "c": "run the proposed check",
@@ -155,6 +168,43 @@ def decide(
 OLD_CHECK_COMMITS = 20
 
 
+def catalog_labels(store: Store, text: str) -> list[str]:
+    """Return the domains that the catalog in effect gives the text."""
+    # A domain tag skips the catalog words, and it can name an old domain.
+    text = re.sub(r"@domain\([^)]*\)", " ", text)
+    scopes = classify(text, store.nodes)["scopes"]
+    if not isinstance(scopes, list):
+        raise TypeError("The classifier returned no scope list.")
+    return [str(scope) for scope in scopes]
+
+
+class CatalogScopeProblems(TypedDict):
+    broad_domains: list[BroadDomain]
+    background_scoped_records: list[BackgroundScopedRecord]
+
+
+def catalog_scope_problems(
+    store: Store, recent: int = RECENT_TASKS
+) -> CatalogScopeProblems:
+    """Find broad domains, and records that keep a background scope beside another.
+
+    The recent task prompts and the texts of the records show how the catalog labels
+    the work of the project.
+    """
+    # A reminder runs in Git hooks, so read the records without their delivery counts.
+    records = [
+        r for r in store.record_summaries() if r["status"] in VERIFIABLE_STATUSES
+    ]
+    texts = [*store.recent_prompts(recent), *(r["text"] for r in records)]
+    stored = [(int(r["id"]), list(json.loads(r["scopes"]))) for r in records]
+    return {
+        "broad_domains": broad_domains(
+            store.nodes, (catalog_labels(store, text) for text in texts)
+        ),
+        "background_scoped_records": background_scoped_records(store.nodes, stored),
+    }
+
+
 def reminder(store: Store) -> str:
     """Return one line about the work that waits for the user, or an empty string."""
     parts = []
@@ -173,6 +223,18 @@ def reminder(store: Store) -> str:
             parts.append(f"modules without a domain: {', '.join(uncovered[:3])}")
         if coverage["stale_module_aliases"] or coverage["stale_shared_modules"]:
             parts.append("catalog names removed modules (mem-construct catalog-check)")
+        problems = catalog_scope_problems(store)
+        broad = [d["domain"] for d in problems["broad_domains"]]
+        if broad:
+            parts.append(
+                f"domains that label most tasks: {', '.join(broad[:3])} "
+                "(mem-construct catalog-check)"
+            )
+        scoped = problems["background_scoped_records"]
+        if scoped:
+            parts.append(
+                f"{len(scoped)} records keep a background scope (mem-construct catalog-check)"
+            )
 
     checks = store.stored_checks()
     old = 0

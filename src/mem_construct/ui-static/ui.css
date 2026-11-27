@@ -233,3 +233,52 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .dialog-body { padding: 20px; display: grid; gap: 14px; }
 .empty { padding: 28px; text-align: center; color: var(--muted); background: var(--sheet); border: 1px dashed var(--rule); border-radius: 6px; display: grid; gap: 10px; justify-items: center; }
+
+/* Task summaries use the existing facts layout and remain readable on narrow screens. */
+.task-summary, .task-milestones { display: grid; gap: 12px; border-bottom: 1px solid var(--rule); padding-bottom: 20px; }
+.task-summary h4, .task-milestones h4 { margin: 0; font-size: 1rem; }
+.summary-list { margin: 0; padding-left: 20px; }
+.task-milestones ol { margin: 0; padding-left: 24px; }
+.task-milestones li + li { margin-top: 20px; }
+.task-milestones li p { margin: 6px 0; }
+
+.delete-record-dialog h2 { margin: 0; font-size: 1.2rem; }
+.delete-record-dialog p, .delete-record-effects { margin: 0; }
+.delete-record-effects { padding-left: 20px; display: grid; gap: 6px; }
+.delete-record-claim { margin: 0; padding: 10px 14px; border-left: 3px solid var(--rule); background: var(--paper); max-height: 30vh; overflow: auto; white-space: pre-wrap; }
+.delete-record-dialog [role="alert"]:empty { display: none; }
+.delete-record-dialog [role="alert"] { color: var(--del); }
+
+.delete-task-dialog { width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: hidden; }
+.delete-task-dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.delete-task-dialog .dialog-body { padding: clamp(16px, 4vw, 24px); overflow: auto; overscroll-behavior: contain; }
+.delete-task-dialog h2 { font-size: 1.3rem; text-wrap: wrap; }
+.task-delete-records { display: grid; gap: 8px; padding: 12px; background: var(--paper); border-radius: 6px; }
+.task-delete-effects { border-block: 1px solid var(--rule); padding-block: 10px; }
+.task-delete-effects :is(ul, dl) { margin-top: 10px; }
+.task-delete-effects ul { margin-bottom: 0; padding-inline-start: 20px; }
+.task-delete-footer { display: grid; gap: 10px; padding: 12px clamp(16px, 4vw, 24px); border-top: 1px solid var(--rule); }
+.task-delete-footer .actions { justify-content: flex-end; }
+.task-delete-footer [role="alert"] { color: var(--del); }
+.task-delete-footer [role="alert"]:empty { display: none; }
+
+.summary-dialog, .record-assistance-dialog { width: min(960px, calc(100vw - 32px)); max-width: 960px; }
+.proposal-comparison:empty { display: none; }
+.proposal-diff { display: grid; gap: 20px; }
+.proposal-field { display: grid; gap: 10px; }
+.proposal-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.proposal-values > div { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; background: var(--paper); }
+.proposal-values > .proposal-new { background: var(--ours-soft); }
+.proposal-text { white-space: pre-wrap; }
+.proposal-diff > details { border-top: 1px solid var(--rule); padding-top: 12px; }
+.proposal-diff details .facts { margin-top: 12px; }
+@media (max-width: 700px) { .proposal-values { grid-template-columns: minmax(0, 1fr); } }
+
+.record-claim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.record-expand { margin-top: 8px; font-size: 0.85rem; }
+
+.record-views { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
+.record-reference { padding: 2px 6px; font-size: inherit; }
+.permanent-removal { border-top: 1px solid var(--rule); padding-top: 16px; }
+.permanent-removal > p { margin-block: 12px; }

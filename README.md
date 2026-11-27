@@ -61,7 +61,7 @@ mem-construct doctor
 4. The extension is not a format for documents, data, or configuration: md, rst, txt, adoc, json, yaml, yml, toml, ini, cfg, conf, env, properties, xml, csv, tsv, lock, or svg.
 5. The file is not in a folder for tests, documents, migrations, or scripts. It is not a test file or a private file. A test file name starts with `test_`, or it contains `_test.`, `.test.`, or `.spec.`. A private file name starts with `_`.
 
-No check names a programming language, so a file of a new language is a source file. The domain ID is the file name before its first dot. A file in a subpackage gets the subpackage as its parent domain. When two files give the same domain, the draft keeps the first file. The files of the most common extension come first, so the main language of the project keeps its domains. Add descriptions and aliases in the words that your tasks use before you install the catalog. The `source` field is a note, and the classifier does not read it. A draft works when each module holds one business area. When a few large modules hold many areas, use the draft only as a list of module names. Write business domains yourself, and keep each module name as an alias of its domain.
+No check names a programming language, so a file of a new language is a source file. The domain ID is the file name before its first dot. A file in a subpackage gets the subpackage as its parent domain. When two files give the same domain, the draft keeps the first file. The files of the most common extension come first, so the main language of the project keeps its domains. A domain whose ID is the name of a top-level folder with code in its subfolders, for example `extension`, gets `"background": true`. Most tasks in that folder name it. A flat feature folder, such as `billing/billing.go`, keeps a feature domain. Add descriptions and aliases in the words that your tasks use before you install the catalog. The `source` field is a note, and the classifier does not read it. A draft works when each module holds one business area. When a few large modules hold many areas, use the draft only as a list of module names. Write business domains yourself, and keep each module name as an alias of its domain.
 
 Check the catalog after each change:
 
@@ -72,6 +72,10 @@ mem-construct catalog-check --prompt "Fix the refund rounding."
 The report names each ID, name, or alias that also labels another domain. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
 
 Mark a domain with `"background": true` when it is a data-model noun or a technical layer that most tasks mention, for example users, orgs, api, or database. A background domain labels a task only when no other domain matches. For example, "Add an endpoint for the quota of a cluster user" gets only `quotas`. Without background domains, it gets users, clusters, quotas, and api, and the first lookup must cover four domains. A task that names only background domains still gets them. A module name in the prompt then also counts. An alias of a domain can contain the name of a background domain, because the rules then drop the background domain.
+
+`broad_domains` lists each foreground domain that labels at least half of the labeled texts. The texts are the recent task prompts and the candidate and active records. The report needs at least 5 labeled texts. Such a domain usually names the project or a runtime surface, for example `extension`. It then labels each task beside the feature domain. Mark it background. A project with one main feature can also show its feature domain here.
+
+A record keeps its stored scopes after a catalog change. `background_scoped_records` lists each candidate or active record whose scopes put a background domain beside another domain. A task about the background domain alone then recalls the record. Run `mem-construct scope MEMORY DOMAIN...` with the domains in `suggested_scopes`.
 
 The report also checks the modules of the project. A module is a source file, as `catalog-draft` defines it. `uncovered_modules` lists the tracked modules that no domain ID, name, or alias names. Add the module name as an alias of its domain. A large module can hold the rules of many domains. List such a module or package in the top-level `shared_modules` array of the catalog, and the report leaves it out. A module is also covered when a domain names its package folder. The report compares names without case. It treats each alias in snake_case as a module name. `stale_module_aliases` lists each such alias that names no tracked code file or folder, for example after a rename. A code file passes checks 1 to 4 of `catalog-draft`, so a test or a script also counts. `stale_shared_modules` does the same for `shared_modules`. Run `catalog-check` after you add, rename, or remove a module.
 
@@ -115,8 +119,9 @@ Do these steps when a reminder names them, or when you change modules:
 1. For candidates to review, run `mem-construct review`.
 2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
 3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
-4. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
-5. Commit the catalog changes through a pull request.
+4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Mark each domain in `broad_domains` as background. Rescope each record in `background_scoped_records`.
+5. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
+6. Commit the catalog changes through a pull request.
 
 ### Domain aliases from tasks
 
@@ -196,6 +201,8 @@ The installer keeps the other entries in both files. It owns only the `mem-const
 Claude Code reloads the hook when the settings file changes. It asks you to approve the `mem-construct` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. Permission rules for the tools use the new name, for example `mcp__mem-construct__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. The `outcome` command reads token costs only from Codex transcripts. For a Claude Code task, give `--uncached-input-tokens`.
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
+
+For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Tasks page shows this context. New verdict proposals identify the summary revision and repository snapshot that they assess. Later changes can make a proposal stale. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
 
 ## Verify and correct knowledge
 

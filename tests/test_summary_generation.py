@@ -1,0 +1,108 @@
+"""Summary generation proposes context without changing task state."""
+
+import json
+import os
+import stat
+import sys
+from unittest.mock import patch
+
+from test_judge import FAKE_CODEX
+from test_store import ProjectFixture
+from test_task_tools import SUMMARY
+
+from mem_construct.agents.application.judge_verdict import JUDGE_PROMPT_MAX_CHARS
+from mem_construct.agents.application.summarize_task import prepare_summary
+from mem_construct.agents.infrastructure.summary import (
+    SUMMARY_CONTENT_MAX_CHARS,
+    parse_summary,
+    run_summary_generation,
+)
+
+
+class SummaryGenerationTests(ProjectFixture):
+    def setUp(self):
+        super().setUp()
+        self.log = self.base / "summary-codex-log.json"
+        self.codex = self.base / "codex"
+        self.codex.write_text(
+            FAKE_CODEX.format(python=sys.executable, log=str(self.log))
+        )
+        self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
+
+    def test_generation_accepts_pending_verdict_and_does_not_save(self):
+        self.s.propose_outcome("new", False, "The visual check remains.")
+        prepared = prepare_summary(
+            self.s, "new", "I checked the new UI in Chrome. No issues."
+        )
+        self.assertEqual(prepared.base_revision, 0)
+        answer = {
+            **SUMMARY,
+            "validation": [
+                "The user reports checking the new UI in Chrome with no issues."
+            ],
+        }
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(answer)}):
+            proposal = run_summary_generation(str(self.codex), prepared.prompt)
+        self.assertEqual(proposal, answer)
+        self.assertIsNone(self.s.task_summary("new"))
+        self.assertEqual(
+            self.s.verdict_proposals()[0]["evidence"], "The visual check remains."
+        )
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        call = json.loads(self.log.read_text())
+        self.assertIn("user-reported evidence", call["prompt"])
+        self.assertIn("No issues.", call["prompt"])
+        self.assertIn("Do not return a verdict", call["prompt"])
+        self.assertIn("Preserve supported decisions", call["prompt"])
+        self.assertEqual(call["args"][call["args"].index("--sandbox") + 1], "read-only")
+        self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
+
+    def test_preparation_captures_revision_and_latest_turn(self):
+        self.s.update_task_summary("new", SUMMARY, "turn-1")
+        self.s.record_host_turn("new", "session", "turn-2", None)
+        prepared = prepare_summary(self.s, "new")
+        self.s.update_task_summary(
+            "new", {**SUMMARY, "remaining": ["Review the diff."]}, "turn-3"
+        )
+        self.assertEqual(prepared.base_revision, 1)
+        self.assertEqual(prepared.covered_turn, "turn-2")
+        self.assertLessEqual(len(prepared.prompt), JUDGE_PROMPT_MAX_CHARS)
+        self.assertIn(SUMMARY["goal"], prepared.prompt)
+
+    def test_additional_context_cannot_exceed_budget(self):
+        with self.assertRaisesRegex(ValueError, "8000"):
+            prepare_summary(self.s, "new", "x" * 8001)
+
+    def test_invalid_generated_content_does_not_save(self):
+        invalid = [
+            "not json",
+            "[]",
+            json.dumps({**SUMMARY, "verdict": "pass"}),
+            json.dumps({**SUMMARY, "goal": " "}),
+            json.dumps({**SUMMARY, "decisions": "Keep the format."}),
+            json.dumps({**SUMMARY, "validation": [3]}),
+            json.dumps({**SUMMARY, "changes": [""]}),
+            json.dumps({**SUMMARY, "goal": "x" * SUMMARY_CONTENT_MAX_CHARS}),
+        ]
+        for answer in invalid:
+            with self.subTest(answer=answer[:60]), self.assertRaises(RuntimeError):
+                parse_summary(answer)
+        self.assertIsNone(self.s.task_summary("new"))
+
+    def test_generator_reports_codex_failure_without_saving(self):
+        prepared = prepare_summary(self.s, "new")
+        with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
+            with self.assertRaisesRegex(RuntimeError, "status 3"):
+                run_summary_generation(str(self.codex), prepared.prompt)
+        self.assertIsNone(self.s.task_summary("new"))
+
+    def test_real_missing_worktree_is_explicit_and_does_not_block_summary(self):
+        evidence = self.s.summary_evidence("new")
+        evidence["start_head"] = "abc123"
+        evidence["worktree_root"] = str(self.base / "removed-worktree")
+        with patch.object(self.s, "summary_evidence", return_value=evidence):
+            prepared = prepare_summary(self.s, "new")
+        self.assertIn(
+            "Commit evidence is unavailable for this task worktree", prepared.prompt
+        )
+        self.assertIsNone(self.s.task_summary("new"))

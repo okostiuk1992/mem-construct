@@ -1,0 +1,51 @@
+"""Collect bounded evidence for a task summary proposal without changing the store."""
+
+import json
+import subprocess
+from dataclasses import dataclass
+
+from mem_construct.agents.application.judge_verdict import judge_prompt
+from mem_construct.agents.infrastructure.summary import SUMMARY_INSTRUCTIONS
+from mem_construct.memory.application.store import Store
+
+SUMMARY_CONTEXT_MAX_CHARS = 8000
+
+
+@dataclass(frozen=True)
+class PreparedSummary:
+    prompt: str
+    base_revision: int
+    covered_turn: str | None
+
+
+def prepare_summary(
+    store: Store, task: str, additional_context: str = ""
+) -> PreparedSummary:
+    """Capture the summary revision before generation runs outside the store lock."""
+    if not isinstance(additional_context, str):
+        raise ValueError("Supply text for the additional summary context.")
+    if len(additional_context) > SUMMARY_CONTEXT_MAX_CHARS:
+        raise ValueError(
+            f"Limit additional summary context to {SUMMARY_CONTEXT_MAX_CHARS} characters."
+        )
+    evidence = store.summary_evidence(task)
+    summary = evidence["summary"]
+    start = evidence["start_head"]
+    commits = ""
+    if start and start != "unborn":
+        try:
+            commits = store.commits_since(
+                start, worktree_root=evidence["worktree_root"]
+            )
+        except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+            commits = f"Commit evidence is unavailable for this task worktree: {exc}"
+    instructions = (
+        SUMMARY_INSTRUCTIONS
+        + "\n\nAdditional user context (user-reported evidence):\n"
+        + json.dumps(additional_context, ensure_ascii=False)
+    )
+    return PreparedSummary(
+        prompt=judge_prompt(evidence, commits, instructions=instructions),
+        base_revision=summary["revision"] if summary else 0,
+        covered_turn=evidence.get("covered_turn"),
+    )

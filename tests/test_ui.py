@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import socket
 import sqlite3
 import subprocess
@@ -272,6 +273,57 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(moved.status, 301)
         self.assertEqual(moved.headers["location"], f"/{self.server.token}/")
 
+    def test_unavailable_worktree_disables_reassessment(self):
+        # Node is required for this view-function check; no browser is started.
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is required to check JavaScript view behavior.")
+        source = self.request("GET", "app.js").body.decode()
+        script = r"""
+const vm = require("node:vm");
+const source = require("node:fs").readFileSync(0, "utf8");
+const context = vm.createContext({document: {addEventListener() {}}});
+vm.runInContext(source, context);
+vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children});", context);
+const proposal = {status: "pending", success: true, stale: true, snapshot_unavailable: true};
+const task = {id: "task", verdict: null, proposed_verdict: proposal};
+const unavailable = context.judgeAction(task, () => {});
+proposal.snapshot_unavailable = false;
+const available = context.judgeAction(task, () => {});
+proposal.status = "rejected";
+proposal.snapshot_unavailable = true;
+const rejectedUnavailable = context.judgeAction(task, () => {});
+const historical = context.proposedVerdict(task);
+task.verdict_history = [{status: "rejected", success: true, evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
+const history = context.verdictHistory(task);
+const noHistory = context.verdictHistory({});
+process.stdout.write(JSON.stringify({unavailable, available, rejectedUnavailable, historical, history, noHistory}));
+"""
+        result = subprocess.run(
+            [node, "-e", script],
+            input=source,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        views = json.loads(result.stdout)
+        unavailable = views["unavailable"]
+        self.assertTrue(unavailable["children"][0]["attrs"]["disabled"])
+        self.assertIn("Restore the assessment worktree", json.dumps(unavailable))
+        self.assertFalse(views["available"]["children"][0]["attrs"]["disabled"])
+        rejected = views["rejectedUnavailable"]
+        self.assertTrue(rejected["children"][0]["attrs"]["disabled"])
+        self.assertIn("Restore the assessment worktree", json.dumps(rejected))
+        self.assertNotIn("You can still reject", json.dumps(rejected))
+        self.assertNotIn("Request a new assessment", json.dumps(views["historical"]))
+        self.assertIn(
+            "does not check its current freshness", json.dumps(views["historical"])
+        )
+        self.assertEqual(views["history"]["tag"], "details")
+        self.assertIn("Decision history (1)", json.dumps(views["history"]))
+        self.assertIn("The result was incomplete.", json.dumps(views["history"]))
+        self.assertIsNone(views["noHistory"])
+
     # Projects.
 
     def test_projects_list_names_counts_and_older_stores(self):
@@ -305,6 +357,165 @@ class HandlerTests(ProjectFixture):
             self.request("GET", "api/projects/..%2F..%2Fetc/records").status, 404
         )
         self.assertEqual(self.request("GET", "api/projects/abc/records").status, 404)
+
+    def deletion_body(self, memory):
+        version = self.s.inspect(memory)["record_version"]
+        response = self.api(
+            "POST", f"records/{memory}/delete-preview", {"record_version": version}
+        )
+        self.assertEqual(response.status, 200, response.body)
+        preview = response.json()
+        self.assertEqual(preview["memory"], memory)
+        self.assertEqual(preview["record_version"], version)
+        self.assertEqual(preview["text"], self.s.inspect(memory)["text"])
+        self.assertEqual(preview["confirmation_text"], f"DELETE {memory}")
+        self.assertIsInstance(preview["effects"], list)
+        self.assertTrue(preview["allowed"])
+        return {
+            "confirmation": preview["confirmation"],
+            "record_version": version,
+            "confirmation_text": preview["confirmation_text"],
+        }
+
+    def test_delete_preview_is_read_only_and_requires_exact_single_use_confirmation(
+        self,
+    ):
+        memory = self.candidate("An obsolete candidate.")
+        self.s.edit(memory, "forget")
+        before = self.s.inspect(memory)
+        body = self.deletion_body(memory)
+        self.assertEqual(self.s.inspect(memory), before)
+        wrong = self.api(
+            "POST",
+            f"records/{memory}/delete",
+            {**body, "confirmation_text": f"DELETE {memory} "},
+        )
+        self.assertEqual(wrong.status, 400, wrong.body)
+        self.assertEqual(self.s.inspect(memory), before)
+        self.assertEqual(self.api("POST", f"records/{memory}/delete", body).status, 403)
+        body = self.deletion_body(memory)
+        deleted = self.api("POST", f"records/{memory}/delete", body)
+        self.assertEqual(deleted.status, 200, deleted.body)
+        self.assertTrue(deleted.json()["deleted"])
+        self.assertEqual(self.api("POST", f"records/{memory}/delete", body).status, 403)
+        self.assertEqual(self.api("GET", f"records/{memory}").status, 404)
+        self.assertGreater(self.candidate("A new candidate."), memory)
+
+    def test_delete_confirmation_binds_project_record_version_and_expiry(self):
+        memory = self.candidate("Delete this archived candidate.")
+        other = self.candidate("Keep this archived candidate.")
+        self.s.edit(memory, "forget")
+        self.s.edit(other, "forget")
+        body = self.deletion_body(memory)
+        wrong = self.request(
+            "POST", f"api/projects/{'0' * 64}/records/{memory}/delete", body
+        )
+        self.assertEqual(wrong.status, 403, wrong.body)
+        body = self.deletion_body(memory)
+        self.assertEqual(self.api("POST", f"records/{other}/delete", body).status, 403)
+        body = self.deletion_body(memory)
+        self.assertEqual(
+            self.api(
+                "POST",
+                f"records/{memory}/delete",
+                {**body, "record_version": "changed"},
+            ).status,
+            403,
+        )
+        body = self.deletion_body(memory)
+        self.server.pending_deletions[body["confirmation"]]["expires"] = 0
+        self.assertEqual(self.api("POST", f"records/{memory}/delete", body).status, 403)
+        self.assertEqual(self.s.inspect(memory)["status"], "forgotten")
+        self.assertEqual(self.s.inspect(other)["status"], "forgotten")
+
+    def test_delete_refuses_stale_restored_record_and_unrelated_confirmation(self):
+        memory = self.candidate("Restore this candidate.")
+        self.s.edit(memory, "forget")
+        body = self.deletion_body(memory)
+        restored = self.api(
+            "POST",
+            f"records/{memory}/restore",
+            {"record_version": body["record_version"]},
+        )
+        self.assertEqual(restored.status, 200, restored.body)
+        refused = self.api("POST", f"records/{memory}/delete", body)
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
+        check_token = self.server.confirm_later(
+            self.digest,
+            memory,
+            "proposed",
+            ["echo", "ok"],
+            self.s.inspect(memory)["record_version"],
+        )
+        self.assertEqual(
+            self.api(
+                "POST",
+                f"records/{memory}/delete",
+                {**body, "confirmation": check_token},
+            ).status,
+            403,
+        )
+
+    def test_delete_confirmation_rechecks_dependency_effects(self):
+        memory = self.candidate("Archived claim with changing dependencies.")
+        self.s.edit(memory, "forget")
+        body = self.deletion_body(memory)
+        dependent = self.candidate("A dependent revision appeared after preview.")
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE memories SET revision_of=?,revision_source_version=? WHERE id=?",
+                (memory, body["record_version"], dependent),
+            )
+        self.assertEqual(
+            self.s.inspect(memory)["record_version"], body["record_version"]
+        )
+        refused = self.api("POST", f"records/{memory}/delete", body)
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(refused.json()["code"], "record_changed")
+        self.assertEqual(self.s.inspect(memory)["status"], "forgotten")
+        preview = self.api(
+            "POST",
+            f"records/{memory}/delete-preview",
+            {"record_version": body["record_version"]},
+        ).json()
+        self.assertFalse(preview["allowed"])
+        self.assertEqual(preview["blockers"], [dependent])
+        self.assertIsNone(preview["confirmation"])
+
+    def test_delete_preview_cannot_authorize_current_record_deletion(self):
+        memory = self.candidate("Keep the current candidate.")
+        for status in ("candidate", "active"):
+            if status == "active":
+                self.s.edit(memory, "verify", "Verified by the user.")
+            response = self.api(
+                "POST",
+                f"records/{memory}/delete-preview",
+                {"record_version": self.s.inspect(memory)["record_version"]},
+            )
+            self.assertEqual(response.status, 200, response.body)
+            self.assertFalse(response.json()["allowed"])
+            self.assertIsNone(response.json()["confirmation"])
+            self.assertEqual(self.s.inspect(memory)["status"], status)
+        self.assertEqual(
+            self.api("POST", f"records/{memory}/delete-preview", {}).status, 400
+        )
+
+    def test_restore_superseded_record_returns_candidate_without_replacing_active_successor(
+        self,
+    ):
+        original = self.record("Old verified claim.", "r")
+        successor = self.candidate("New verified claim.")
+        self.s.edit(
+            successor, "verify", "The user verified the replacement.", replaces=original
+        )
+        version = self.s.inspect(original)["record_version"]
+        restored = self.api(
+            "POST", f"records/{original}/restore", {"record_version": version}
+        )
+        self.assertEqual(restored.status, 200, restored.body)
+        self.assertEqual(restored.json()["status"], "candidate")
+        self.assertEqual(self.s.inspect(successor)["status"], "active")
 
     def test_catalog(self):
         reply = self.api("GET", "catalog").json()
@@ -398,7 +609,7 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(expect.status, 400)
         self.assertEqual(self.api("POST", "records/x/pin", {}).status, 404)
         self.assertEqual(self.api("POST", "records/99/pin", {}).status, 404)
-        self.assertEqual(self.api("POST", f"records/{memory}/delete", {}).status, 404)
+        self.assertEqual(self.api("POST", f"records/{memory}/delete", {}).status, 403)
         self.assertEqual(self.api("GET", f"records/{memory}/pin").status, 404)
 
     # Checks.
@@ -578,10 +789,161 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(result["current_revision"], "unborn")
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.s.inspect(memory)["status"], "active")
-        # A proposed check of an active record does not run.
+        # This active record has no suggested check.
         self.assertEqual(
-            self.api("GET", f"records/{memory}/check?purpose=proposed").status, 409
+            self.api("GET", f"records/{memory}/check?purpose=proposed").status, 404
         )
+
+    def test_active_record_suggested_check_requires_confirmation_and_records_success(
+        self,
+    ):
+        memory = self.candidate(check=PASS)
+        self.s.edit(memory, "verify", "I independently verified the claim.")
+        original = self.s.inspect(memory)
+        preview = self.api(
+            "GET",
+            f"records/{memory}/check?purpose=proposed&record_version={original['record_version']}",
+        )
+        self.assertEqual(preview.status, 200, preview.body)
+        body = {
+            "purpose": "proposed",
+            "command": PASS,
+            "confirmation": preview.json()["confirmation"],
+        }
+        refused = self.api(
+            "POST", f"records/{memory}/check", {**body, "confirmation": "unknown"}
+        )
+        self.assertEqual(refused.status, 403)
+        checked = self.api("POST", f"records/{memory}/check", body)
+        self.assertEqual(checked.status, 200, checked.body)
+        self.assertTrue(checked.json()["verified"])
+        record = self.api("GET", f"records/{memory}").json()
+        self.assertEqual(record["status"], "active")
+        self.assertEqual(record["saved_check"], PASS)
+        self.assertEqual(record["saved_check_revision"], "unborn")
+        self.assertEqual(record["proof"], "I independently verified the claim.")
+
+    def test_failed_suggested_check_preserves_active_verification(self):
+        memory = self.candidate(check=FAIL)
+        self.s.edit(memory, "verify", "Independent proof stays recorded.")
+        preview = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
+        checked = self.api(
+            "POST",
+            f"records/{memory}/check",
+            {
+                "purpose": "proposed",
+                "command": FAIL,
+                "confirmation": preview["confirmation"],
+            },
+        )
+        self.assertEqual(checked.status, 200, checked.body)
+        self.assertFalse(checked.json()["verified"])
+        self.assertEqual(self.s.inspect(memory)["status"], "active")
+        self.assertEqual(
+            self.s.inspect(memory)["proof"], "Independent proof stays recorded."
+        )
+
+    def test_active_record_revision_creates_a_candidate_before_replacement(self):
+        source = self.record("Original active claim.", "r")
+        source_before = self.s.inspect(source)
+        self.assertEqual(
+            self.api(
+                "POST", f"records/{source}/assistance/preview", {"mode": "review"}
+            ).status,
+            400,
+        )
+        body = self.record_assistance_preview(source, "improve")
+        with patch(
+            "mem_construct.ui.run_record_improvement",
+            return_value=self.record_improvement(),
+        ):
+            generated = self.api("POST", f"records/{source}/assistance/generate", body)
+        self.assertEqual(generated.status, 200, generated.body)
+        self.assertEqual(self.s.inspect(source), source_before)
+        applied = self.api("POST", f"records/{source}/assistance/apply", body)
+        self.assertEqual(applied.status, 200, applied.body)
+        revision = applied.json()["record"]
+        self.assertNotEqual(revision["id"], source)
+        self.assertEqual(revision["status"], "candidate")
+        self.assertEqual(revision["revision_of"], source)
+        self.assertEqual(self.s.inspect(source), source_before)
+        self.assertFalse(
+            self.marker.exists(),
+            "Creating a revision must not run its suggested check.",
+        )
+        self.assertEqual(
+            self.api("POST", f"records/{source}/assistance/apply", body).json(),
+            applied.json(),
+        )
+        verified = self.api(
+            "POST",
+            f"records/{revision['id']}/verify",
+            {
+                "proof": "I independently checked the revised claim.",
+                "record_version": revision["record_version"],
+            },
+        )
+        self.assertEqual(verified.status, 200, verified.body)
+        self.assertEqual(self.s.inspect(source)["status"], "superseded")
+        self.assertEqual(self.s.inspect(source)["replaced_by"], revision["id"])
+        self.assertEqual(self.s.inspect(revision["id"])["status"], "active")
+
+    def test_active_revision_refuses_a_changed_source(self):
+        source = self.record("Original active claim.", "r")
+        body = self.record_assistance_preview(source, "improve")
+        with patch(
+            "mem_construct.ui.run_record_improvement",
+            return_value=self.record_improvement(),
+        ):
+            self.assertEqual(
+                self.api("POST", f"records/{source}/assistance/generate", body).status,
+                200,
+            )
+        self.s.edit(source, "scope", scopes=["s"])
+        refused = self.api("POST", f"records/{source}/assistance/apply", body)
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(refused.json()["recover"], "regenerate")
+        self.assertEqual(len(self.api("GET", "records").json()), 1)
+        self.assertEqual(self.s.inspect(source)["status"], "active")
+
+    def test_records_show_explicit_check_states_and_accessible_expansion(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is required to check JavaScript view behavior.")
+        source = self.request("GET", "app.js").body.decode()
+        script = r"""
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const source = require("node:fs").readFileSync(0, "utf8");
+const context = vm.createContext({document: {addEventListener() {}}});
+vm.runInContext(source, context);
+vm.runInContext(`h = (tag, attrs, ...children) => ({tag, attrs: attrs || {}, children: children.flat(Infinity).filter(x => x != null && x !== false), addEventListener() {}, append(...next) {this.children.push(...next);}}); state.catalog = {domains: [{id: "r", name: "Refunds"}]};`, context);
+const walk = node => [node, ...(node.children || []).flatMap(child => typeof child === "object" ? walk(child) : [])];
+const text = node => (node.children || []).map(child => typeof child === "object" ? text(child) : child).join(" ");
+assert.equal(context.automatedCheckLabel({}), "No check");
+assert.equal(context.automatedCheckLabel({proposed_check: ["test"]}), "Suggested check");
+assert.equal(context.automatedCheckLabel({saved_check: ["test"]}), "Previously passed");
+const record = {id: 1, status: "active", kind: "fact", scopes: '["r"]', text: "A long claim with full content available in details."};
+const table = context.recordTable([record], () => {});
+const button = walk(table).find(node => node.tag === "button");
+assert.equal(button.attrs.type, "button");
+assert.equal(button.attrs["aria-expanded"], "false");
+assert.equal(button.attrs["aria-controls"], "record-detail-1");
+assert.match(button.attrs["aria-label"], /record 1/);
+assert.equal(walk(table).some(node => node.attrs.class === "record-claim"), true);
+assert.match(text(table), /Refunds/);
+assert.doesNotMatch(text(table), /r \(Refunds\)/);
+assert.equal(context.domainName("r"), "Refunds");
+const evidence = context.verificationEvidence({...record, proof: "Owner checked boundary cases.", saved_check: ["test"], saved_check_revision: "abc123"});
+assert.match(text(evidence), /Owner checked boundary cases/);
+assert.match(text(evidence), /abc123/);
+assert.match(text(evidence), /earlier success/);
+assert.doesNotMatch(text(evidence), /Last checked/);
+"""
+        result = subprocess.run(
+            [node, "-e", script], input=source, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     # The record table.
 
@@ -605,7 +967,11 @@ class HandlerTests(ProjectFixture):
             self.assertEqual(reply.status, 200, reply.body)
             return [r["id"] for r in reply.json()]
 
-        self.assertEqual(ids(), [rule, ship, gone, waiting])
+        self.assertEqual(ids(), [rule, ship, waiting])
+        self.assertEqual(ids("?visibility=current"), [rule, ship, waiting])
+        self.assertEqual(ids("?visibility=history"), [gone])
+        self.assertEqual(ids("?visibility=all"), [rule, ship, gone, waiting])
+        self.assertEqual(self.api("GET", "records?visibility=invalid").status, 400)
         self.assertEqual(ids("?status=active"), [rule, ship])
         self.assertEqual(ids("?status=forgotten"), [gone])
         self.assertEqual(ids("?kind=rule"), [rule])
@@ -753,6 +1119,103 @@ class HandlerTests(ProjectFixture):
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
         self.assertEqual((task["dismissed"], task["lookups"]), (True, 1))
 
+    def task_deletion_body(self, task="old"):
+        self.s.dismiss_task(task, True)
+        preview = self.api("POST", "tasks/delete-preview", {"task": task})
+        self.assertEqual(preview.status, 200, preview.body)
+        self.assertTrue(preview.json()["allowed"])
+        return {
+            "task": task,
+            "confirmation": preview.json()["confirmation"],
+            "confirmation_text": preview.json()["confirmation_text"],
+            "effects_version": preview.json()["effects_version"],
+        }
+
+    def test_task_deletion_requires_exact_single_use_confirmation(self):
+        body = self.task_deletion_body()
+        self.assertTrue(any(t["id"] == "old" for t in self.api("GET", "tasks").json()))
+        wrong = self.api(
+            "POST", "tasks/delete", {**body, "confirmation_text": "DELETE old "}
+        )
+        self.assertEqual(wrong.status, 400, wrong.body)
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
+        body = self.task_deletion_body()
+        deleted = self.api("POST", "tasks/delete", body)
+        self.assertEqual(deleted.status, 200, deleted.body)
+        self.assertEqual(deleted.json(), {"task": "old", "deleted": True})
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
+        self.assertFalse(any(t["id"] == "old" for t in self.api("GET", "tasks").json()))
+
+    def test_task_deletion_binds_scope_expiry_and_purpose(self):
+        for field, wrong in (("task", "new"), ("effects_version", "wrong")):
+            body = self.task_deletion_body()
+            self.assertEqual(
+                self.api("POST", "tasks/delete", {**body, field: wrong}).status, 403
+            )
+        body = self.task_deletion_body()
+        self.server.pending_task_deletions[body["confirmation"]]["expires"] = 0
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
+        body = self.task_deletion_body()
+        self.server.pending_task_deletions[body["confirmation"]]["digest"] = "other"
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
+        body = self.task_deletion_body()
+        body["confirmation"] = self.server.confirm_judge_later(self.digest, "old")
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
+
+    def test_task_deletion_rechecks_dismissal_and_the_records_to_keep(self):
+        body = self.task_deletion_body()
+        self.s.dismiss_task("old", False)
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 400)
+        body = self.task_deletion_body()
+        memory = self.s.submit(
+            "old",
+            "Linked candidate survives deletion.",
+            "Source evidence.",
+            scopes=["r"],
+        )
+        self.assertEqual(self.api("POST", "tasks/delete", body).status, 400)
+        preview = self.api("POST", "tasks/delete-preview", {"task": "old"}).json()
+        self.assertTrue(preview["allowed"])
+        self.assertEqual(preview["preserved_records"], [memory["id"]])
+        deleted = self.api("POST", "tasks/delete", self.task_deletion_body())
+        self.assertEqual(deleted.status, 200, deleted.body)
+        self.assertFalse(any(t["id"] == "old" for t in self.api("GET", "tasks").json()))
+        record = next(
+            r for r in self.api("GET", "records").json() if r["id"] == memory["id"]
+        )
+        self.assertEqual(record["status"], "candidate")
+        self.assertIsNone(record["task"])
+
+    def test_task_and_review_history_filters_preserve_verdicts(self):
+        self.s.outcome("old", True, "Checked independently.")
+        self.s.dismiss_task("old", True)
+        history = self.api("GET", "tasks?visibility=history").json()
+        self.assertIn("old", [task["id"] for task in history])
+        self.assertNotIn(
+            "old",
+            [task["id"] for task in self.api("GET", "tasks?visibility=current").json()],
+        )
+        before = next(task for task in history if task["id"] == "old")["verdict"]
+        restored = self.api(
+            "POST", "tasks/dismiss", {"task": "old", "dismissed": False}
+        ).json()
+        self.assertEqual(restored["verdict"], before)
+        candidate = self.candidate("Rejected candidate.")
+        active = self.record("Archived active record.", "r")
+        self.s.edit(candidate, "forget")
+        self.s.edit(active, "forget")
+        history = self.api("GET", "candidates?visibility=history").json()
+        self.assertEqual([record["id"] for record in history], [candidate])
+        self.assertEqual(self.api("GET", "candidates").json(), [])
+        version = history[0]["record_version"]
+        restored = self.api(
+            "POST", f"records/{candidate}/restore", {"record_version": version}
+        )
+        self.assertEqual(restored.json()["status"], "candidate")
+        self.assertEqual(self.api("GET", "candidates?visibility=history").json(), [])
+        self.assertEqual(self.api("GET", "tasks?visibility=invalid").status, 400)
+        self.assertEqual(self.api("GET", "candidates?visibility=invalid").status, 400)
+
     def test_judge_request_needs_a_one_time_confirmation(self):
         log, codex = self.base / "codex-log.json", self.base / "codex"
         codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
@@ -777,6 +1240,592 @@ class HandlerTests(ProjectFixture):
             self.assertEqual(reply.json()["proposed_verdict"]["status"], "pending")
             self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
             self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
+
+    def summary_proposal(self):
+        return {
+            "title": "Continue the task",
+            "goal": "Preserve the accepted requirements.",
+            "current_state": "The UI can propose summaries.",
+            "decisions": [],
+            "changes": ["Added the update action."],
+            "validation": ["The focused check passed."],
+            "remaining": ["Review the proposal."],
+        }
+
+    def generate_summary_proposal(self, reassess=False):
+        preview = self.api(
+            "POST",
+            "tasks/summary/preview",
+            {
+                "task": "new",
+                "additional_context": "Keep the accepted constraints.",
+                "reassess": reassess,
+            },
+        )
+        self.assertEqual(preview.status, 200, preview.body)
+        body = {"task": "new", "token": preview.json()["token"]}
+        with patch(
+            "mem_construct.ui.run_summary_generation",
+            return_value=self.summary_proposal(),
+        ) as generate:
+            generated = self.api("POST", "tasks/summary/generate", body)
+        self.assertEqual(generated.status, 200, generated.body)
+        self.assertIn("Keep the accepted constraints.", generate.call_args.args[1])
+        return body
+
+    def test_summary_generation_waits_for_apply_and_ignores_browser_content(self):
+        body = self.generate_summary_proposal()
+        self.assertIsNone(self.s.task_summary("new"))
+        wrong_task = self.api("POST", "tasks/summary/apply", {**body, "task": "old"})
+        self.assertEqual(wrong_task.status, 403)
+        applied = self.api(
+            "POST",
+            "tasks/summary/apply",
+            {
+                **body,
+                "proposal": {"title": "Injected content"},
+                "reassess": True,
+            },
+        )
+        self.assertEqual(applied.status, 200, applied.body)
+        self.assertEqual(self.s.task_summary("new")["title"], "Continue the task")
+        self.assertEqual(self.s.task_summary("new")["revision"], 1)
+        self.assertIsNone(applied.json()["task"]["proposed_verdict"])
+        again = self.api("POST", "tasks/summary/apply", body)
+        self.assertEqual(again.json(), applied.json())
+        self.assertEqual(self.s.task_summary("new")["revision"], 1)
+
+    def test_summary_apply_refuses_changed_revision_and_expired_tokens(self):
+        body = self.generate_summary_proposal()
+        changed = {**self.summary_proposal(), "title": "A newer summary"}
+        self.s.update_task_summary("new", changed)
+        refused = self.api("POST", "tasks/summary/apply", body)
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(self.s.task_summary("new")["title"], "A newer summary")
+        self.server.pending_summaries[body["token"]]["expires"] = 0
+        self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 403)
+
+    def test_slow_generation_keeps_a_full_review_window(self):
+        with patch("mem_construct.ui.time.monotonic", return_value=100.0) as clock:
+            preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
+            body = {"task": "new", "token": preview["token"]}
+
+            def slow_generation(codex, prompt):
+                clock.return_value = 710.0
+                return self.summary_proposal()
+
+            with patch(
+                "mem_construct.ui.run_summary_generation", side_effect=slow_generation
+            ):
+                generated = self.api("POST", "tasks/summary/generate", body)
+            self.assertEqual(generated.status, 200, generated.body)
+            clock.return_value = 800.0
+            applied = self.api("POST", "tasks/summary/apply", body)
+            self.assertEqual(applied.status, 200, applied.body)
+            self.assertEqual(
+                self.server.pending_summaries[body["token"]]["expires"], 1400.0
+            )
+
+    def test_summary_generation_can_retry_without_saving(self):
+        preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
+        body = {"task": "new", "token": preview["token"]}
+        self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 409)
+        with patch(
+            "mem_construct.ui.run_summary_generation",
+            side_effect=RuntimeError("Generator failed."),
+        ):
+            self.assertEqual(
+                self.api("POST", "tasks/summary/generate", body).status, 500
+            )
+        self.assertIsNone(self.s.task_summary("new"))
+        with patch(
+            "mem_construct.ui.run_summary_generation",
+            return_value=self.summary_proposal(),
+        ) as generate:
+            self.assertEqual(
+                self.api("POST", "tasks/summary/generate", body).status, 200
+            )
+            self.assertEqual(
+                self.api("POST", "tasks/summary/generate", body).status, 200
+            )
+            generate.assert_called_once()
+        self.assertIsNone(self.s.task_summary("new"))
+
+    def test_summary_apply_then_reassess_preserves_the_old_proposal(self):
+        self.s.propose_outcome("new", False, "The old assessment was incomplete.")
+        body = self.generate_summary_proposal(reassess=True)
+
+        def judge_after_apply(codex, prompt):
+            with self.server.open_store(self.digest, vectors=False) as store:
+                self.assertEqual(store.task_summary("new")["revision"], 1)
+            return {
+                "success": True,
+                "evidence": "The revised task passed.",
+                "check": None,
+            }
+
+        with patch(
+            "mem_construct.ui.run_judge", side_effect=judge_after_apply
+        ) as judge:
+            applied = self.api("POST", "tasks/summary/apply", body)
+            self.assertEqual(applied.status, 200, applied.body)
+            self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 200)
+            judge.assert_called_once()
+        task = applied.json()["task"]
+        self.assertIsNone(task["verdict"])
+        self.assertEqual(task["proposed_verdict"]["status"], "pending")
+        self.assertEqual(task["verdict_history"][0]["status"], "superseded")
+
+    def test_summary_save_survives_failed_reassessment_without_duplicate_apply(self):
+        body = self.generate_summary_proposal(reassess=True)
+        with patch(
+            "mem_construct.ui.run_judge", side_effect=RuntimeError("Judge failed.")
+        ) as judge:
+            applied = self.api("POST", "tasks/summary/apply", body)
+            self.assertEqual(applied.status, 200, applied.body)
+            self.assertEqual(applied.json()["reassessment_error"], "Judge failed.")
+            self.assertEqual(
+                self.api("POST", "tasks/summary/apply", body).json(), applied.json()
+            )
+            judge.assert_called_once()
+        self.assertEqual(self.s.task_summary("new")["revision"], 1)
+        self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 200)
+
+    def test_finalized_task_allows_summary_only(self):
+        self.s.outcome("new", True, "The task is complete.")
+        refused = self.api(
+            "POST", "tasks/summary/preview", {"task": "new", "reassess": True}
+        )
+        self.assertEqual(refused.status, 400, refused.body)
+        body = self.generate_summary_proposal()
+        self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 200)
+
+    def test_tasks_expose_summaries_and_milestones_without_a_verdict(self):
+        summary = {
+            "title": "Improve task continuity",
+            "goal": "Keep the next iteration informed.",
+            "current_state": "The summary is available.",
+            "decisions": ["Keep assessments separate from recall training."],
+            "changes": ["Added task summaries."],
+            "validation": ["The HTTP test passes."],
+            "remaining": ["Check the rendered layout."],
+        }
+        self.s.update_task_summary("new", summary, covered_turn="turn-3")
+        self.s.record_milestone(
+            "new", "Summary storage", "The store test passes.", "passed"
+        )
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual(task["summary"]["title"], summary["title"])
+        self.assertEqual(task["summary"]["covered_turn"], "turn-3")
+        self.assertEqual(task["summary"]["revision"], 1)
+        self.assertEqual(task["milestones"][0]["title"], "Summary storage")
+        self.assertIsNone(task["verdict"])
+
+    def test_judge_preserves_the_snapshot_before_execution(self):
+        self.s.recall("new", "Fix the refund export.")
+        preview = self.api("GET", "tasks/judge?task=new").json()
+
+        def judge_with_concurrent_edit(codex, prompt):
+            (self.root / "changed-during-judge.py").write_text("changed = True\n")
+            return {
+                "success": True,
+                "evidence": "The earlier implementation passed.",
+                "check": None,
+            }
+
+        with patch(
+            "mem_construct.ui.run_judge", side_effect=judge_with_concurrent_edit
+        ):
+            reply = self.api(
+                "POST",
+                "tasks/judge",
+                {"task": "new", "confirmation": preview["confirmation"]},
+            )
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertTrue(reply.json()["proposed_verdict"]["stale"])
+        refused = self.api(
+            "POST", "tasks/verdict-decision", {"task": "new", "decision": "confirm"}
+        )
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 200)
+
+    def test_proposal_dialog_recovery_comparison_and_history(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is required to check JavaScript view behavior.")
+        source = self.request("GET", "app.js").body.decode()
+        script = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const source = require("node:fs").readFileSync(0, "utf8");
+const context = vm.createContext({document: {addEventListener() {}, body: {append(node) {context.dialog = node;}}}});
+vm.runInContext(source, context);
+vm.runInContext(`
+h = (tag, attrs, ...children) => {
+  const node = {tag, attrs: attrs || {}, children: children.flat(Infinity).filter(x => x != null && x !== false),
+    addEventListener() {}, focus() {}, showModal() {}, close() {}, remove() {},
+    replaceChildren(...next) {this.children = next;}};
+  node.value = attrs?.value ?? (tag === "select" ? node.children[0].value : "");
+  return node;
+};
+confirmCheck = async () => true;
+render = () => {};
+refreshChrome = () => {};
+`, context);
+const walk = node => [node, ...(node.children || []).flatMap(child => typeof child === "object" ? walk(child) : [])];
+const text = node => node.textContent ?? (node.children || []).map(child => typeof child === "object" ? text(child) : child).join(" ");
+const find = (tag, title) => walk(context.dialog).find(node => node.tag === tag && (title === undefined || text(node) === title));
+const requests = [];
+let answers = [];
+context.projectApi = async (path, options) => {
+  requests.push({path, body: options?.body});
+  const answer = answers.shift();
+  if (answer instanceof Error) {throw answer;}
+  assert.notEqual(answer, undefined, path);
+  return answer;
+};
+const recovery = message => Object.assign(new Error(message), {recover: "regenerate"});
+const current = {text: "Original claim", evidence: "Evidence", proposed_example: null, proposed_check: null};
+const proposal = {text: "Changed claim", evidence: "Evidence", example: null, check: null};
+const unchanged = {...proposal, text: current.text};
+(async () => {
+  context.recordAssistanceDialog({id: 7, record_version: "old"}, () => false);
+  const input = find("textarea");
+  const mode = find("select");
+  const submit = find("button", "Ask Codex");
+  input.value = "Keep my correction.";
+  mode.value = "improve";
+  answers = [{token: "first", mode: "improve", prompt_chars: 10}, {current_record: current, proposal}];
+  await submit.onclick();
+  assert.equal(submit.textContent, "Apply improvements");
+  answers = [recovery("The proposal expired.")];
+  await submit.onclick();
+  assert.equal(submit.textContent, "Generate again");
+  assert.equal(input.value, "Keep my correction.");
+  assert.equal(mode.value, "improve");
+  assert.equal(input.disabled, false);
+  assert.equal(mode.disabled, false);
+  assert.equal(walk(context.dialog).find(node => node.attrs.class === "proposal-comparison").children.length, 0);
+  answers = [{token: "second", mode: "improve", prompt_chars: 10}, new Error("Temporary model failure.")];
+  await submit.onclick();
+  const previews = requests.filter(request => request.path.endsWith("/preview")).length;
+  answers = [{current_record: current, proposal: unchanged}];
+  await submit.onclick();
+  assert.equal(requests.filter(request => request.path.endsWith("/preview")).length, previews);
+  assert.equal(requests.at(-1).body.token, "second");
+  assert.equal(submit.textContent, "Generate again");
+  assert.match(text(context.dialog), /No changes proposed/);
+  assert.equal(find("button", "Apply improvements"), undefined);
+
+  const saved = {title: "Old title", goal: "Goal", current_state: "State", decisions: [], changes: [], validation: [], remaining: [], covered_turn: null};
+  context.updateSummaryDialog({id: "task", summary: saved, verdict: null, proposed_verdict: null}, () => {});
+  const summaryInput = find("textarea");
+  const summaryMode = find("select");
+  const summarySubmit = find("button", "Generate proposal");
+  summaryInput.value = "Preserve this context too.";
+  summaryMode.value = "reassess";
+  answers = [{token: "summary-first", reassess: true, prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, reassess: true, covered_turn: null}];
+  await summarySubmit.onclick();
+  assert.equal(summarySubmit.textContent, "Apply and reassess");
+  answers = [recovery("The saved summary changed.")];
+  await summarySubmit.onclick();
+  assert.equal(summarySubmit.textContent, "Generate again");
+  assert.equal(summaryInput.value, "Preserve this context too.");
+  assert.equal(summaryMode.value, "reassess");
+  answers = [{token: "summary-second", reassess: true, prompt_chars: 10}, {current_summary: saved, proposal: saved, reassess: true, covered_turn: null}];
+  await summarySubmit.onclick();
+  assert.equal(summarySubmit.textContent, "Generate again");
+  assert.match(text(context.dialog), /task assessment action/);
+  assert.equal(find("button", "Apply and reassess"), undefined);
+
+  context.recordAssistanceDialog({id: 42, status: "active", record_version: "old"}, () => false, {revision: true, reload() {}});
+  const revisionMode = find("select");
+  const revisionSubmit = find("button", "Generate revision");
+  assert.equal(revisionMode.value, "improve");
+  assert.equal(revisionMode.children[0].attrs.disabled, true);
+  answers = [{token: "revision", mode: "improve", prompt_chars: 10}, {current_record: current, proposal}];
+  await revisionSubmit.onclick();
+  assert.equal(revisionSubmit.textContent, "Create revision candidate");
+  answers = [{record: {id: 43, status: "candidate", revision_of: 42}}];
+  await revisionSubmit.onclick();
+  assert.equal(revisionSubmit.textContent, "Review revision candidate");
+  assert.match(text(context.dialog), /original remains active/);
+
+  const diff = context.proposalComparison({text: "Old", evidence: "Same"}, {text: "New", evidence: "Same"}, [["text", "Claim"], ["evidence", "Evidence"]]);
+  assert.equal(diff.changed, 1);
+  assert.match(text(diff.node), /Unchanged fields \(1\)/);
+  assert.equal(walk(diff.node).find(node => node.tag === "details").attrs.open, undefined);
+  const history = context.recordReviewHistory({text: "Current content must not replace history", review_history: [
+    {event: "recommendation", accept: true, evidence: "Reason", record_version: "old", record_snapshot: {status: "candidate", kind: "fact", scopes: "[]", text: "Original assessed claim", evidence: "Original evidence", proposed_example: null, example: null, proposed_check: null}},
+    {event: "rejected", evidence: "Legacy reason", record_snapshot: null}
+  ]});
+  assert.match(text(history), /Original assessed claim/);
+  assert.match(text(history), /Assessed content is unavailable/);
+  assert.doesNotMatch(text(history), /Current content must not replace history/);
+  context.fetch = async () => ({ok: false, status: 403, json: async () => ({error: "Expired", code: "proposal_expired", recover: "regenerate"})});
+  await assert.rejects(context.api("test"), error => error.code === "proposal_expired" && error.recover === "regenerate");
+})().catch(error => {console.error(error); process.exitCode = 1;});
+"""
+        result = subprocess.run(
+            [node, "-e", script], input=source, text=True, capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_review_refresh_never_binds_new_version_to_old_content(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node is required to check JavaScript view behavior.")
+        source = self.request("GET", "app.js").body.decode()
+        script = r"""
+const vm = require("node:vm");
+const source = require("node:fs").readFileSync(0, "utf8");
+const context = vm.createContext({document: {addEventListener() {}}});
+vm.runInContext(source, context);
+vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children}); let reloads = 0; render = () => {reloads++;}; say = () => {};", context);
+const record = {record_version: "old", text: "Visible claim"};
+let replacements = 0;
+const slot = {replaceChildren() {replacements++;}};
+const reloaded = context.refreshReviewedCandidate(record, {record_version: "new", text: "Changed claim"}, slot);
+const stale = {accept: true, evidence: "Earlier evidence", stale: true, record_version: "old"};
+const controls = context.reviewControls({...record, proposed_review: stale}, slot);
+const sameRecord = {record_version: "same", text: "Stable claim"};
+context.refreshReviewedCandidate(sameRecord, {...sameRecord, proposed_review: stale}, slot);
+process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext("reloads", context), replacements, controls}));
+"""
+        result = subprocess.run(
+            [node, "-e", script],
+            input=source,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertTrue(rendered["reloaded"])
+        self.assertEqual(rendered["reloads"], 1)
+        self.assertEqual(
+            rendered["record"], {"record_version": "old", "text": "Visible claim"}
+        )
+        self.assertEqual(rendered["replacements"], 1)
+        self.assertIn("Ask Codex", json.dumps(rendered["controls"]))
+        self.assertIn("Earlier Codex recommendation", json.dumps(rendered["controls"]))
+
+    def record_assistance_preview(self, memory, mode="improve"):
+        preview = self.api(
+            "POST",
+            f"records/{memory}/assistance/preview",
+            {
+                "mode": mode,
+                "additional_context": "Preserve the refund boundary.",
+            },
+        )
+        self.assertEqual(preview.status, 200, preview.body)
+        return {"token": preview.json()["token"]}
+
+    def record_improvement(self):
+        return {
+            "text": "Refunds round down to cents.",
+            "evidence": "The boundary test demonstrates rounding.",
+            "example": "10.005 becomes 10.00.",
+            "check": self.marking(),
+        }
+
+    def test_record_improvement_waits_for_apply_and_stays_candidate(self):
+        memory = self.candidate()
+        other = self.candidate("Another claim.")
+        original = self.s.inspect(memory)["text"]
+        body = self.record_assistance_preview(memory)
+        self.assertEqual(
+            self.api("POST", f"records/{memory}/assistance/apply", body).status, 409
+        )
+        with patch(
+            "mem_construct.ui.run_record_improvement",
+            return_value=self.record_improvement(),
+        ) as generate:
+            generated = self.api("POST", f"records/{memory}/assistance/generate", body)
+        self.assertEqual(generated.status, 200, generated.body)
+        self.assertIn("Preserve the refund boundary.", generate.call_args.args[1])
+        self.assertEqual(self.s.inspect(memory)["text"], original)
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(
+            self.api("POST", f"records/{other}/assistance/apply", body).status, 403
+        )
+        applied = self.api(
+            "POST",
+            f"records/{memory}/assistance/apply",
+            {**body, "proposal": {"text": "Injected"}},
+        )
+        self.assertEqual(applied.status, 200, applied.body)
+        self.assertEqual(
+            applied.json()["record"]["text"], self.record_improvement()["text"]
+        )
+        self.assertEqual(applied.json()["record"]["status"], "candidate")
+        self.assertIsNone(applied.json()["record"]["proof"])
+        self.assertFalse(self.marker.exists())
+        self.assertEqual(
+            self.api("POST", f"records/{memory}/assistance/apply", body).json(),
+            applied.json(),
+        )
+
+    def test_record_improvement_refuses_changed_version(self):
+        memory = self.candidate()
+        body = self.record_assistance_preview(memory)
+        with patch(
+            "mem_construct.ui.run_record_improvement",
+            return_value=self.record_improvement(),
+        ):
+            self.assertEqual(
+                self.api("POST", f"records/{memory}/assistance/generate", body).status,
+                200,
+            )
+        self.s.edit(memory, "scope", scopes=["s"])
+        refused = self.api("POST", f"records/{memory}/assistance/apply", body)
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(self.s.inspect(memory)["text"], "Refunds round down.")
+
+    def test_repeat_reviews_keep_history_without_accepting_the_candidate(self):
+        memory = self.candidate()
+        for accept in (False, True):
+            body = self.record_assistance_preview(memory, "review")
+            with patch(
+                "mem_construct.ui.run_record_judge",
+                return_value={
+                    "accept": accept,
+                    "evidence": "Checked supplied evidence.",
+                },
+            ) as judge:
+                response = self.api(
+                    "POST", f"records/{memory}/assistance/generate", body
+                )
+                self.assertEqual(response.status, 200, response.body)
+                self.assertEqual(
+                    self.api(
+                        "POST", f"records/{memory}/assistance/generate", body
+                    ).json(),
+                    response.json(),
+                )
+                judge.assert_called_once()
+            self.assertEqual(
+                self.api("POST", f"records/{memory}/assistance/apply", body).status, 409
+            )
+        record = self.api("GET", f"records/{memory}").json()
+        self.assertEqual(record["status"], "candidate")
+        self.assertEqual(
+            [item["accept"] for item in record["review_history"]], [False, True]
+        )
+        accepted = self.api(
+            "POST",
+            f"records/{memory}/verify",
+            {
+                "proof": "I independently checked the refund boundary.",
+                "record_version": record["record_version"],
+            },
+        )
+        self.assertEqual(accepted.status, 200, accepted.body)
+        history = self.api("GET", f"records/{memory}").json()["review_history"]
+        self.assertEqual(history[-1]["event"], "accepted")
+
+    def test_record_review_is_stale_if_content_changes_during_generation(self):
+        memory = self.candidate()
+        body = self.record_assistance_preview(memory, "review")
+
+        def concurrent_edit(codex, prompt):
+            with self.server.open_store(self.digest, vectors=False) as store:
+                store.edit(memory, "scope", scopes=["s"])
+            return {"accept": True, "evidence": "Earlier evidence supported the claim."}
+
+        with patch("mem_construct.ui.run_record_judge", side_effect=concurrent_edit):
+            result = self.api("POST", f"records/{memory}/assistance/generate", body)
+        self.assertEqual(result.status, 200, result.body)
+        self.assertTrue(result.json()["review"]["stale"])
+        self.assertEqual(result.json()["record"]["status"], "candidate")
+
+    def test_record_generation_retry_and_full_review_window(self):
+        memory = self.candidate()
+        with patch("mem_construct.ui.time.monotonic", return_value=100.0) as clock:
+            body = self.record_assistance_preview(memory)
+            with patch(
+                "mem_construct.ui.run_record_improvement",
+                side_effect=RuntimeError("Generator failed."),
+            ):
+                self.assertEqual(
+                    self.api(
+                        "POST", f"records/{memory}/assistance/generate", body
+                    ).status,
+                    500,
+                )
+
+            def slow_generation(codex, prompt):
+                clock.return_value = 710.0
+                return self.record_improvement()
+
+            with patch(
+                "mem_construct.ui.run_record_improvement", side_effect=slow_generation
+            ) as generate:
+                self.assertEqual(
+                    self.api(
+                        "POST", f"records/{memory}/assistance/generate", body
+                    ).status,
+                    200,
+                )
+                self.assertEqual(
+                    self.api(
+                        "POST", f"records/{memory}/assistance/generate", body
+                    ).status,
+                    200,
+                )
+                generate.assert_called_once()
+            clock.return_value = 800.0
+            self.assertEqual(
+                self.api("POST", f"records/{memory}/assistance/apply", body).status, 200
+            )
+
+    def test_stale_displayed_record_cannot_be_verified_or_checked(self):
+        memory = self.candidate(check=self.marking())
+        version = self.s.inspect(memory)["record_version"]
+        preview = self.api(
+            "GET", f"records/{memory}/check?purpose=proposed&record_version={version}"
+        ).json()
+        self.s.edit(memory, "scope", scopes=["s"])
+        verify = self.api(
+            "POST",
+            f"records/{memory}/verify",
+            {"proof": "Checked an old version.", "record_version": version},
+        )
+        self.assertEqual(verify.status, 400, verify.body)
+        checked = self.api(
+            "POST",
+            f"records/{memory}/check",
+            {
+                "purpose": "proposed",
+                "command": preview["command"],
+                "confirmation": preview["confirmation"],
+            },
+        )
+        self.assertEqual(checked.status, 409, checked.body)
+        self.assertFalse(self.marker.exists())
+
+    def test_passing_check_cannot_activate_a_changed_candidate(self):
+        memory = self.candidate(check=PASS)
+        preview = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
+
+        def concurrent_edit(command, root):
+            with self.server.open_store(self.digest, vectors=False) as store:
+                store.edit(memory, "scope", scopes=["s"])
+            return {"exit_code": 0, "output": "Passed.", "truncated": False}
+
+        with patch("mem_construct.ui.run_command", side_effect=concurrent_edit):
+            checked = self.api(
+                "POST",
+                f"records/{memory}/check",
+                {
+                    "purpose": "proposed",
+                    "command": preview["command"],
+                    "confirmation": preview["confirmation"],
+                },
+            )
+        self.assertEqual(checked.status, 200, checked.body)
+        self.assertFalse(checked.json()["verified"])
+        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
 
     def test_record_judge_request_needs_a_one_time_confirmation(self):
         log, codex = self.base / "codex-log.json", self.base / "codex"
@@ -808,10 +1857,10 @@ class HandlerTests(ProjectFixture):
             body = {"confirmation": preview["confirmation"]}
             reply = self.api("POST", f"records/{memory}/judge", body)
             self.assertEqual(reply.status, 200, reply.body)
-            self.assertEqual(
-                reply.json(), {"accept": True, "evidence": "The test ran."}
-            )
-            self.assertEqual(self.api("GET", f"records/{memory}/judge").status, 400)
+            self.assertTrue(reply.json()["accept"])
+            self.assertEqual(reply.json()["evidence"], "The test ran.")
+            self.assertFalse(reply.json()["stale"])
+            self.assertEqual(self.api("GET", f"records/{memory}/judge").status, 200)
 
         waiting = {c["id"]: c for c in self.api("GET", "candidates").json()}
         self.assertEqual(waiting[memory]["status"], "candidate")
@@ -865,6 +1914,11 @@ class HandlerTests(ProjectFixture):
                 "evidence": "Tests pass.",
                 "check": ["make", "test"],
                 "status": "pending",
+                "stale": False,
+                "snapshot_unavailable": False,
+                "summary_revision": 0,
+                "turn_revision": 0,
+                "code_snapshot": self.s.assessment_context("new")["code_snapshot"],
             },
         )
         self.assertIsNone(task["verdict"])

@@ -64,6 +64,36 @@ def changed_files(root: str | Path, start: str | None) -> list[str]:
     return sorted({*tracked, *untracked})
 
 
+def code_snapshot(root: Path) -> str:
+    """Hash the commit, index, worktree changes, and nonignored untracked content.
+
+    Store only the digest. Do not store file contents in assessment metadata.
+    """
+    digest = hashlib.sha256()
+    try:
+        head = git(root, "rev-parse", "--verify", "HEAD")
+    except subprocess.CalledProcessError:
+        head = "unborn"
+    digest.update(head.encode())
+    for args in (
+        ("diff", "--binary", "--no-ext-diff", "--no-textconv"),
+        ("diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"),
+        ("status", "--porcelain=v1", "-z", "--untracked-files=all"),
+    ):
+        digest.update(subprocess.check_output(["git", "-C", str(root), *args]))
+    for name in sorted(git_paths(root, "ls-files", "--others", "--exclude-standard")):
+        path = root / name
+        digest.update(os.fsencode(name) + b"\0")
+        if path.is_symlink():
+            digest.update(os.fsencode(os.readlink(path)))
+        elif path.is_file():
+            with path.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def git_common_dir(cwd: str | Path) -> Path:
     """Return the Git folder that all worktrees of the repository share."""
     common = git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")

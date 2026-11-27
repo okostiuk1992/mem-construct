@@ -641,6 +641,7 @@ class ReportTests(ProjectFixture):
         )
 
     def drop_fixture_tasks(self) -> None:
+        self.s.db.execute("DELETE FROM task_worktrees")
         self.s.db.execute("DELETE FROM task_heads")
         self.s.db.execute("DELETE FROM tasks")
         self.s.db.commit()

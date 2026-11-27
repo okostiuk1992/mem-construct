@@ -16,7 +16,11 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
-from mem_construct.classification.domain.catalog import catalog_overlaps
+from mem_construct.classification.domain.catalog import (
+    background_scoped_records,
+    broad_domains,
+    catalog_overlaps,
+)
 from mem_construct.classification.infrastructure.catalog_files import read_catalog
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import store_folder
@@ -28,6 +32,7 @@ from mem_construct.workspace.infrastructure.settings import (
     settings_text,
 )
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.interface.review import reminder
 
 CATALOG = {"version": 1, "domains": [{"id": "billing", "name": "Billing"}]}
 
@@ -803,6 +808,25 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertNotIn("parent", nodes["z"])
         self.assertNotIn("parent", nodes["s"])
 
+    def test_catalog_draft_marks_a_top_level_folder_as_background(self):
+        self.track(
+            {
+                "web/web.ts": "x;\n",
+                "web/rates/price_rules.ts": "x;\n",
+                "pkg/billing.py": "",
+                "ledger/ledger.go": "x\n",
+                "ledger/entries.go": "x\n",
+            }
+        )
+        domains = {d["id"]: d for d in self.draft()["domains"]}
+        # Most tasks in web name the folder, so the web domain is background. The flat
+        # ledger folder holds one feature, so its domain stays a feature domain.
+        self.assertIn("ledger", domains)
+        self.assertTrue(domains["web"]["background"])
+        self.assertEqual(
+            [key for key, d in domains.items() if d.get("background")], ["web"]
+        )
+
     def test_failed_write_restores_every_worktree(self):
         self.linked.chmod(0o555)
         self.addCleanup(self.linked.chmod, 0o755)
@@ -1113,7 +1137,11 @@ class AliasProposalTests(RepositoryFixture):
         finally:
             self.env = saved
         # MEMORY_AGENT_VERDICTS is on by default, so propose_verdict stays.
-        self.assertEqual(names, {"recall", "submit", "inspect", "propose_verdict"})
+        self.assertEqual(
+            names,
+            {"recall", "submit", "inspect", "propose_verdict", "update_task_summary",
+             "get_task_summary", "record_milestone"},
+        )
 
     def test_setting_off_adds_no_request_and_no_tool(self):
         atomic(
@@ -1252,6 +1280,48 @@ class IssueFirstTests(RepositoryFixture):
         self.assertEqual(self.labels("s1")["scopes"], ["billing"])
 
 
+class CatalogScopeRuleTests(unittest.TestCase):
+    """The rules behind broad_domains and background_scoped_records."""
+
+    NODES = {
+        "app": {"name": "App", "background": True},
+        "refunds": {"name": "Refunds"},
+        "returns": {"name": "Returns"},
+    }
+
+    def test_a_broad_domain_needs_half_of_at_least_five_labeled_texts(self):
+        four = [["refunds"]] * 4
+        self.assertEqual(broad_domains(self.NODES, four), [])
+        # Unmatched texts do not count, and a background domain is never broad.
+        five = [*four, ["returns", "app"], ["unknown"]]
+        self.assertEqual(
+            broad_domains(self.NODES, five),
+            [{"domain": "refunds", "labeled": 4, "texts": 5}],
+        )
+        under_half = [["refunds"]] * 2 + [["returns"]] * 3
+        self.assertEqual(
+            [d["domain"] for d in broad_domains(self.NODES, under_half)], ["returns"]
+        )
+
+    def test_a_record_with_a_removed_domain_gets_no_suggestion(self):
+        records = [
+            (1, ["app", "refunds"]),
+            (2, ["app"]),
+            (3, ["app", "removed"]),
+            (4, ["unknown"]),
+        ]
+        self.assertEqual(
+            background_scoped_records(self.NODES, records),
+            [
+                {
+                    "memory": 1,
+                    "scopes": ["app", "refunds"],
+                    "suggested_scopes": ["refunds"],
+                }
+            ],
+        )
+
+
 class CatalogCheckTests(RepositoryFixture):
     """catalog-check, the warning about a hidden catalog, and the command path."""
 
@@ -1312,6 +1382,77 @@ class CatalogCheckTests(RepositoryFixture):
             report["recent"],
             {"tasks": 2, "unmatched": 1, "unmatched_prompts": ["Fix the tax line."]},
         )
+
+    def test_a_broad_domain_and_records_that_keep_a_background_scope(self):
+        catalog = {
+            "version": 1,
+            "domains": [
+                {"id": "app", "name": "App", "aliases": ["app"]},
+                {"id": "refunds", "name": "Refunds"},
+                {"id": "returns", "name": "Returns"},
+                {"id": "quotes", "name": "Quotes"},
+            ],
+        }
+        self.catalog.write_text(json.dumps(catalog))
+        prompts = (
+            "Fix the app refunds rounding.",
+            "Show app returns in a list.",
+            "Add app quotes.",
+            "Sort the app returns.",
+        )
+        for session, text in enumerate(prompts):
+            request = {
+                "cwd": str(self.main),
+                "session_id": f"s{session}",
+                "turn_id": "t",
+                "prompt": text,
+            }
+            self.cli(self.main, "hook", stdin=json.dumps(request))
+        env = {
+            "MEMORY_STATE": self.env["MEMORY_STATE"],
+            "MEMORY_CATALOG": str(self.catalog),
+        }
+        with patch.dict(os.environ, env):
+            store = Store(self.main)
+            store.start("r", "Round refunds.")
+            memory = store.submit(
+                "r", "The app rounds refunds to cents.", "Seen.", ["app", "refunds"]
+            )["id"]
+            store.close()
+
+        # The four prompts and the record text each name app, beside a feature.
+        report = json.loads(self.cli(self.main, "catalog-check").stdout)
+        self.assertEqual(
+            report["broad_domains"], [{"domain": "app", "labeled": 5, "texts": 5}]
+        )
+        self.assertEqual(report["background_scoped_records"], [])
+        with patch.dict(os.environ, env):
+            line = reminder(Store(self.main))
+        self.assertIn("domains that label most tasks: app", line)
+
+        catalog["domains"][0]["background"] = True
+        self.catalog.write_text(json.dumps(catalog))
+        report = json.loads(self.cli(self.main, "catalog-check").stdout)
+        self.assertEqual(report["broad_domains"], [])
+        # The stored scopes keep app, so a task about app alone recalls the record.
+        self.assertEqual(
+            report["background_scoped_records"],
+            [
+                {
+                    "memory": memory,
+                    "scopes": ["app", "refunds"],
+                    "suggested_scopes": ["refunds"],
+                }
+            ],
+        )
+        with patch.dict(os.environ, env):
+            line = reminder(Store(self.main))
+        self.assertNotIn("domains that label most tasks", line)
+        self.assertIn("1 records keep a background scope", line)
+
+        self.cli(self.main, "scope", str(memory), "refunds")
+        report = json.loads(self.cli(self.main, "catalog-check").stdout)
+        self.assertEqual(report["background_scoped_records"], [])
 
     def test_child_alias_with_the_parent_word_is_accepted(self):
         request = {

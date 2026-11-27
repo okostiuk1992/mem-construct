@@ -233,20 +233,19 @@ class JudgeTests(ProjectFixture):
 
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": answer}):
             review = run_record_judge(str(self.codex), prompt)
-        self.assertEqual(
-            save_record_review(self.s, memory, review),
-            {"accept": False, "evidence": "No test ran."},
-        )
+        saved_review = save_record_review(self.s, memory, review)
+        self.assertFalse(saved_review["accept"])
+        self.assertEqual(saved_review["evidence"], "No test ran.")
         [candidate] = self.s.candidates()
         self.assertEqual(candidate["status"], "candidate")
-        self.assertEqual(candidate["proposed_review"], review)
+        self.assertEqual(candidate["proposed_review"]["accept"], review["accept"])
+        self.assertEqual(candidate["proposed_review"]["evidence"], review["evidence"])
         call = json.loads(self.log.read_text())
         schema = call["args"][call["args"].index("--output-schema") + 1]
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
         self.assertTrue(schema.endswith("schema.json"))
 
-        with self.assertRaisesRegex(ValueError, "already has a proposed review"):
-            build_record_judge_prompt(self.s, memory)
+        self.assertIn("Claim:", build_record_judge_prompt(self.s, memory))
         # A retry of the write replaces the proposal while the record is a candidate.
         self.s.propose_review(memory, True, "The transcript shows the test.")
         self.assertTrue(self.s.candidates()[0]["proposed_review"]["accept"])

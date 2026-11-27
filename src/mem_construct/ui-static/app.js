@@ -115,6 +115,11 @@ function commandList(command) {
   return h("ol", { class: "args" }, command.map((part) => h("li", {}, h("code", {}, part))));
 }
 
+// Write a command as one shell line. A shell reads it as the same arguments.
+function shellLine(command) {
+  return command.map((part) => (/^[\w@%+=:,./-]+$/.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`)).join(" ");
+}
+
 function facts(rows) {
   return h(
     "dl",
@@ -150,10 +155,13 @@ function textField(label, value, attrs = {}) {
 
 // Domain IDs come from the catalog. "project" and "unknown" stand alone.
 function domainPicker(selected) {
-  const ids = [...state.catalog.domains.map((d) => d.id), "project", "unknown"];
+  const names = new Map(state.catalog.domains.map((d) => [d.id, d.name]));
+  const ids = [...names.keys(), "project", "unknown"];
   const boxes = ids.map((id) => {
     const box = h("input", { type: "checkbox", value: id, checked: selected.includes(id) });
-    return { id, box, label: h("label", {}, box, domainName(id)) };
+    const name = names.get(id);
+    const text = name && name !== id ? h("span", {}, name, " ", h("code", {}, id)) : h("span", {}, id);
+    return { id, box, label: h("label", {}, box, text) };
   });
   return {
     node: h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label)),
@@ -430,6 +438,35 @@ async function reviewView() {
   return section;
 }
 
+// A review that Codex proposed for a candidate. It is advice, and it changes no record.
+function proposedReview(proposal) {
+  return h("div", { class: "card inset current" },
+    h("div", { class: "card-head" }, h("h3", {}, "Proposed by Codex"),
+      tag(proposal.accept ? "accept" : "reject", proposal.accept ? "active" : "forgotten")),
+    h("p", {}, proposal.evidence),
+    h("p", { class: "muted" }, "Codex read the transcript of the task, not the repository. The record changes only when you decide."));
+}
+
+// Codex reviews a candidate on request. Its answer replaces the request button.
+function reviewRequest(record, slot) {
+  const request = (event) => act(event.currentTarget, async () => {
+    const preview = await projectApi(`records/${record.id}/judge`);
+    const effect = `Codex reads ${preview.prompt_chars} characters: the claim, its evidence, the commits, and the transcript of its task. `
+      + "Your Codex provider receives this text. Codex proposes accept or reject. The record changes only when you decide.";
+    if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
+      say("The command did not run.");
+      return;
+    }
+    say("Codex reviews the record. Wait for its answer.");
+    const proposal = await projectApi(`records/${record.id}/judge`, { body: { confirmation: preview.confirmation } });
+    say(`Codex proposes to ${proposal.accept ? "accept" : "reject"} record ${record.id}.`);
+    slot.replaceChildren(proposedReview(proposal));
+  });
+  return h("div", { class: "actions" },
+    h("button", { type: "button", onclick: request }, "Request a review from Codex"),
+    h("span", { class: "muted" }, "Codex proposes accept or reject. You decide."));
+}
+
 function candidateCard(record) {
   const card = h("article", { class: "card" });
   const results = h("div", { class: "results" });
@@ -441,7 +478,11 @@ function candidateCard(record) {
   const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
   const picker = domainPicker(domains(record));
   const exampleValue = () => example.input.value.trim();
-  const needsExample = () => record.kind === "rule" && !exampleValue();
+  const needExample = (message) => {
+    if (record.kind !== "rule" || exampleValue()) return;
+    example.input.focus();
+    throw new Error(message);
+  };
 
   const finish = (message) => {
     say(message);
@@ -450,36 +491,38 @@ function candidateCard(record) {
   };
 
   const buttons = [];
-  if (record.proposed_check) {
-    buttons.push(h("button", {
-      type: "button",
-      class: "primary",
-      onclick: (event) => act(event.currentTarget, async () => {
-        if (needsExample()) throw new Error("A rule needs an example before its check can verify it.");
-        const result = await runCheck(record.id, "proposed", exampleValue());
-        if (!result) return;
-        results.replaceChildren(checkResult(result));
-        if (result.verified) {
-          refreshChrome();
-          results.append(h("div", { class: "actions" },
-            h("button", { type: "button", class: "primary", onclick: () => render() }, "Next candidate")));
-          for (const b of buttons) b.disabled = true;
-        }
-      }),
-    }, "Run the proposed check"));
-  }
+  const run = record.proposed_check ? h("button", {
+    type: "button",
+    class: "primary",
+    onclick: (event) => act(event.currentTarget, async () => {
+      needExample("A rule needs an example before its check can verify it.");
+      const result = await runCheck(record.id, "proposed", exampleValue());
+      if (!result) return;
+      results.replaceChildren(checkResult(result));
+      if (result.verified) {
+        refreshChrome();
+        results.append(h("div", { class: "actions" },
+          h("button", { type: "button", class: "primary", onclick: () => render() }, "Next candidate")));
+        for (const b of buttons) b.disabled = true;
+      }
+    }),
+  }, "Run the check") : null;
   const accept = h("button", {
     type: "button",
     class: record.proposed_check ? "" : "primary",
     onclick: (event) => act(event.currentTarget, async () => {
-      if (!proof.input.value.trim()) throw new Error("Write your proof first: what you checked.");
-      if (needsExample()) throw new Error("A rule needs an example.");
+      if (!proof.input.value.trim()) {
+        proof.input.focus();
+        throw new Error("Write your proof first: what you checked.");
+      }
+      needExample("A rule needs an example.");
       await projectApi(`records/${record.id}/verify`, {
         body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate" },
       });
       finish(`Record ${record.id} is active.`);
     }),
   }, "Accept with this proof");
+  const domainCell = h("span", {}, domainTags(record));
   const saveDomains = h("button", {
     type: "button",
     onclick: (event) => act(event.currentTarget, async () => {
@@ -488,8 +531,13 @@ function candidateCard(record) {
       });
       say(`Domains: ${domains(changed).join(", ")}`);
       domainCell.replaceChildren(domainTags(changed));
+      domainEditor.open = false;
     }),
   }, "Save the domains");
+  const domainEditor = h("details", { class: "domain-editor" },
+    h("summary", {}, "Change the domains"),
+    picker.node,
+    h("div", { class: "actions" }, saveDomains));
   const reject = h("button", {
     type: "button",
     class: "danger",
@@ -504,27 +552,46 @@ function candidateCard(record) {
     onclick: () => { state.skipped.add(record.id); render(); },
   }, "Skip");
   buttons.push(accept, saveDomains, reject, skip);
+  if (run) buttons.push(run);
 
-  const domainCell = h("span", {}, domainTags(record));
+  const proposal = h("div", {});
+  proposal.append(record.proposed_review ? proposedReview(record.proposed_review) : reviewRequest(record, proposal));
+  const checkOption = run ? h("div", { class: "card inset option" },
+    h("h3", {}, "Run the proposed check"),
+    h("p", { class: "muted" }, "If the command exits with code 0, the record becomes active."),
+    h("code", { class: "command" }, shellLine(record.proposed_check)),
+    h("div", { class: "actions" }, run)) : null;
+  const proofOption = h("div", { class: "card inset option" },
+    h("h3", {}, run ? "Or accept with your proof" : "Accept with your proof"),
+    h("p", { class: "muted" }, "You checked the claim yourself. The record becomes active with your proof."),
+    proof.label,
+    h("div", { class: "actions" }, accept));
   card.append(
     h("div", { class: "card-head" },
       h("span", { class: "tags" }, tag(`#${record.id}`), tag(record.kind), tag("candidate", "candidate")),
-      h("span", { class: "muted" }, `Task ${record.task} · revision ${String(record.revision).slice(0, 12)}`)),
+      h("span", { class: "muted", title: `Task ${record.task}` },
+        `Task ${String(record.task).slice(0, 8)} · revision ${String(record.revision).slice(0, 12)}`)),
     h("p", { class: "claim" }, record.text),
     facts([
       ["Evidence", record.evidence],
-      ["Kind", record.kind],
-      ["Domains", domainCell],
-      ["Proposed example", optional(record.proposed_example)],
-      ["Proposed check", commandList(record.proposed_check)],
+      ["Domains", h("div", { class: "domain-cell" }, domainCell, domainEditor)],
     ]),
-    results,
-    h("div", { class: "grid2" },
+    proposal,
+    h("div", { class: "decision" },
+      h("h3", {}, "Your decision"),
       h("div", { class: "card-body" }, example.label,
-        h("p", { class: "muted" }, "Review uses this example when you accept the record or run its check.")),
-      h("div", {}, proof.label)),
-    h("div", {}, h("span", { class: "eyebrow" }, "Domains"), picker.node),
-    h("div", { class: "actions" }, buttons),
+        h("p", { class: "muted" }, record.proposed_example
+          ? "The agent proposed this example. Review uses it when you accept the record or run its check."
+          : "Review uses this example when you accept the record or run its check.")),
+      h("div", { class: run ? "grid2" : "" }, checkOption, proofOption),
+      results,
+      h("div", { class: "actions" }, reject, skip),
+      actionHelp([
+        ...(run ? [["Run the check", "The command runs in the repository. If it exits with code 0, the record becomes active, and the store keeps the check."]] : []),
+        ["Accept", "The record becomes active with your proof. No command runs."],
+        ["Reject", "The record stays out of retrieval. You can restore it on the Records page."],
+        ["Skip", "The candidate stays in the queue. It shows again when you reload the page."],
+      ])),
   );
   return card;
 }
@@ -768,10 +835,19 @@ async function tasksView() {
   return section;
 }
 
+// A proposal of an agent that waits for your decision, or null.
+function pendingProposal(task) {
+  const proposal = task.proposed_verdict;
+  return proposal && proposal.status === "pending" ? proposal : null;
+}
+
+function verdictName(verdict) {
+  return verdict.success ? "pass" : "fail";
+}
+
 // A dismissed task needs no verdict. A pending proposal waits for your decision.
 function needsVerdict(task) {
-  const pending = task.proposed_verdict && task.proposed_verdict.status === "pending";
-  return !task.dismissed && (!task.verdict || pending);
+  return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
 }
 
 function taskTable(tasks, reload) {
@@ -793,8 +869,9 @@ function taskTable(tasks, reload) {
     h("td", { "data-label": "First query" }, task.first_query || "—"),
     h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
     h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
-    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" }, verdictTag(task.verdict),
-      task.proposed_verdict && task.proposed_verdict.status === "pending" ? tag("proposed", "candidate") : null,
+    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
+      task.verdict || !pendingProposal(task) ? verdictTag(task.verdict) : null,
+      pendingProposal(task) ? tag(`${verdictName(task.proposed_verdict)} proposed`, "candidate") : null,
       task.chat_only ? tag("chat only") : null,
       task.dismissed ? tag("dismissed") : null)));
     const toggle = () => {
@@ -815,12 +892,6 @@ function taskTable(tasks, reload) {
 }
 
 function taskDetail(task, reload) {
-  const evidence = textField("Evidence: what you checked", task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
-  const record = (verdict) => (event) => act(event.currentTarget, async () => {
-    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: evidence.input.value } });
-    say(`Task ${task.id.slice(0, 8)} has the verdict ${verdict}.`);
-    reload();
-  });
   return h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h3", {}, "Task"), verdictTag(task.verdict)),
     facts([
@@ -830,32 +901,85 @@ function taskDetail(task, reload) {
       task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
       ["First query", optional(task.first_query)],
       ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
-      ["Verdict evidence", optional(task.verdict && task.verdict.evidence)],
+      task.verdict ? ["Verdict evidence", h("p", {}, task.verdict.evidence)] : null,
       task.chat_only ? ["Chat only", "This session changed and committed no files, so it is dismissed by default. Restore it if it needs a verdict."] : null,
     ]),
-    proposedVerdict(task, evidence, reload),
+    proposedVerdict(task),
     judgeAction(task, reload),
-    h("div", { class: "callout calm" },
-      h("p", {}, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
-    actionHelp([
-      ["Pass", "The task reached its goal. Memory keeps the choices that it made in this task."],
-      ["Fail", "The task did not reach its goal. Memory tries other choices in similar tasks."],
-      [task.dismissed ? "Restore" : "Dismiss", task.dismissed
-        ? "Show the task again, so that you can give it a verdict."
-        : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."],
-    ]),
-    evidence.label,
-    h("div", { class: "actions" },
+    verdictForm(task, reload));
+}
+
+// One set of verdict buttons. A pending proposal gets a decision. Without it, you
+// record the verdict yourself.
+function verdictForm(task, reload) {
+  const proposal = pendingProposal(task);
+  const short = task.id.slice(0, 8);
+  const evidence = textField(
+    proposal ? "Your evidence: what you checked. Confirm uses the evidence of the agent if you write none." : "Evidence: what you checked",
+    !proposal && task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
+  const needEvidence = () => {
+    if (evidence.input.value.trim()) return;
+    evidence.input.focus();
+    throw new Error("Write your evidence first: what you checked.");
+  };
+  const record = (verdict) => (event) => act(event.currentTarget, async () => {
+    needEvidence();
+    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: evidence.input.value } });
+    say(`Task ${short} has the verdict ${verdict}.`);
+    reload();
+  });
+  const decide = (decision) => (event) => act(event.currentTarget, async () => {
+    if (decision === "change") needEvidence();
+    await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: evidence.input.value } });
+    say(`You chose ${decision} for the proposed verdict of task ${short}.`);
+    refreshChrome();
+    reload();
+  });
+  const dismiss = h("button", {
+    type: "button",
+    class: "quiet",
+    onclick: (event) => act(event.currentTarget, async () => {
+      await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
+      say(task.dismissed ? `Task ${short} shows again.` : `Task ${short} needs no verdict. Its data stays.`);
+      reload();
+    }),
+  }, task.dismissed ? "Restore" : "Dismiss: no verdict needed");
+  const dismissHelp = [task.dismissed ? "Restore" : "Dismiss", task.dismissed
+    ? "Show the task again, so that you can give it a verdict."
+    : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."];
+
+  let buttons;
+  let help;
+  if (proposal) {
+    const proposed = verdictName(proposal);
+    const opposite = proposal.success ? "fail" : "pass";
+    buttons = [
+      h("button", { type: "button", class: "primary", onclick: decide("confirm") }, `Confirm ${proposed}`),
+      h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
+      h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
+    ];
+    help = [
+      ["Confirm", `Record ${proposed}, the verdict of the agent.`],
+      ["Change", `Record ${opposite}. This needs your evidence.`],
+      ["Reject", "Record no verdict. Memory learns nothing from this proposal. You can then record your own verdict."],
+    ];
+  } else {
+    buttons = [
       h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
       h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail"),
-      h("button", {
-        type: "button",
-        onclick: (event) => act(event.currentTarget, async () => {
-          await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
-          say(task.dismissed ? `Task ${task.id.slice(0, 8)} shows again.` : `Task ${task.id.slice(0, 8)} needs no verdict. Its data stays.`);
-          reload();
-        }),
-      }, task.dismissed ? "Restore" : "Dismiss: no verdict needed")));
+    ];
+    help = [
+      ["Pass", "The task reached its goal. Memory keeps the choices that it made in this task."],
+      ["Fail", "The task did not reach its goal. Memory tries other choices in similar tasks."],
+    ];
+  }
+  return h("div", { class: "verdict-form" },
+    h("div", {},
+      h("h3", {}, proposal ? "Your decision" : "Your verdict"),
+      h("p", { class: "muted" }, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
+    evidence.label,
+    h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss),
+    actionHelp([...help, dismissHelp]));
 }
 
 // A short, plain description of each action, next to its buttons.
@@ -865,8 +989,7 @@ function actionHelp(rows) {
 
 // Codex judges a task on request. Its verdict waits as a proposal for your decision.
 function judgeAction(task, reload) {
-  const pending = task.proposed_verdict && task.proposed_verdict.status === "pending";
-  if (task.verdict || pending) return null;
+  if (task.verdict || pendingProposal(task)) return null;
   const request = (event) => act(event.currentTarget, async () => {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
     const effect = `Codex reads ${preview.prompt_chars} characters of this task: its first query, commits, and transcript. `
@@ -888,37 +1011,20 @@ function judgeAction(task, reload) {
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.
-function proposedVerdict(task, evidence, reload) {
+function proposedVerdict(task) {
   const proposal = task.proposed_verdict;
   if (!proposal) return null;
-  const body = [
+  const pending = proposal.status === "pending";
+  return h("div", { class: pending ? "card inset current" : "card inset" },
     h("div", { class: "card-head" }, h("h3", {}, "Proposed by an agent"),
-      h("span", { class: "tags" }, tag(proposal.success ? "pass" : "fail"), tag(proposal.status, proposal.status === "pending" ? "candidate" : ""))),
+      h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""))),
     facts([
-      ["Evidence", proposal.evidence],
-      ["Check", proposal.check ? commandList(proposal.check) : optional(null)],
-    ]),
-  ];
-  if (proposal.status === "pending") {
-    const decide = (decision) => (event) => act(event.currentTarget, async () => {
-      await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: evidence.input.value } });
-      say(`You chose ${decision} for the proposed verdict of task ${task.id.slice(0, 8)}.`);
-      refreshChrome();
-      reload();
-    });
-    body.push(
-      actionHelp([
-        ["Confirm", "Use the verdict of the agent."],
-        ["Change", "Use the opposite verdict. Write your evidence in the field below."],
-        ["Reject", "Use no verdict. Memory learns nothing from this proposal."],
-      ]),
-      h("p", { class: "muted" }, "Run the check yourself before you confirm."),
-      h("div", { class: "actions" },
-        h("button", { type: "button", class: "primary", onclick: decide("confirm") }, "Confirm"),
-        h("button", { type: "button", onclick: decide("change") }, `Change to ${proposal.success ? "fail" : "pass"}`),
-        h("button", { type: "button", onclick: decide("reject") }, "Reject")));
-  }
-  return h("div", { class: "card" }, ...body);
+      ["Evidence", h("p", {}, proposal.evidence)],
+      ["Check", proposal.check
+        ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),
+          pending ? h("p", { class: "muted" }, "Run this command yourself before you confirm.") : null)
+        : optional(null)],
+    ]));
 }
 
 // Metrics.

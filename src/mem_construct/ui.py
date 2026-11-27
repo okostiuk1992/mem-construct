@@ -41,9 +41,18 @@ from mem_construct.agents.application.judge_verdict import (
     build_judge_prompt,
     save_judge_verdict,
 )
-from mem_construct.agents.infrastructure.judge import judge_command, run_judge
+from mem_construct.agents.application.judge_record import (
+    build_record_judge_prompt,
+    save_record_review,
+)
+from mem_construct.agents.infrastructure.judge import (
+    judge_command,
+    run_judge,
+    run_record_judge,
+)
 from mem_construct.memory.application.store import (
     VERDICT_DECISIONS,
+    ProposedReview,
     Store,
     TaskListItem,
 )
@@ -111,10 +120,28 @@ class PendingCheck(TypedDict):
     expires: float
 
 
+# A judge run has one subject: a task, or a candidate record.
 class PendingJudge(TypedDict):
     digest: str
-    task: str
+    task: str | None
+    memory: int | None
     expires: float
+
+
+def judge_preview(codex: str, prompt: str) -> dict[str, object]:
+    """Return the Codex command of a judge run as the user sees it, and the prompt size."""
+    placeholder = Path("<temporary folder>")
+    command = judge_command(
+        codex,
+        placeholder / "work",
+        placeholder / "schema.json",
+        placeholder / "answer.json",
+    )
+    return {
+        "command": command,
+        "shell": shlex.join(command),
+        "prompt_chars": len(prompt),
+    }
 
 
 def describe_project(folder: Path) -> Project:
@@ -379,7 +406,9 @@ class UIServer(ThreadingHTTPServer):
             )
         return confirmation
 
-    def confirm_judge_later(self, digest: str, task: str) -> str:
+    def confirm_judge_later(
+        self, digest: str, task: str | None = None, memory: int | None = None
+    ) -> str:
         """Return a one-time confirmation for a judge run that the user sees now."""
         confirmation = secrets.token_urlsafe(24)
         now = time.monotonic()
@@ -391,12 +420,19 @@ class UIServer(ThreadingHTTPServer):
             while len(self.pending_judges) >= CONFIRMATIONS_MAX:
                 del self.pending_judges[next(iter(self.pending_judges))]
             self.pending_judges[confirmation] = PendingJudge(
-                digest=digest, task=task, expires=now + CONFIRMATION_SECONDS
+                digest=digest,
+                task=task,
+                memory=memory,
+                expires=now + CONFIRMATION_SECONDS,
             )
         return confirmation
 
     def take_judge_confirmation(
-        self, confirmation: object, digest: str, task: str
+        self,
+        confirmation: object,
+        digest: str,
+        task: str | None = None,
+        memory: int | None = None,
     ) -> None:
         with self.pending_lock:
             found = (
@@ -407,11 +443,12 @@ class UIServer(ThreadingHTTPServer):
         if (
             found is None
             or found["expires"] < time.monotonic()
-            or (found["digest"], found["task"]) != (digest, task)
+            or (found["digest"], found["task"], found["memory"])
+            != (digest, task, memory)
         ):
             raise HTTPProblem(
                 HTTPStatus.FORBIDDEN,
-                "Confirm the judge run again. A confirmation is good for one run of one task.",
+                "Confirm the judge run again. A confirmation is good for one run of one task or record.",
             )
 
     def take_confirmation(self, confirmation: object) -> PendingCheck:
@@ -572,6 +609,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.run_check(digest, memory, self.body())
                 )
+            if action == ["judge"] and get:
+                return self.send_json(
+                    HTTPStatus.OK, self.preview_record_judge(digest, memory)
+                )
+            if action == ["judge"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.judge_record(digest, memory, self.body())
+                )
             if len(action) == 1 and action[0] in OPERATIONS and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.change(digest, memory, action[0], self.body())
@@ -719,20 +764,35 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             prompt = build_judge_prompt(store, task)
             codex = judge_codex_setting()
-        placeholder = Path("<temporary folder>")
-        command = judge_command(
-            codex,
-            placeholder / "work",
-            placeholder / "schema.json",
-            placeholder / "answer.json",
-        )
         return {
             "task": task,
-            "command": command,
-            "shell": shlex.join(command),
-            "prompt_chars": len(prompt),
+            **judge_preview(codex, prompt),
             "confirmation": self.server.confirm_judge_later(digest, task),
         }
+
+    def preview_record_judge(self, digest: str, memory: int) -> dict:
+        """Show the Codex command and the evidence size, and issue a one-time confirmation."""
+        with self.server.open_store(digest, vectors=False) as store:
+            prompt = build_record_judge_prompt(store, memory)
+            codex = judge_codex_setting()
+        return {
+            "memory": memory,
+            **judge_preview(codex, prompt),
+            "confirmation": self.server.confirm_judge_later(digest, memory=memory),
+        }
+
+    def judge_record(self, digest: str, memory: int, body: dict) -> ProposedReview:
+        """Run a confirmed judge outside the store lock, and save its proposed review."""
+        self.server.take_judge_confirmation(
+            body.get("confirmation"), digest, memory=memory
+        )
+
+        with self.server.open_store(digest, vectors=False) as store:
+            prompt = build_record_judge_prompt(store, memory)
+            codex = judge_codex_setting()
+        review = run_record_judge(codex, prompt)
+        with self.server.open_store(digest, vectors=False) as store:
+            return save_record_review(store, memory, review)
 
     def judge_task(self, digest: str, body: dict) -> TaskListItem:
         """Run a confirmed judge outside the store lock, and save its proposed verdict."""

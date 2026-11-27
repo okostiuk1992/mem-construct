@@ -9,11 +9,17 @@ from unittest.mock import patch
 
 from test_store import ProjectFixture
 
+from mem_construct.agents.application.judge_record import (
+    build_record_judge_prompt,
+    save_record_review,
+)
 from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.infrastructure.judge import (
     MESSAGE_MAX_CHARS,
     TRANSCRIPT_MAX_CHARS,
+    parse_review,
     parse_verdict,
+    run_record_judge,
     transcript_excerpt,
 )
 
@@ -201,6 +207,74 @@ class JudgeTests(ProjectFixture):
         with self.assertRaisesRegex(RuntimeError, "did not start"):
             request_verdict_proposal(self.s, "new", str(self.base / "no-codex"))
         self.assertEqual(self.s.verdict_proposals(), [])
+
+    def submit_candidate(self) -> int:
+        return self.s.submit(
+            "new",
+            "The refund export rounds each amount to cents.",
+            "make test passed.",
+            kind="rule",
+            example="1.005 exports as 1.01.",
+            check=["make", "test"],
+        )["id"]
+
+    def test_record_judge_proposes_a_review_that_changes_no_record(self):
+        memory = self.submit_candidate()
+        answer = json.dumps({"decision": "reject", "evidence": "No test ran."})
+        prompt = build_record_judge_prompt(self.s, memory)
+        for part in (
+            "Claim:\nThe refund export rounds each amount to cents.",
+            "Evidence of the submitter:\nmake test passed.",
+            "Proposed example:\n1.005 exports as 1.01.",
+            "Proposed check:\nmake test",
+            "ASSISTANT: [tool Bash]",
+        ):
+            self.assertIn(part, prompt)
+
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": answer}):
+            review = run_record_judge(str(self.codex), prompt)
+        self.assertEqual(
+            save_record_review(self.s, memory, review),
+            {"accept": False, "evidence": "No test ran."},
+        )
+        [candidate] = self.s.candidates()
+        self.assertEqual(candidate["status"], "candidate")
+        self.assertEqual(candidate["proposed_review"], review)
+        call = json.loads(self.log.read_text())
+        schema = call["args"][call["args"].index("--output-schema") + 1]
+        self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
+        self.assertTrue(schema.endswith("schema.json"))
+
+        with self.assertRaisesRegex(ValueError, "already has a proposed review"):
+            build_record_judge_prompt(self.s, memory)
+        # A retry of the write replaces the proposal while the record is a candidate.
+        self.s.propose_review(memory, True, "The transcript shows the test.")
+        self.assertTrue(self.s.candidates()[0]["proposed_review"]["accept"])
+
+    def test_record_judge_refuses_a_decided_record_and_a_bad_answer(self):
+        memory = self.submit_candidate()
+        other = self.s.submit("new", "A second claim.", "Seen in the code.")["id"]
+        self.assertIsNone(self.s.candidates()[1]["proposed_review"])
+        self.s.edit(other, "forget")
+        with self.assertRaisesRegex(ValueError, "not a candidate"):
+            build_record_judge_prompt(self.s, other)
+        with self.assertRaisesRegex(ValueError, "not a candidate"):
+            self.s.propose_review(other, True, "Late answer.")
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            build_record_judge_prompt(self.s, 999)
+        with self.assertRaisesRegex(ValueError, "evidence"):
+            self.s.propose_review(memory, True, " ")
+
+        for text, problem in (
+            ("no", "JSON"),
+            ('{"decision": "maybe", "evidence": "x"}', "accept or reject"),
+            ('{"decision": "accept", "evidence": " "}', "no evidence"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, problem):
+                parse_review(text)
+        # The task verdict of the default fake answer is not a review.
+        with self.assertRaisesRegex(RuntimeError, "accept or reject"):
+            run_record_judge(str(self.codex), "prompt")
 
     def test_cli_request_uses_the_judge_setting(self):
         env = {**os.environ, "MEMORY_JUDGE_CODEX": str(self.codex)}

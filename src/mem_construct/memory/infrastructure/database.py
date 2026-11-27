@@ -40,6 +40,8 @@ CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY REFERENCES tasks(id)
 CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));
+CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
+ accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  in_scope_records INTEGER NOT NULL CHECK(in_scope_records>=0), PRIMARY KEY(task,event));

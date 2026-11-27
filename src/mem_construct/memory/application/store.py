@@ -179,6 +179,11 @@ class ProposedVerdict(TypedDict):
     status: str
 
 
+class ProposedReview(TypedDict):
+    accept: bool
+    evidence: str
+
+
 # What the user can do with a verdict that an agent proposed.
 VERDICT_DECISIONS = ("confirm", "change", "reject")
 
@@ -610,14 +615,26 @@ class Store:
         return records
 
     def candidates(self) -> list[dict]:
-        """Return the records that wait for review, oldest first."""
+        """Return the records that wait for review, oldest first.
+
+        Each record also has the review that a judge proposed for it, or None.
+        """
         ids = [
             row[0]
             for row in self.db.execute(
                 "SELECT id FROM memories WHERE status='candidate' ORDER BY id"
             )
         ]
-        return [self.inspect(memory) for memory in ids]
+        proposals = {
+            row["memory"]: ProposedReview(
+                accept=bool(row["accept"]), evidence=row["evidence"]
+            )
+            for row in self.db.execute("SELECT * FROM proposed_reviews")
+        }
+        return [
+            {**self.inspect(memory), "proposed_review": proposals.get(memory)}
+            for memory in ids
+        ]
 
     def candidate_count(self) -> int:
         """Count the records that wait for review."""
@@ -1905,7 +1922,17 @@ class Store:
                 (task,),
             )
         ]
-        transcripts = [
+        return {
+            "task": task,
+            "labels": json.loads(row["labels"]),
+            "queries": queries,
+            "transcripts": self._task_transcripts(task),
+            "start_head": self._task_start_head(task),
+        }
+
+    def _task_transcripts(self, task: str | None) -> list[str]:
+        """Return the transcript paths of a task, in the order of their first turn."""
+        return [
             r[0]
             for r in self.db.execute(
                 """SELECT transcript FROM host_turns WHERE task=? AND transcript IS NOT NULL
@@ -1913,16 +1940,57 @@ class Store:
                 (task,),
             )
         ]
+
+    def _task_start_head(self, task: str | None) -> str | None:
         head = self.db.execute(
             "SELECT head FROM task_heads WHERE task=?", (task,)
         ).fetchone()
+        return head["head"] if head else None
+
+    def review_evidence(self, memory: int) -> dict[str, Any]:
+        """Return what a judge reads for a candidate: the record, and the transcripts and
+        the start of its task.
+
+        Refuse a record that is not a candidate, or that has a proposed review.
+        """
+        record = self.inspect(memory)
+        if record["status"] != "candidate":
+            raise ValueError(f"Record {memory} is not a candidate.")
+        proposed = self.db.execute(
+            "SELECT 1 FROM proposed_reviews WHERE memory=?", (memory,)
+        ).fetchone()
+        if proposed:
+            raise ValueError(f"Record {memory} already has a proposed review.")
+
         return {
-            "task": task,
-            "labels": json.loads(row["labels"]),
-            "queries": queries,
-            "transcripts": transcripts,
-            "start_head": head["head"] if head else None,
+            "record": record,
+            "transcripts": self._task_transcripts(record["task"]),
+            "start_head": self._task_start_head(record["task"]),
         }
+
+    def propose_review(
+        self, memory: int, accept: bool, evidence: str
+    ) -> ProposedReview:
+        """Record the decision that a judge proposes for a candidate.
+
+        The proposal changes no record. The user accepts or rejects the candidate.
+        A new proposal replaces the earlier one while the record is a candidate.
+        """
+        if type(accept) is not bool or not evidence.strip():
+            raise ValueError("Supply a decision and the evidence for it.")
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            written = self.db.execute(
+                """INSERT INTO proposed_reviews(memory,accept,evidence)
+                SELECT id,?,? FROM memories WHERE id=? AND status='candidate'
+                ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,
+                evidence=excluded.evidence""",
+                (accept, evidence, memory),
+            )
+            if written.rowcount != 1:
+                raise ValueError(f"Record {memory} is not a candidate.")
+        return ProposedReview(accept=accept, evidence=evidence)
 
     def commits_since(self, start: str) -> str:
         """Return the subjects and changed files of the commits on top of start."""

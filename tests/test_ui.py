@@ -778,6 +778,46 @@ class HandlerTests(ProjectFixture):
             self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
             self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
 
+    def test_record_judge_request_needs_a_one_time_confirmation(self):
+        log, codex = self.base / "codex-log.json", self.base / "codex"
+        codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
+        codex.chmod(0o700)
+        memory = self.s.submit("new", "A claim that waits.", "Seen in a test.")["id"]
+        other = self.s.submit("new", "Another claim.", "Seen in a test.")["id"]
+        answer = json.dumps({"decision": "accept", "evidence": "The test ran."})
+        env = {"MEMORY_JUDGE_CODEX": str(codex), "FAKE_CODEX_ANSWER": answer}
+        with patch.dict(os.environ, env):
+            preview = self.api("GET", f"records/{memory}/judge").json()
+            self.assertEqual(preview["command"][:2], [str(codex), "exec"])
+            self.assertGreater(preview["prompt_chars"], 0)
+            self.assertFalse(log.exists(), "The preview runs nothing.")
+
+            # A confirmation of one record does not run the judge of another subject.
+            body = {"confirmation": preview["confirmation"]}
+            self.assertEqual(
+                self.api("POST", f"records/{other}/judge", body).status, 403
+            )
+            self.assertEqual(
+                self.api("POST", f"records/{memory}/judge", body).status, 403
+            )
+            preview = self.api("GET", f"records/{memory}/judge").json()
+            task_body = {"task": "new", "confirmation": preview["confirmation"]}
+            self.assertEqual(self.api("POST", "tasks/judge", task_body).status, 403)
+
+            preview = self.api("GET", f"records/{memory}/judge").json()
+            body = {"confirmation": preview["confirmation"]}
+            reply = self.api("POST", f"records/{memory}/judge", body)
+            self.assertEqual(reply.status, 200, reply.body)
+            self.assertEqual(
+                reply.json(), {"accept": True, "evidence": "The test ran."}
+            )
+            self.assertEqual(self.api("GET", f"records/{memory}/judge").status, 400)
+
+        waiting = {c["id"]: c for c in self.api("GET", "candidates").json()}
+        self.assertEqual(waiting[memory]["status"], "candidate")
+        self.assertTrue(waiting[memory]["proposed_review"]["accept"])
+        self.assertIsNone(waiting[other]["proposed_review"])
+
     def test_a_chat_only_task_is_dismissed_until_restored(self):
         self.s.record_stop("old", False)
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")

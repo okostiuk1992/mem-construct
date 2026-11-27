@@ -23,7 +23,7 @@
     </nav>
     <div class="stats" role="list">
       <div class="stat" role="listitem"><span class="label">Store</span><span class="big">1 file</span><span class="note">SQLite, one for each repository. Linked worktrees share it.</span></div>
-      <div class="stat" role="listitem"><span class="label">Memory per lookup</span><span class="big">≤ 2,048 B</span><span class="note">Complete records only. Set with MEMORY_RECALL_TOKEN_BUDGET.</span></div>
+      <div class="stat" role="listitem"><span class="label">Memory per lookup</span><span class="big">≤ 2,048 B</span><span class="note">Complete records only. Set with MEMORY_RECALL_TOKEN_BUDGET. A record from a document brings its document, up to 8,192 B.</span></div>
       <div class="stat" role="listitem"><span class="label">Vector fallback floor</span><span class="big">0.35</span><span class="note">Cosine similarity of all-MiniLM-L6-v2 vectors</span></div>
       <div class="stat" role="listitem"><span class="label">Model calls to store memory</span><span class="big">0</span><span class="note">Agents write claims. No model extracts them.</span></div>
     </div>
@@ -149,7 +149,7 @@
     <span class="eyebrow">Recall in detail</span>
     <h2 id="recall">From a prompt to 2,048 bytes</h2>
     <p>Recall is deterministic search plus one learned choice: how many records to send. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
-    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The UCB policy chooses one, two or three records, or one per domain. The byte budget keeps complete records only. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
+    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The UCB policy chooses one, two or three records, or one per domain. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
       <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -200,6 +200,9 @@
       <div class="cell"><h3>Scope boosts, never filters</h3><p>Records of the task's domains rank higher. Records of other domains stay eligible through full-text search, so a wrong label costs rank, not recall.</p></div>
       <div class="cell"><h3>Vectors only as a fallback</h3><p>The embedder runs only when the first lookup has no lexical candidate. The guard prevents it from guessing when the shipped ranking rejected a common word on purpose.</p></div>
     </div>
+    <h3>Whole documents and their amendments</h3>
+    <p>A record can be one part of a longer document, for example a past conversation. Each part names its source document and its position. When a lookup delivers a part, it also delivers the other active parts of that document, in order. A decision is often in a later turn, so the first part alone can miss it.</p>
+    <p>A later conversation can amend the decision. It repeats many rare words of the first one. So the lookup ranks the other documents with BM25, with the delivered document as the query. It adds the best document when its score is at least 1.5 times the next score. A delivery with documents holds at most 8,192 bytes. Records without a document keep the 2,048-byte limit.</p>
   </section>
 
   <section aria-labelledby="policy">

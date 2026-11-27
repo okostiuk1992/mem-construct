@@ -206,22 +206,40 @@ def query_preview(query: str) -> str:
     return PASTED_CONTENT_TAG.sub("", query).strip()[:FIRST_QUERY_PREVIEW]
 
 
+def delivery_cost(record: dict[str, Any]) -> int:
+    """Return the bytes that one record adds to a delivered record list.
+
+    UTF-8 bytes conservatively bound byte-tokenized text without a tokenizer download.
+    Each record adds its serialized size and two bytes of list separator. The sum over a
+    list equals the size of the serialized list, because the brackets take the place of
+    the last separator.
+    """
+    return len(json.dumps(record, ensure_ascii=True).encode()) + 2
+
+
 def delivery_bytes(records: list[dict[str, Any]]) -> int:
-    """Return the size of a delivery, as the recall budget counts it."""
-    return len(json.dumps(records, ensure_ascii=True).encode())
+    """Return the size of a delivered record list, as the recall budget counts it."""
+    return sum(delivery_cost(record) for record in records)
 
 
 def add_fitting_parts(
     delivered: list[dict[str, Any]], parts: list[dict[str, Any]]
-) -> None:
-    """Append each part that is not delivered yet while the delivery fits its budget."""
-    ids = {record["id"] for record in delivered}
+) -> list[dict[str, Any]]:
+    """Return the delivery with each new part that fits SOURCE_DELIVERY_BYTES, in order.
+
+    A part that does not fit is skipped, and a smaller later part can still fit.
+    """
+    kept = list(delivered)
+    ids = {record["id"] for record in kept}
+    used = delivery_bytes(kept)
     for part in parts:
-        if part["id"] in ids:
+        cost = delivery_cost(part)
+        if part["id"] in ids or used + cost > SOURCE_DELIVERY_BYTES:
             continue
-        if delivery_bytes([*delivered, part]) <= SOURCE_DELIVERY_BYTES:
-            delivered.append(part)
-            ids.add(part["id"])
+        kept.append(part)
+        ids.add(part["id"])
+        used += cost
+    return kept
 
 
 class Store:
@@ -1105,20 +1123,15 @@ class Store:
         cover: Sequence[str],
         budget_bytes: int | None = None,
     ) -> list[dict[str, Any]]:
-        # UTF-8 bytes conservatively bound byte-tokenized text without a tokenizer download.
-        budget = (recall_token_budget() if budget_bytes is None else budget_bytes) - 2
-
-        def size(record: dict[str, Any]) -> int:
-            # Add the list separator. The first record gets those two bytes back.
-            return len(json.dumps(record, ensure_ascii=True).encode()) + 2
+        budget = recall_token_budget() if budget_bytes is None else budget_bytes
 
         def fit(order: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
             kept: list[dict[str, Any]] = []
-            remaining = budget + 2
+            remaining = budget
             for record in order:
                 if len(kept) >= limit:
                     break
-                cost = size(record)
+                cost = delivery_cost(record)
                 if cost <= remaining:
                     kept.append(record)
                     remaining -= cost
@@ -1144,14 +1157,16 @@ class Store:
                 )
             }
             if direct or related:
-                candidates.append((record, direct, direct | related, size(record)))
+                candidates.append(
+                    (record, direct, direct | related, delivery_cost(record))
+                )
 
         def select_scopes(
             options: list[tuple[dict[str, Any], set[str], set[str], int]],
         ) -> tuple[list[dict[str, Any]], set[str]]:
             selected = []
             covered: set[str] = set()
-            remaining = budget + 2
+            remaining = budget
 
             for scope in cover:
                 if scope in covered:
@@ -1458,7 +1473,7 @@ class Store:
             dict.fromkeys(placed[r["id"]] for r in records if r["id"] in placed)
         )
         for source in sources:
-            add_fitting_parts(delivered, parts.get(source, []))
+            delivered = add_fitting_parts(delivered, parts.get(source, []))
 
         first = placed.get(records[0]["id"])
         if first is not None:
@@ -1468,7 +1483,7 @@ class Store:
             }
             linked = linked_source(first, texts)
             if linked is not None:
-                add_fitting_parts(delivered, parts[linked])
+                delivered = add_fitting_parts(delivered, parts[linked])
         return delivered
 
     def _count_in_scope_records(self, scopes: Sequence[str]) -> int:

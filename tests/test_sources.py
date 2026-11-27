@@ -1,6 +1,11 @@
+import json
 import unittest
 
-from mem_construct.memory.application.store import Store, delivery_bytes
+from mem_construct.memory.application.store import (
+    Store,
+    add_fitting_parts,
+    delivery_bytes,
+)
 from mem_construct.memory.domain.sources import (
     SOURCE_DELIVERY_BYTES,
     check_source,
@@ -42,6 +47,19 @@ class SourceRuleTests(unittest.TestCase):
             with self.subTest(source=source, part=part):
                 with self.assertRaises(ValueError):
                     check_source(source, part)
+
+    def test_the_delivery_size_is_the_size_of_the_serialized_list(self):
+        records = [{"id": n, "text": "é" * n, "example": None} for n in range(1, 4)]
+        size = len(json.dumps(records, ensure_ascii=True).encode())
+        self.assertEqual(delivery_bytes(records), size)
+
+    def test_a_part_that_does_not_fit_is_skipped_and_a_later_part_still_fits(self):
+        delivered = [{"id": 1, "text": "first"}]
+        long_part = {"id": 2, "text": "x" * SOURCE_DELIVERY_BYTES}
+        parts = [delivered[0], long_part, {"id": 3, "text": "last"}]
+        kept = add_fitting_parts(delivered, parts)
+        self.assertEqual([r["id"] for r in kept], [1, 3])
+        self.assertEqual(delivered, [{"id": 1, "text": "first"}])
 
     def test_the_link_needs_a_clear_margin_over_the_next_source(self):
         texts = {

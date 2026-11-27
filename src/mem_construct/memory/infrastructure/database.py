@@ -66,6 +66,7 @@ END;
 DISMISSED_TASKS = """SELECT task FROM dismissed_tasks
 UNION SELECT task FROM task_stops
  WHERE worked=0 AND task NOT IN (SELECT task FROM restored_tasks)"""
+DISMISSAL_TABLES = {"dismissed_tasks", "task_stops", "restored_tasks"}
 
 # The vector index is derived from active records. sources holds the digest of the text
 # that each vector encodes, so a changed example or embedder triggers a new vector.
@@ -86,6 +87,8 @@ class StoreSummary(TypedDict):
 
 def store_summary(folder: Path) -> StoreSummary:
     """Count the records of each status, the pending alias proposals, and pending verdicts.
+
+    A pending verdict proposal of a dismissed task does not count.
 
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
@@ -116,8 +119,16 @@ def store_summary(folder: Path) -> StoreSummary:
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
             ).fetchone()[0]
         if "proposed_outcomes" in tables:
+            # A dismissed task needs no verdict, so its proposal waits for no one.
+            # An older store has no dismissal tables and no dismissed task.
+            dismissal = (
+                f" AND task NOT IN ({DISMISSED_TASKS})"
+                if DISMISSAL_TABLES <= tables
+                else ""
+            )
             summary["pending_verdicts"] = db.execute(
                 "SELECT count(*) FROM proposed_outcomes WHERE status='pending'"
+                + dismissal
             ).fetchone()[0]
     finally:
         db.close()

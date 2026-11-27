@@ -3,6 +3,7 @@
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ from test_store import ProjectFixture
 from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
+    STORE_FILE,
     read_project,
     store_folder,
 )
@@ -787,6 +789,28 @@ class HandlerTests(ProjectFixture):
         reply = self.api("POST", "tasks/dismiss", {"task": "old", "dismissed": True})
         self.assertTrue(reply.json()["dismissed"])
         self.s.record_stop("nope", False)  # An unknown task is ignored.
+
+    def test_the_badge_skips_proposals_of_dismissed_tasks(self):
+        def pending() -> int:
+            return self.request("GET", "api/projects").json()[0]["pending_verdicts"]
+
+        self.s.propose_outcome("new", True, "Tests pass.")
+        self.s.propose_outcome("old", True, "Tests pass.")
+        self.assertEqual(pending(), 2)
+        self.s.dismiss_task("old", True)
+        self.assertEqual(pending(), 1)
+        self.s.record_stop("new", False)  # A chat-only task is dismissed.
+        self.assertEqual(pending(), 0)
+        self.s.dismiss_task("new", False)  # A restored task counts again.
+        self.assertEqual(pending(), 1)
+
+        # An older store has no dismissal tables and counts each proposal.
+        with sqlite3.connect(self.s.folder / STORE_FILE) as db:
+            db.executescript(
+                "DROP TABLE dismissed_tasks; DROP TABLE restored_tasks;"
+                " DROP TABLE task_stops;"
+            )
+        self.assertEqual(pending(), 2)
 
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])

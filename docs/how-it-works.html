@@ -297,7 +297,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>Worker</td><td><code>embedding/infrastructure/worker.py</code></td><td>Serves vectors of the pinned embedder on a private socket.</td></tr>
           <tr><td>Project</td><td><code>workspace/infrastructure/project.py</code></td><td>Selects <code>~/.local/state/mem-construct</code>, finds the store folder of a repository, and records the repository of a store.</td></tr>
           <tr><td>Settings</td><td><code>workspace/infrastructure/settings.py</code></td><td>Reads the frozen settings, the repository settings file, and the <code>MEMORY_*</code> settings in the environment.</td></tr>
-          <tr><td>Hooks</td><td><code>agents/interface/hooks.py</code></td><td>The prompt and stop hooks of Codex and Claude Code.</td></tr>
+          <tr><td>Hooks</td><td><code>agents/interface/hooks.py</code></td><td>The prompt, stop, and push hooks of Codex and Claude Code.</td></tr>
           <tr><td>MCP server</td><td><code>agents/interface/mcp_server.py</code></td><td>The MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
           <tr><td>Installer</td><td><code>agents/infrastructure/install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
           <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>

@@ -41,8 +41,15 @@ FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
 BEGIN, END = "# BEGIN mem-construct\n", "# END mem-construct\n"
 HOOK_MARKER = "Recall verified project memory"
 STOP_MARKER = "Check for project memory to submit"
+PUSH_MARKER = "Check for project memory to review"
 # The hook entries that install owns, by event. Each status message marks its entry.
-HOOK_MARKERS = {"UserPromptSubmit": HOOK_MARKER, "Stop": STOP_MARKER}
+HOOK_MARKERS = {
+    "UserPromptSubmit": HOOK_MARKER,
+    "Stop": STOP_MARKER,
+    "PostToolUse": PUSH_MARKER,
+}
+# The tool that each tool event of install watches. Both agents name the shell Bash.
+HOOK_MATCHERS = {"PostToolUse": "Bash"}
 # The name of the MCP server in the agent configuration. Agents show its tools under it.
 SERVER = "mem-construct"
 MCP_ARGS = ["-m", "mem_construct.cli", "mcp"]
@@ -186,6 +193,9 @@ class Agent:
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
     # CLAUDE_PROJECT_DIR, the folder where the session started.
     hook_args: tuple[str, ...] = ()
+    # The permission rule that limits the PostToolUse hook to a push. Codex has no
+    # such filter, so its hook runs after each shell command and checks the command.
+    push_filter: str | None = None
 
 
 AGENT_FILES = {
@@ -195,6 +205,7 @@ AGENT_FILES = {
         ".mcp.json",
         claude_server_text,
         ("--host", "claude"),
+        "Bash(git push *)",
     ),
 }
 AGENTS = tuple(AGENT_FILES)
@@ -202,12 +213,23 @@ AGENTS = tuple(AGENT_FILES)
 
 def memory_hook(agent: str, event: str) -> dict[str, object]:
     command = [sys.executable, "-m", "mem_construct.cli", "hook"]
-    return {
+    entry: dict[str, object] = {
         "type": "command",
         "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
         "statusMessage": HOOK_MARKERS[event],
         "timeout": 15,
     }
+    push_filter = AGENT_FILES[agent].push_filter
+    if event == "PostToolUse" and push_filter:
+        entry["if"] = push_filter
+    return entry
+
+
+def hook_group(agent: str, event: str) -> dict[str, object]:
+    group: dict[str, object] = {"hooks": [memory_hook(agent, event)]}
+    if event in HOOK_MATCHERS:
+        group["matcher"] = HOOK_MATCHERS[event]
+    return group
 
 
 def owns_event(doc: dict, event: str) -> bool:
@@ -249,7 +271,7 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
             groups.remove(group)
 
     if not placed:
-        groups.append({"hooks": [memory_hook(agent, event)]})
+        groups.append(hook_group(agent, event))
     if not groups:
         del hooks[event]
 

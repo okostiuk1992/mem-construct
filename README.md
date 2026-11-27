@@ -41,7 +41,7 @@ mem-construct install
 mem-construct doctor
 ```
 
-Open a new Codex session. Use `/hooks` to review and trust the two project memory hooks: the prompt hook and the stop hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `mem-construct uninstall` to remove the integration.
+Open a new Codex session. Use `/hooks` to review and trust the three project memory hooks: the prompt hook, the stop hook, and the push hook. Codex also requires project trust for project MCP configuration. The installer merges its entries into the project configuration. A second install replaces its entries where they are and keeps the order of the other entries. These files hold the path of the harness Python, so Git must not commit them. The installer adds them to `info/exclude` in the shared Git directory. This file applies to every worktree, and Git never commits it. Use `--no-git-exclude` to skip this step. `uninstall` removes the entries of the agents that it removes. The install result and `doctor` list in `not_ignored` each agent file that Git does not ignore. A tracked file stays in this list, because an exclude entry has no effect on it. Run `mem-construct uninstall` to remove the integration.
 
 ### Repository settings and worktrees
 
@@ -102,7 +102,9 @@ mem-construct install --link-command --git-hooks
 mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)
 ```
 
-The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
+The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine.
+
+When an agent pushes, the agent sees the `pre-push` output, but you do not. For that case, `install` adds a push hook to the agent configuration. It is a `PostToolUse` hook on the `Bash` tool. After a command that runs `git push`, it returns the reminder line as `systemMessage`, and the agent shows that message to you. Claude Code runs the hook only for `Bash(git push *)`. Codex has no such filter, so the hook runs after each shell command and returns at once for other commands. The push hook creates no store. It needs no `--git-hooks`. The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. `uninstall --git-hooks` removes the hooks.
 
 ### Maintain the catalog
 
@@ -182,7 +184,7 @@ mem-construct install --all-worktrees --agent all --profile guarded --catalog ~/
 
 For Claude Code, the installer writes two files in each worktree:
 
-- The prompt hook and the stop hook go into `.claude/settings.local.json`, the personal settings file.
+- The prompt hook, the stop hook, and the push hook go into `.claude/settings.local.json`, the personal settings file.
 - The MCP server goes into `.mcp.json`.
 
 The installer keeps the other entries in both files. It owns only the `mem-construct` server entry that has its `MEM_CONSTRUCT_INSTALL` marker. It refuses to replace a different `mem-construct` entry, and `uninstall` keeps that entry. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `mem-construct` entry out of your commits.

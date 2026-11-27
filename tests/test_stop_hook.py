@@ -11,7 +11,11 @@ from mcp.client.stdio import stdio_client
 
 from test_repository_install import RepositoryFixture, git, mcp_calls
 
-from mem_construct.agents.infrastructure.install import HOOK_MARKER, STOP_MARKER
+from mem_construct.agents.infrastructure.install import (
+    HOOK_MARKER,
+    PUSH_MARKER,
+    STOP_MARKER,
+)
 from mem_construct.memory.application.store import Store
 
 
@@ -227,17 +231,27 @@ class StopHookInstallTests(RepositoryFixture):
     def test_install_writes_both_hooks_for_both_agents(self):
         run = self.cli(self.main, "install", "--agent", "all")
         self.assertEqual(run.returncode, 0, run.stderr)
-        for path, args in (
-            (self.main / ".codex/hooks.json", ""),
-            (self.main / ".claude/settings.local.json", " --host claude"),
+        for path, args, push_filter in (
+            (self.main / ".codex/hooks.json", "", None),
+            (
+                self.main / ".claude/settings.local.json",
+                " --host claude",
+                "Bash(git push *)",
+            ),
         ):
             hooks = self.hooks(path)
-            self.assertEqual(sorted(hooks), ["Stop", "UserPromptSubmit"])
+            self.assertEqual(sorted(hooks), ["PostToolUse", "Stop", "UserPromptSubmit"])
             [prompt] = hooks["UserPromptSubmit"][0]["hooks"]
             [stop] = hooks["Stop"][0]["hooks"]
+            [tool_group] = hooks["PostToolUse"]
+            [push] = tool_group["hooks"]
             self.assertEqual(prompt["statusMessage"], HOOK_MARKER)
             self.assertEqual(stop["statusMessage"], STOP_MARKER)
+            self.assertEqual(push["statusMessage"], PUSH_MARKER)
+            self.assertEqual(tool_group["matcher"], "Bash")
+            self.assertEqual(push.get("if"), push_filter)
             self.assertEqual(stop["command"], prompt["command"])
+            self.assertEqual(push["command"], prompt["command"])
             self.assertTrue(stop["command"].endswith("mem_construct.cli hook" + args))
         self.cli(self.main, "uninstall")
         self.assertFalse((self.main / ".codex/hooks.json").exists())

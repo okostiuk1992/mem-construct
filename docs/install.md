@@ -15,6 +15,7 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
 | Prompt hook | An agent hook that runs on each user prompt. It labels the task and gives the agent the verified records for it. |
 | Stop hook | An agent hook that runs when the agent ends a turn. With the `guarded` profile, it asks the agent once per task to submit what a test proved. |
+| Push hook | An agent `PostToolUse` hook that runs after a shell command of the agent. After `git push`, it shows you the reminder line. |
 | MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | Optional `post-merge`, `post-checkout`, and `pre-push` hooks. They print one line when records or catalog work wait for you. |
@@ -145,7 +146,7 @@ Make sure that `problems` is empty. Each worktree must show `codex` and `claude`
 
 ### 7. Approve the hook and the MCP server in each agent
 
-- **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook and the stop hook. Trust the project, so that Codex loads its MCP configuration.
+- **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook, the stop hook, and the push hook. Trust the project, so that Codex loads its MCP configuration.
 - **Claude Code:** Open a new interactive session. Approve the `mem-construct` server from `.mcp.json`.
 
 The installer does not approve these items for you.

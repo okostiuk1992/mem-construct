@@ -211,3 +211,99 @@ class ReminderTests(RepositoryFixture):
             for repo, ref in ((remote, "main"), (self.main, "HEAD"))
         ]
         self.assertEqual(heads[0], heads[1])
+
+
+class PushHookTests(RepositoryFixture):
+    """The PostToolUse hook shows the reminder to the user after an agent push."""
+
+    def setUp(self):
+        super().setUp()
+        self.cli(self.main, "install", "--agent", "all")
+
+    def tool(self, command, host="codex", tool="Bash", cwd=None):
+        # The fields that both agents send to a PostToolUse hook.
+        request = {
+            "session_id": "s1",
+            "turn_id": "turn-1",
+            "transcript_path": None,
+            "cwd": str(cwd or self.main),
+            "hook_event_name": "PostToolUse",
+            "tool_name": tool,
+            "tool_use_id": "call-1",
+            "tool_input": {"command": command},
+            "tool_response": {"stdout": "", "stderr": ""},
+        }
+        args = ("--host", "claude") if host == "claude" else ()
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.main)}
+        return self.cli(
+            cwd or self.main, "hook", *args, stdin=json.dumps(request), env=env
+        )
+
+    def wait_for_review(self):
+        with patch.dict(os.environ, {"MEMORY_STATE": self.env["MEMORY_STATE"]}):
+            apply_settings(self.main)
+            store = Store(self.main)
+        store.start("t", "Fix the ledger.")
+        store.submit("t", "New rule.", "Seen.", ["unknown"])
+
+    def test_a_push_shows_the_reminder_to_the_user(self):
+        self.wait_for_review()
+        for host in ("codex", "claude"):
+            for command in (
+                "git push",
+                "git -C ../main push -q origin HEAD:main",
+                "make test && /usr/bin/git push --force-with-lease",
+                "GIT_TRACE=1 git push",
+            ):
+                run = self.tool(command, host=host)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                reply = json.loads(run.stdout)
+                self.assertEqual(list(reply), ["systemMessage"])
+                self.assertIn("1 candidates to review", reply["systemMessage"])
+
+    def test_other_commands_and_tools_get_no_reply(self):
+        self.wait_for_review()
+        for command in (
+            "git status",
+            "git commit -m 'push the fix'",
+            "echo git push",
+            "git log; echo push",
+            "unclosed 'quote",
+        ):
+            run = self.tool(command)
+            self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        run = self.tool("git push", tool="apply_patch")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+
+    def test_a_push_without_waiting_work_or_store_gets_no_reply(self):
+        run = self.tool("git push")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        state = self.base / "other-state"
+        request = {
+            "cwd": str(self.main),
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git push"},
+        }
+        run = self.cli(
+            self.main,
+            "hook",
+            stdin=json.dumps(request),
+            env={**self.env, "MEMORY_STATE": str(state)},
+        )
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        self.assertFalse(state.exists())
+
+    def test_an_invalid_request_never_fails(self):
+        for request in (
+            {"hook_event_name": "PostToolUse", "tool_name": "Bash"},
+            {
+                "hook_event_name": "PostToolUse",
+                "cwd": str(self.main),
+                "tool_name": "Bash",
+                "tool_input": {"command": ["git", "push"]},
+            },
+        ):
+            run = self.cli(self.main, "hook", stdin=json.dumps(request))
+            self.assertEqual((run.returncode, run.stdout), (0, ""))
+            self.assertTrue(run.stderr)

@@ -1,4 +1,4 @@
-"""Answer the prompt hook and the stop hook of Codex and Claude Code.
+"""Answer the prompt, stop, and push hooks of Codex and Claude Code.
 
 A hook sends one JSON request. This module checks the request, calls the store, and
 returns the reply for the agent.
@@ -6,6 +6,7 @@ returns the reply for the agent.
 
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
@@ -20,6 +21,7 @@ from mem_construct.workspace.infrastructure.settings import (
     submit_reminder_setting,
 )
 from mem_construct.memory.application.store import RecallResult, Store
+from mem_construct.memory.interface.review import reminder
 
 RULE_USE = (
     "A matching rule or example reference completes that lookup. Apply it and test. "
@@ -117,6 +119,12 @@ class StopRequest(TypedDict):
     stop_hook_active: bool
 
 
+class ToolRequest(TypedDict):
+    cwd: str
+    tool_name: str
+    command: str | None
+
+
 def nonblank(value: object) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip())
 
@@ -163,6 +171,72 @@ def parse_stop_request(value: object) -> StopRequest:
     if not isinstance(active, bool):
         raise ValueError("stop_hook_active must be true or false.")
     return StopRequest(cwd=cwd, session_id=session_id, stop_hook_active=active)
+
+
+def parse_tool_request(value: object) -> ToolRequest:
+    if not isinstance(value, dict):
+        raise ValueError("The hook request must be a JSON object.")
+    cwd, tool_name = value.get("cwd"), value.get("tool_name")
+    tool_input = value.get("tool_input")
+    if not nonblank(cwd):
+        raise ValueError("The hook request needs a working directory.")
+    if not isinstance(tool_name, str):
+        raise ValueError("The hook request needs a tool name.")
+    if not isinstance(tool_input, dict):
+        raise ValueError("The hook tool input must be a JSON object.")
+    # Only a shell command can push. Other tools send other input fields.
+    command = tool_input.get("command") if tool_name == "Bash" else None
+    if command is not None and not isinstance(command, str):
+        raise ValueError("The hook shell command must be a string.")
+    return ToolRequest(cwd=cwd, tool_name=tool_name, command=command)
+
+
+# These words end one command in a shell line. Options before them belong to it.
+COMMAND_SEPARATORS = {"&&", "||", ";", "|", "&"}
+# These Git options take the next word as their value.
+GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+
+
+def runs_git_push(command: str) -> bool:
+    """Whether a shell line runs git push. A line that shlex cannot split is not one."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+
+    # Each command starts at the line start or after a separator. Skip variable
+    # assignments before the program name, as in GIT_TRACE=1 git push.
+    starts = [0] + [i + 1 for i, word in enumerate(words) if word in COMMAND_SEPARATORS]
+    for index in starts:
+        while index < len(words) and "=" in words[index]:
+            index += 1
+        if index >= len(words) or Path(words[index]).name != "git":
+            continue
+        index += 1
+        # The first word after the Git options is the subcommand.
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in GIT_VALUE_OPTIONS else 1
+        if index < len(words) and words[index] == "push":
+            return True
+    return False
+
+
+def push_hook(request: object, *, host: str = "codex") -> str | None:
+    """Return the line about the work that waits for review after a push, or None.
+
+    The agent sees the output of the pre-push Git hook, but the user does not. The
+    agent shows this reply to the user. The hook creates no store.
+    """
+    payload = parse_tool_request(request)
+    command = payload["command"]
+    if command is None or not runs_git_push(command):
+        return None
+
+    project = hook_project(host, payload["cwd"])
+    if not store_exists(project):
+        return None
+    apply_settings(project)
+    return reminder(Store(project, vectors=False)) or None
 
 
 def hook_task(session_id: str) -> str:
@@ -263,8 +337,16 @@ def is_stop_request(request: object) -> bool:
     return isinstance(request, dict) and request.get("hook_event_name") == "Stop"
 
 
+def is_tool_request(request: object) -> bool:
+    return isinstance(request, dict) and request.get("hook_event_name") == "PostToolUse"
+
+
 def answer_hook(request: object, *, host: str) -> dict[str, object] | None:
-    """Return the JSON reply to a prompt or stop hook, or None when there is no reply."""
+    """Return the JSON reply to a hook, or None when there is no reply."""
+    if is_tool_request(request):
+        line = push_hook(request, host=host)
+        # The agent shows systemMessage to the user, not to the model.
+        return {"systemMessage": line} if line else None
     if is_stop_request(request):
         reason = stop_hook(request, host=host)
         return {"decision": "block", "reason": reason} if reason else None

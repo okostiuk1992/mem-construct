@@ -34,7 +34,7 @@ from mem_construct.agents.infrastructure.install import (
     cli_command,
     command_state,
     install_repository,
-    installed,
+    installation_status,
     not_ignored,
     profile_problems,
     worktrees,
@@ -649,13 +649,16 @@ def run_trace(c: StoreCommand) -> object:
     return c.store.trace_tables()
 
 
-def worktree_state(root: Path) -> dict[str, object]:
+def worktree_state(root: Path, problems: list[str]) -> dict[str, object]:
     """Report each agent, and the files of installed agents that Git would commit."""
     state: dict[str, object] = {"path": str(root)}
     present = []
     for agent in AGENTS:
-        state[agent] = installed(root, agent)
-        if state[agent]:
+        installed, error = installation_status(root, agent)
+        state[agent] = installed
+        if error is not None:
+            problems.append(f"Could not check {agent} in {root}. {error}")
+        if installed:
             present.append(agent)
     state["not_ignored"] = not_ignored(agent_paths(root, tuple(present)))
     return state
@@ -666,6 +669,9 @@ def run_doctor(c: StoreCommand) -> object:
     found = None if c.settings_error else read_settings(store.folder)
     effective = {k: os.environ[k] for k in PROFILE_SETTINGS if k in os.environ}
     path = store.folder / SETTINGS_FILE
+    problems = profile_problems(effective, store.root)
+    states = [worktree_state(root, problems) for root in worktrees(c.args.project)]
+    current = next((state for state in states if state["path"] == str(store.root)), {})
 
     return {
         "root": str(store.root),
@@ -694,13 +700,11 @@ def run_doctor(c: StoreCommand) -> object:
         },
         # The same checks as install: the catalog, sqlite-vec, and the worker.
         "command": cli_command(),
-        **command_state(
-            tuple(agent for agent in AGENTS if installed(store.root, agent))
-        ),
-        "problems": profile_problems(effective, store.root),
+        **command_state(tuple(agent for agent in AGENTS if current.get(agent))),
+        "problems": problems,
         "warnings": catalog_warnings(effective, store.root),
         "pending_aliases": len(store.alias_proposals()),
-        "worktrees": [worktree_state(root) for root in worktrees(c.args.project)],
+        "worktrees": states,
     }
 
 

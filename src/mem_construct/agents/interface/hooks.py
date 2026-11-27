@@ -269,7 +269,7 @@ def hook_project(host: str, cwd: str) -> str:
 def hook(request: object, *, host: str = "codex") -> str:
     payload = parse_hook_request(request)
     prompt = payload["prompt"]
-    if host == "codex" and prompt.startswith(CODEX_SUGGESTION_PREFIX):
+    if host == "codex" and " ".join(prompt.split()).startswith(CODEX_SUGGESTION_PREFIX):
         return ""
 
     task = hook_task(payload["session_id"])

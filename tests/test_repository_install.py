@@ -487,7 +487,11 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(json.loads(standalone.read_text())["hooks"], {"Stop": []})
         self.assertIn("# Keep the project hook.", installed)
 
-        config.write_text(installed.replace("timeout = 15", "timeout = 99"))
+        config.write_text(
+            installed.replace("timeout = 15", "timeout = 99").replace(
+                'matcher = "Bash"', 'matcher = "Read"'
+            )
+        )
         run = self.cli(self.main, "install")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(tomllib.loads(config.read_text()), doc)
@@ -557,6 +561,54 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(tomllib.loads(config.read_text()), original_config)
         self.assertEqual(json.loads(standalone.read_text()), original)
 
+    def test_codex_reinstall_repairs_the_matcher_of_a_memc_group(self) -> None:
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        path = self.main / ".codex/hooks.json"
+        doc = json.loads(path.read_text())
+        group = doc["hooks"]["PostToolUse"][0]
+        del group["matcher"]
+        path.write_text(json.dumps(doc))
+
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertFalse(doctor["worktrees"][0]["codex"])
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        group["matcher"] = "Bash"
+        self.assertEqual(json.loads(path.read_text()), doc)
+
+    def test_codex_reinstall_protects_the_matcher_of_a_shared_group(self) -> None:
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        path = self.main / ".codex/hooks.json"
+        doc = json.loads(path.read_text())
+        group = doc["hooks"]["PostToolUse"][0]
+        external = {"type": "command", "command": "echo project"}
+        group["hooks"].append(external)
+        path.write_text(json.dumps(doc))
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(path.read_text()), doc)
+
+        group["matcher"] = "Read"
+        before = json.dumps(doc)
+        path.write_text(before)
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("shared PostToolUse group with a different matcher", run.stderr)
+        self.assertIn("matcher 'Bash'", run.stderr)
+        self.assertEqual(path.read_text(), before)
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertFalse(doctor["worktrees"][0]["codex"])
+        self.assertIn("shared PostToolUse group", " ".join(doctor["problems"]))
+
+        run = self.cli(self.main, "uninstall")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            json.loads(path.read_text())["hooks"]["PostToolUse"],
+            [{"matcher": "Read", "hooks": [external]}],
+        )
+
     def test_codex_install_refuses_mixed_hook_formats_before_writing(self) -> None:
         config = self.linked / ".codex/config.toml"
         config.parent.mkdir()
@@ -581,6 +633,17 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertFalse((self.main / ".codex").exists())
         self.assertFalse((self.main / ".mcp.json").exists())
         self.assertFalse(self.folder.exists())
+
+        run = self.cli(self.main, "doctor")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        doctor = json.loads(run.stdout)
+        linked = next(
+            w for w in doctor["worktrees"] if Path(w["path"]).resolve() == self.linked.resolve()
+        )
+        self.assertFalse(linked["codex"])
+        problem = next(p for p in doctor["problems"] if "both define Codex hooks" in p)
+        self.assertIn(str(config), problem)
+        self.assertIn(str(standalone), problem)
 
     def test_codex_uninstall_removes_owned_hooks_from_both_formats(self) -> None:
         config = self.main / ".codex/config.toml"

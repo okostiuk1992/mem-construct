@@ -12,7 +12,6 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -191,7 +190,6 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
 class Agent:
     hook_file: str
     server_file: str
-    server_text: Callable[[Path, bool], str | None]
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
     # CLAUDE_PROJECT_DIR, the folder where the session started.
     hook_args: tuple[str, ...] = ()
@@ -201,11 +199,10 @@ class Agent:
 
 
 AGENT_FILES = {
-    "codex": Agent(".codex/hooks.json", ".codex/config.toml", codex_server_text),
+    "codex": Agent(".codex/hooks.json", ".codex/config.toml"),
     "claude": Agent(
         ".claude/settings.local.json",
         ".mcp.json",
-        claude_server_text,
         ("--host", "claude"),
         "Bash(git push *)",
     ),
@@ -225,13 +222,6 @@ def memory_hook(agent: str, event: str) -> dict[str, object]:
     if event == "PostToolUse" and push_filter:
         entry["if"] = push_filter
     return entry
-
-
-def hook_group(agent: str, event: str) -> dict[str, object]:
-    group: dict[str, object] = {"hooks": [memory_hook(agent, event)]}
-    if event in HOOK_MATCHERS:
-        group["matcher"] = HOOK_MATCHERS[event]
-    return group
 
 
 def owns_event(doc: dict, event: str) -> bool:
@@ -256,6 +246,7 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
     ):
         raise ValueError(f"{path} has an invalid {event} hook list.")
     replacement = memory_hook(agent, event)
+    matcher = HOOK_MATCHERS.get(event)
     placed = remove
     empty_groups = []
     for group_index, group in enumerate(groups):
@@ -267,6 +258,13 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
             if placed:
                 obsolete.append(index)
             else:
+                if matcher is not None and group.get("matcher") != matcher:
+                    if not all(is_memory_hook(hook, event) for hook in entries):
+                        raise ValueError(
+                            f"{path} has a shared {event} group with a different matcher. "
+                            f"Move the memc hook to a separate group with matcher {matcher!r}."
+                        )
+                    group["matcher"] = matcher
                 if entry != replacement:
                     del entries[index]
                     entries.insert(index, replacement)
@@ -279,7 +277,10 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
         del groups[index]
 
     if not placed:
-        groups.append(hook_group(agent, event))
+        new_group: dict[str, object] = {"hooks": [replacement]}
+        if matcher is not None:
+            new_group["matcher"] = matcher
+        groups.append(new_group)
     if empty_groups and not groups:
         del hooks[event]
 
@@ -369,19 +370,17 @@ def integration(
         if name == "codex":
             files.update(codex_integration(server, hooks, remove))
         else:
-            files[server] = agent.server_text(server, remove)
+            files[server] = claude_server_text(server, remove)
             files[hooks] = hook_text(hooks, name, remove, json_object(hooks))
     return {path: text for path, text in files.items() if not unchanged(path, text)}
 
 
-def installed(root: Path, agent: str) -> bool:
-    """Whether install has nothing to change for the agent in this worktree."""
+def installation_status(root: Path, agent: str) -> tuple[bool, str | None]:
+    """Report whether install has changes to make and why a check failed."""
     try:
-        return not integration(root, agents=(agent,))
-    except (ValueError, OSError):
-        # integration rejects a conflict, an unreadable file, and files that are not
-        # agent configuration.
-        return False
+        return not integration(root, agents=(agent,)), None
+    except (ValueError, OSError) as error:
+        return False, str(error)
 
 
 def agent_files(agent: str) -> tuple[str, str]:

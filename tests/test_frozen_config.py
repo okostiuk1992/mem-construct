@@ -18,6 +18,7 @@ from mem_construct.workspace.infrastructure.settings import (
     settings_text,
 )
 from mem_construct.memory.application.store import MODE, Store
+from mem_construct.memory.domain.sources import LINK_MARGIN, SOURCE_DELIVERY_BYTES
 
 FROZEN = json.loads(
     (resources.files("mem_construct") / "frozen-config.json").read_text()
@@ -34,6 +35,11 @@ class FrozenConfigTests(unittest.TestCase):
         self.assertEqual(
             VECTOR_MIN_SIMILARITY, defaults["MEMORY_VECTOR_MIN_SIMILARITY"]
         )
+
+    def test_the_source_delivery_comes_from_the_frozen_file(self):
+        delivery = FROZEN["source_delivery"]
+        self.assertEqual(SOURCE_DELIVERY_BYTES, delivery["delivery_bytes"])
+        self.assertEqual(LINK_MARGIN, delivery["link_margin"])
 
     def test_the_frozen_settings_are_profile_settings(self):
         # MEMORY_MODE selects the task mode, not a stored setting.

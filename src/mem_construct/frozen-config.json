@@ -1,16 +1,24 @@
 {
   "version": 1,
   "name": "harness-filenames+minilm-l6-guarded",
-  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision. Phase 5 compares it with other memory systems. It is not the default.",
-  "frozen": "2026-11-24",
-  "code_commit": "6d123d75a05bb1465bb3e72d4a07e54862dc703b",
-  "tag": "frozen/guarded-2026-11-24",
-  "previous": {
-    "frozen": "2026-11-21",
-    "code_commit": "cb444d995d09546f0d0477c9b51a44ae7e36e27d",
-    "tag": "frozen/guarded-2026-11-21",
-    "note": "This freeze left MEMORY_INITIAL_SKIP unset and used learned. Reports that name this tag used that rule. The evidence entries offline, live_against_learned and long_run come from this freeze."
-  },
+  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision and the source delivery of the 2026-11-27 decision. Phase 5 compares it with other memory systems. It is not the default.",
+  "frozen": "2026-11-27",
+  "code_commit": "3f00440d5e9a383ae33a0151981e0324243bcf02",
+  "tag": "frozen/guarded-sources-2026-11-27",
+  "previous": [
+    {
+      "frozen": "2026-11-24",
+      "code_commit": "6d123d75a05bb1465bb3e72d4a07e54862dc703b",
+      "tag": "frozen/guarded-2026-11-24",
+      "note": "This freeze delivered one lookup within 2,048 bytes and had no source records. Reports that name this tag, T1, T2, E1 and E2 among them, used it."
+    },
+    {
+      "frozen": "2026-11-21",
+      "code_commit": "cb444d995d09546f0d0477c9b51a44ae7e36e27d",
+      "tag": "frozen/guarded-2026-11-21",
+      "note": "This freeze left MEMORY_INITIAL_SKIP unset and used learned. Reports that name this tag used that rule. The evidence entries offline, live_against_learned and long_run come from this freeze."
+    }
+  ],
   "settings": {
     "MEMORY_MODE": "domain",
     "MEMORY_CLASSIFIER": "rules-modules",
@@ -23,6 +31,11 @@
   "defaults_in_use": {
     "MEMORY_VECTOR_MIN_SIMILARITY": 0.35,
     "MEMORY_RECALL_TOKEN_BUDGET": 2048
+  },
+  "source_delivery": {
+    "delivery_bytes": 8192,
+    "link_margin": 1.5,
+    "note": "A record with a source delivers the other active parts of its source, in part order. The first delivered source then adds the source that it links to with BM25, when the best score is at least link_margin times the next score. A delivery with sources holds at most delivery_bytes serialized bytes. Records without a source keep MEMORY_RECALL_TOKEN_BUDGET."
   },
   "models": {
     "embedder": "sentence-transformers/all-MiniLM-L6-v2@1110a243fdf4706b3f48f1d95db1a4f5529b4d41",
@@ -37,7 +50,10 @@
     "sqlite_vec": "v0.1.9",
     "transformers": "5.23.0",
     "torch": "2.15.0",
-    "extras": ["laya", "vectors"]
+    "extras": [
+      "laya",
+      "vectors"
+    ]
   },
   "evidence": {
     "offline": {
@@ -81,6 +97,22 @@
         "runs/screen3b-skip-learned/report.json",
         "runs/screen3b-skip-empty/report.json",
         "results/finalist-screens.md"
+      ]
+    },
+    "source_delivery_against_one_lookup": {
+      "runs": "sde-bench, 61 tasks x 2 attempts per arm, gpt-6.2-sol, harness prototypes of MemConstruct 3738cf6. E1 compared the expanded arm with one lookup. E2 compared the linked arm with the expanded arm in one session.",
+      "solved": "122/122 in every arm",
+      "corrections_per_task": "one lookup 0.320 (E1) -> expanded 0.131 -> linked 0.049 (E2)",
+      "linked_against_expanded": "-0.082 corrections per task (95% -0.164 to -0.016), fewer on 5 tasks and more on 0",
+      "expanded_against_one_lookup": "-0.197 corrections per task (95% -0.303 to -0.098), uncached input per solved task -26.7% (95% -36.2% to -15.5%)",
+      "linked_against_bm25": "-0.016 corrections per task (95% -0.049 to 0.000), uncached input per solved task -49.5% (95% -53.6% to -45.0%)",
+      "product_replay": "A replay of 3f00440 on all 61 tasks delivers the same sources and the same 63 whole decision documents as the E2 linked arm. One task, boltons-listmerge-001, sends 465 fewer bytes, because the product counts serialized bytes.",
+      "unchanged_deliveries": "make live-deliveries, make screen-built and make eval-retrieval deliver the same records before and after 3f00440. Their records have no source, so the earlier evidence entries still apply.",
+      "decision": "On 2026-11-27 the user approved the source delivery and the link for the frozen configuration. A live sde-bench run of the frozen configuration has not run yet.",
+      "sources": [
+        "results/e1-2026-11-26.md",
+        "results/e2-2026-11-26.md",
+        "results/e2-e1-t2-summary.json"
       ]
     }
   }

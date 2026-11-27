@@ -137,6 +137,10 @@ memc install --all-worktrees --agent all --profile guarded \
 
 The installer checks the catalog, sqlite-vec, and the worker before it writes. If a check fails, it changes no file. It adds its agent files to `info/exclude`, so Git does not commit them.
 
+For Codex, the installer uses `.codex/config.toml` when it already defines hooks. Otherwise, it uses `.codex/hooks.json`.
+If both files define hooks in a worktree, the installer stops before it writes.
+Consolidate the hook definitions into one file before you retry.
+
 ### 6. Check the install
 
 ```sh

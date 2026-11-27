@@ -112,7 +112,9 @@ def prepare_judge(store: Store, task: str) -> PreparedJudge:
     assessment_context = evidence["assessment_context"]
     commits = (
         store.commits_since(
-            start, worktree_root=assessment_context.get("worktree_root")
+            start,
+            worktree_root=assessment_context.get("worktree_root"),
+            end=evidence["review_commit"] or "HEAD",
         )
         if start and start != "unborn"
         else ""

@@ -35,12 +35,13 @@ class StopHookFixture(RepositoryFixture):
         env=None,
         text: str = "Fix the billing rounding.",
         cwd=None,
+        turn: str = "turn-1",
     ) -> None:
         cwd = cwd or self.main
         request = {
             "cwd": str(cwd),
             "session_id": session,
-            "turn_id": "turn-1",
+            "turn_id": turn,
             "hook_event_name": "UserPromptSubmit",
             "prompt": text,
             "transcript_path": None,
@@ -339,6 +340,131 @@ class AgentVerdictTests(StopHookFixture):
         self.assertEqual([error for error, _ in replies], [False, True])
         self.change()
         self.assertEqual(self.stop().stdout, "")
+
+    def review_store(self):
+        store = Store(self.main, self.base / "state", vectors=False)
+        self.addCleanup(store.close)
+        return store
+
+    def requested_review(self, turn: str = "turn-1"):
+        run = self.stop(turn_id=turn)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        reply = json.loads(run.stdout)
+        self.assertEqual(reply["decision"], "block")
+        return (
+            reply["reason"]
+            .split("propose_verdict tool once with task ", 1)[1]
+            .split(",")[0]
+        )
+
+    def test_refinement_updates_one_review_and_commit_and_push_keep_it_actionable(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        review = self.requested_review()
+        self.assertEqual(review, "s1")
+        store.propose_outcome(review, True, "First checks pass.")
+        original_context = store.assessment_context(review)
+
+        self.prompt(turn="refinement", text="Refine billing rounding.")
+        (self.main / "billing.py").write_text("ROUND = 3\n")
+        self.assertEqual(self.requested_review("refinement"), review)
+        self.assertEqual(self.stop(turn_id="refinement").stdout, "")
+        self.assertTrue(store.verdict_proposals()[0]["stale"])
+        store.propose_outcome(review, True, "Refined checks pass.")
+        with self.assertRaisesRegex(ValueError, "The change set changed"):
+            store.propose_outcome(
+                review, False, "Old checks failed.", assessment_context=original_context
+            )
+
+        self.prompt(turn="commit", text="Commit this change.")
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Billing")
+        self.assertEqual(self.stop(turn_id="commit").stdout, "")
+        self.prompt(turn="push", text="Push this commit.")
+        remote = self.base / "remote.git"
+        git("init", "-q", "--bare", str(remote))
+        git("-C", str(self.main), "push", "-q", str(remote), "HEAD:refs/heads/main")
+        self.assertEqual(self.stop(turn_id="push").stdout, "")
+        [pending] = store.verdict_proposals()
+        self.assertFalse(pending["stale"])
+        self.assertEqual(pending["evidence"], "Refined checks pass.")
+        store.decide_verdict(review, "confirm")
+
+    def test_followup_after_commit_opens_a_distinct_pending_review(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        original = self.requested_review()
+        store.propose_outcome(original, True, "Billing checks pass.")
+        # A user commit can occur outside the conversation.
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Billing")
+        self.prompt(turn="followup", text="Add shipping fees.")
+        (self.main / "shipping.py").write_text("FEE = 3\n")
+        followup = self.requested_review("followup")
+        self.assertNotEqual(followup, original)
+        self.assertEqual(self.stop(turn_id="followup").stdout, "")
+        _, [reply] = self.tools(
+            self.on,
+            [
+                {
+                    "task": followup,
+                    "verdict": "pass",
+                    "evidence": "Shipping checks pass.",
+                }
+            ],
+        )
+        self.assertFalse(reply[0], reply[1])
+        tasks = {item["id"]: item for item in store.task_list()}
+        self.assertEqual(set(tasks), {original, followup})
+        self.assertEqual(tasks[followup]["first_query"], "Add shipping fees.")
+        for item in tasks.values():
+            self.assertFalse(item["chat_only"])
+            proposal = item["proposed_verdict"]
+            self.assertIsNotNone(proposal)
+            self.assertEqual(proposal["status"], "pending")
+            self.assertFalse(proposal["stale"])
+        store.decide_verdict(original, "confirm")
+        store.decide_verdict(followup, "confirm")
+        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+
+    def test_followup_after_decision_preserves_the_earlier_outcome(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        original = self.requested_review()
+        store.propose_outcome(original, True, "Original checks pass.")
+        store.decide_verdict(original, "confirm")
+        self.prompt(turn="followup", text="Add another rounding mode.")
+        (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
+        followup = self.requested_review("followup")
+        self.assertNotEqual(followup, original)
+        store.propose_outcome(followup, False, "The new test fails.")
+        store.decide_verdict(followup, "confirm")
+        self.assertEqual(
+            store.task_verdict_history(original)[0]["evidence"], "Original checks pass."
+        )
+        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+
+    def test_edit_and_commit_in_one_turn_opens_a_review(self):
+        self.prompt()
+        self.change()
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "New billing change")
+
+        review = self.requested_review()
+        store = self.review_store()
+        store.propose_outcome(review, True, "Billing checks pass.")
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
+
+    def test_commit_of_a_preexisting_worktree_change_opens_no_review(self):
+        self.change()
+        self.prompt()
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
+        self.assertEqual(self.stop().stdout, "")
+        self.assertEqual(self.review_store().verdict_proposals(), [])
 
     def test_the_tool_is_on_by_default_and_can_be_off(self):
         names, _ = self.tools(self.env)

@@ -88,8 +88,10 @@ from mem_construct.workspace.infrastructure.project import (
     code_snapshot,
     git,
     git_common_dir,
+    is_ancestor,
     record_project,
     store_folder,
+    worktree_content,
 )
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
@@ -973,6 +975,154 @@ class Store:
                 "INSERT OR IGNORE INTO verdict_reminders(task) VALUES(?)", (task,)
             )
             return added.rowcount == 1
+
+    def record_review_turn(self, task: str, session: str, turn: str) -> None:
+        """Capture the contents that precede a prompt, once per turn."""
+        if self.db.execute(
+            "SELECT 1 FROM review_turns WHERE session=? AND turn=?", (session, turn)
+        ).fetchone():
+            return
+        content = worktree_content(self.root)
+        with self.db:
+            self.db.execute(
+                """INSERT OR IGNORE INTO review_turns(task,session,turn,head,committed_tree,tree)
+                VALUES(?,?,?,?,?,?)""",
+                (
+                    task,
+                    session,
+                    turn,
+                    content.head,
+                    content.committed_tree,
+                    content.tree,
+                ),
+            )
+
+    def _latest_review_turn(self, task: str, session: str) -> sqlite3.Row | None:
+        return self.db.execute(
+            """SELECT h.rowid AS revision,h.turn,r.head,r.committed_tree,r.tree,r.requested
+            FROM host_turns h LEFT JOIN review_turns r ON r.session=h.session AND r.turn=h.turn
+            WHERE h.task=? AND h.session=? ORDER BY h.rowid DESC LIMIT 1""",
+            (task, session),
+        ).fetchone()
+
+    def claim_change_review(
+        self, task: str, session: str, turn: str | None
+    ) -> str | None:
+        """Request one assessment for a changed tree at the end of a turn."""
+        before = self._latest_review_turn(task, session)
+        if before is not None and turn is not None and before["turn"] != turn:
+            return None
+        if before is None or before["tree"] is None:
+            return task if self.claim_verdict_reminder(task) else None
+        if before["requested"]:
+            return None
+
+        after = worktree_content(self.root)
+        if before["head"] not in (after.head, "unborn") and not is_ancestor(
+            self.root, before["head"], after.head
+        ):
+            return None
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            current = self._latest_review_turn(task, session)
+            if current != before:
+                return None
+            latest = self.db.execute(
+                """SELECT r.*,p.status,o.task IS NOT NULL AS decided
+                FROM change_reviews r LEFT JOIN proposed_outcomes p ON p.task=r.task
+                LEFT JOIN outcomes o ON o.task=r.task
+                WHERE r.source_task=? ORDER BY r.rowid DESC LIMIT 1""",
+                (task,),
+            ).fetchone()
+
+            if latest and latest["turn_revision"] >= before["revision"]:
+                return None
+            committed = None
+            if latest:
+                committed = latest["commit_hash"]
+                if not committed:
+                    if latest["tree"] == before["committed_tree"]:
+                        committed = before["head"]
+                    elif latest["tree"] == after.committed_tree:
+                        committed = after.head
+                    if committed:
+                        self.db.execute(
+                            "UPDATE change_reviews SET commit_hash=? WHERE task=?",
+                            (committed, latest["task"]),
+                        )
+
+            if before["tree"] == after.tree or (
+                latest and latest["tree"] == after.tree
+            ):
+                return None
+
+            if latest:
+                decided = latest["decided"] or latest["status"] not in (None, "pending")
+                separate = (
+                    committed or decided or before["tree"] == before["committed_tree"]
+                )
+                review = (
+                    self._create_followup_review(task, before["head"])
+                    if separate
+                    else latest["task"]
+                )
+            else:
+                proposal = self.db.execute(
+                    """SELECT p.status,c.turn_revision FROM proposed_outcomes p
+                    LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
+                    (task,),
+                ).fetchone()
+                # An older client can propose before the stop hook asks.
+                if proposal and proposal["turn_revision"] == before["revision"]:
+                    return None
+                decided = self.db.execute(
+                    "SELECT 1 FROM outcomes WHERE task=?", (task,)
+                ).fetchone()
+                separate = decided or (
+                    proposal
+                    and (
+                        proposal["status"] != "pending"
+                        or before["tree"] == before["committed_tree"]
+                    )
+                )
+                review = (
+                    self._create_followup_review(task, before["head"])
+                    if separate
+                    else task
+                )
+
+            self.db.execute(
+                """INSERT INTO change_reviews(task,source_task,tree,turn_revision,commit_hash)
+                VALUES(?,?,?,?,?) ON CONFLICT(task) DO UPDATE SET
+                tree=excluded.tree,turn_revision=excluded.turn_revision,commit_hash=excluded.commit_hash""",
+                (
+                    review,
+                    task,
+                    after.tree,
+                    before["revision"],
+                    after.head if after.tree == after.committed_tree else None,
+                ),
+            )
+            self.db.execute(
+                "UPDATE review_turns SET requested=1 WHERE session=? AND turn=?",
+                (session, before["turn"]),
+            )
+        return review
+
+    def _create_followup_review(self, task: str, head: str) -> str:
+        """Create a review task inside the caller transaction."""
+        review = uuid.uuid4().hex
+        self.db.execute(
+            "INSERT INTO tasks SELECT ?,labels,mode FROM tasks WHERE id=?",
+            (review, task),
+        )
+        self.db.execute("INSERT INTO task_heads VALUES(?,?)", (review, head))
+        self.db.execute(
+            "INSERT INTO task_worktrees VALUES(?,?)", (review, str(self.root))
+        )
+        self.db.execute("INSERT INTO task_stops VALUES(?,1)", (review,))
+        return review
 
     def _allocate_record_id(self) -> int:
         """Reserve a never-reused ID inside the caller's write transaction."""
@@ -2641,34 +2791,58 @@ class Store:
     ) -> AssessmentContext:
         root = self._task_worktree(task)
         self._validate_worktree(root)
-        turn = self.db.execute(
-            "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
-        ).fetchone()[0]
+        review = self.db.execute(
+            "SELECT turn_revision,commit_hash FROM change_reviews WHERE task=?", (task,)
+        ).fetchone()
+        if review:
+            turn = review["turn_revision"]
+            tree = (
+                git(root, "rev-parse", f"{review['commit_hash']}^{{tree}}")
+                if review["commit_hash"]
+                else worktree_content(root).tree
+            )
+            snapshot = f"tree:{tree}"
+        else:
+            turn = self.db.execute(
+                "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
+            ).fetchone()[0]
+            snapshot = code_snapshot(root)
         return AssessmentContext(
             summary_revision=summary["revision"] if summary else 0,
-            code_snapshot=code_snapshot(root),
+            code_snapshot=snapshot,
             turn_revision=turn,
             worktree_root=str(root),
         )
 
     def _verdict_snapshots(self, task: str | None = None) -> dict[str, str | None]:
         snapshots: dict[str, str | None] = {}
+        cache: dict[tuple[str, bool, str | None], str | None] = {}
         rows = self.db.execute(
-            """SELECT coalesce(c.root,?) AS root FROM verdict_contexts c
-            JOIN proposed_outcomes p ON p.task=c.task
+            """SELECT c.task,c.code_snapshot,coalesce(c.root,?) AS root,r.commit_hash
+            FROM verdict_contexts c JOIN proposed_outcomes p ON p.task=c.task
+            LEFT JOIN change_reviews r ON r.task=c.task
             WHERE p.status='pending' AND (? IS NULL OR c.task=?)""",
             (str(self.root), task, task),
         )
         for row in rows:
-            name = row["root"]
-            if name in snapshots:
-                continue
-            try:
-                root = Path(name)
-                self._validate_worktree(root)
-                snapshots[name] = code_snapshot(root)
-            except (OSError, ValueError, subprocess.CalledProcessError):
-                snapshots[name] = None
+            tree = row["code_snapshot"].startswith("tree:")
+            commit = row["commit_hash"] if tree else None
+            key = (row["root"], tree, commit)
+            if key not in cache:
+                try:
+                    root = Path(row["root"])
+                    self._validate_worktree(root)
+                    if commit:
+                        cache[key] = "tree:" + git(
+                            root, "rev-parse", f"{commit}^{{tree}}"
+                        )
+                    elif tree:
+                        cache[key] = "tree:" + worktree_content(root).tree
+                    else:
+                        cache[key] = code_snapshot(root)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    cache[key] = None
+            snapshots[row["task"]] = cache[key]
         return snapshots
 
     def task_milestones(self, task: str) -> list[Milestone]:
@@ -2723,8 +2897,9 @@ class Store:
         self, row: sqlite3.Row, snapshots: dict[str, str | None] | None = None
     ) -> ProposedVerdict:
         context = self.db.execute(
-            """SELECT c.task,c.summary_revision,c.code_snapshot,c.turn_revision,coalesce(c.root,?) AS root
-            FROM verdict_contexts c WHERE c.task=?""",
+            """SELECT c.task,c.summary_revision,c.code_snapshot,c.turn_revision,coalesce(c.root,?) AS root,
+            r.turn_revision AS review_revision
+            FROM verdict_contexts c LEFT JOIN change_reviews r ON r.task=c.task WHERE c.task=?""",
             (str(self.root), row["task"]),
         ).fetchone()
         stale = False
@@ -2735,20 +2910,23 @@ class Store:
         if context is not None and row["status"] == "pending":
             if snapshots is None:
                 snapshots = self._verdict_snapshots(row["task"])
-            snapshot = snapshots.get(context["root"])
+            snapshot = snapshots.get(row["task"])
             unavailable = snapshot is None
-            summary = self.task_summary(row["task"])
-            turn = self.db.execute(
-                "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?",
-                (row["task"],),
-            ).fetchone()[0]
-            stale = (
-                unavailable
-                or context["code_snapshot"] != snapshot
-                or context["summary_revision"]
-                != (summary["revision"] if summary else 0)
-                or context["turn_revision"] != turn
-            )
+            stale = unavailable or context["code_snapshot"] != snapshot
+            if context["code_snapshot"].startswith("tree:"):
+                stale = stale or context["turn_revision"] != context["review_revision"]
+            else:
+                summary = self.task_summary(row["task"])
+                turn = self.db.execute(
+                    "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?",
+                    (row["task"],),
+                ).fetchone()[0]
+                stale = (
+                    stale
+                    or context["summary_revision"]
+                    != (summary["revision"] if summary else 0)
+                    or context["turn_revision"] != turn
+                )
         return ProposedVerdict(
             success=bool(row["success"]),
             evidence=row["evidence"],
@@ -2785,10 +2963,14 @@ class Store:
         for row in self.db.execute(
             """SELECT t.id,t.labels,o.success,o.evidence,
             (SELECT json_extract(result,'$.query') FROM events
-             WHERE task=t.id ORDER BY seq LIMIT 1) AS first_query,
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
+             ORDER BY seq LIMIT 1) AS first_query,
             (SELECT count(*) FROM events WHERE task=t.id) AS lookups,
-            (SELECT max(seq) FROM events WHERE task=t.id) AS last_seq
+            (SELECT max(seq) FROM events
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)) AS last_seq
             FROM tasks t LEFT JOIN outcomes o ON o.task=t.id
+            LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
+            LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
             ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
         ):
             labels = json.loads(row["labels"])
@@ -2863,6 +3045,25 @@ class Store:
                 (task,),
             )
         ]
+        source = self.db.execute(
+            "SELECT source_task,turn_revision,commit_hash FROM change_reviews WHERE task=?",
+            (task,),
+        ).fetchone()
+        transcript_task = task
+        if source and source["source_task"]:
+            transcript_task = source["source_task"]
+            turn = self.db.execute(
+                "SELECT turn FROM host_turns WHERE task=? AND rowid=?",
+                (transcript_task, source["turn_revision"]),
+            ).fetchone()
+            if turn:
+                queries = [
+                    row[0]
+                    for row in self.db.execute(
+                        "SELECT json_extract(result,'$.query') FROM events WHERE task=? AND event=?",
+                        (transcript_task, turn["turn"]),
+                    )
+                ]
         return {
             "task": task,
             "summary": summary,
@@ -2875,8 +3076,9 @@ class Store:
             "milestones": self.task_milestones(task),
             "labels": labels,
             "queries": queries,
-            "transcripts": self._task_transcripts(task),
+            "transcripts": self._task_transcripts(transcript_task),
             "start_head": self._task_start_head(task),
+            "review_commit": source["commit_hash"] if source else None,
         }
 
     def _task_transcripts(self, task: str | None) -> list[str]:
@@ -2986,12 +3188,14 @@ class Store:
                 accept=accept, evidence=evidence, record_version=version, stale=late
             )
 
-    def commits_since(self, start: str, *, worktree_root: str | None = None) -> str:
+    def commits_since(
+        self, start: str, *, worktree_root: str | None = None, end: str = "HEAD"
+    ) -> str:
         """Return the subjects and changed files of the commits on top of start."""
         root = Path(worktree_root) if worktree_root else self.root
         self._validate_worktree(root)
         try:
-            return git(root, "log", "--stat", "--format=%h %s", f"{start}..HEAD")
+            return git(root, "log", "--stat", "--format=%h %s", f"{start}..{end}")
         except subprocess.CalledProcessError:
             return ""
 
@@ -3038,6 +3242,8 @@ class Store:
         owned = {}
         for table in (
             "verdict_contexts",
+            "change_reviews",
+            "review_turns",
             "verdict_history",
             "proposed_outcomes",
             "outcomes",
@@ -3088,7 +3294,9 @@ class Store:
         if not dismissed:
             effects.append("Dismiss this task before permanent deletion.")
         if preserved_records:
-            effects.append("Keep the memory records and remove their links to this task.")
+            effects.append(
+                "Keep the memory records and remove their links to this task."
+            )
         effects.append("Keep other tasks and the trained recall policy.")
         effects.append("External transcripts, files, and backups remain unchanged.")
         return {
@@ -3153,6 +3361,26 @@ class Store:
                 "SELECT 1 FROM tasks WHERE id=?", (task,)
             ).fetchone():
                 raise ValueError(f"Task {task} does not exist.")
+            review = self.db.execute(
+                "SELECT tree,turn_revision,commit_hash FROM change_reviews WHERE task=?",
+                (task,),
+            ).fetchone()
+            if review:
+                snapshot = context["code_snapshot"]
+                if (
+                    not snapshot.startswith("tree:")
+                    or context["turn_revision"] != review["turn_revision"]
+                ):
+                    raise ValueError(
+                        "The change set changed. Review the current files again."
+                    )
+                if snapshot != f"tree:{review['tree']}":
+                    if review["commit_hash"]:
+                        raise ValueError("The assessment must use the reviewed commit.")
+                    self.db.execute(
+                        "UPDATE change_reviews SET tree=? WHERE task=?",
+                        (snapshot.removeprefix("tree:"), task),
+                    )
             previous = self.db.execute(
                 "SELECT status FROM proposed_outcomes WHERE task=?", (task,)
             ).fetchone()

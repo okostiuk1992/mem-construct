@@ -17,6 +17,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+import tomlkit
+
 from mem_construct.classification.infrastructure.catalog_files import read_catalog
 from mem_construct.embedding.infrastructure.embedder import embed
 from mem_construct.shared.files import atomic
@@ -253,42 +255,90 @@ def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) ->
         isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
     ):
         raise ValueError(f"{path} has an invalid {event} hook list.")
+    replacement = memory_hook(agent, event)
     placed = remove
-
-    for group in groups[:]:
-        if not any(is_memory_hook(h, event) for h in group.get("hooks", [])):
-            continue
-        # Replace the first memory hook where it is, and drop any copy.
-        kept = []
-        for entry in group["hooks"]:
+    empty_groups = []
+    for group_index, group in enumerate(groups):
+        entries = group.get("hooks", [])
+        obsolete = []
+        for index, entry in enumerate(entries):
             if not is_memory_hook(entry, event):
-                kept.append(entry)
-            elif not placed:
-                kept.append(memory_hook(agent, event))
+                continue
+            if placed:
+                obsolete.append(index)
+            else:
+                if entry != replacement:
+                    del entries[index]
+                    entries.insert(index, replacement)
                 placed = True
-        group["hooks"] = kept
-        if not kept:
-            groups.remove(group)
+        for index in reversed(obsolete):
+            del entries[index]
+        if obsolete and not entries:
+            empty_groups.append(group_index)
+    for index in reversed(empty_groups):
+        del groups[index]
 
     if not placed:
         groups.append(hook_group(agent, event))
-    if not groups:
+    if empty_groups and not groups:
         del hooks[event]
 
 
-def hook_text(path: Path, agent: str, remove: bool) -> str | None:
-    """Replace or remove the memory hooks. Codex and Claude Code use the same schema."""
-    doc = json_object(path)
-    if remove and not any(owns_event(doc, event) for event in HOOK_MARKERS):
-        return current_text(path)
-    hooks = doc.setdefault("hooks", {})
+def hook_object(path: Path, doc: dict) -> dict:
+    hooks = doc.get("hooks", {})
     if not isinstance(hooks, dict):
         raise ValueError(f"{path} has an invalid hooks object.")
+    return hooks
+
+
+def update_hooks(path: Path, doc: dict, agent: str, remove: bool) -> bool:
+    if remove and not any(owns_event(doc, event) for event in HOOK_MARKERS):
+        return False
+    hooks = hook_object(path, doc)
+    if "hooks" not in doc:
+        doc["hooks"] = hooks
+        hooks = doc["hooks"]
     for event in HOOK_MARKERS:
         place_hook(path, hooks, event, agent, remove)
     if not hooks:
         del doc["hooks"]
-    return json_text(doc)
+    return True
+
+
+def hook_text(path: Path, agent: str, remove: bool, doc: dict) -> str | None:
+    if update_hooks(path, doc, agent, remove):
+        return json_text(doc)
+    return current_text(path)
+
+
+def codex_integration(
+    server: Path, hooks: Path, remove: bool
+) -> dict[Path, str | None]:
+    config = codex_server_text(server, remove)
+    toml = tomllib.loads(config or "")
+    inline = any(
+        groups
+        for event, groups in hook_object(server, toml).items()
+        if event != "state"
+    )
+    standalone = json_object(hooks)
+    if not remove and inline and any(hook_object(hooks, standalone).values()):
+        raise ValueError(
+            f"{server} and {hooks} both define Codex hooks. "
+            "Keep the hook definitions in one file before installing."
+        )
+
+    if inline:
+        doc = tomlkit.parse(config or "")
+        if update_hooks(server, doc, "codex", remove):
+            updated = doc.as_string()
+            if tomllib.loads(updated) != toml:
+                config = updated if updated.strip() else None
+
+    files = {server: config}
+    if remove or not inline:
+        files[hooks] = hook_text(hooks, "codex", remove, standalone)
+    return files
 
 
 def unchanged(path: Path, text: str | None) -> bool:
@@ -316,8 +366,11 @@ def integration(
     for name in agents:
         agent = AGENT_FILES[name]
         server, hooks = root / agent.server_file, root / agent.hook_file
-        files[server] = agent.server_text(server, remove)
-        files[hooks] = hook_text(hooks, name, remove)
+        if name == "codex":
+            files.update(codex_integration(server, hooks, remove))
+        else:
+            files[server] = agent.server_text(server, remove)
+            files[hooks] = hook_text(hooks, name, remove, json_object(hooks))
     return {path: text for path, text in files.items() if not unchanged(path, text)}
 
 
@@ -339,8 +392,12 @@ def owns_file(path: Path) -> bool:
     """Whether the agent file holds an entry that install wrote."""
     try:
         if path.suffix == ".toml":
-            return bool(marked_blocks(path, path.read_text()))
-        doc = json_object(path)
+            text = path.read_text()
+            if marked_blocks(path, text):
+                return True
+            doc = tomllib.loads(text)
+        else:
+            doc = json_object(path)
     except (ValueError, OSError):
         # Keep the file hidden when its owner is unclear.
         return path.exists()

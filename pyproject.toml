@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Verified project memory for coding agents"
 requires-python = ">=3.11"
 # The store keeps a sqlite-vec index. It needs a Python that loads SQLite extensions.
-dependencies = ["mcp>=1.12,<2", "sqlite-vec>=0.1.9,<0.2"]
+dependencies = ["mcp>=1.12,<2", "sqlite-vec>=0.1.9,<0.2", "tomlkit>=0.15.2,<1"]
 
 [project.optional-dependencies]
 # The worker computes the embeddings of the frozen configuration.

@@ -5,7 +5,10 @@ import json
 import os
 import re
 import subprocess
+import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from shutil import copyfile
 from typing import TypedDict
 
 from mem_construct.shared.files import atomic
@@ -62,6 +65,55 @@ def changed_files(root: str | Path, start: str | None) -> list[str]:
     tracked = git_paths(root, "diff", "--name-only", "--no-renames", *since)
     untracked = git_paths(root, "ls-files", "--others", "--exclude-standard")
     return sorted({*tracked, *untracked})
+
+
+@dataclass(frozen=True)
+class WorktreeContent:
+    head: str
+    committed_tree: str | None
+    tree: str
+
+
+def worktree_content(root: Path) -> WorktreeContent:
+    """Read the effective Git tree without changing the index or object store."""
+    try:
+        head = git(root, "rev-parse", "--verify", "HEAD")
+    except subprocess.CalledProcessError:
+        head = "unborn"
+    committed_tree = (
+        git(root, "rev-parse", f"{head}^{{tree}}") if head != "unborn" else None
+    )
+    if committed_tree and not git(
+        root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"
+    ):
+        return WorktreeContent(head, committed_tree, committed_tree)
+
+    index = Path(
+        git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
+    )
+    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    with tempfile.TemporaryDirectory(prefix="memc-review-") as temporary:
+        scratch = Path(temporary)
+        temporary_index = scratch / "index"
+        if index.exists():
+            copyfile(index, temporary_index)
+        temporary_objects = scratch / "objects"
+        temporary_objects.mkdir()
+        (temporary_objects / "info").mkdir()
+        (temporary_objects / "info" / "alternates").write_text(objects + "\n")
+        env = {
+            **os.environ,
+            "GIT_INDEX_FILE": str(temporary_index),
+            "GIT_OBJECT_DIRECTORY": str(temporary_objects),
+        }
+        command = ["git", "-C", str(root), "-c", "core.splitIndex=false"]
+        if not temporary_index.exists() and committed_tree:
+            subprocess.run(command + ["read-tree", head], env=env, check=True)
+        subprocess.run(command + ["add", "-A", "--"], env=env, check=True)
+        tree = subprocess.check_output(
+            command + ["write-tree"], env=env, text=True
+        ).strip()
+    return WorktreeContent(head, committed_tree, tree)
 
 
 def code_snapshot(root: Path) -> str:

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -180,6 +181,28 @@ class RepositoryInstallTests(RepositoryFixture):
                 store.one("SELECT labels FROM tasks WHERE id='pilot'")["labels"]
             )
         self.assertEqual(labels["scopes"], ["billing"])
+
+    def test_codex_hook_ignores_app_generated_message_suggestions(self) -> None:
+        suggestion = (
+            "This is an app-generated request for a suggested next user message. "
+            "The user did not write this message.\n\nYour suggestion will appear in the "
+            "user's empty message composer. They can accept it, edit it, or ignore it."
+        )
+        request = {
+            "cwd": str(self.main),
+            "session_id": "suggestion",
+            "turn_id": "turn",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": suggestion,
+        }
+        run = self.cli(self.main, "hook", stdin=json.dumps(request))
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        self.assertFalse((self.folder / "store.sqlite3").exists())
+
+        request["prompt"] = f"Why did Codex send this? {suggestion}"
+        run = self.cli(self.main, "hook", stdin=json.dumps(request))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("hookSpecificOutput", json.loads(run.stdout))
 
     def test_bad_settings_file_skips_recall_and_installer_repairs_it(self):
         (self.folder).mkdir(parents=True)
@@ -436,6 +459,149 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(groups[0]["hooks"][0]["timeout"], 15)
         self.assertEqual(groups[1], later)
         self.assertEqual(config.read_text(), before)
+
+    def test_codex_install_reinstall_and_uninstall_with_inline_hooks(self) -> None:
+        config = self.main / ".codex/config.toml"
+        config.parent.mkdir()
+        standalone = config.with_name("hooks.json")
+        standalone.write_text('{"description": "Project hooks", "hooks": {"Stop": []}}')
+        original = (
+            "# Keep the project hook.\n"
+            "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\n"
+            'type = "command"\ncommand = "echo project"\n'
+            '[hooks.state."project"]\ntrusted_hash = "example"\n'
+        )
+        config.write_text(original)
+
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        installed = config.read_text()
+        doc = tomllib.loads(installed)
+        self.assertEqual(
+            set(doc["hooks"]), {"Stop", "state", "UserPromptSubmit", "PostToolUse"}
+        )
+        self.assertEqual(
+            doc["hooks"]["Stop"][0], tomllib.loads(original)["hooks"]["Stop"][0]
+        )
+        self.assertIn("mem-construct", doc["mcp_servers"])
+        self.assertEqual(json.loads(standalone.read_text())["hooks"], {"Stop": []})
+        self.assertIn("# Keep the project hook.", installed)
+
+        config.write_text(installed.replace("timeout = 15", "timeout = 99"))
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(tomllib.loads(config.read_text()), doc)
+        before = config.stat().st_mtime_ns
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(config.stat().st_mtime_ns, before)
+
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertTrue(
+            next(
+                w
+                for w in doctor["worktrees"]
+                if Path(w["path"]).resolve() == self.main.resolve()
+            )["codex"]
+        )
+        run = self.cli(self.main, "uninstall")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(tomllib.loads(config.read_text()), tomllib.loads(original))
+        self.assertIn("# Keep the project hook.", config.read_text())
+        self.assertEqual(
+            standalone.read_text(),
+            '{"description": "Project hooks", "hooks": {"Stop": []}}',
+        )
+
+    def test_codex_install_reinstall_and_uninstall_with_json_hooks(self) -> None:
+        config = self.main / ".codex/config.toml"
+        config.parent.mkdir()
+        standalone = config.with_name("hooks.json")
+        # Codex stores hook approvals here even with standalone hooks.
+        config.write_text(
+            '[hooks]\nStop = []\n[hooks.state."project"]\ntrusted_hash = "example"\n'
+        )
+        original_config = tomllib.loads(config.read_text())
+        original = {
+            "description": "Project hooks",
+            "hooks": {
+                "Stop": [{"hooks": [{"type": "command", "command": "echo project"}]}]
+            },
+        }
+        standalone.write_text(json.dumps(original))
+
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        installed = json.loads(standalone.read_text())
+        self.assertEqual(installed["hooks"]["Stop"][0], original["hooks"]["Stop"][0])
+        self.assertEqual(
+            set(installed["hooks"]), {"UserPromptSubmit", "Stop", "PostToolUse"}
+        )
+        self.assertEqual(
+            tomllib.loads(config.read_text())["hooks"], original_config["hooks"]
+        )
+
+        installed["hooks"]["Stop"][1]["hooks"][0]["timeout"] = 99
+        standalone.write_text(json.dumps(installed))
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        installed["hooks"]["Stop"][1]["hooks"][0]["timeout"] = 15
+        self.assertEqual(json.loads(standalone.read_text()), installed)
+        before = standalone.stat().st_mtime_ns
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(standalone.stat().st_mtime_ns, before)
+
+        run = self.cli(self.main, "uninstall")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(tomllib.loads(config.read_text()), original_config)
+        self.assertEqual(json.loads(standalone.read_text()), original)
+
+    def test_codex_install_refuses_mixed_hook_formats_before_writing(self) -> None:
+        config = self.linked / ".codex/config.toml"
+        config.parent.mkdir()
+        config.write_text(
+            '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = "true"\n'
+        )
+        standalone = config.with_name("hooks.json")
+        standalone.write_text(
+            '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}'
+        )
+        before = self.codex_files(self.linked)
+        exclude = self.main / ".git/info/exclude"
+        original_exclude = exclude.read_text()
+
+        run = self.cli(self.main, "install", "--all-worktrees", "--agent", "all")
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("both define Codex hooks", run.stderr)
+        self.assertIn(str(config), run.stderr)
+        self.assertIn(str(standalone), run.stderr)
+        self.assertEqual(self.codex_files(self.linked), before)
+        self.assertEqual(exclude.read_text(), original_exclude)
+        self.assertFalse((self.main / ".codex").exists())
+        self.assertFalse((self.main / ".mcp.json").exists())
+        self.assertFalse(self.folder.exists())
+
+    def test_codex_uninstall_removes_owned_hooks_from_both_formats(self) -> None:
+        config = self.main / ".codex/config.toml"
+        config.parent.mkdir()
+        original = (
+            'hooks = {Stop = [{hooks = [{type = "command", command = "true"}]}]}\n'
+        )
+        config.write_text(original)
+        run = self.cli(self.main, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        standalone = config.with_name("hooks.json")
+        self.assertFalse(standalone.exists())
+
+        run = self.cli(self.linked, "install")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        standalone.write_text((self.linked / ".codex/hooks.json").read_text())
+
+        run = self.cli(self.main, "uninstall")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse(standalone.exists())
+        self.assertEqual(tomllib.loads(config.read_text()), tomllib.loads(original))
 
     def test_doctor_lists_committable_agent_files(self):
         (self.main / ".gitignore").write_text(".codex/\n")
@@ -1139,8 +1305,15 @@ class AliasProposalTests(RepositoryFixture):
         # MEMORY_AGENT_VERDICTS is on by default, so propose_verdict stays.
         self.assertEqual(
             names,
-            {"recall", "submit", "inspect", "propose_verdict", "update_task_summary",
-             "get_task_summary", "record_milestone"},
+            {
+                "recall",
+                "submit",
+                "inspect",
+                "propose_verdict",
+                "update_task_summary",
+                "get_task_summary",
+                "record_milestone",
+            },
         )
 
     def test_setting_off_adds_no_request_and_no_tool(self):

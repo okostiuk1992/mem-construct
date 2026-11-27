@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES pro
 CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
  decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);
+CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
+ session TEXT NOT NULL, turn TEXT NOT NULL, head TEXT NOT NULL, committed_tree TEXT, tree TEXT NOT NULL,
+ requested INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,turn));
+CREATE TABLE IF NOT EXISTS change_reviews(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ source_task TEXT REFERENCES tasks(id) ON DELETE SET NULL, tree TEXT NOT NULL,
+ turn_revision INTEGER NOT NULL, commit_hash TEXT);
+CREATE INDEX IF NOT EXISTS change_reviews_source ON change_reviews(source_task);
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  in_scope_records INTEGER NOT NULL CHECK(in_scope_records>=0), PRIMARY KEY(task,event));

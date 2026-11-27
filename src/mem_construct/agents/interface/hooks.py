@@ -23,6 +23,11 @@ from mem_construct.workspace.infrastructure.settings import (
 from mem_construct.memory.application.store import RecallResult, Store
 from mem_construct.memory.interface.review import reminder
 
+CODEX_SUGGESTION_PREFIX = (
+    "This is an app-generated request for a suggested next user message. "
+    "The user did not write this message. Your suggestion will appear in the "
+    "user's empty message composer."
+)
 RULE_USE = (
     "A matching rule or example reference completes that lookup. Apply it and test. "
     "Recall only for missing requirements, changed contracts, or conflicting evidence. Inspect only for provenance."
@@ -99,10 +104,10 @@ def submit_reminder(task: str) -> str:
 
 
 def verdict_request(task: str) -> str:
-    """Ask once per task for a proposed verdict. The user decides whether it counts."""
+    """Ask for a verdict on the new or revised change set. The user decides whether it counts."""
     return (
-        "Before you stop: update the task summary, then propose a verdict for this task. Prefer an independent "
-        "subagent that reads the diff, the test output, and the requirements. Call the "
+        f"Before you stop, update the summary for task {task} with the changes from this review. "
+        "Prefer an independent subagent that reads the diff, the test output, and the requirements. Call the "
         f"{SERVER} propose_verdict tool once with task {task}, pass or fail, the evidence, "
         "and the test command as check if a test proves it. If the task is not complete, "
         "propose fail."
@@ -120,6 +125,7 @@ class HookRequest(TypedDict):
 class StopRequest(TypedDict):
     cwd: str
     session_id: str
+    turn_id: str | None
     # True when a stop hook started this continuation.
     stop_hook_active: bool
 
@@ -175,7 +181,12 @@ def parse_stop_request(value: object) -> StopRequest:
         raise ValueError("The hook request needs a session ID.")
     if not isinstance(active, bool):
         raise ValueError("stop_hook_active must be true or false.")
-    return StopRequest(cwd=cwd, session_id=session_id, stop_hook_active=active)
+    turn_id = value.get("turn_id")
+    if turn_id is not None and not nonblank(turn_id):
+        raise ValueError("Supply a nonempty stop turn ID.")
+    return StopRequest(
+        cwd=cwd, session_id=session_id, turn_id=turn_id, stop_hook_active=active
+    )
 
 
 def parse_tool_request(value: object) -> ToolRequest:
@@ -257,19 +268,25 @@ def hook_project(host: str, cwd: str) -> str:
 
 def hook(request: object, *, host: str = "codex") -> str:
     payload = parse_hook_request(request)
+    prompt = payload["prompt"]
+    if host == "codex" and prompt.startswith(CODEX_SUGGESTION_PREFIX):
+        return ""
+
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
 
     # Check the setting before any write, so a bad value skips the whole prompt.
     ask_aliases = domain_proposals_setting()
+    ask_verdict = agent_verdicts_setting()
     store = Store(project)
-    prompt = payload["prompt"]
     store.start(task, prompt)
     store.record_host_turn(
         task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
     )
 
+    if ask_verdict:
+        store.record_review_turn(task, payload["session_id"], payload["turn_id"])
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
 
@@ -302,10 +319,8 @@ def has_changes(root: Path) -> bool:
 def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
-    Each request goes once per task, and only when the task changed the worktree or
-    committed. A task that changed files also takes a label from them. The submit
-    request also needs a task without a record. The hook never asks again in a
-    continuation that a stop hook started.
+    The submit reminder goes once per task. A verdict request follows a changed
+    review snapshot. The hook skips a continuation that a stop hook started.
     """
     payload = parse_stop_request(request)
     if payload["stop_hook_active"]:
@@ -333,8 +348,12 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     reasons = []
     if ask_submit and store.claim_submit_reminder(task):
         reasons.append(submit_reminder(task))
-    if ask_verdict and store.claim_verdict_reminder(task):
-        reasons.append(verdict_request(task))
+    if ask_verdict:
+        review = store.claim_change_review(
+            task, payload["session_id"], payload["turn_id"]
+        )
+        if review is not None:
+            reasons.append(verdict_request(review))
     return "\n".join(reasons) or None
 
 

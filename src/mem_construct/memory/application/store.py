@@ -54,6 +54,11 @@ from mem_construct.memory.domain.records import (
     checked_command,
     usable_example,
 )
+from mem_construct.memory.domain.sources import (
+    SOURCE_DELIVERY_BYTES,
+    check_source,
+    linked_source,
+)
 from mem_construct.memory.infrastructure.database import SCHEMA, VECTOR_SCHEMA
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
@@ -85,6 +90,10 @@ INSTRUCTION_WORDS = frozenset(
 )
 RECORDS = """SELECT m.id,m.text,m.kind,m.scopes,m.revision,x.verified AS example
  FROM memories m LEFT JOIN examples x ON x.memory=m.id"""
+# The active records of each source, in part order. A delivery adds them.
+SOURCE_RECORDS = """SELECT s.source,m.id,m.text,m.kind,m.scopes,m.revision,x.verified AS example
+ FROM record_sources s JOIN memories m ON m.id=s.memory LEFT JOIN examples x ON x.memory=m.id
+ WHERE m.status='active' ORDER BY s.part,m.id"""
 # The fallback reads this many neighbors and keeps the first active record.
 VECTOR_NEIGHBORS = 8
 # The trace command prints these tables.
@@ -195,6 +204,24 @@ PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
 def query_preview(query: str) -> str:
     """Return the start of a query without the wrapper tags of pasted text."""
     return PASTED_CONTENT_TAG.sub("", query).strip()[:FIRST_QUERY_PREVIEW]
+
+
+def delivery_bytes(records: list[dict[str, Any]]) -> int:
+    """Return the size of a delivery, as the recall budget counts it."""
+    return len(json.dumps(records, ensure_ascii=True).encode())
+
+
+def add_fitting_parts(
+    delivered: list[dict[str, Any]], parts: list[dict[str, Any]]
+) -> None:
+    """Append each part that is not delivered yet while the delivery fits its budget."""
+    ids = {record["id"] for record in delivered}
+    for part in parts:
+        if part["id"] in ids:
+            continue
+        if delivery_bytes([*delivered, part]) <= SOURCE_DELIVERY_BYTES:
+            delivered.append(part)
+            ids.add(part["id"])
 
 
 class Store:
@@ -758,9 +785,16 @@ class Store:
         kind: str = "fact",
         example: str | None = None,
         check: list[str] | None = None,
+        source: str | None = None,
+        part: int | None = None,
     ) -> dict[str, Any]:
-        """Record a candidate. A proposed check is stored, and only the user runs it."""
+        """Record a candidate. A proposed check is stored, and only the user runs it.
+
+        A record with a source is one part of a longer document, for example a past
+        conversation. A lookup that delivers one part then delivers the other parts too.
+        """
         check_submission(text, evidence, kind, example)
+        check_source(source, part)
 
         command = checked_command(check) if check is not None else None
         if scopes is None:
@@ -793,6 +827,12 @@ class Store:
                 "SELECT id,status FROM memories WHERE task=? AND text=?",
                 (task, text.strip()),
             )
+            if source is not None:
+                # A retry keeps the source that the first call stored.
+                self.db.execute(
+                    "INSERT OR IGNORE INTO record_sources(memory,source,part) VALUES(?,?,?)",
+                    (row["id"], source.strip(), part),
+                )
             if command is not None and row["status"] == "candidate":
                 # A retry can add a check that the first call left out. It keeps an
                 # existing check, and the reply shows the check that the store holds.
@@ -1059,10 +1099,14 @@ class Store:
         return ucb_action(self._credited(task_state, available), available)
 
     def _select(
-        self, ranked: list[dict[str, Any]], count: int, cover: Sequence[str]
+        self,
+        ranked: list[dict[str, Any]],
+        count: int,
+        cover: Sequence[str],
+        budget_bytes: int | None = None,
     ) -> list[dict[str, Any]]:
         # UTF-8 bytes conservatively bound byte-tokenized text without a tokenizer download.
-        budget = recall_token_budget() - 2
+        budget = (recall_token_budget() if budget_bytes is None else budget_bytes) - 2
 
         def size(record: dict[str, Any]) -> int:
             # Add the list separator. The first record gets those two bytes back.
@@ -1157,7 +1201,10 @@ class Store:
             if current not in refreshed:
                 refreshed.append(current)
 
-        refreshed = self._select(refreshed, len(refreshed), [])
+        # A delivery that holds source parts had the larger budget of a source delivery.
+        sourced = self._record_sources([r["id"] for r in refreshed])
+        budget = SOURCE_DELIVERY_BYTES if sourced else None
+        refreshed = self._select(refreshed, len(refreshed), [], budget)
         result["mode"] = mode
         return cast(RecallResult, {**result, "records": refreshed})
 
@@ -1331,6 +1378,7 @@ class Store:
             ):
                 # The shipped ranking found nothing. Deliver the nearest record above the cutoff.
                 records, vector_scores = self._vector_fallback(query_vector)
+            records = self._deliver_sources(records)
 
             result: RecallResult = {
                 "task": task,
@@ -1378,6 +1426,50 @@ class Store:
             )
 
             return result
+
+    def _record_sources(self, memories: Sequence[int]) -> dict[int, str]:
+        """Return the source of each record that has one."""
+        found = self.db.execute(
+            """SELECT memory,source FROM record_sources
+            WHERE memory IN (SELECT value FROM json_each(?))""",
+            (json.dumps(list(memories)),),
+        )
+        return {memory: source for memory, source in found}
+
+    def _deliver_sources(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add the other parts of each delivered source, and the parts of a linked source.
+
+        The delivered records stay first. Then each source adds its other active parts, in
+        part order, while the delivery fits SOURCE_DELIVERY_BYTES. A part that does not fit
+        is skipped, and a smaller later part can still fit. Then the source that the first
+        source links to, for example a later conversation that amends it, adds its parts.
+        """
+        placed = self._record_sources([r["id"] for r in records])
+        if not placed:
+            return records
+
+        parts: dict[str, list[dict[str, Any]]] = {}
+        for row in self.db.execute(SOURCE_RECORDS):
+            record = dict(row)
+            parts.setdefault(record.pop("source"), []).append(record)
+
+        delivered = list(records)
+        sources = list(
+            dict.fromkeys(placed[r["id"]] for r in records if r["id"] in placed)
+        )
+        for source in sources:
+            add_fitting_parts(delivered, parts.get(source, []))
+
+        first = placed.get(records[0]["id"])
+        if first is not None:
+            texts = {
+                source: "\n".join(record["text"] for record in pieces)
+                for source, pieces in parts.items()
+            }
+            linked = linked_source(first, texts)
+            if linked is not None:
+                add_fitting_parts(delivered, parts[linked])
+        return delivered
 
     def _count_in_scope_records(self, scopes: Sequence[str]) -> int:
         """Count the active records that the lookup can find by its scopes.

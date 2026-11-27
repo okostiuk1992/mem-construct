@@ -327,6 +327,8 @@ The store keeps one vector for each active record in a sqlite-vec table in its o
 
 Set `MEMORY_RECALL_TOKEN_BUDGET` to limit the record list per search. The default is 2,048. The harness uses serialized bytes as a conservative token limit and preserves complete rules and examples. Tool instructions and other Codex input are outside this limit.
 
+A record can name a source document and its part number, for example one part of a past conversation. When a search delivers a record with a source, it also delivers the other active parts of that source, in part order. Then it adds the source that the first source links to, for example a later conversation that amends it. The link rule ranks the other sources with BM25 and needs a score of at least 1.5 times the next score. A delivery with sources holds at most 8,192 serialized bytes. Records without a source keep the 2,048-byte limit.
+
 A policy that learns needs many judged tasks in the same store. The MemCon paper reports convergence in about 30 episodes per state. Each recorded evaluation starts with an empty store and runs 4 to 7 tasks in it. Thus they measure the ranking rules, not a learned policy.
 
 Codex receives each verified rule with its scope and confirmed example. A matching rule or example reference completes the lookup. Codex can still search for missing requirements, contract changes, or conflicting evidence. The headless runner appends the task ID and verified records to the user request as JSON reference data. The prompt hook uses the same record format. Use `inspect` to retrieve a record's source revision.

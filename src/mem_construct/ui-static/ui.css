@@ -123,6 +123,17 @@ label > span:first-child { color: var(--muted); }
 .card.inset { background: var(--paper); }
 .verdict-form, .decision { display: grid; gap: 12px; border-top: 1px solid var(--rule); padding-top: 16px; }
 .verdict-form > div:first-child { display: grid; gap: 4px; }
+.verdict-recovery {
+  display: grid; gap: 8px; min-width: 0; padding: 14px 16px;
+  background: var(--gate-soft); border: 1px solid var(--gate); border-radius: 6px;
+}
+.verdict-recovery h3 { color: var(--gate); }
+.verdict-recovery p { max-width: 70ch; }
+.verdict-recovery .actions { margin-top: 4px; }
+.verdict-recovery .quiet { background: var(--sheet); }
+@media (pointer: coarse) {
+  .verdict-recovery button { min-height: 48px; }
+}
 .actions .spacer { flex: 1 1 0; }
 .check { display: grid; gap: 4px; justify-items: start; }
 code.command { background: var(--sheet); border: 1px solid var(--rule); padding: 3px 8px; border-radius: 4px; white-space: pre-wrap; }

@@ -273,7 +273,7 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(moved.status, 301)
         self.assertEqual(moved.headers["location"], f"/{self.server.token}/")
 
-    def test_unavailable_worktree_disables_reassessment(self):
+    def test_stale_proposal_shows_available_verdict_actions(self):
         # Node is required for this view-function check; no browser is started.
         node = shutil.which("node")
         if node is None:
@@ -287,9 +287,11 @@ vm.runInContext(source, context);
 vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children});", context);
 const proposal = {status: "pending", success: true, stale: true, snapshot_unavailable: true};
 const task = {id: "task", verdict: null, proposed_verdict: proposal};
-const unavailable = context.judgeAction(task, () => {});
+const unavailable = context.verdictForm(task, () => {});
 proposal.snapshot_unavailable = false;
-const available = context.judgeAction(task, () => {});
+const available = context.verdictForm(task, () => {});
+proposal.stale = false;
+const fresh = context.verdictForm(task, () => {});
 proposal.status = "rejected";
 proposal.snapshot_unavailable = true;
 const rejectedUnavailable = context.judgeAction(task, () => {});
@@ -297,7 +299,7 @@ const historical = context.proposedVerdict(task);
 task.verdict_history = [{status: "rejected", success: true, evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
 const history = context.verdictHistory(task);
 const noHistory = context.verdictHistory({});
-process.stdout.write(JSON.stringify({unavailable, available, rejectedUnavailable, historical, history, noHistory}));
+process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnavailable, historical, history, noHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -307,10 +309,22 @@ process.stdout.write(JSON.stringify({unavailable, available, rejectedUnavailable
             check=True,
         )
         views = json.loads(result.stdout)
-        unavailable = views["unavailable"]
-        self.assertTrue(unavailable["children"][0]["attrs"]["disabled"])
-        self.assertIn("Restore the assessment worktree", json.dumps(unavailable))
-        self.assertFalse(views["available"]["children"][0]["attrs"]["disabled"])
+        unavailable = json.dumps(views["unavailable"])
+        self.assertIn("Assessment worktree unavailable", unavailable)
+        self.assertIn("Reject and enter verdict", unavailable)
+        self.assertNotIn("Reassess with Codex", unavailable)
+        available = json.dumps(views["available"])
+        self.assertIn("The proposed verdict is out of date", available)
+        self.assertIn("Reassess with Codex", available)
+        self.assertIn("Reject and enter verdict", available)
+        for stale_view in (unavailable, available):
+            self.assertNotIn("Confirm pass", stale_view)
+            self.assertNotIn("Change to fail", stale_view)
+            self.assertNotIn("textarea", stale_view)
+        fresh = json.dumps(views["fresh"])
+        self.assertIn("Confirm pass", fresh)
+        self.assertIn("Change to fail", fresh)
+        self.assertIn("textarea", fresh)
         rejected = views["rejectedUnavailable"]
         self.assertTrue(rejected["children"][0]["attrs"]["disabled"])
         self.assertIn("Restore the assessment worktree", json.dumps(rejected))

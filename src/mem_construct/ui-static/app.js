@@ -1353,6 +1353,8 @@ function taskTable(tasks, reload) {
 }
 
 function taskDetail(task, reload) {
+  const stale = pendingProposal(task)?.stale;
+  const verdict = verdictForm(task, reload);
   return h("div", { class: "card" },
     h("div", { class: "card-head" }, h("h3", {}, task.summary?.title || "Task"),
       h("div", { class: "actions" }, verdictTag(task.verdict),
@@ -1369,10 +1371,11 @@ function taskDetail(task, reload) {
       task.verdict ? ["Verdict evidence", h("p", {}, task.verdict.evidence)] : null,
       task.chat_only ? ["Chat only", "This session changed and committed no files, so it is dismissed by default. Restore it if it needs a verdict."] : null,
     ]),
+    stale ? verdict : null,
     proposedVerdict(task),
     verdictHistory(task),
-    judgeAction(task, reload),
-    verdictForm(task, reload),
+    stale ? null : judgeAction(task, reload),
+    stale ? null : verdict,
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
       h("p", {}, "Check whether you can permanently delete this task and its stored history."),
       h("button", { type: "button", onclick: event => {
@@ -1547,6 +1550,7 @@ function verdictForm(task, reload) {
   const evidence = textField(
     proposal ? "Your evidence: what you checked. Confirm uses the evidence of the agent if you write none." : "Evidence: what you checked",
     !proposal && task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
+  evidence.input.id = `verdict-evidence-${task.id}`;
   const needEvidence = () => {
     if (evidence.input.value.trim()) return;
     evidence.input.focus();
@@ -1561,6 +1565,13 @@ function verdictForm(task, reload) {
   const decide = (decision) => (event) => act(event.currentTarget, async () => {
     if (decision === "change") needEvidence();
     await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: evidence.input.value } });
+    if (proposal?.stale && decision === "reject") {
+      say("Proposal rejected. Use the verdict form to record your decision.");
+      refreshChrome();
+      await reload();
+      document.getElementById(evidence.input.id)?.focus();
+      return;
+    }
     say(`You chose ${decision} for the proposed verdict of task ${short}.`);
     refreshChrome();
     reload();
@@ -1579,14 +1590,30 @@ function verdictForm(task, reload) {
     ? "Return the task to Current without changing its verdict."
     : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."];
 
+  if (proposal?.stale) {
+    const unavailable = proposal.snapshot_unavailable;
+    const reassess = unavailable ? null : judgeAction(task, reload);
+    return h("div", { class: "verdict-recovery" },
+      h("h3", {}, unavailable ? "Assessment worktree unavailable" : "The proposed verdict is out of date"),
+      h("p", {}, unavailable
+        ? "MemConstruct cannot open the worktree used for the assessment."
+        : "The task changed after the assessment."),
+      unavailable && !task.verdict ? h("p", {}, "Restore the worktree and refresh this page to reassess the task.") : null,
+      h("p", {}, "To use your own evidence, reject the proposal and enter your verdict."),
+      h("div", { class: "actions" },
+        reassess,
+        h("button", { type: "button", class: reassess ? null : "primary", onclick: decide("reject") }, "Reject and enter verdict"),
+        h("span", { class: "spacer" }), dismiss));
+  }
+
   let buttons;
   let help;
   if (proposal) {
     const proposed = verdictName(proposal);
     const opposite = proposal.success ? "fail" : "pass";
     buttons = [
-      h("button", { type: "button", class: "primary", disabled: proposal.stale, onclick: decide("confirm") }, `Confirm ${proposed}`),
-      h("button", { type: "button", disabled: proposal.stale, onclick: decide("change") }, `Change to ${opposite}`),
+      h("button", { type: "button", class: "primary", onclick: decide("confirm") }, `Confirm ${proposed}`),
+      h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
       h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
     ];
     help = [
@@ -1608,9 +1635,6 @@ function verdictForm(task, reload) {
     h("div", {},
       h("h3", {}, proposal ? "Your decision" : "Your verdict"),
       h("p", { class: "muted" }, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
-    proposal?.stale ? h("p", { class: "muted" }, proposal.snapshot_unavailable
-      ? "The assessment worktree is unavailable. Restore it and refresh this page before you confirm, change, or reassess this proposal."
-      : "This proposal is stale. Request a new assessment before you confirm or change it.") : null,
     evidence.label,
     h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss),
     actionHelp([...help, dismissHelp]));
@@ -1623,7 +1647,8 @@ function actionHelp(rows) {
 
 // Codex judges a task on request. Its verdict waits as a proposal for your decision.
 function judgeAction(task, reload) {
-  if (task.verdict || (pendingProposal(task) && !task.proposed_verdict.stale)) {
+  const proposal = pendingProposal(task);
+  if (task.verdict || (proposal && !proposal.stale)) {
     return null;
   }
   const snapshotUnavailable = Boolean(task.proposed_verdict?.snapshot_unavailable);
@@ -1642,12 +1667,13 @@ function judgeAction(task, reload) {
     refreshChrome();
     reload();
   });
+  if (proposal?.stale) {
+    return h("button", { type: "button", class: "primary", onclick: request }, "Reassess with Codex");
+  }
   return h("div", { class: "actions" },
-    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, pendingProposal(task)?.stale ? "Reassess the current task" : "Request a proposed verdict from Codex"),
+    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, "Request a proposed verdict from Codex"),
     h("p", { class: "muted" }, snapshotUnavailable
-      ? (pendingProposal(task)
-        ? "Restore the assessment worktree and refresh this page to enable reassessment. You can still reject the proposal."
-        : "Restore the assessment worktree and refresh this page to request a new assessment.")
+      ? "Restore the assessment worktree and refresh this page to request a new assessment."
       : "Codex reads this task and proposes pass or fail. You decide."));
 }
 
@@ -1656,7 +1682,7 @@ function proposedVerdict(task) {
   const proposal = task.proposed_verdict;
   if (!proposal) return null;
   const pending = proposal.status === "pending";
-  return h("div", { class: pending ? "card inset current" : "card inset" },
+  return h("div", { class: pending && !proposal.stale ? "card inset current" : "card inset" },
     h("div", { class: "card-head" }, h("h3", {}, "Proposed by an agent"),
       h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""),
         pending && proposal.stale ? tag("stale", "candidate") : null)),
@@ -1665,14 +1691,11 @@ function proposedVerdict(task) {
         ? h("span", {}, `Summary revision ${proposal.summary_revision} · Turn revision ${proposal.turn_revision} · Snapshot `,
           h("code", { title: proposal.code_snapshot }, proposal.code_snapshot.slice(0, 12)))
         : "This older proposal has no recorded revision or code snapshot."],
-      pending && proposal.stale ? ["Stale proposal", proposal.snapshot_unavailable
-        ? "The assessment worktree is unavailable. Restore it and refresh this page before you confirm, change, or reassess this proposal."
-        : "The task changed after this assessment. Request a new assessment before you decide."] : null,
       !pending ? ["Historical snapshot", "This recorded decision applies to the saved assessment. MemConstruct does not check its current freshness."] : null,
       ["Evidence", h("p", {}, proposal.evidence)],
       ["Check", proposal.check
         ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),
-          pending ? h("p", { class: "muted" }, "Run this command yourself before you confirm.") : null)
+          pending && !proposal.stale ? h("p", { class: "muted" }, "Run this command yourself before you confirm.") : null)
         : optional(null)],
     ]));
 }

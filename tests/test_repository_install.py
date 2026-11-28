@@ -483,7 +483,15 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(
             doc["hooks"]["Stop"][0], tomllib.loads(original)["hooks"]["Stop"][0]
         )
-        self.assertIn("mem-construct", doc["mcp_servers"])
+        server = doc["mcp_servers"]["mem-construct"]
+        self.assertNotIn("default_tools_approval_mode", server)
+        self.assertEqual(
+            server["tools"],
+            {
+                "update_task_summary": {"approval_mode": "approve"},
+                "propose_verdict": {"approval_mode": "approve"},
+            },
+        )
         self.assertEqual(json.loads(standalone.read_text())["hooks"], {"Stop": []})
         self.assertIn("# Keep the project hook.", installed)
 
@@ -741,13 +749,18 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "install")
         config = self.main / ".codex/config.toml"
         block = config.read_text()
-        config.write_text("[a]\nx = 1\n" + block + "\n[b]\ny = 2\n" + block)
+        config.write_text(
+            "[a]\nx = 1\n" + block + "startup_timeout_sec = 60\n\n[b]\ny = 2\n" + block
+        )
         run = self.cli(self.main, "install")
         self.assertEqual(run.returncode, 0, run.stderr)
         text = config.read_text()
         self.assertEqual(text.count("# BEGIN mem-construct"), 1)
         self.assertLess(text.index("[a]"), text.index("# BEGIN"))
         self.assertLess(text.index("# BEGIN"), text.index("[b]"))
+        self.assertEqual(
+            tomllib.loads(text)["mcp_servers"]["mem-construct"]["startup_timeout_sec"], 60
+        )
 
     def test_catalog_version_must_be_the_integer_one(self):
         bad = self.base / "bad.json"

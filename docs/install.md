@@ -140,6 +140,7 @@ The installer checks the catalog, sqlite-vec, and the worker before it writes. I
 For Codex, the installer uses `.codex/config.toml` when it already defines hooks. Otherwise, it uses `.codex/hooks.json`.
 If both files define hooks in a worktree, the installer stops before it writes.
 Consolidate the hook definitions into one file before you retry.
+The installer sets Codex tool approval to `approve` for `update_task_summary` and `propose_verdict`.
 
 ### 6. Check the install
 

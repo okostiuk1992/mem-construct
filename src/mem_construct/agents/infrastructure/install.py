@@ -134,7 +134,8 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
             + json.dumps(MCP_ARGS)
             + "\nenv_vars = "
             + json.dumps(list(FORWARDED))
-            + "\n"
+            + '\ntools.update_task_summary.approval_mode = "approve"\n'
+            + 'tools.propose_verdict.approval_mode = "approve"\n'
             + END
         )
 

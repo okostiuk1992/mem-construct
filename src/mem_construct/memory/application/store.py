@@ -113,6 +113,8 @@ MODE = FIXED_SETTINGS["MEMORY_MODE"]
 # With MEMORY_ADAPTIVE_INITIAL=fixed, the first lookup of a task with candidates sends
 # one record. frozen-config.json records the evidence.
 FIRST_LOOKUP_ACTION = "recall1"
+# A rank key holds the matched reference count and the score of a ranked record.
+RankKey = tuple[int, float]
 STOP_WORDS = frozenset(
     "a an and are as at by for from in into is it of on or that the this to with".split()
 )
@@ -1785,6 +1787,21 @@ class Store:
         focused: bool = False,
         requested: Collection[str] = (),
     ) -> list[dict[str, Any]]:
+        scored = self._scored_rank(
+            query, scopes, use_domains, procedure, focused, requested
+        )
+        return [record for _, record in scored]
+
+    def _scored_rank(
+        self,
+        query: str,
+        scopes: Iterable[str],
+        use_domains: bool,
+        procedure: bool,
+        focused: bool = False,
+        requested: Collection[str] = (),
+    ) -> list[tuple[RankKey, dict[str, Any]]]:
+        """Return the ranked records, best first, each with its rank key."""
         tokens = terms(scope_text(query) if focused else query)
         references = reference_ids(query)
         tokens = [
@@ -1901,10 +1918,12 @@ class Store:
                 ranked.append((len(matched_refs), score + bonus, r["id"], dict(r)))
 
         # Identical evidence can enter the store from independent tasks.
-        unique: dict[tuple[str, str, str, str | None], dict[str, Any]] = {}
-        for _, _, _, record in sorted(ranked, reverse=True):
+        unique: dict[
+            tuple[str, str, str, str | None], tuple[RankKey, dict[str, Any]]
+        ] = {}
+        for refs, score, _, record in sorted(ranked, reverse=True):
             key = (record["kind"], record["scopes"], record["text"], record["example"])
-            unique.setdefault(key, record)
+            unique.setdefault(key, ((refs, score), record))
 
         return list(unique.values())
 

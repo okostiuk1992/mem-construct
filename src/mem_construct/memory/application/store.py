@@ -35,6 +35,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
     catalog_write_lock,
     format_catalog,
+    read_catalog,
 )
 from mem_construct.embedding.infrastructure.embedder import (
     EMBED_BATCH,
@@ -289,6 +290,8 @@ class TaskListItem(TypedDict):
     kind: str
     scopes: list[str]
     scope_source: str | None
+    confirmed_domains: list[str] | None
+    original_lookup_domains: list[str] | None
     first_query: str | None
     lookups: int
     delivered: list[int]
@@ -563,6 +566,54 @@ class Store:
 
     def catalog_path(self) -> Path:
         return self.root / catalog_setting()
+
+    def create_domain(self, domain: str, name: str) -> dict[str, str]:
+        path = self.catalog_path()
+        entry = {"id": domain, "name": name}
+        while True:
+            previous = catalog_text(path)
+            data: dict[str, Any] = (
+                json.loads(previous)
+                if previous is not None
+                else {"version": 1, "domains": []}
+            )
+            nodes = checked_catalog(data)
+            if domain in nodes:
+                if nodes[domain]["name"] == name:
+                    self.nodes = nodes
+                    return entry
+                raise ValueError(f"The domain ID {domain} already exists.")
+            data["domains"].append(entry)
+            nodes = checked_catalog(data)
+            text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            text = format_catalog(self.root, path, text, catalog_formatter_setting())
+            with catalog_write_lock(self.folder):
+                if catalog_text(path) != previous:
+                    continue
+                atomic(path.resolve(), text)
+                self.nodes = nodes
+                return entry
+
+    def confirm_task_domains(self, task: str, domains: list[str]) -> list[str]:
+        """Save the user's classification independently of lookup labels."""
+        selected = list(dict.fromkeys(domains))
+        with catalog_write_lock(self.folder), self.db:
+            nodes = read_catalog(self.catalog_path())
+            unknown = sorted(set(selected) - nodes.keys())
+            if unknown:
+                raise ValueError(f"Unknown domain IDs: {', '.join(unknown)}.")
+            self.db.execute("BEGIN IMMEDIATE")
+            if (
+                self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
+                is None
+            ):
+                raise ValueError(f"Task {task} does not exist.")
+            self.db.execute(
+                """INSERT INTO task_domains VALUES (?, ?)
+                ON CONFLICT(task) DO UPDATE SET domains=excluded.domains""",
+                (task, json.dumps(selected)),
+            )
+        return selected
 
     @staticmethod
     def alias_conflict(
@@ -3012,20 +3063,25 @@ class Store:
 
         items = []
         for row in self.db.execute(
-            """SELECT t.id,t.labels,o.success,o.evidence,
-            (SELECT json_extract(result,'$.query') FROM events
+            """SELECT t.id,t.labels,o.success,o.evidence,d.domains AS confirmed_domains,
+            (SELECT json_object('query',json_extract(result,'$.query'),
+                                'scopes',json_extract(result,'$.scopes')) FROM events
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
-             ORDER BY seq LIMIT 1) AS first_query,
+             ORDER BY seq LIMIT 1) AS first_lookup,
             (SELECT count(*) FROM events WHERE task=t.id) AS lookups,
             (SELECT max(seq) FROM events
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)) AS last_seq
             FROM tasks t LEFT JOIN outcomes o ON o.task=t.id
+            LEFT JOIN task_domains d ON d.task=t.id
             LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
             LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
             ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
         ):
             labels = json.loads(row["labels"])
-            first_query = row["first_query"]
+            first_lookup = (
+                json.loads(row["first_lookup"]) if row["first_lookup"] else {}
+            )
+            first_query = first_lookup.get("query")
             verdict = (
                 None
                 if row["success"] is None
@@ -3037,6 +3093,10 @@ class Store:
                     kind=labels["kind"],
                     scopes=labels["scopes"],
                     scope_source=labels.get("scope_source"),
+                    confirmed_domains=json.loads(row["confirmed_domains"])
+                    if row["confirmed_domains"] is not None
+                    else None,
+                    original_lookup_domains=first_lookup.get("scopes"),
                     first_query=query_preview(first_query) if first_query else None,
                     lookups=row["lookups"],
                     delivered=sorted(delivered.get(row["id"], ())),
@@ -3128,6 +3188,7 @@ class Store:
             "labels": labels,
             "queries": queries,
             "transcripts": self._task_transcripts(transcript_task),
+            "transcript_task": transcript_task,
             "start_head": self._task_start_head(task),
             "review_commit": source["commit_hash"] if source else None,
         }
@@ -3310,6 +3371,7 @@ class Store:
             "task_stops",
             "task_worktrees",
             "task_summaries",
+            "task_domains",
             "milestone_assessments",
             "task_heads",
         ):

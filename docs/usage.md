@@ -222,6 +222,13 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
 The Tasks page shows the latest summary and the milestone assessments.
+
+Use **Edit domains** on a task to select project domains.
+Select **Suggest with Codex** to review suggestions and their reasons from the available task evidence.
+Use **Create domain** to add a domain to the project catalog.
+Select **Save domains** to store the confirmed selection for this task.
+The dialog shows the original lookup domains. Task verdicts are recorded independently.
+
 Select **Update summary** to ask Codex for a proposed replacement.
 Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.

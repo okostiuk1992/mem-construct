@@ -199,6 +199,108 @@ class HandlerTests(ProjectFixture):
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
 
+    def test_task_domain_editing_preserves_lookup_and_verdict(self) -> None:
+        self.s.start("later-label", "Fix APS-504.")
+        lookup = self.s.recall("later-label", "Fix APS-504.", "initial")
+        self.s.recall("later-label", "Improve shipping.", "later")
+        relabeled = next(
+            task for task in self.s.task_list() if task["id"] == "later-label"
+        )
+        self.assertEqual(relabeled["scopes"], ["s"])
+        self.assertEqual(relabeled["original_lookup_domains"], lookup["scopes"])
+
+        self.s.recall("old", "Refund", "initial")
+        self.s.outcome("old", True, "Checks passed.")
+        before = next(task for task in self.s.task_list() if task["id"] == "old")
+        self.assertIsNone(before["confirmed_domains"])
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+        ) as codex:
+            codex.return_value = json.dumps(
+                {
+                    "suggestions": [
+                        {"id": "r", "reason": "The task concerns refunds."},
+                        {
+                            "id": "missing",
+                            "reason": "The catalog does not contain this ID.",
+                        },
+                    ]
+                }
+            )
+            suggested = self.api("POST", "tasks/domains/suggest", {"task": "old"})
+        self.assertEqual(suggested.status, 200)
+        self.assertEqual(
+            suggested.json(),
+            {
+                "suggestions": [
+                    {"id": "r", "reason": "The task concerns refunds."},
+                ]
+            },
+        )
+        self.assertIn("First query:", codex.call_args.args[1])
+        self.assertIn("Project catalog:", codex.call_args.args[1])
+        self.assertIsNone(
+            next(task for task in self.s.task_list() if task["id"] == "old")[
+                "confirmed_domains"
+            ]
+        )
+
+        created = self.api(
+            "POST", "catalog/domains", {"id": "inventory", "name": "Inventory"}
+        )
+        self.assertEqual(created.status, 201)
+        self.assertEqual(
+            self.api(
+                "POST", "catalog/domains", {"id": "inventory", "name": "Different"}
+            ).status,
+            400,
+        )
+        self.assertEqual(
+            self.api(
+                "POST", "tasks/domains", {"task": "old", "scopes": ["missing"]}
+            ).status,
+            400,
+        )
+        saved = self.api(
+            "POST", "tasks/domains", {"task": "old", "scopes": ["r", "inventory"]}
+        )
+        self.assertEqual(saved.json(), {"confirmed_domains": ["r", "inventory"]})
+        tasks = self.api("GET", "tasks?visibility=all").json()
+        updated = next(task for task in tasks if task["id"] == "old")
+        self.assertEqual(updated["confirmed_domains"], ["r", "inventory"])
+        for field in ("scopes", "scope_source", "original_lookup_domains", "verdict"):
+            self.assertEqual(updated[field], before[field])
+        self.assertIsNone(
+            next(task for task in tasks if task["id"] == "new")["confirmed_domains"]
+        )
+        cleared = self.api("POST", "tasks/domains", {"task": "old", "scopes": []})
+        self.assertEqual(cleared.json(), {"confirmed_domains": []})
+
+    def test_task_domain_suggestions_omit_other_turns_of_the_source_chat(self) -> None:
+        self.s.recall("old", "Refund export", "reviewed-turn")
+        transcript = self.base / "source.jsonl"
+        transcript.write_text(
+            '{"type":"user","message":{"content":"Unrelated later shipping task"}}\n'
+        )
+        self.s.record_host_turn("old", "source", "reviewed-turn", str(transcript))
+        with self.s.db:
+            turn = self.s.db.execute("SELECT rowid FROM host_turns").fetchone()[0]
+            self.s.db.execute(
+                "INSERT INTO change_reviews VALUES ('new','old','tree',?,NULL)", (turn,)
+            )
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            return_value='{"suggestions":[]}',
+        ) as codex:
+            source = self.api("POST", "tasks/domains/suggest", {"task": "old"})
+            self.assertEqual(source.status, 200)
+            self.assertIn("Unrelated later shipping task", codex.call_args.args[1])
+            response = self.api("POST", "tasks/domains/suggest", {"task": "new"})
+        self.assertEqual(response.status, 200)
+        prompt = codex.call_args.args[1]
+        self.assertIn("Refund export", prompt)
+        self.assertIn("Transcript:\n(none)", prompt)
+
     # The guard.
 
     def test_every_request_needs_the_session_token(self):

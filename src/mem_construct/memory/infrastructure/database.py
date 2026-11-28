@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCE
 CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id),
  event TEXT NOT NULL, accept INTEGER, evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS task_worktrees(task TEXT PRIMARY KEY REFERENCES tasks(id), root TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS task_domains(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ domains TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id),
  revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT);
 CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,

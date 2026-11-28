@@ -199,6 +199,7 @@ ul.plain-list { margin: 0; padding: 10px 14px 10px 32px; }
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr)); gap: 2px 18px;
   border: 1px solid var(--rule); border-radius: 5px; padding: 8px 12px;
 }
+.domain-picker label[hidden] { display: none; }
 .domain-picker label { display: flex; gap: 8px; align-items: start; line-height: 1.35; font-size: 0.9rem; padding: 4px 0; cursor: pointer; }
 .domain-picker input { accent-color: var(--ours); margin: 0.2em 0 0; flex: none; }
 .domain-picker code { color: var(--muted); font-size: 0.78em; font-weight: 400; }

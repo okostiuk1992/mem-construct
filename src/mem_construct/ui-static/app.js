@@ -153,9 +153,9 @@ function textField(label, value, attrs = {}) {
 }
 
 // Domain IDs come from the catalog. "project" and "unknown" stand alone.
-function domainPicker(selected) {
-  const names = new Map(state.catalog.domains.map((d) => [d.id, d.name]));
-  const ids = [...names.keys(), "project", "unknown"];
+function domainPicker(selected, catalog = state.catalog.domains, includeFallbacks = true) {
+  const names = new Map(catalog.map((d) => [d.id, d.name]));
+  const ids = includeFallbacks ? [...names.keys(), "project", "unknown"] : [...names.keys()];
   const boxes = ids.map((id) => {
     const box = h("input", { type: "checkbox", value: id, checked: selected.includes(id) });
     const name = names.get(id);
@@ -165,6 +165,18 @@ function domainPicker(selected) {
   return {
     node: h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label)),
     values: () => boxes.filter((b) => b.box.checked).map((b) => b.id),
+    check: (ids) => {
+      const suggested = new Set(ids);
+      for (const { id, box } of boxes) {
+        if (suggested.has(id)) { box.checked = true; }
+      }
+    },
+    filter: (query) => {
+      const search = query.trim().toLocaleLowerCase();
+      for (const { id, label } of boxes) {
+        label.hidden = !`${names.get(id) || ""} ${id}`.toLocaleLowerCase().includes(search);
+      }
+    },
   };
 }
 
@@ -1340,11 +1352,22 @@ function taskTable(tasks, reload, paint) {
       state.openTask = isOpen ? null : task.id;
       paint();
     };
+    const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
       h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
         detailButton("task", task.id, isOpen, toggle))),
-    h("td", { "data-label": "Domains" }, h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))),
+    h("td", { "data-label": "Domains" },
+      domainTags,
+      h("div", { class: "row-meta" }, h("button", { type: "button", class: "quiet",
+        onclick: (event) => {
+          event.stopPropagation();
+          editTaskDomains(task, (confirmed) => {
+            task.confirmed_domains = confirmed;
+            domainTags.replaceChildren(...taskDomainTags(confirmed));
+          });
+        },
+      }, "Edit domains"))),
     h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
       task.verdict || !proposal ? verdictTag(task.verdict) : null,
       proposal ? tag(proposal.stale ? "Stale proposal" : `Proposed ${verdictName(proposal)}`, "candidate") : null,
@@ -1358,6 +1381,90 @@ function taskTable(tasks, reload, paint) {
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {}, ["Task", "Domains", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
     body));
+}
+
+function taskDomainTags(ids) {
+  return ids.length ? ids.map((id) => tag(domainName(id))) : [tag("Unclassified")];
+}
+
+function editTaskDomains(task, onSave) {
+  const digest = state.digest;
+  const request = (path, body) => api(`projects/${digest}/${path}`, { body });
+  const original = task.original_lookup_domains;
+  let catalog = state.catalog.domains;
+  let picker = domainPicker(task.confirmed_domains ?? task.scopes, catalog, false);
+  const search = textField("Search domains", "", { type: "search" });
+  const options = h("div", {}, picker.node);
+  const suggestions = h("ul", { class: "plain-list" });
+  const status = h("p", { role: "status" });
+  const id = textField("Domain ID");
+  const name = textField("Domain name");
+  id.input.maxLength = 100;
+  name.input.maxLength = 140;
+  const suggest = h("button", { type: "button" }, "Suggest with Codex");
+  const create = h("button", { type: "button" }, "Create domain");
+  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const save = h("button", { type: "button", class: "primary" }, "Save domains");
+  const dialog = h("dialog", { "aria-labelledby": "task-domains-title" },
+    h("div", { class: "dialog-body" },
+      h("h2", { id: "task-domains-title" }, "Edit task domains"),
+      h("p", {}, task.summary?.title || task.first_query || "Untitled task"),
+      h("div", { class: "row-meta" }, "Original lookup ", original ? taskDomainTags(original) : "None recorded"),
+      h("div", { class: "actions" }, suggest),
+      h("p", { class: "muted" }, "Codex receives task evidence, including available transcript excerpts."),
+      suggestions, search.label, options,
+      h("details", { class: "section-disclosure" },
+        h("summary", {}, "Add to the project catalog"),
+        id.label, name.label, create),
+      status, h("div", { class: "actions" }, cancel, save)));
+
+  async function run(message, work) {
+    if (save.disabled) { return; }
+    suggest.disabled = create.disabled = save.disabled = cancel.disabled = true;
+    status.textContent = message;
+    try {
+      await work();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      suggest.disabled = create.disabled = save.disabled = cancel.disabled = false;
+    }
+  }
+
+  search.input.addEventListener("input", () => picker.filter(search.input.value));
+  suggest.onclick = () => run("Codex is reading the task evidence…", async () => {
+    const result = await request("tasks/domains/suggest", { task: task.id });
+    suggestions.replaceChildren(...result.suggestions.map(({ id, reason }) =>
+      h("li", {}, h("strong", {}, domainName(id)), " ", reason)));
+    picker.check(result.suggestions.map(({ id }) => id));
+    status.textContent = result.suggestions.length
+      ? "Review the selected domains before saving."
+      : "Codex found no supported domains.";
+  });
+  create.onclick = () => run("Creating the catalog domain…", async () => {
+    const entry = await request("catalog/domains", { id: id.input.value.trim(), name: name.input.value.trim() });
+    if (!catalog.some((domain) => domain.id === entry.id)) { catalog = [...catalog, entry]; }
+    if (state.digest === digest && state.catalog) {
+      state.catalog = { ...state.catalog, domains: catalog };
+    }
+    id.input.value = name.input.value = search.input.value = "";
+    picker = domainPicker([...picker.values(), entry.id], catalog, false);
+    options.replaceChildren(picker.node);
+    status.textContent = "The catalog now includes this domain. Save the selection to assign it to the task.";
+  });
+  save.onclick = () => run("Saving task domains…", async () => {
+    const { confirmed_domains: confirmed } = await request("tasks/domains", { task: task.id, scopes: picker.values() });
+    onSave(confirmed);
+    dialog.close();
+    if (state.digest === digest && state.view === "tasks") {
+      say("Task domains saved.");
+    }
+  });
+  cancel.onclick = () => dialog.close();
+  dialog.addEventListener("cancel", (event) => { if (save.disabled) { event.preventDefault(); } });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function taskDetail(task, reload) {

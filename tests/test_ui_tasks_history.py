@@ -35,6 +35,37 @@ assert.equal(dismissed.attrs["aria-pressed"],"true");
 assert.equal(context.rows[0].verdict.success,true);
 """)
 
+    def test_task_domains_preserve_inputs_and_render_the_save_response(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.view="tasks";
+state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
+globalThis.task={id:"example",scopes:[],confirmed_domains:null};
+api=async(path,options)=>{
+  calls.push({path,body:options.body});
+  if(path.endsWith("/suggest"))return {suggestions:[{id:"training",reason:"Workout evidence."}]};
+  return {confirmed_domains:["training","food"]};
+};
+`,context);
+const view=vm.runInContext('taskTable([task],async()=>{throw Error("Unexpected refresh");},()=>{})',context);
+const edit=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Edit domains");
+edit.attrs.onclick({stopPropagation(){}});
+const food=nodes(context.dialog).find(n=>n.tag==="input"&&n.value==="food");
+food.checked=true;
+const suggest=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Suggest with Codex");
+await suggest.onclick();
+assert.equal(nodes(context.dialog).find(n=>n.tag==="input"&&n.value==="food"),food);
+assert.equal(food.checked,true);
+const save=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
+await save.onclick();
+assert.deepEqual(Array.from(calls[1].body.scopes),["food","training"]);
+assert.equal(calls.length,2);
+assert.match(text(view),/Training\s+Food/);
+assert.deepEqual(Array.from(context.task.confirmed_domains),["training","food"]);
+assert.equal(context.dialog.closed,true);
+""")
+
     def test_task_delete_binds_full_id_and_preview_effects(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

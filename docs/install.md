@@ -140,7 +140,24 @@ The installer checks the catalog, sqlite-vec, and the worker before it writes. I
 For Codex, the installer uses `.codex/config.toml` when it already defines hooks. Otherwise, it uses `.codex/hooks.json`.
 If both files define hooks in a worktree, the installer stops before it writes.
 Consolidate the hook definitions into one file before you retry.
+The installer registers a local stdio server. The submission and alias tools write to the local project store.
 The installer sets Codex tool approval to `approve` for `update_task_summary` and `propose_verdict`.
+
+#### Use the repository formatter
+
+To enable Prettier in a repository that already has it installed, run:
+
+```sh
+memc install --profile guarded \
+  --catalog-formatter './node_modules/.bin/prettier --stdin-filepath'
+```
+
+The command runs from the worktree root. memc passes the catalog on standard input and appends its path to the arguments.
+The formatter must write the formatted JSON to standard output. memc checks that the JSON values stay the same.
+
+The installer formats an existing catalog when you set the command. memc also uses it for catalog drafts and accepted aliases.
+Use `memc catalog-draft --write` to create or replace the catalog in effect. A formatter error preserves the existing file and leaves pending aliases pending.
+Use `memc install --profile guarded --no-catalog-formatter` to clear the command. Select the profile that your repository uses.
 
 ### 6. Check the install
 

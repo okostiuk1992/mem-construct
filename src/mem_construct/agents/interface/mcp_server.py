@@ -3,6 +3,7 @@
 import sys
 
 from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
 
 from mem_construct.agents.interface.hooks import (
     RULE_USE,
@@ -51,7 +52,10 @@ def serve(project: str) -> None:
             result["guidance"] = " ".join(guidance)
         return compact_json(result)
 
-    @server.tool(structured_output=False)
+    @server.tool(
+        structured_output=False,
+        annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
+    )
     def submit(
         task: str,
         text: str,
@@ -61,7 +65,7 @@ def serve(project: str) -> None:
         example: str | None = None,
         check: list[str] | None = None,
     ) -> str:
-        """Submit a candidate with evidence. For a business rule, use kind=rule and propose one concrete input and expected result. If a test proves the claim, give its command as an argument list in check. The user reads it before it runs."""
+        """Save a candidate and its evidence in the local project store. For a business rule, use kind=rule and propose one concrete input and expected result. If a test proves the claim, give its command as an argument list in check. The user reads it before it runs."""
         return compact_json(
             Store(project).submit(task, text, evidence, scopes, kind, example, check)
         )
@@ -114,9 +118,12 @@ def serve(project: str) -> None:
 
     if ask_aliases:
 
-        @server.tool(structured_output=False)
+        @server.tool(
+            structured_output=False,
+            annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
+        )
         def propose_aliases(task: str, domain: str, aliases: list[str]) -> str:
-            """Propose phrases from the prompt that name a catalog domain. The user reviews them."""
+            """Save proposed catalog aliases in the local project store. The user reviews them."""
             return compact_json(Store(project).propose_aliases(task, domain, aliases))
 
     try:

@@ -10,6 +10,7 @@ import tempfile
 import threading
 import tomllib
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,12 +18,19 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
+from mem_construct.agents.infrastructure.install import (
+    install_repository,
+    write_or_restore,
+)
 from mem_construct.classification.domain.catalog import (
     background_scoped_records,
     broad_domains,
     catalog_overlaps,
 )
-from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.classification.infrastructure.catalog_files import (
+    format_catalog,
+    read_catalog,
+)
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import store_folder
 from mem_construct.workspace.infrastructure.settings import (
@@ -646,7 +654,9 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         doctor = json.loads(run.stdout)
         linked = next(
-            w for w in doctor["worktrees"] if Path(w["path"]).resolve() == self.linked.resolve()
+            w
+            for w in doctor["worktrees"]
+            if Path(w["path"]).resolve() == self.linked.resolve()
         )
         self.assertFalse(linked["codex"])
         problem = next(p for p in doctor["problems"] if "both define Codex hooks" in p)
@@ -759,7 +769,8 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertLess(text.index("[a]"), text.index("# BEGIN"))
         self.assertLess(text.index("# BEGIN"), text.index("[b]"))
         self.assertEqual(
-            tomllib.loads(text)["mcp_servers"]["mem-construct"]["startup_timeout_sec"], 60
+            tomllib.loads(text)["mcp_servers"]["mem-construct"]["startup_timeout_sec"],
+            60,
         )
 
     def test_catalog_version_must_be_the_integer_one(self):
@@ -1078,6 +1089,21 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertFalse((self.main / ".codex").exists())
         self.assertFalse((self.folder / SETTINGS_FILE).exists())
 
+    def test_write_failure_restores_non_utf8_and_crlf_files(self) -> None:
+        settings = self.base / SETTINGS_FILE
+        settings.write_bytes(b"\xff")
+        original = b'{"version":1,"domains":[]}\r\n'
+        self.catalog.write_bytes(original)
+        missing = self.base / "missing"
+
+        with self.assertRaises(FileNotFoundError):
+            write_or_restore(
+                [(self.catalog, "{}\n"), (settings, "{}\n"), (missing, None)]
+            )
+
+        self.assertEqual(self.catalog.read_bytes(), original)
+        self.assertEqual(settings.read_bytes(), b"\xff")
+
     def test_uninstall_creates_no_file(self):
         run = self.cli(self.main, "uninstall", "--all-worktrees")
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -1283,6 +1309,170 @@ class AliasProposalTests(RepositoryFixture):
         )
         doctor = json.loads(self.cli(self.main, "doctor").stdout)
         self.assertEqual(doctor["pending_aliases"], 0)
+
+    def test_formatter_runs_on_install_draft_and_alias_acceptance(self) -> None:
+        script = (
+            "import json, sys; "
+            "assert sys.argv[1].endswith('domains.json'); "
+            "sys.stdout.buffer.write("
+            "(json.dumps(json.load(sys.stdin), separators=(',', ':')) + '\\r\\n').encode())"
+        )
+        command = shlex.join([sys.executable, "-c", script])
+        run = self.cli(
+            self.main, "install", "--profile", "guarded", "--catalog-formatter", command
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            self.catalog.read_bytes().decode(),
+            json.dumps(CATALOG, separators=(",", ":")) + "\r\n",
+        )
+        stored = json.loads((self.folder / SETTINGS_FILE).read_text())
+        self.assertEqual(stored["settings"]["MEMORY_CATALOG_FORMATTER"], command)
+
+        self.prompt("s1", "Fix the tax rounding.")
+        _, replies = self.mcp_tools(
+            [{"task": "s1", "domain": "billing", "aliases": ["vat"]}]
+        )
+        self.assertEqual([error for error, _ in replies], [False])
+        pending = json.loads(self.cli(self.main, "aliases", "list").stdout)
+        run = self.cli(self.main, "aliases", "accept", str(pending[0]["id"]))
+        self.assertEqual(run.returncode, 0, run.stderr)
+        updated = {
+            "version": 1,
+            "domains": [{"id": "billing", "name": "Billing", "aliases": ["vat"]}],
+        }
+        self.assertEqual(
+            self.catalog.read_bytes().decode(),
+            json.dumps(updated, separators=(",", ":")) + "\r\n",
+        )
+
+        (self.main / "billing").mkdir()
+        (self.main / "billing/payment.py").write_text("def charge(): pass\n")
+        git("-C", str(self.main), "add", "billing/payment.py")
+        self.catalog.unlink()
+        draft = self.cli(self.main, "catalog-draft", "--write")
+        self.assertEqual(draft.returncode, 0, draft.stderr)
+        generated = self.catalog.read_bytes().decode()
+        self.assertEqual(
+            generated, json.dumps(json.loads(generated), separators=(",", ":")) + "\r\n"
+        )
+        self.assertEqual(json.loads(generated)["domains"][0]["id"], "payment")
+
+        run = self.cli(
+            self.main, "install", "--profile", "guarded", "--no-catalog-formatter"
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        stored = json.loads((self.folder / SETTINGS_FILE).read_text())
+        self.assertNotIn("MEMORY_CATALOG_FORMATTER", stored["settings"])
+
+    def test_install_preserves_alias_accepted_during_formatting(self) -> None:
+        self.prompt("s1", "Fix the tax rounding.")
+        _, replies = self.mcp_tools(
+            [{"task": "s1", "domain": "billing", "aliases": ["vat"]}]
+        )
+        self.assertEqual([error for error, _ in replies], [False])
+        pending = json.loads(self.cli(self.main, "aliases", "list").stdout)
+        proposal = str(pending[0]["id"])
+        started = threading.Event()
+        release = threading.Event()
+        command = shlex.join([sys.executable, "-m", "json.tool"])
+
+        def paused_format(root: Path, path: Path, text: str, command: str) -> str:
+            started.set()
+            if not release.wait(15):
+                raise TimeoutError("Alias acceptance did not finish.")
+            formatter = shlex.join(
+                [sys.executable, "-c", "import sys; print(sys.stdin.read())"]
+            )
+            return format_catalog(root, path, text, formatter)
+
+        with (
+            patch.dict(os.environ, self.env),
+            patch(
+                "mem_construct.agents.infrastructure.install.format_catalog",
+                side_effect=paused_format,
+            ),
+            ThreadPoolExecutor(max_workers=1) as executor,
+        ):
+            future = executor.submit(
+                install_repository,
+                self.main,
+                profile="guarded",
+                catalog_formatter=command,
+            )
+            try:
+                self.assertTrue(started.wait(10))
+                accept = self.cli(self.main, "aliases", "accept", proposal)
+                self.assertEqual(accept.returncode, 0, accept.stderr)
+            finally:
+                release.set()
+            with self.assertRaisesRegex(ValueError, "changed during formatting"):
+                future.result(timeout=10)
+
+        self.assertEqual(
+            json.loads(self.catalog.read_text())["domains"][0]["aliases"], ["vat"]
+        )
+        self.assertEqual(json.loads(self.cli(self.main, "aliases", "list").stdout), [])
+        saved = json.loads((self.folder / SETTINGS_FILE).read_text())
+        self.assertNotIn("MEMORY_CATALOG_FORMATTER", saved["settings"])
+
+    def test_formatter_failure_preserves_catalog_and_pending_alias(self) -> None:
+        old = self.catalog.read_bytes()
+        settings_file = self.folder / SETTINGS_FILE
+        old_settings = settings_file.read_bytes()
+        fail = shlex.join([sys.executable, "-c", "raise SystemExit('format failed')"])
+        run = self.cli(
+            self.main, "install", "--profile", "guarded", "--catalog-formatter", fail
+        )
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("format failed", run.stderr)
+        self.assertEqual(settings_file.read_bytes(), old_settings)
+        self.assertEqual(self.catalog.read_bytes(), old)
+
+        self.prompt("s1", "Fix the tax rounding.")
+        _, replies = self.mcp_tools(
+            [{"task": "s1", "domain": "billing", "aliases": ["vat"]}]
+        )
+        self.assertEqual([error for error, _ in replies], [False])
+        pending = self.cli(self.main, "aliases", "list").stdout
+        proposal = str(json.loads(pending)[0]["id"])
+        for command in (fail, shlex.join([sys.executable, "-c", "print('{}')"])):
+            with self.subTest(command=command):
+                env = {**self.env, "MEMORY_CATALOG_FORMATTER": command}
+                accept = self.cli(self.main, "aliases", "accept", proposal, env=env)
+                draft = self.cli(self.main, "catalog-draft", "--write", env=env)
+                for attempt in (accept, draft):
+                    self.assertNotEqual(attempt.returncode, 0)
+                    self.assertIn("Cannot format", attempt.stderr)
+                self.assertEqual(self.catalog.read_bytes(), old)
+                self.assertEqual(self.cli(self.main, "aliases", "list").stdout, pending)
+
+    def test_failed_formatter_does_not_publish_alias_in_the_store(self) -> None:
+        original = self.catalog.read_bytes()
+        fail = shlex.join([sys.executable, "-c", "raise SystemExit('format failed')"])
+        env = {
+            **self.env,
+            "MEMORY_CATALOG": str(self.catalog),
+            "MEMORY_CATALOG_FORMATTER": fail,
+        }
+        with patch.dict(os.environ, env):
+            store = Store(self.main, vectors=False)
+            self.addCleanup(store.close)
+            store.start("s1", "Fix tax rounding.")
+            store.propose_aliases("s1", "billing", ["vat"])
+            pending = store.alias_proposals()
+
+            with self.assertRaisesRegex(ValueError, "format failed"):
+                store.decide_alias(pending[0]["id"], True)
+
+            self.assertEqual(store.nodes["billing"].get("aliases", []), [])
+            self.assertEqual(self.catalog.read_bytes(), original)
+            self.assertEqual(store.alias_proposals(), pending)
+
+            with patch.dict(os.environ, {"MEMORY_CATALOG_FORMATTER": ""}):
+                store.decide_alias(pending[0]["id"], True)
+            self.assertEqual(store.nodes["billing"]["aliases"], ["vat"])
+            self.assertEqual(store.alias_proposals(), [])
 
     def test_request_follows_each_prompt(self):
         self.assertIn(

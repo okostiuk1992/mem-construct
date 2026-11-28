@@ -4,10 +4,14 @@ A source file is a tracked code file that can hold project rules. No check names
 programming language.
 """
 
+import fcntl
 import json
 import re
+import shlex
 import subprocess
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +39,53 @@ def read_catalog(path: Path) -> dict[str, dict[str, Any]]:
         return checked_catalog(json.loads(path.read_text()))
     except ValueError as exc:
         raise ValueError(f"The catalog {path} is not valid: {exc}") from exc
+
+
+@contextmanager
+def catalog_write_lock(folder: Path) -> Iterator[None]:
+    """Serialize catalog writes from the installer, draft command, and alias review."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (folder / "catalog.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def catalog_text(path: Path) -> str | None:
+    """Read the catalog without translating its line endings."""
+    try:
+        return path.read_bytes().decode("utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def format_catalog(root: Path, path: Path, text: str, command: str) -> str:
+    """Format the candidate on standard input and check that its JSON values agree."""
+    if not command:
+        return text
+    try:
+        args = shlex.split(command)
+        if not args:
+            raise ValueError("Supply a formatter executable.")
+        result = subprocess.run(
+            [*args, str(path)],
+            cwd=root,
+            input=text.encode("utf-8"),
+            capture_output=True,
+            timeout=30,
+            check=True,
+        )
+        original = json.dumps(json.loads(text), sort_keys=True)
+        output = result.stdout.decode("utf-8")
+        formatted = json.dumps(json.loads(output), sort_keys=True)
+        if formatted != original:
+            raise ValueError("The formatter changed catalog values.")
+    except subprocess.CalledProcessError as exc:
+        reason = (exc.stderr or b"").decode("utf-8", errors="replace").strip()
+        reason = reason or f"The formatter exited with status {exc.returncode}."
+        raise ValueError(f"Cannot format {path}: {reason}") from exc
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"Cannot format {path}: {exc}") from exc
+    return output
 
 
 def shared_modules(path: Path) -> list[str]:

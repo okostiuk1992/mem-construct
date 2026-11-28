@@ -19,7 +19,10 @@ from mem_construct.agents.application.judge_verdict import request_verdict_propo
 from mem_construct.classification.domain.catalog import catalog_overlaps, classify
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
+    catalog_text,
+    catalog_write_lock,
     draft_catalog,
+    format_catalog,
     shared_modules,
 )
 from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_REV
@@ -39,6 +42,7 @@ from mem_construct.agents.infrastructure.install import (
     profile_problems,
     worktrees,
 )
+from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     git,
     state_root,
@@ -60,6 +64,8 @@ from mem_construct.workspace.infrastructure.settings import (
     PROFILES,
     SETTINGS_FILE,
     apply_settings,
+    catalog_formatter_setting,
+    catalog_setting,
     judge_codex_setting,
     read_settings,
 )
@@ -149,6 +155,19 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Remove the saved catalog path from the settings. Needs --profile.",
             )
 
+            formatter = p.add_mutually_exclusive_group()
+            formatter.add_argument(
+                "--catalog-formatter",
+                help="Save a catalog formatter command. Needs --profile.",
+            )
+            formatter.add_argument(
+                "--no-catalog-formatter",
+                action="store_const",
+                const="",
+                dest="catalog_formatter",
+                help="Remove the saved catalog formatter. Needs --profile.",
+            )
+
     p = sub.add_parser(
         "aliases",
         description="Review the aliases that agents proposed for catalog domains.",
@@ -169,9 +188,14 @@ def build_parser() -> argparse.ArgumentParser:
         help="The number of recent tasks to label.",
     )
 
-    sub.add_parser(
+    p = sub.add_parser(
         "catalog-draft",
-        description="Print a draft domain catalog with one domain for each Python module.",
+        description="Draft a domain catalog from the tracked source files.",
+    )
+    p.add_argument(
+        "--write",
+        action="store_true",
+        help="Write the draft to the configured catalog path.",
     )
 
     p = sub.add_parser(
@@ -408,7 +432,23 @@ def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
 
 def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     root = Path(git(a.project, "rev-parse", "--show-toplevel"))
-    print(json.dumps(draft_catalog(root), indent=2, ensure_ascii=False))
+    try:
+        apply_settings(a.project)
+        path = root / catalog_setting()
+        old = catalog_text(path) if a.write else None
+        text = json.dumps(draft_catalog(root), indent=2, ensure_ascii=False) + "\n"
+        text = format_catalog(root, path, text, catalog_formatter_setting())
+        if a.write:
+            with catalog_write_lock(store_folder(a.project)):
+                if catalog_text(path) != old:
+                    raise ValueError(
+                        f"The catalog {path} changed during formatting. Retry the draft."
+                    )
+                atomic(path.resolve(), text)
+        else:
+            print(text, end="")
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"mem-construct catalog-draft: {exc}\n")
 
 
 def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -416,8 +456,11 @@ def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     profile = getattr(a, "profile", None)
     catalog_path = getattr(a, "catalog", None)
     drop_catalog = getattr(a, "no_catalog", False)
+    catalog_formatter = getattr(a, "catalog_formatter", None)
     if (catalog_path or drop_catalog) and not profile:
         parser.error("--catalog and --no-catalog need --profile.")
+    if catalog_formatter is not None and not profile:
+        parser.error("--catalog-formatter and --no-catalog-formatter need --profile.")
 
     try:
         result = install_repository(
@@ -426,6 +469,7 @@ def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             every_worktree=a.all_worktrees,
             profile=profile,
             catalog_path=catalog_path,
+            catalog_formatter=catalog_formatter,
             drop_catalog=drop_catalog,
             agents=AGENTS if a.agent == "all" else (a.agent,),
             git_exclude=not getattr(a, "no_git_exclude", False),
@@ -555,7 +599,10 @@ def run_aliases(c: StoreCommand) -> object:
         return c.store.alias_proposals()
     if not a.proposals:
         c.parser.error(f"aliases {a.action} needs proposal IDs.")
-    return [c.store.decide_alias(i, a.action == "accept") for i in a.proposals]
+    try:
+        return [c.store.decide_alias(i, a.action == "accept") for i in a.proposals]
+    except ValueError as exc:
+        c.parser.exit(1, f"mem-construct aliases: {exc}\n")
 
 
 def run_stats(c: StoreCommand) -> object:

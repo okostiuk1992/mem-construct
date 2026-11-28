@@ -12,13 +12,18 @@ import sqlite3
 import subprocess
 import sys
 import tomllib
-from contextlib import closing
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
 import tomlkit
 
-from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_text,
+    catalog_write_lock,
+    format_catalog,
+    read_catalog,
+)
 from mem_construct.embedding.infrastructure.embedder import embed
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
@@ -128,6 +133,7 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
     if not remove:
         block = (
             BEGIN
+            + "# This server runs locally over stdio.\n"
             + f"[mcp_servers.{SERVER}]\ncommand = "
             + json.dumps(sys.executable)
             + "\nargs = "
@@ -719,11 +725,11 @@ def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | Non
 
 def write_or_restore(writes: list[tuple[Path, str | None]]) -> None:
     """Write or remove each file. If a step fails, restore the files already changed."""
-    done: list[tuple[Path, str | None, bool]] = []
+    done: list[tuple[Path, bytes | None, bool]] = []
 
     try:
         for path, content in writes:
-            old = path.read_text() if path.exists() else None
+            old = path.read_bytes() if path.exists() else None
             made = not path.parent.exists()
             if content is None:
                 path.unlink()
@@ -748,6 +754,7 @@ def install_repository(
     every_worktree: bool = False,
     profile: str | None = None,
     catalog_path: str | None = None,
+    catalog_formatter: str | None = None,
     drop_catalog: bool = False,
     agents: tuple[str, ...] = ("codex",),
     git_exclude: bool = True,
@@ -785,6 +792,12 @@ def install_repository(
             # A path on the command line is relative to the current folder.
             settings["MEMORY_CATALOG"] = str(Path(catalog_path).expanduser().resolve())
 
+        if catalog_formatter is not None:
+            if catalog_formatter:
+                settings["MEMORY_CATALOG_FORMATTER"] = catalog_formatter
+            else:
+                settings.pop("MEMORY_CATALOG_FORMATTER", None)
+
         problems = profile_problems(settings, root)
         if problems:
             raise ValueError(" ".join(problems))
@@ -794,6 +807,23 @@ def install_repository(
         for each in roots
         for path, text in integration(each, remove, agents).items()
     ]
+
+    original_catalogs: dict[Path, str] = {}
+    if catalog_formatter:
+        assert settings is not None
+        seen: set[Path] = set()
+        for each in roots:
+            path = each / settings.get("MEMORY_CATALOG", DEFAULT_CATALOG)
+            target = path.resolve()
+            if target in seen:
+                continue
+            seen.add(target)
+            old = catalog_text(path)
+            candidate = old if old is not None else '{"version":1,"domains":[]}\n'
+            formatted = format_catalog(each, path, candidate, catalog_formatter)
+            if old is not None and formatted != old:
+                original_catalogs[target] = old
+                writes.append((target, formatted))
 
     if git_exclude or remove:
         exclude = exclude_file(project)
@@ -827,7 +857,13 @@ def install_repository(
         result["profile"] = profile
         result["settings"] = settings
 
-    write_or_restore(writes)
+    with catalog_write_lock(folder) if original_catalogs else nullcontext():
+        for path, old in original_catalogs.items():
+            if catalog_text(path) != old:
+                raise ValueError(
+                    f"The catalog {path} changed during formatting. Retry the install."
+                )
+        write_or_restore(writes)
     if not remove:
         # The UI lists the stores by this record. Removal keeps it with the store.
         record_project(project, folder)

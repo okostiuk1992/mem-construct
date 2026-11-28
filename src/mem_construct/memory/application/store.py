@@ -16,6 +16,7 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    checked_catalog,
     KINDS as KIND_WORDS,
     classify,
     issue_key,
@@ -31,7 +32,9 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog,
-    read_catalog,
+    catalog_text,
+    catalog_write_lock,
+    format_catalog,
 )
 from mem_construct.embedding.infrastructure.embedder import (
     EMBED_BATCH,
@@ -95,6 +98,7 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
+    catalog_formatter_setting,
     catalog_setting,
     check_fixed_settings,
     recall_token_budget,
@@ -556,13 +560,16 @@ class Store:
     def catalog_path(self) -> Path:
         return self.root / catalog_setting()
 
-    def alias_conflict(self, domain: str, words: frozenset[str]) -> str | None:
+    @staticmethod
+    def alias_conflict(
+        nodes: dict[str, dict[str, Any]], domain: str, words: frozenset[str]
+    ) -> str | None:
         """Return why an alias cannot name the domain, or None."""
         if words <= GENERIC_ALIAS_WORDS:
             return "it holds only generic words"
-        if words in label_words(self.nodes[domain]):
+        if words in label_words(nodes[domain]):
             return "the domain already has it"
-        other = overlapping_domain(self.nodes, domain, words)
+        other = overlapping_domain(nodes, domain, words)
         return f"it overlaps domain {other}" if other else None
 
     def recent_prompts(self, limit: int) -> list[str]:
@@ -616,7 +623,9 @@ class Store:
                 raise ValueError("Use the task ID from the prompt hook.")
 
             for phrase in dict.fromkeys(phrases):
-                reason = self.alias_conflict(domain, frozenset(phrase.split()))
+                reason = self.alias_conflict(
+                    self.nodes, domain, frozenset(phrase.split())
+                )
                 row = self.db.execute(
                     "SELECT status FROM alias_proposals WHERE domain=? AND alias=?",
                     (domain, phrase),
@@ -643,53 +652,61 @@ class Store:
             )
         ]
 
+    def _pending_alias(self, proposal: int) -> dict[str, Any]:
+        row = self.one("SELECT * FROM alias_proposals WHERE id=?", (proposal,))
+        if row is None or row["status"] != "pending":
+            raise ValueError("Select a pending alias proposal.")
+        return row
+
+    def _prepare_alias(
+        self, path: Path, old: str, row: dict[str, Any]
+    ) -> tuple[str, dict[str, dict[str, Any]]]:
+        data = json.loads(old)
+        nodes = checked_catalog(data)
+        node = nodes.get(row["domain"])
+        if node is None:
+            raise ValueError(f"The catalog has no domain {row['domain']}.")
+        if row["alias"] in node.get("aliases", []):
+            return old, nodes
+        reason = self.alias_conflict(
+            nodes, row["domain"], frozenset(row["alias"].split())
+        )
+        if reason:
+            raise ValueError(f"Reject this proposal: {reason}.")
+        node.setdefault("aliases", []).append(row["alias"])
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        return format_catalog(self.root, path, text, catalog_formatter_setting()), nodes
+
     def decide_alias(self, proposal: int, accept: bool) -> dict:
-        """Accept a proposal into the catalog file in effect, or reject it.
-
-        The write lock of the store serializes decisions, so two accepts cannot lose
-        an alias. A catalog in the repository changes in this worktree only. Commit it
-        to share the alias. A retry finds the alias in the catalog and writes nothing.
-        """
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            row = self.one("SELECT * FROM alias_proposals WHERE id=?", (proposal,))
-            if row is None or row["status"] != "pending":
-                raise ValueError("Select a pending alias proposal.")
-
+        """Accept a proposal into the catalog file in effect, or reject it."""
+        path = self.catalog_path()
+        status = "accepted" if accept else "rejected"
+        while True:
+            old = text = ""
+            nodes = None
             if accept:
-                path = self.catalog_path()
-                if not path.is_file():
+                row = self._pending_alias(proposal)
+                previous = catalog_text(path)
+                if previous is None:
                     raise ValueError(f"The catalog {path} does not exist.")
-                self.nodes = read_catalog(path)
-                old = path.read_text()
-                data = json.loads(old)
+                old = previous
+                text, nodes = self._prepare_alias(path, old, row)
 
-                node = next(
-                    (d for d in data["domains"] if d["id"] == row["domain"]), None
+            with catalog_write_lock(self.folder), self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                row = self._pending_alias(proposal)
+                if accept:
+                    # Format outside the write lock. Retry if another acceptance changed the file.
+                    if catalog_text(path) != old:
+                        continue
+                    if text != old:
+                        atomic(path.resolve(), text)
+                self.db.execute(
+                    "UPDATE alias_proposals SET status=? WHERE id=?", (status, proposal)
                 )
-                if node is None:
-                    raise ValueError(f"The catalog has no domain {row['domain']}.")
-                aliases = node.setdefault("aliases", [])
-                if row["alias"] not in aliases:
-                    reason = self.alias_conflict(
-                        row["domain"], frozenset(row["alias"].split())
-                    )
-                    if reason:
-                        raise ValueError(f"Reject this proposal: {reason}.")
-                    aliases.append(row["alias"])
-                    atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
-                    try:
-                        self.nodes = read_catalog(path)
-                    except ValueError:
-                        atomic(path, old)
-                        raise
-
-            status = "accepted" if accept else "rejected"
-            self.db.execute(
-                "UPDATE alias_proposals SET status=? WHERE id=?", (status, proposal)
-            )
-
-        return {**row, "status": status}
+            if nodes is not None:
+                self.nodes = nodes
+            return {**row, "status": status}
 
     def inspect(self, memory: int) -> dict[str, Any]:
         record = self.one(

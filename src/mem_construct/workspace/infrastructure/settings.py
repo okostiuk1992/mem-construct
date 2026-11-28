@@ -34,6 +34,7 @@ VECTOR_MIN_SIMILARITY = 0.35
 SETTINGS_FILE = "settings.json"
 PROFILE_SETTINGS = (
     "MEMORY_CATALOG",
+    "MEMORY_CATALOG_FORMATTER",
     "MEMORY_CLASSIFIER",
     "MEMORY_RECALL_TOKEN_BUDGET",
     "MEMORY_ADAPTIVE_POLICY",
@@ -52,7 +53,12 @@ PROFILE_SETTINGS = (
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
 # Machine paths, not profile values. A new profile keeps them from the current file.
-MACHINE_SETTINGS = ("MEMORY_CATALOG", "MEMORY_SOCKET", "MEMORY_JUDGE_CODEX")
+MACHINE_SETTINGS = (
+    "MEMORY_CATALOG",
+    "MEMORY_CATALOG_FORMATTER",
+    "MEMORY_SOCKET",
+    "MEMORY_JUDGE_CODEX",
+)
 PROFILES: dict[str, dict[str, str]] = {
     # The frozen configuration is always in effect. Each profile writes the stop hook
     # requests, so the settings file shows them and a user can turn them off there.
@@ -142,6 +148,11 @@ def recall_token_budget() -> int:
 def catalog_setting() -> str:
     """Return the catalog path that MEMORY_CATALOG names, or the default path."""
     return os.environ.get("MEMORY_CATALOG", DEFAULT_CATALOG)
+
+
+def catalog_formatter_setting() -> str:
+    """Return the formatter command that the user configured."""
+    return os.getenv("MEMORY_CATALOG_FORMATTER", "")
 
 
 class RepositorySettings(TypedDict):

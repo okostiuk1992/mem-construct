@@ -1,11 +1,17 @@
 {
   "version": 1,
   "name": "harness-filenames+minilm-l6-guarded",
-  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision and the source delivery of the 2026-11-27 decision. Phase 5 compares it with other memory systems. It is not the default.",
-  "frozen": "2026-11-27",
-  "code_commit": "3f00440d5e9a383ae33a0151981e0324243bcf02",
-  "tag": "frozen/guarded-sources-2026-11-27",
+  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision, the source delivery of the 2026-11-27 decision, and the one-record first lookup of the 2026-11-28 decision. Phase 5 compares it with other memory systems. It is not the default.",
+  "frozen": "2026-11-28",
+  "code_commit": "68777c43ebff23dba4f9506b41b8f3a42c2c7125",
+  "tag": "frozen/guarded-depth1-2026-11-28",
   "previous": [
+    {
+      "frozen": "2026-11-27",
+      "code_commit": "3f00440d5e9a383ae33a0151981e0324243bcf02",
+      "tag": "frozen/guarded-sources-2026-11-27",
+      "note": "This freeze let the UCB policy choose one, two, or three records for the first lookup, with MEMORY_ADAPTIVE_INITIAL=learned. Reports that name this tag, C1, C2 and G1 among them, used it. Their sde-bench stores sent one record on each first lookup, so they also describe the next freeze."
+    },
     {
       "frozen": "2026-11-24",
       "code_commit": "6d123d75a05bb1465bb3e72d4a07e54862dc703b",
@@ -113,6 +119,21 @@
         "results/e1-2026-11-26.md",
         "results/e2-2026-11-26.md",
         "results/e2-e1-t2-summary.json"
+      ]
+    },
+    "first_lookup_one_record_against_ucb_depth": {
+      "runs": "Offline only, with no agent run: six recorded 100-task long runs, the retrieval-screen splits, and replays of the live suites, the built screen, the retrieval evaluation, and the 28 T1 target lookups.",
+      "policy_rotation": "In the six long runs, the policy rotated through the three depths. The pooled mean depth was 2.01 in the first third and 2.01 in the last third (+0.00, 95% -0.20 to +0.20). Pass rate, repeat searches and uncached input did not differ between depths.",
+      "rank_test": "On seed 2026 dev and test and seed 2027 test, depth 2 or 3 delivered no needed record that depth 1 missed in 368 first lookups (95% upper bound 1.0%). Depth 3 added 1.80 to 1.95 unneeded records per lookup.",
+      "unchanged_deliveries": "make screen-built delivers the same records on 352 of 352 queries, and make eval-retrieval gives the same output. make live-deliveries changes 3 of 16 first lookups. Each keeps its needed record, and one drops an unneeded record.",
+      "sdebench": "Each recorded sde-bench store sent one record on its first lookup, 2,051 of 2,051 policy choices. C1, C2 and G1 thus measured this rule.",
+      "vibemembench_risk": "A replay of the 28 T1 target lookups sends fewer records in 12 cases, always the first record of the earlier delivery. With the wider limits, T1 verified 27 of 36 MemConstruct attempts and 23 of 36 memory-off attempts on those cases, and 38 of 48 for both arms on the 16 cases with the same records. The per-case difference is +0.111 (95% 0.000 to +0.250). In bashtage__arch-752, the dropped rank-2 record names the files of the gold patch.",
+      "decision": "On 2026-11-28 the user approved one record for the first lookup. A live T1 run of this freeze has not run yet.",
+      "sources": [
+        "results/policy-learning-2026-11-27.md",
+        "results/rank-depth-2026-11-28.md",
+        "results/t1-depth-replay-2026-11-28.json",
+        "results/finalist-screens.md"
       ]
     }
   }

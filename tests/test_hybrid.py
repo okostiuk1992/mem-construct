@@ -272,6 +272,46 @@ class HybridStoreTests(Repositories):
         result = self.store.recall("next", "fix billing invoices", "initial")
         self.assertEqual((result["action"], len(result["records"])), ("recall1", 1))
 
+    def test_the_margin_experiment_keeps_close_records_on_the_first_lookup(self):
+        query = "fix billing invoices"
+        self.verified(self.store, "Billing invoices list the tax of each line.", "b")
+        self.verified(self.store, "Billing exports run at night.", "b")
+        with patch(
+            "mem_construct.memory.application.store.FIRST_LOOKUP_ACTION", "recall3"
+        ):
+            self.store.start("deep", query)
+            deep = self.store.recall("deep", query, "initial")
+        self.assertGreater(len(deep["records"]), 1)
+
+        deliveries = {}
+        for margin in ("off", "1", "1000"):
+            with patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": margin}):
+                self.store.start(f"margin-{margin}", query)
+                result = self.store.recall(f"margin-{margin}", query, "initial")
+            deliveries[margin] = (
+                result["action"],
+                [r["id"] for r in result["records"]],
+            )
+
+        ids = [r["id"] for r in deep["records"]]
+        self.assertEqual(deliveries["off"], ("recall1", ids[:1]))
+        self.assertEqual(deliveries["1000"], ("recall3", ids))
+        self.assertEqual(deliveries["1"][1][:1], ids[:1])
+        self.assertLess(len(deliveries["1"][1]), len(ids))
+
+    def test_the_margin_experiment_leaves_follow_up_searches_to_the_policy(self):
+        self.store.start("task", "fix billing invoices")
+        self.store.recall("task", "fix billing invoices", "initial")
+        with (
+            patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": "1000"}),
+            patch(
+                "mem_construct.memory.application.store.ucb_action",
+                lambda credited, available: "recall1",
+            ),
+        ):
+            result = self.store.recall("task", "billing invoice totals", "agent")
+        self.assertEqual((result["action"], len(result["records"])), ("recall1", 1))
+
     def test_the_frozen_settings_apply_without_a_settings_file(self):
         choices = []
 

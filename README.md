@@ -342,6 +342,8 @@ When the shipped ranking finds no record on the first lookup, an embedder fallba
 
 The store keeps one vector for each active record in a sqlite-vec table in its own database. The vector of a record changes in the transaction that verifies, restores, forgets, or supersedes it. When a store opens, it indexes active records without a current vector. If the worker is unavailable, the store indexes the records later.
 
+`MEMORY_FIRST_LOOKUP_MARGIN` is an experiment setting outside the frozen configuration. Its default, `off`, keeps the first lookup above. Set it to a number of at least 1 to test a score margin. The first lookup then picks up to three records. It keeps a later record when that record matches at least as many references as the first record, and its score times the margin reaches the first score. The event history records the action `recall3`.
+
 Set `MEMORY_RECALL_TOKEN_BUDGET` to limit the record list per search. The default is 2,048. The harness uses serialized bytes as a conservative token limit and preserves complete rules and examples. Tool instructions and other Codex input are outside this limit.
 
 A record can name a source document and its part number, for example one part of a past conversation. When a search delivers a record with a source, it also delivers the other active parts of that source, in part order. Then it adds the source that the first source links to, for example a later conversation that amends it. The link rule ranks the other sources with BM25 and needs a score of at least 1.5 times the next score. A delivery with sources holds at most 8,192 serialized bytes. Records without a source keep the 2,048-byte limit.

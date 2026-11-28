@@ -6,6 +6,7 @@ such as MEMORY_SOCKET and MEMORY_STATE.
 """
 
 import json
+import math
 import os
 from importlib import resources
 from pathlib import Path
@@ -26,6 +27,8 @@ FIXED_SETTINGS: dict[str, str] = {
 DEFAULT_CATALOG = ".memory/domains.json"
 # The recall size limit in bytes, when MEMORY_RECALL_TOKEN_BUDGET is not set.
 DEFAULT_RECALL_TOKEN_BUDGET = 2048
+# The experiment setting of the first-lookup score margin. It is not frozen.
+FIRST_LOOKUP_MARGIN_SETTING = "MEMORY_FIRST_LOOKUP_MARGIN"
 # Phase 2 tuned this similarity on the dev split for the selected embedder.
 VECTOR_MIN_SIMILARITY = 0.35
 
@@ -143,6 +146,26 @@ def recall_token_budget() -> int:
     """Return the size limit of the records that one recall delivers."""
     budget = os.getenv("MEMORY_RECALL_TOKEN_BUDGET", str(DEFAULT_RECALL_TOKEN_BUDGET))
     return max(0, int(budget))
+
+
+def first_lookup_margin() -> float | None:
+    """Return the score margin of the first-lookup experiment, or None when it is off.
+
+    MEMORY_FIRST_LOOKUP_MARGIN is an experiment setting outside the frozen configuration.
+    Off, the default, keeps the frozen first lookup of one record.
+    """
+    value = os.getenv(FIRST_LOOKUP_MARGIN_SETTING, "off")
+    if value == "off":
+        return None
+    try:
+        margin = float(value)
+    except ValueError:
+        margin = math.nan
+    if not (math.isfinite(margin) and margin >= 1):
+        raise ValueError(
+            f"{FIRST_LOOKUP_MARGIN_SETTING} must be off or a number of at least 1."
+        )
+    return margin
 
 
 def catalog_setting() -> str:

@@ -5,7 +5,6 @@
 const VIEWS = ["projects", "review", "records", "aliases", "tasks", "metrics"];
 const STATUSES = ["candidate", "active", "superseded", "forgotten"];
 const HARNESS = "https://github.com/okostiuk1992/memory-harness";
-const THEMES = ["auto", "light", "dark"];
 
 const state = {
   projects: [],
@@ -17,7 +16,6 @@ const state = {
   recordVisibility: "current",
   openTask: null,
   taskFilter: "needs",
-  taskVisibility: "current",
   reviewVisibility: "current",
   filters: { status: "", kind: "", domain: "", q: "" },
   renderCount: 0,
@@ -146,16 +144,11 @@ function percent(rate) {
   return rate === null || rate === undefined ? "—" : `${Math.round(rate * 1000) / 10}%`;
 }
 
-function ratio(part, whole) {
-  return whole ? percent(part / whole) : "—";
-}
-
 function textField(label, value, attrs = {}) {
   const input = attrs.multiline
     ? h("textarea", { rows: attrs.rows || 3 })
     : h("input", { type: attrs.type || "text", inputmode: attrs.inputmode });
   input.value = value || "";
-  if (attrs.placeholder) input.placeholder = attrs.placeholder;
   return { input, label: h("label", {}, h("span", {}, label), input) };
 }
 
@@ -209,7 +202,6 @@ function confirmCheck(preview, effect) {
   const dialog = $("#check-dialog");
   $("#check-cwd").textContent = preview.cwd;
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
-  $("#check-line").textContent = preview.shell;
   $("#check-effect").textContent = effect || (preview.purpose === "proposed"
     ? "If the command exits with code 0, it verifies the displayed record. A candidate becomes active. An active record keeps its existing proof. The store keeps the successful command for recheck."
     : "The record does not change. A failed check shows that the claim can be out of date.");
@@ -255,8 +247,11 @@ async function loadProjects() {
 }
 
 async function loadCatalog() {
-  if (!state.catalog) state.catalog = await projectApi("catalog");
-  return state.catalog;
+  if (state.catalog) { return state.catalog; }
+  const digest = state.digest;
+  const catalog = await projectApi("catalog");
+  if (state.digest === digest) { state.catalog = catalog; }
+  return catalog;
 }
 
 function currentProject() {
@@ -270,27 +265,21 @@ function projectLabel(project) {
 // The header, the project switcher, and the tabs.
 
 function updateChrome() {
-  const select = $("#project-select");
-  const options = state.projects.map((p) =>
-    h("option", { value: p.digest, disabled: !p.available }, projectLabel(p) + (p.available ? "" : " (no record)")));
-  select.replaceChildren(h("option", { value: "" }, "Select a project"), ...options);
-  select.value = state.digest || "";
   const project = currentProject();
-  $("#project-title").textContent = project ? projectLabel(project) : "Projects";
-  document.title = project ? `${projectLabel(project)} · MemConstruct` : "MemConstruct";
+  const inProject = state.view !== "projects" && Boolean(project?.available);
+  $(".switcher").hidden = !inProject;
+  $(".tabs").hidden = !inProject;
+  if (!inProject) { return; }
+  const select = $("#project-select");
+  const available = state.projects.filter((p) => p.available);
+  select.replaceChildren(...available.map((p) =>
+    h("option", { value: p.digest }, available.some((other) => other !== p && other.name === p.name) ? p.root : projectLabel(p))));
+  select.value = state.digest;
   for (const link of document.querySelectorAll(".tabs a")) {
     const view = link.dataset.view;
-    if (view !== "projects") {
-      if (project && project.available) {
-        link.href = `#/${project.digest}/${view}`;
-        link.removeAttribute("aria-disabled");
-      } else {
-        link.removeAttribute("href");
-        link.setAttribute("aria-disabled", "true");
-      }
-    }
-    if (view === state.view) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+    if (view !== "projects") { link.href = `#/${project.digest}/${view}`; }
+    if (view === state.view) { link.setAttribute("aria-current", "page"); }
+    else { link.removeAttribute("aria-current"); }
   }
   const counts = {
     review: project ? project.records.candidate : 0,
@@ -298,26 +287,9 @@ function updateChrome() {
     tasks: project ? project.pending_verdicts : 0,
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
-    const n = counts[badge.dataset.count];
+    const key = badge.dataset.count;
+    const n = key === state.view ? 0 : counts[key];
     badge.textContent = n ? String(n) : "";
-  }
-}
-
-// The page remembers the last project for this browser only. Storage can be unavailable.
-function rememberProject(digest) {
-  try {
-    localStorage.setItem("memc-project", digest);
-  } catch (error) {
-    // The project list then opens without a selection.
-  }
-}
-
-function lastProject() {
-  try {
-    const digest = localStorage.getItem("memc-project");
-    return digest && /^[0-9a-f]{64}$/.test(digest) ? digest : null;
-  } catch (error) {
-    return null;
   }
 }
 
@@ -329,18 +301,18 @@ function parseHash() {
   return { digest: null, view: "projects" };
 }
 
-async function render() {
+async function render(focus) {
   const run = ++state.renderCount;
   const route = parseHash();
-  if (route.digest) rememberProject(route.digest);
-  else if (!state.digest) state.digest = lastProject();
   if (route.digest && route.digest !== state.digest) {
     state.digest = route.digest;
     state.catalog = null;
     state.skipped = new Set();
     state.openRecord = null;
+    state.openTask = null;
+    state.filters = { status: "", kind: "", domain: "", q: "" };
     state.recordVisibility = "current";
-    state.taskVisibility = "current";
+    state.taskFilter = "needs";
     state.reviewVisibility = "current";
   }
   state.view = route.view;
@@ -357,7 +329,17 @@ async function render() {
       return;
     }
     const content = await RENDERERS[state.view]();
-    if (run === state.renderCount) view.replaceChildren(content);
+    if (run === state.renderCount) {
+      view.replaceChildren(content);
+      const heading = $("h1", content);
+      const title = heading?.textContent;
+      document.title = [title, route.digest ? projectLabel(project) : null, "MemConstruct"].filter(Boolean).join(" · ");
+      if (focus) {
+        const target = $(focus, content) || heading;
+        if (target && target === heading) { target.tabIndex = -1; }
+        target?.focus();
+      }
+    }
   } catch (error) {
     if (run === state.renderCount) {
       view.replaceChildren(h("div", { class: "callout" }, h("strong", {}, "The page could not load."), h("p", {}, error.message)));
@@ -380,104 +362,108 @@ async function refreshChrome() {
 // Projects.
 
 function projectsView() {
-  const section = h(
-    "section",
-    {},
-    h("h1", {}, "Projects"),
-    h("p", { class: "muted" }, "Each Git repository has one store. Linked worktrees share it. A store records its repository when a task starts or when memc install runs."),
-  );
+  const section = h("section", { class: "reading-column" }, h("h1", {}, "Projects"));
   if (!state.projects.length) {
     section.append(empty("The state folder has no stores. Install MemConstruct in a repository, and start a task."));
     return section;
   }
-  for (const p of state.projects) {
-    const r = p.records;
-    const open = (view) => () => { location.hash = `#/${p.digest}/${view}`; };
-    section.append(h(
-      "article",
-      { class: ["card", p.digest === state.digest ? "current" : "", p.available ? "" : "unavailable"].join(" ") },
+  section.append(h("ul", { class: "project-list", role: "list" }, state.projects.map((p) => {
+    const { candidate, active } = p.records;
+    const view = candidate ? "review" : "records";
+    return h("li", { class: "project-row" },
       h("div", { class: "card-head" },
-        h("h2", {}, p.name || "Store without a project record"),
-        p.digest === state.digest ? tag("Selected", "pinned") : null),
-      facts([
-        ["Path", p.root ? h("code", {}, p.root) : h("span", { class: "muted" }, "Not recorded")],
-        ["Store", h("code", {}, p.digest)],
-      ]),
-      h("div", { class: "counts" },
-        h("span", {}, h("b", {}, r.active), " active"),
-        h("span", {}, h("b", {}, r.candidate), " candidates"),
-        h("span", {}, h("b", {}, r.superseded), " superseded"),
-        h("span", {}, h("b", {}, r.forgotten), " forgotten"),
-        h("span", {}, h("b", {}, p.pending_aliases), " alias proposals")),
-      p.problem ? h("p", { class: "muted" }, p.problem) : null,
-      p.available
-        ? h("div", { class: "actions" },
-          h("button", { class: "primary", type: "button", onclick: open("review") }, "Review the candidates"),
-          h("button", { type: "button", onclick: open("records") }, "Records"),
-          h("button", { type: "button", onclick: open("metrics") }, "Metrics"))
-        : null,
-    ));
-  }
+        h("h2", {}, p.available ? h("a", { href: `#/${p.digest}/${view}` }, projectLabel(p)) : p.name || "Store without a project"),
+        p.available ? h("span", { class: "muted" }, counted(active, "active record", "active records"),
+          candidate ? ` · ${counted(candidate, "candidate", "candidates")}` : null) : null),
+      p.root ? h("code", { class: "muted" }, p.root) : h("code", { class: "muted" }, p.digest),
+      p.problem ? h("p", { class: "muted" }, p.problem) : null);
+  })));
   return section;
 }
 
 // Review queue.
 
 async function reviewView() {
-  const [candidates, history] = await Promise.all([projectApi("candidates"), projectApi("candidates?visibility=history"), loadCatalog()]);
+  const [records] = await Promise.all([projectApi("candidates?visibility=all"), loadCatalog()]);
+  let candidates = records.filter((record) => record.status === "candidate");
+  const history = records.filter((record) => record.status === "forgotten");
   const section = h("section", {});
-  const waiting = candidates.filter((c) => !state.skipped.has(c.id));
-  const head = h("div", { class: "card-head" }, h("h1", {}, "Review queue"));
-  section.append(head, h("div", { class: "record-views", role: "group", "aria-label": "Review views" },
-    [["current", `Current (${candidates.length})`], ["history", `History (${history.length})`]].map(([view, label]) =>
-      h("button", { type: "button", "aria-pressed": String(state.reviewVisibility === view), onclick: () => { state.reviewVisibility = view; render(); } }, label))));
-  if (state.reviewVisibility === "history") {
-    section.append(h("p", { class: "muted" }, "Archived and rejected candidates stay out of retrieval. Restore a candidate to review it again."));
-    if (!history.length) { section.append(empty("No archived candidates.")); }
-    for (const record of history) {
-      section.append(h("article", { class: "card" }, h("h2", {}, `Record #${record.id}`),
-        h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence]]), recordReviewHistory(record),
-        h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
-          await projectApi(`records/${record.id}/restore`, { body: { record_version: record.record_version } });
-          state.skipped.delete(record.id);
-          state.reviewVisibility = "current";
-          say(`Record ${record.id} was restored as an unverified candidate.`);
-          refreshChrome(); render();
-        }) }, "Restore as candidate")));
+  const heading = h("h1", { tabindex: "-1" }, "Review queue");
+  const views = h("div", { class: "record-views", role: "group", "aria-label": "Review views" });
+  const buttons = [["current", `Pending (${candidates.length})`], ["history", `History (${history.length})`]].map(([view, label]) =>
+    h("button", { type: "button", onclick: () => {
+      state.reviewVisibility = view;
+      paint();
+    } }, label));
+  views.append(...buttons);
+  const content = h("div", { class: "review-content" });
+  section.append(heading, views, content);
+
+  function paint() {
+    const archived = state.reviewVisibility === "history";
+    const waiting = candidates.filter((record) => !state.skipped.has(record.id));
+    section.classList.toggle("reading-column", archived || !waiting.length);
+    buttons[0].setAttribute("aria-pressed", String(!archived));
+    buttons[1].setAttribute("aria-pressed", String(archived));
+    if (archived) {
+      if (!history.length) {
+        content.replaceChildren(empty("No archived candidates."));
+        return;
+      }
+      content.replaceChildren(...history.map((record) =>
+        h("article", { class: "card" }, h("h2", {}, `Record #${record.id}`),
+          h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence]]), recordReviewHistory(record),
+          h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
+            await projectApi(`records/${record.id}/restore`, { body: { record_version: record.record_version } });
+            state.skipped.delete(record.id);
+            state.reviewVisibility = "current";
+            say(`Record ${record.id} was restored as an unverified candidate.`);
+            return render("#candidate-claim");
+          }) }, "Restore as candidate"))));
+      return;
     }
-    return section;
+    if (!candidates.length) {
+      content.replaceChildren(empty("No candidates wait for review."));
+      return;
+    }
+    if (!waiting.length) {
+      content.replaceChildren(empty(
+        candidates.length === 1 ? "You skipped the only candidate." : `You skipped all ${candidates.length} candidates.`,
+        h("button", { type: "button", onclick: () => { state.skipped.clear(); advance(); } }, "Show skipped candidates")));
+      return;
+    }
+    const record = waiting[0];
+    const skipped = candidates.length - waiting.length;
+    content.replaceChildren();
+    if (skipped) { content.append(h("p", { class: "muted" }, `${skipped} skipped in this session.`)); }
+    const card = candidateCard(record, () => { state.skipped.add(record.id); advance(); }, () => {
+      const showingRecord = state.reviewVisibility === "current"
+        && candidates.find((candidate) => !state.skipped.has(candidate.id)) === record;
+      candidates = candidates.filter((candidate) => candidate.id !== record.id);
+      buttons[0].textContent = `Pending (${candidates.length})`;
+      if (showingRecord && content.isConnected && !card.isConnected) { paint(); }
+    });
+    content.append(card);
   }
-  if (!candidates.length) {
-    section.append(empty("No candidates wait for review."));
-    return section;
+
+  function advance() {
+    paint();
+    ($("#candidate-claim", content) || heading).focus();
   }
-  if (!waiting.length) {
-    section.append(empty(
-      candidates.length === 1 ? "You skipped the only candidate." : `You skipped all ${candidates.length} candidates.`,
-      h("button", { type: "button", onclick: () => { state.skipped.clear(); render(); } }, "Show the skipped candidates again"),
-    ));
-    return section;
-  }
-  const record = waiting[0];
-  head.append(h("span", { class: "muted" },
-    `Candidate ${candidates.indexOf(record) + 1} of ${candidates.length}` + (state.skipped.size ? ` · ${state.skipped.size} skipped` : "")));
-  section.append(h("p", { class: "muted" }, "A candidate enters retrieval only when you accept it with a proof, or when its check passes."));
-  section.append(candidateCard(record));
+
+  paint();
   return section;
 }
 
 // A recommendation never replaces independent verification.
 function proposedReview(proposal) {
-  return h("div", { class: "card inset" },
+  return h("div", { class: "section-disclosure card-body" },
     h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? "Earlier Codex recommendation" : "Codex recommendation"),
-      h("span", { class: "tags" }, tag(proposal.accept ? "accept" : "reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten"),
-        proposal.stale ? tag("stale", "candidate") : null)),
+      tag(proposal.accept ? "Accept" : "Reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten")),
     h("p", {}, proposal.evidence),
     h("p", { class: "muted" }, proposal.stale
       ? "The candidate changed after this review. Ask Codex to review the current version, or verify it independently."
-      : "Codex reviewed the supplied task evidence. Accepting the candidate still requires your proof or a passing check."),
-    h("small", { class: "muted" }, proposal.record_version
-      ? `Assessed version ${proposal.record_version.slice(0, 12)}` : "This older recommendation has no recorded version."));
+      : "Verify the candidate independently before accepting it."));
 }
 
 function assessedRecordContent(snapshot) {
@@ -503,10 +489,8 @@ function recordReviewHistory(record) {
         : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry.")))));
 }
 
-function reviewControls(record, slot) {
-  return h("div", { class: "card-body" }, record.proposed_review ? proposedReview(record.proposed_review) : null,
-    h("div", { class: "actions" }, h("button", { type: "button", onclick: () => recordAssistanceDialog(record, (changed) => refreshReviewedCandidate(record, changed, slot)) }, "Ask Codex"), h("span", { class: "muted" }, "Review again or propose improvements. You decide what to apply.")),
-    recordReviewHistory(record));
+function reviewNotes(record) {
+  return [record.proposed_review ? proposedReview(record.proposed_review) : null, recordReviewHistory(record)].filter(Boolean);
 }
 
 function refreshReviewedCandidate(record, changed, slot) {
@@ -516,7 +500,7 @@ function refreshReviewedCandidate(record, changed, slot) {
     return true;
   }
   Object.assign(record, changed);
-  slot.replaceChildren(reviewControls(record, slot));
+  slot.replaceChildren(...reviewNotes(record));
   return false;
 }
 
@@ -675,45 +659,48 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   context.input.focus();
 }
 
-function candidateCard(record) {
-  const card = h("article", { class: "card" });
+function candidateCard(record, skipCandidate, markVerified) {
   const results = h("div", { class: "results" });
-  const example = textField("Example", record.proposed_example, {
-    multiline: true,
-    rows: 2,
-    placeholder: record.kind === "rule" ? "A rule needs one concrete input and its expected result." : "Optional",
-  });
-  const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
+  const rule = record.kind === "rule";
+  const example = textField(rule ? "Example (required)" : "Example", record.proposed_example, { multiline: true, rows: 4 });
+  example.input.required = rule;
+  example.input.setSelectionRange(0, 0);
+  const proof = textField("What did you verify?", "", { multiline: true, rows: 2 });
+  proof.input.required = true;
   const picker = domainPicker(domains(record));
   const exampleValue = () => example.input.value.trim();
   const needExample = (message) => {
-    if (record.kind !== "rule" || exampleValue()) return;
+    if (!rule || exampleValue()) { return; }
     example.input.focus();
     throw new Error(message);
   };
 
   const finish = (message) => {
     say(message);
-    refreshChrome();
-    render();
+    return render("#candidate-claim");
   };
 
   const buttons = [];
   const run = record.proposed_check ? h("button", {
     type: "button",
     class: "primary",
-    onclick: (event) => act(event.currentTarget, async () => {
-      needExample("A rule needs an example before its check can verify it.");
-      const result = await runCheck(record.id, "proposed", exampleValue(), record.record_version);
-      if (!result) return;
-      results.replaceChildren(checkResult(result));
-      if (result.verified) {
-        refreshChrome();
-        results.append(h("div", { class: "actions" },
-          h("button", { type: "button", class: "primary", onclick: () => render() }, "Next candidate")));
-        for (const b of buttons) b.disabled = true;
+    onclick: async (event) => {
+      const trigger = event.currentTarget;
+      const verified = await act(trigger, async () => {
+        needExample("Enter a concrete input and its expected result.");
+        const result = await runCheck(record.id, "proposed", exampleValue(), record.record_version);
+        if (!result) { return false; }
+        results.replaceChildren(checkResult(result));
+        return result.verified;
+      });
+      if (verified) {
+        markVerified();
+        for (const button of buttons) { button.disabled = true; }
+        const next = h("button", { type: "button", class: "primary", onclick: () => render("#candidate-claim") }, "Next candidate");
+        results.append(next);
+        next.focus();
       }
-    }),
+    },
   }, "Run suggested check") : null;
   const accept = h("button", {
     type: "button",
@@ -721,28 +708,26 @@ function candidateCard(record) {
     onclick: (event) => act(event.currentTarget, async () => {
       if (!proof.input.value.trim()) {
         proof.input.focus();
-        throw new Error("Write your proof first: what you checked.");
+        throw new Error("Enter what you checked.");
       }
-      needExample("A rule needs an example.");
+      needExample("Enter a concrete input and its expected result.");
       await projectApi(`records/${record.id}/verify`, {
         body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
       });
-      finish(`Record ${record.id} is active.`);
+      return finish(`Record ${record.id} is active.`);
     }),
-  }, "Accept with this proof");
-  const domainCell = h("span", {}, domainTags(record));
+  }, "Accept with proof");
   const saveDomains = h("button", {
     type: "button",
     onclick: (event) => act(event.currentTarget, async () => {
-      const changed = await projectApi(`records/${record.id}/scope`, {
+      await projectApi(`records/${record.id}/scope`, {
         body: { scopes: picker.values(), expect: "candidate", record_version: record.record_version },
       });
-      say(`Domains saved: ${domains(changed).join(", ")}. The candidate and verification form were reloaded.`);
-      render();
+      return finish("Domains saved. The verification fields were reset.");
     }),
-  }, "Save the domains");
+  }, "Save domains");
   const domainEditor = h("details", { class: "domain-editor" },
-    h("summary", {}, "Change the domains"),
+    h("summary", {}, "Edit domains"),
     picker.node,
     h("div", { class: "actions" }, saveDomains));
   const reject = h("button", {
@@ -750,64 +735,43 @@ function candidateCard(record) {
     class: "danger",
     onclick: (event) => act(event.currentTarget, async () => {
       await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
-      finish(`Record ${record.id} is rejected. Restore it from Review History if you change your mind.`);
+      return finish(`Record ${record.id} was rejected. You can restore it from History.`);
     }),
   }, "Reject");
   const skip = h("button", {
     type: "button",
     class: "quiet",
-    onclick: () => { state.skipped.add(record.id); render(); },
+    onclick: skipCandidate,
   }, "Skip");
-  const archive = h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
-    await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
-    finish(`Record ${record.id} was archived in Review History. The rejection decision was recorded.`);
-  }) }, "Archive");
-  buttons.push(accept, saveDomains, reject, archive, skip);
-  if (run) buttons.push(run);
+  buttons.push(accept, saveDomains, reject, skip);
+  if (run) { buttons.push(run); }
 
-  const proposal = h("div", {});
-  proposal.append(reviewControls(record, proposal));
-  const checkOption = run ? h("div", { class: "card inset option" },
-    h("h3", {}, "Run the suggested check"),
-    h("p", { class: "muted" }, "If the command exits with code 0, the record becomes active."),
-    h("code", { class: "command" }, shellLine(record.proposed_check)),
-    h("div", { class: "actions" }, run)) : null;
-  const proofOption = h("div", { class: "card inset option" },
-    h("h3", {}, run ? "Or accept with your proof" : "Accept with your proof"),
-    h("p", { class: "muted" }, "You checked the claim yourself. The record becomes active with your proof."),
+  const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record));
+  const ask = h("button", {
+    type: "button",
+    onclick: () => recordAssistanceDialog(record, (changed) => refreshReviewedCandidate(record, changed, notes)),
+  }, "Ask Codex");
+  const proofFields = [
     proof.label,
-    h("div", { class: "actions" }, accept));
-  card.append(
-    h("div", { class: "card-head" },
-      h("span", { class: "tags" }, tag(`#${record.id}`), tag(record.kind), tag("candidate", "candidate")),
-      h("span", { class: "muted", title: record.task ? `Task ${record.task}` : null },
-        record.task ? `Task ${record.task.slice(0, 8)} · ` : "",
-        `Revision ${String(record.revision).slice(0, 12)}`)),
-    record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until this candidate is independently verified.") : null,
-    h("p", { class: "claim" }, record.text),
-    facts([
-      ["Evidence", record.evidence],
-      ["Domains", h("div", { class: "domain-cell" }, domainCell, domainEditor)],
-    ]),
-    proposal,
+    h("div", { class: "actions" }, accept),
+  ];
+  return h("article", { class: "card candidate" },
+    h("div", { class: "candidate-content" },
+      h("div", { class: "candidate-heading" },
+        h("h2", { id: "candidate-claim", tabindex: "-1" }, `Record #${record.id}`), tag(record.kind)),
+      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until this candidate is independently verified.") : null,
+      h("p", { class: "candidate-text" }, record.text),
+      h("details", {}, h("summary", {}, "Evidence"), h("p", { class: "candidate-text" }, record.evidence)),
+      facts([["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
     h("div", { class: "decision" },
-      h("h3", {}, "Your decision"),
-      h("div", { class: "card-body" }, example.label,
-        h("p", { class: "muted" }, record.proposed_example
-          ? "The agent proposed this example. Review uses it when you accept the record or run its check."
-          : "Review uses this example when you accept the record or run its check.")),
-      h("div", { class: run ? "grid2" : "" }, checkOption, proofOption),
+      h("h2", {}, "Verification"),
+      rule || record.proposed_example ? example.label
+        : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
+      run ? h("div", { class: "actions" }, run) : null,
+      run ? h("details", {}, h("summary", {}, "Verify manually"), h("div", { class: "disclosure-body" }, proofFields)) : proofFields,
       results,
-      h("div", { class: "actions" }, reject, archive, skip),
-      actionHelp([
-        ...(run ? [["Run the check", "The command runs in the repository. If it exits with code 0, the record becomes active, and the store keeps the check."]] : []),
-        ["Accept", "The record becomes active with your proof. No command runs."],
-        ["Reject", "Record a rejection and move the candidate to History. It stays out of retrieval."],
-        ["Archive", "Move the candidate to History and record a rejection. Restore it later for independent review."],
-        ["Skip", "The candidate stays in the queue. It shows again when you reload the page."],
-      ])),
+      h("div", { class: "review-actions" }, notes, h("div", { class: "actions" }, ask, skip, reject))),
   );
-  return card;
 }
 
 // Record table.
@@ -826,8 +790,9 @@ function recordReference(id) {
     state.recordVisibility = "all";
     state.filters = { status: "", kind: "", domain: "", q: "" };
     state.openRecord = id;
-    location.hash = `#/${state.digest}/records`;
-    render();
+    const hash = `#/${state.digest}/records`;
+    if (location.hash === hash) { render("h1"); }
+    else { location.hash = hash; }
   } }, `Record #${id}`);
 }
 
@@ -843,16 +808,14 @@ async function recordsView() {
     statusSelect.replaceChildren(h("option", { value: "" }, "All statuses"), ...statuses.map(status => h("option", { value: status }, recordStatusLabel(status))));
     statusSelect.value = state.filters.status;
   };
-  updateStatusOptions();
-  statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; loadTable(); });
+  statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; paintRows(); });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Record views" });
   for (const [visibility, label] of [["current", "Current"], ["history", "History"], ["all", "All records"]]) {
     const button = h("button", { type: "button", "aria-pressed": state.recordVisibility === visibility ? "true" : "false", onclick: () => {
       state.recordVisibility = visibility;
       state.filters.status = "";
       state.openRecord = null;
-      updateStatusOptions();
-      loadTable();
+      paint();
     } }, label);
     visibilityButtons.set(visibility, { button, label });
     views.append(button);
@@ -868,38 +831,59 @@ async function recordsView() {
   let timer;
   search.addEventListener("input", () => {
     clearTimeout(timer);
-    timer = setTimeout(() => { state.filters.q = search.value.trim(); loadTable(); }, 250);
+    timer = setTimeout(() => {
+      if (!search.isConnected) { return; }
+      state.filters.q = search.value.trim();
+      loadTable();
+    }, 250);
   });
   const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
-  section.append(views, h("p", { class: "muted" }, "Current contains active records and candidates. History contains archived and superseded records."),
-    h("div", { class: "filters" }, h("label", {}, h("span", {}, "Status"), statusSelect),
-      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions),
-      h("label", {}, h("span", {}, "Search"), search)),
-    h("p", { class: "muted" }, "View counts follow the search, kind, and domain filters."), table);
+  section.append(views,
+    h("search", { class: "filters", "aria-label": "Filter records" },
+      h("label", {}, h("span", {}, "Search"), search),
+      h("label", {}, h("span", {}, "Status"), statusSelect),
+      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions)),
+    table);
 
+  let records = null;
   let loadNumber = 0;
   async function loadTable() {
-    updateStatusOptions();
     const load = ++loadNumber;
     const params = new URLSearchParams({ visibility: "all" });
     for (const [key, value] of Object.entries(state.filters)) {
       if (key !== "status" && value) { params.set(key, value); }
     }
-    let records;
+    let fetched;
     try {
-      records = await projectApi(`records?${params}`);
+      fetched = await projectApi(`records?${params}`);
     } catch (error) {
-      if (load === loadNumber) { table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message))); }
+      if (load === loadNumber) {
+        records = null;
+        updateStatusOptions();
+        table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message)));
+      }
       return;
     }
     if (load !== loadNumber) { return; }
+    records = fetched;
+    paint();
+  }
+
+  function paint() {
+    updateStatusOptions();
+    if (!records) { return; }
     for (const [visibility, { button, label }] of visibilityButtons) {
       button.textContent = `${label} (${records.filter(record => recordVisibilityMatches(record, visibility)).length})`;
       button.setAttribute("aria-pressed", state.recordVisibility === visibility ? "true" : "false");
     }
+    paintRows();
+  }
+
+  function paintRows() {
+    if (!records) { return; }
     const shown = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
       && (!state.filters.status || record.status === state.filters.status));
-    table.replaceChildren(recordTable(shown, loadTable));
+    table.replaceChildren(recordTable(shown, loadTable, paintRows));
   }
   await loadTable();
   return section;
@@ -910,43 +894,51 @@ function automatedCheckLabel(record) {
   return record.proposed_check ? "Suggested check" : "No check";
 }
 
-function recordTable(records, reload) {
+function detailButton(kind, id, isOpen, toggle) {
+  const key = encodeURIComponent(id);
+  const buttonId = `${kind}-toggle-${key}`;
+  const label = isOpen ? "Hide details" : "Show details";
+  return h("button", {
+    id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
+    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind} ${id}`,
+    onclick: (event) => {
+      event.stopPropagation();
+      toggle();
+      document.getElementById(buttonId)?.focus({ preventScroll: true });
+    },
+  }, label);
+}
+
+function recordTable(records, reload, paint = reload) {
   if (!records.length) { return empty("No record matches the filters."); }
   const body = h("tbody", {});
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
     const toggle = () => {
       state.openRecord = isOpen ? null : record.id;
-      reload();
+      paint();
     };
-    const expand = h("button", {
-      type: "button", class: "quiet record-expand", "aria-expanded": isOpen ? "true" : "false",
-      "aria-controls": `record-detail-${record.id}`, "aria-label": `${isOpen ? "Hide" : "Show"} details for record ${record.id}`,
-      onclick: (event) => { event.stopPropagation(); toggle(); },
-    }, isOpen ? "Hide details" : "Show details");
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
-      h("td", { class: "n", "data-label": "ID" }, `#${record.id}`),
+      h("td", {}, h("p", { class: "record-claim" }, record.text),
+        h("div", { class: "row-meta" }, h("code", { class: "muted" }, `#${record.id} · ${record.kind}`),
+          detailButton("record", record.id, isOpen, toggle))),
       h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
-      h("td", { "data-label": "Kind" }, record.kind),
       h("td", { "data-label": "Domains" }, domainTags(record)),
-      h("td", { "data-label": "Claim" }, h("p", { class: "record-claim" }, record.text), expand),
-      h("td", { "data-label": "Automated check" }, automatedCheckLabel(record)));
+      h("td", { "data-label": "Check" }, automatedCheckLabel(record)));
     row.addEventListener("click", toggle);
     body.append(row);
-    if (isOpen) {
-      body.append(h("tr", { class: "detail", id: `record-detail-${record.id}` }, h("td", { colspan: "6" }, recordDetail(record, reload))));
-    }
+    body.append(h("tr", { class: "detail", id: `record-detail-${record.id}`, hidden: !isOpen },
+      isOpen ? h("td", { colspan: "4" }, recordDetail(record, reload)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-    h("caption", {}, `${counted(records.length, "record", "records")}. Show details to read the full claim and its verification evidence.`),
-    h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Domains", "Claim", "Automated check"].map((t) => h("th", { scope: "col" }, t)))), body));
+    h("caption", { class: "visually-hidden" }, counted(records.length, "record", "records")),
+    h("thead", {}, h("tr", {}, ["Record", "Status", "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
 }
 
 function verificationEvidence(record) {
   return h("section", { class: "card-body" }, h("h3", {}, "Verification evidence"), facts([
-    ["Recorded proof", record.proof || "No verification proof is recorded."],
-    ["Verified example", record.example || "No verified example is recorded."],
-    ["Automated check", automatedCheckLabel(record)],
+    ["Proof", record.proof || "No verification proof is recorded."],
+    record.example ? ["Verified example", record.example] : null,
     record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
       h("p", { class: "muted" }, record.saved_check_revision
         ? `The successful check was recorded at revision ${record.saved_check_revision}.` : "The successful check has no recorded revision."),
@@ -1074,7 +1066,8 @@ async function deleteTaskDialog(task, reload, trigger) {
   });
   dialog.addEventListener("cancel", event => { if (busy) { event.preventDefault(); } });
   const counts = Object.entries(preview.owned_counts).filter(([, count]) => count > 0);
-  body.append(h("p", { id: "delete-task-message" }, "This deletes the task and its stored history. You cannot undo this action."),
+  body.append(h("div", { class: "disclosure-body" },
+    h("p", { id: "delete-task-message" }, "This deletes the task and its stored history. You cannot undo this action."),
     preview.preserved_records.length ? h("div", { class: "task-delete-records" },
       h("h3", {}, "Memory records to keep"),
       h("p", {}, "Each record loses its task link."),
@@ -1082,7 +1075,7 @@ async function deleteTaskDialog(task, reload, trigger) {
     h("details", { class: "task-delete-effects" }, h("summary", {}, "Deletion details"),
       h("ul", {}, preview.effects.map(effect => h("li", {}, effect))),
       counts.length ? facts(counts.map(([name, count]) => [name.replaceAll("_", " "), String(count)])) : null),
-    phrase.label);
+    phrase.label));
   dialog.append(body, h("div", { class: "task-delete-footer" }, error,
     h("div", { class: "actions" }, cancel, remove)));
   document.body.append(dialog);
@@ -1090,46 +1083,46 @@ async function deleteTaskDialog(task, reload, trigger) {
 }
 
 function recordDetail(record, reload) {
-  const box = h("div", { class: "card" });
-  const results = h("div", {});
+  const results = h("div", { class: "results" });
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const actions = h("div", { class: "actions" });
-  const forms = h("div", { class: "grid2" });
+  const verify = h("details", { class: "section-disclosure" });
   const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
+  const canVerify = record.status === "candidate" || record.status === "active";
 
-  if (record.status === "candidate" || record.status === "active") {
+  if (canVerify) {
     const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
     const replaces = textField(record.revision_of ? "Source record replaced after verification" : "Replaces active record ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
     replaces.input.readOnly = Boolean(record.revision_of);
-    forms.append(h("div", { class: "card" },
-      h("h3", {}, record.status === "active" ? "Verify again" : "Verify"),
-      proof.label, example.label, replaces.label,
-      h("div", { class: "actions" }, h("button", {
-        type: "button",
-        class: "primary",
-        onclick: (event) => act(event.currentTarget, async () => {
-          const old = replaces.input.value.trim();
-          if (old && !/^[1-9][0-9]*$/.test(old)) throw new Error("Give the ID of the record to replace as a number.");
-          await post("verify", {
-            proof: proof.input.value,
-            example: example.input.value.trim() || null,
-            replaces: old ? Number(old) : null,
-            expect: record.status,
-          });
-          changed(`Record ${record.id} is verified.`);
-        }),
-      }, "Verify"))));
+    verify.append(h("summary", {}, record.status === "active" ? "Verify again with proof" : "Verify with proof"),
+      h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
+        h("div", { class: "actions" }, h("button", {
+          type: "button",
+          class: "primary",
+          onclick: (event) => act(event.currentTarget, async () => {
+            const old = replaces.input.value.trim();
+            if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the record to replace."); }
+            await post("verify", {
+              proof: proof.input.value,
+              example: example.input.value.trim() || null,
+              replaces: old ? Number(old) : null,
+              expect: record.status,
+            });
+            changed(`Record ${record.id} is verified.`);
+          }),
+        }, "Verify"))));
   }
   const picker = domainPicker(domains(record));
-  forms.append(h("div", { class: "card" }, h("h3", {}, "Domains"), picker.node,
-    h("div", { class: "actions" }, h("button", {
-      type: "button",
-      onclick: (event) => act(event.currentTarget, async () => {
-        await post("scope", { scopes: picker.values() });
-        changed(`The domains of record ${record.id} changed.`);
-      }),
-    }, "Save the domains"))));
+  const editDomains = h("details", { class: "section-disclosure" }, h("summary", {}, "Edit domains"),
+    h("div", { class: "disclosure-body" }, picker.node,
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        onclick: (event) => act(event.currentTarget, async () => {
+          await post("scope", { scopes: picker.values() });
+          changed(`The domains of record ${record.id} changed.`);
+        }),
+      }, "Save domains"))));
 
   const button = (label, cls, work) => h("button", {
     type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
@@ -1162,6 +1155,7 @@ function recordDetail(record, reload) {
     actions.append(button("Run suggested check", "primary", async () => {
       const suppliedExample = example.input.value.trim();
       if (record.kind === "rule" && !suppliedExample) {
+        verify.open = true;
         example.input.focus();
         throw new Error("A rule needs an example before its suggested check can verify it.");
       }
@@ -1179,82 +1173,99 @@ function recordDetail(record, reload) {
     actions.append(button("Propose revision", "", () => recordAssistanceDialog(record, () => false, { revision: true, reload })));
   }
 
-  box.append(
-    h("div", { class: "card-head" }, h("h3", {}, `Record #${record.id}`),
-      h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), tag(record.kind), record.pinned ? tag("pinned", "pinned") : null)),
+  return h("div", { class: "detail-content" },
     facts([
       ["Claim", record.text],
       ["Evidence", record.evidence],
-      ["Proposed example", optional(record.proposed_example)],
-      ["Domains", domainTags(record)],
-      ["Domain IDs", h("code", {}, domains(record).join(", "))],
-      ["Task", record.task || "No linked task"],
-      ["Submission revision", h("code", {}, record.revision)],
-      ["Deliveries", `${counted(record.deliveries, "lookup", "lookups")} delivered this record`],
+      record.proposed_example && record.proposed_example !== record.example ? ["Proposed example", record.proposed_example] : null,
       record.revision_of ? ["Revision of", h("span", {}, recordReference(record.revision_of), ". Verification replaces that source only if its captured version is still active.")] : null,
       record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
       record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
-      ["Suggested check", commandList(record.proposed_check)],
+      record.proposed_check ? ["Suggested check", commandList(record.proposed_check)] : null,
     ]),
     verificationEvidence(record),
     recordReviewHistory(record),
     actions,
-    actionHelp([
-      ...(record.proposed_check && ["candidate", "active"].includes(record.status)
-        ? [["Run suggested check", "A passing check activates a candidate. An active record keeps its proof and saves the successful command."]] : []),
-      ...(record.saved_check && record.status === "active"
-        ? [["Recheck", "Run the saved command and report its result without changing verification."]] : []),
-    ]),
     results,
-    forms,
+    canVerify ? verify : null,
+    editDomains,
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Record metadata"),
+      h("div", { class: "disclosure-body" }, facts([
+        ["Domain IDs", h("code", {}, domains(record).join(", "))],
+        record.task ? ["Task", h("code", {}, record.task)] : null,
+        ["Submission revision", h("code", {}, record.revision)],
+        ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
+      ]))),
     ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
       h("summary", {}, "Permanent removal"),
       h("p", {}, "Permanent deletion cannot be undone. Review the record and its deletion effects before confirming."),
       button("Delete permanently…", "danger", () => deleteRecordDialog(record, reload))) : null,
   );
-  return box;
 }
 
 // Alias proposals.
 
 async function aliasesView() {
   const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
-  const section = h("section", {}, h("h1", {}, "Alias proposals"),
-    h("p", { class: "muted" }, `An accepted alias goes into the catalog ${catalog.catalog}. Commit the catalog to share it with the other worktrees. A proposal changes no retrieval until you accept it.`));
-  const outcome = h("div", {});
-  section.append(outcome);
+  const section = h("section", { class: "reading-column" }, h("h1", {}, "Alias proposals"));
+  section.append(h("div", { class: "alias-outcome" }));
   if (!proposals.length) {
-    section.append(empty("No alias proposals wait."));
+    section.append(empty("No pending alias proposals."));
     return section;
   }
-  const boxes = proposals.map((p) => h("input", { type: "checkbox", value: String(p.id), "aria-label": `Select proposal ${p.id}` }));
-  const all = h("input", { type: "checkbox", "aria-label": "Select all proposals" });
-  all.addEventListener("change", () => { for (const b of boxes) b.checked = all.checked; });
-  const decide = (accept) => (event) => act(event.currentTarget, async () => {
+  const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
+    "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
+  const all = h("input", { type: "checkbox", id: "select-aliases", onchange: () => {
+    for (const box of boxes) { box.checked = all.checked; }
+    updateSelection();
+  } });
+  let busy = false;
+  function updateSelection() {
+    const count = boxes.filter((box) => box.checked).length;
+    all.checked = count === boxes.length;
+    all.indeterminate = count > 0 && count < boxes.length;
+    acceptButton.disabled = rejectButton.disabled = busy || count === 0;
+  }
+  const decide = (accept) => async (event) => {
     const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
-    if (!ids.length) throw new Error("Select one or more proposals.");
-    const results = await projectApi("aliases/decide", { body: { ids, accept } });
-    const failed = results.filter((r) => r.error);
-    say(`${results.length - failed.length} ${accept ? "accepted" : "rejected"}, ${failed.length} refused.`, failed.length > 0);
-    state.catalog = null;
-    await refreshChrome();
-    const fresh = await aliasesView();
-    fresh.querySelector("div").replaceChildren(h("ul", { class: "result plain-list" },
-      results.map((r) => h("li", {}, r.error ? `Proposal ${r.id}: ${r.error}` : `Proposal ${r.id}, "${r.alias}" for ${r.domain}: ${r.status}`))));
-    $("#view").replaceChildren(fresh);
-  });
+    if (busy || !ids.length) { return; }
+    busy = true;
+    updateSelection();
+    const digest = state.digest;
+    const trigger = event.currentTarget;
+    await act(trigger, async () => {
+      const results = await projectApi("aliases/decide", { body: { ids, accept } });
+      const failed = results.filter((r) => r.error);
+      const completed = results.length - failed.length;
+      if (state.digest === digest) { state.catalog = null; }
+      if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
+      await render("h1");
+      if (failed.length && state.digest === digest && state.view === "aliases") {
+        $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
+          failed.map((r) => h("li", {}, `Proposal ${r.id}: ${r.error}`))));
+      }
+      say(`${counted(completed, "proposal", "proposals")} ${accept ? "accepted" : "rejected"}.`
+        + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
+    });
+    busy = false;
+    updateSelection();
+  };
+  const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
+  const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
   section.append(
-    h("div", { class: "actions" },
-      h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept the selected"),
-      h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject the selected")),
-    h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, all), ["ID", "Domain", "Phrase", "Task"].map((t) => h("th", { scope: "col" }, t)))),
+    h("div", { class: "actions alias-actions" },
+      h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
+      h("div", { class: "actions" }, acceptButton, rejectButton)),
+    h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
+        ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, proposals.map((p, i) => h("tr", {},
-        h("td", { "data-label": "Select" }, boxes[i]),
-        h("td", { class: "n", "data-label": "ID" }, p.id),
-        h("td", { "data-label": "Domain" }, domainName(p.domain)),
-        h("td", { "data-label": "Phrase" }, h("code", {}, p.alias)),
-        h("td", { "data-label": "Task" }, p.task)))))));
+        h("td", {}, boxes[i]),
+        h("td", {}, h("label", { for: `alias-${p.id}` }, h("code", {}, p.alias))),
+        h("td", {}, domainName(p.domain))))))),
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Catalog file"),
+      h("div", { class: "disclosure-body" }, h("code", {}, catalog.catalog),
+        h("p", { class: "muted" }, "Commit this file to share accepted aliases across worktrees."))));
   return section;
 }
 
@@ -1266,28 +1277,40 @@ function verdictTag(verdict) {
 }
 
 async function tasksView() {
-  const section = h("section", {}, h("h1", {}, "Tasks"),
-    h("p", { class: "muted" }, "Current contains tasks that are not dismissed. History contains dismissed tasks and preserves their verdicts."));
+  const section = h("section", {}, h("h1", {}, "Tasks"));
   const list = h("div", {});
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
-  const show = h("select", {}, h("option", { value: "needs" }, "Needs a verdict"), h("option", { value: "all" }, "All tasks in this view"));
-  show.value = state.taskFilter;
-  show.addEventListener("change", () => { state.taskFilter = show.value; load(); });
-  section.append(views, h("div", { class: "filters" }, h("label", {}, h("span", {}, "Show"), show)), list);
+  const filters = [
+    ["needs", "Needs a verdict", needsVerdict, "No tasks need a verdict."],
+    ["all", "Current", (task) => !task.dismissed, "No current tasks."],
+    ["dismissed", "Dismissed", (task) => task.dismissed, "No dismissed tasks."],
+  ];
+  let tasks = [];
   let loadNumber = 0;
+  const buttons = filters.map(([key, label]) => h("button", { type: "button", onclick: () => {
+    state.taskFilter = key;
+    state.openTask = null;
+    paint();
+  } }, label));
+  views.append(...buttons);
+  section.append(views, list);
+
+  function paint() {
+    filters.forEach(([key, label, matches, message], index) => {
+      const shown = tasks.filter(matches);
+      const selected = key === state.taskFilter;
+      buttons[index].textContent = `${label} (${shown.length})`;
+      buttons[index].setAttribute("aria-pressed", String(selected));
+      if (selected) { list.replaceChildren(shown.length ? taskTable(shown, load, paint) : empty(message)); }
+    });
+  }
+
   async function load() {
     const request = ++loadNumber;
-    const tasks = await projectApi("tasks?visibility=all");
+    const [fetched] = await Promise.all([projectApi("tasks?visibility=all"), loadCatalog()]);
     if (request !== loadNumber) { return; }
-    views.replaceChildren(...[["current", false], ["history", true]].map(([view, dismissed]) =>
-      h("button", { type: "button", "aria-pressed": String(state.taskVisibility === view), onclick: () => {
-        state.taskVisibility = view;
-        state.openTask = null;
-        load();
-      } }, `${dismissed ? "History" : "Current"} (${tasks.filter(task => Boolean(task.dismissed) === dismissed).length})`)));
-    const selected = tasks.filter(task => Boolean(task.dismissed) === (state.taskVisibility === "history"));
-    const shown = state.taskFilter === "all" ? selected : selected.filter(task => !task.verdict || Boolean(pendingProposal(task)));
-    list.replaceChildren(shown.length ? taskTable(shown, load) : empty("No tasks match this view and verdict filter. Select All tasks in this view to see the others."));
+    tasks = fetched;
+    paint();
   }
   await load();
   return section;
@@ -1308,74 +1331,62 @@ function needsVerdict(task) {
   return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
 }
 
-function taskTable(tasks, reload) {
-  if (!tasks.length) {
-    return empty(state.taskFilter === "all"
-      ? "No task yet. The prompt hook starts a task for each agent session."
-      : "No task needs a verdict. Select All tasks to see the others.");
-  }
+function taskTable(tasks, reload, paint) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
-    const row = h("tr", {
-      class: isOpen ? "selectable open" : "selectable",
-      tabindex: "0",
-      "aria-expanded": isOpen ? "true" : "false",
-    },
-    h("td", { "data-label": "Task" }, h("code", { title: task.id }, task.id.slice(0, 8))),
-    h("td", { "data-label": "Domains" }, h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))),
-    h("td", { "data-label": "Summary" }, task.summary
-      ? h("div", {}, h("strong", {}, task.summary.title), h("p", { class: "muted" }, task.summary.current_state))
-      : task.first_query || "No summary yet."),
-    h("td", { class: "n", "data-label": "Lookups" }, task.lookups),
-    h("td", { class: "n", "data-label": "Delivered" }, task.delivered.length),
-    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
-      task.verdict || !pendingProposal(task) ? verdictTag(task.verdict) : null,
-      pendingProposal(task) ? tag(`${verdictName(task.proposed_verdict)} proposed`, "candidate") : null,
-      pendingProposal(task)?.stale ? tag("stale", "candidate") : null,
-      task.chat_only ? tag("chat only") : null,
-      task.dismissed ? tag("dismissed") : null)));
+    const proposal = pendingProposal(task);
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
-      reload();
+      paint();
     };
+    const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
+    h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
+      h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
+        detailButton("task", task.id, isOpen, toggle))),
+    h("td", { "data-label": "Domains" }, h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))),
+    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
+      task.verdict || !proposal ? verdictTag(task.verdict) : null,
+      proposal ? tag(proposal.stale ? "Stale proposal" : `Proposed ${verdictName(proposal)}`, "candidate") : null,
+      task.chat_only ? tag("Chat only") : null)));
     row.addEventListener("click", toggle);
-    row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
-    });
     body.append(row);
-    if (isOpen) body.append(h("tr", { class: "detail" }, h("td", { colspan: "6" }, taskDetail(task, reload))));
+    body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
+      isOpen ? h("td", { colspan: "3" }, taskDetail(task, reload)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-    h("caption", {}, `${counted(tasks.length, "task", "tasks")}. The latest lookup comes first. Select a row to record its verdict.`),
-    h("thead", {}, h("tr", {}, ["Task", "Domains", "Summary", "Lookups", "Delivered", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
+    h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
+    h("thead", {}, h("tr", {}, ["Task", "Domains", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }
 
 function taskDetail(task, reload) {
-  const stale = pendingProposal(task)?.stale;
+  const proposal = pendingProposal(task);
+  const stale = proposal?.stale;
   const verdict = verdictForm(task, reload);
-  return h("div", { class: "card" },
-    h("div", { class: "card-head" }, h("h3", {}, task.summary?.title || "Task"),
-      h("div", { class: "actions" }, verdictTag(task.verdict),
-        h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary"))),
+  const history = verdictHistory(task);
+  return h("div", { class: "detail-content" },
     taskSummary(task),
-    taskMilestones(task),
-    facts([
-      ["ID", h("code", {}, task.id)],
-      ["Kind", task.kind],
-      ["Domains", h("span", { class: "tags" }, task.scopes.map((id) => tag(domainName(id))))],
-      task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
-      ["First query", optional(task.first_query)],
-      ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
-      task.verdict ? ["Verdict evidence", h("p", {}, task.verdict.evidence)] : null,
-      task.chat_only ? ["Chat only", "This session changed and committed no files, so it is dismissed by default. Restore it if it needs a verdict."] : null,
-    ]),
+    h("div", { class: "actions" },
+      h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary")),
     stale ? verdict : null,
-    proposedVerdict(task),
-    verdictHistory(task),
-    stale ? null : judgeAction(task, reload),
+    proposal || !history ? proposedVerdict(task) : null,
     stale ? null : verdict,
+    stale ? null : judgeAction(task, reload),
+    history,
+    task.milestones?.length ? h("details", { class: "section-disclosure" },
+      h("summary", {}, `Milestone assessments (${task.milestones.length})`), taskMilestones(task)) : null,
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Task metadata"),
+      h("div", { class: "disclosure-body" }, facts([
+        ["ID", h("code", {}, task.id)],
+        ["Kind", task.kind],
+        task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
+        task.first_query ? ["First query", task.first_query] : null,
+        ["Lookups", task.lookups],
+        ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
+        proposal && task.verdict ? ["Current verdict evidence", task.verdict.evidence] : null,
+        task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
+      ]))),
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
       h("p", {}, "Check whether you can permanently delete this task and its stored history."),
       h("button", { type: "button", onclick: event => {
@@ -1391,11 +1402,10 @@ function summaryItems(items) {
 function taskSummary(task) {
   const summary = task.summary;
   if (!summary) {
-    return h("p", { class: "muted" }, "No summary yet. An agent can save the goal, current state, decisions, changes, validation, and remaining work.");
+    return h("p", { class: "muted" }, "No task summary yet.");
   }
   return h("section", { class: "task-summary" },
-    h("div", { class: "card-head" }, h("h4", {}, "Current summary"),
-      summary.revision === undefined ? null : tag(`revision ${summary.revision}`)),
+    h("h2", {}, "Task summary"),
     facts([
       ["Goal", summary.goal],
       ["Current state", summary.current_state],
@@ -1404,8 +1414,7 @@ function taskSummary(task) {
       ["Validation", summaryItems(summary.validation)],
       ["Remaining work", summaryItems(summary.remaining)],
       ["Covered turn", summary.covered_turn ? h("code", {}, summary.covered_turn) : "Not recorded."],
-    ]),
-    h("p", { class: "muted" }, "This summary supports the next iteration. It does not verify a memory or train the recall policy."));
+    ]));
 }
 
 function updateSummaryDialog(task, reload) {
@@ -1511,17 +1520,11 @@ function updateSummaryDialog(task, reload) {
 }
 
 function taskMilestones(task) {
-  if (!task.milestones?.length) {
-    return null;
-  }
-  return h("section", { class: "task-milestones" },
-    h("h4", {}, "Milestone assessments"),
-    h("p", { class: "muted" }, "These assessments record progress. They do not train the recall policy."),
-    h("ol", {}, task.milestones.map((milestone) => h("li", {},
+  return h("ol", { class: "task-milestones" }, task.milestones.map((milestone) => h("li", {},
       h("div", { class: "card-head" }, h("strong", {}, milestone.title), tag(milestone.status, milestone.status === "passed" ? "active" : "candidate")),
       h("p", {}, milestone.evidence),
       h("small", { class: "muted" }, `Summary revision ${milestone.summary_revision} · Snapshot `,
-        h("code", { title: milestone.code_snapshot }, milestone.code_snapshot.slice(0, 12)))))));
+        h("code", { title: milestone.code_snapshot }, milestone.code_snapshot.slice(0, 12))))));
 }
 
 function verdictHistory(task) {
@@ -1534,6 +1537,7 @@ function verdictHistory(task) {
       h("p", {}, tag(assessment.status), ` Proposed ${verdictName(assessment)}`),
       facts([
         ["Assessment evidence", assessment.evidence],
+        assessment.check ? ["Check", h("code", {}, shellLine(assessment.check))] : null,
         assessment.decision_evidence ? ["Decision evidence", assessment.decision_evidence] : null,
         ["Scope", assessment.code_snapshot
           ? h("span", {}, `Summary revision ${assessment.summary_revision} · Turn revision ${assessment.turn_revision} · Snapshot `,
@@ -1560,7 +1564,8 @@ function verdictForm(task, reload) {
     needEvidence();
     await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: evidence.input.value } });
     say(`Task ${short} has the verdict ${verdict}.`);
-    reload();
+    refreshChrome();
+    return reload();
   });
   const decide = (decision) => (event) => act(event.currentTarget, async () => {
     if (decision === "change") needEvidence();
@@ -1574,21 +1579,19 @@ function verdictForm(task, reload) {
     }
     say(`You chose ${decision} for the proposed verdict of task ${short}.`);
     refreshChrome();
-    reload();
+    return reload();
   });
   const dismiss = h("button", {
     type: "button",
     class: "quiet",
     onclick: (event) => act(event.currentTarget, async () => {
       await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
-      if (task.dismissed) { state.taskVisibility = "current"; state.taskFilter = "all"; }
-      say(task.dismissed ? `Task ${short} shows again.` : `Task ${short} needs no verdict. Its data stays.`);
-      reload();
+      if (task.dismissed) { state.taskFilter = "all"; }
+      say(task.dismissed ? "Task restored to Current." : "Task moved to Dismissed.");
+      refreshChrome();
+      await reload();
     }),
-  }, task.dismissed ? "Restore" : "Dismiss: no verdict needed");
-  const dismissHelp = [task.dismissed ? "Restore" : "Dismiss", task.dismissed
-    ? "Return the task to Current without changing its verdict."
-    : "No verdict is needed, for example for a chat or a session with many topics. Memory learns nothing from it, and its data stays."];
+  }, task.dismissed ? "Restore" : "Dismiss task");
 
   if (proposal?.stale) {
     const unavailable = proposal.snapshot_unavailable;
@@ -1607,7 +1610,6 @@ function verdictForm(task, reload) {
   }
 
   let buttons;
-  let help;
   if (proposal) {
     const proposed = verdictName(proposal);
     const opposite = proposal.success ? "fail" : "pass";
@@ -1616,33 +1618,18 @@ function verdictForm(task, reload) {
       h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
       h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
     ];
-    help = [
-      ["Confirm", `Record ${proposed}, the verdict of the agent.`],
-      ["Change", `Record ${opposite}. This needs your evidence.`],
-      ["Reject", "Record no verdict. Memory learns nothing from this proposal. You can then record your own verdict."],
-    ];
   } else {
     buttons = [
       h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
       h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail"),
     ];
-    help = [
-      ["Pass", "The task reached its goal. Memory keeps the choices that it made in this task."],
-      ["Fail", "The task did not reach its goal. Memory tries other choices in similar tasks."],
-    ];
   }
   return h("div", { class: "verdict-form" },
     h("div", {},
-      h("h3", {}, proposal ? "Your decision" : "Your verdict"),
-      h("p", { class: "muted" }, "A verdict trains the recall policy. It credits the lookups of the task before the verdict. Record it when the task is complete.")),
+      h("h2", {}, proposal ? "Review verdict" : "Task verdict"),
+      h("p", { class: "muted" }, "Only the recorded verdict trains the recall policy.")),
     evidence.label,
-    h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss),
-    actionHelp([...help, dismissHelp]));
-}
-
-// A short, plain description of each action, next to its buttons.
-function actionHelp(rows) {
-  return h("dl", { class: "facts action-help" }, rows.map(([name, text]) => [h("dt", {}, name), h("dd", {}, text)]));
+    h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss));
 }
 
 // Codex judges a task on request. Its verdict waits as a proposal for your decision.
@@ -1671,10 +1658,8 @@ function judgeAction(task, reload) {
     return h("button", { type: "button", class: "primary", onclick: request }, "Reassess with Codex");
   }
   return h("div", { class: "actions" },
-    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, "Request a proposed verdict from Codex"),
-    h("p", { class: "muted" }, snapshotUnavailable
-      ? "Restore the assessment worktree and refresh this page to request a new assessment."
-      : "Codex reads this task and proposes pass or fail. You decide."));
+    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, "Ask Codex for a verdict"),
+    snapshotUnavailable ? h("p", { class: "muted" }, "Restore the assessment worktree and refresh this page to request a new assessment.") : null);
 }
 
 // A verdict that an agent proposed counts only after the user confirms or changes it.
@@ -1712,94 +1697,89 @@ function counted(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-function stat(label, big, note) {
-  return h("div", { class: "stat", role: "listitem" },
-    h("span", { class: "label" }, label), h("span", { class: "big" }, big), note ? h("span", { class: "note" }, note) : null);
-}
-
 function smallTable(title, rows) {
   return h("div", {}, h("h3", {}, title), h("div", { class: "table-wrap" }, h("table", {},
     h("tbody", {}, rows.length
-      ? rows.map(([key, value]) => h("tr", {}, h("td", {}, key), h("td", { class: "n" }, value)))
+      ? rows.map(([key, value]) => h("tr", {}, h("th", { scope: "row" }, key), h("td", {}, value)))
       : h("tr", {}, h("td", { class: "muted" }, "None"))))));
 }
 
 async function metricsView() {
-  const data = await projectApi("metrics");
+  const [data] = await Promise.all([projectApi("metrics"), loadCatalog()]);
   const r = data.report;
   const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
-  // A lookup of an earlier store has no in-scope count. Show the note only then.
-  const uncounted = retrieval.hook_lookups_counted < retrieval.hook_lookups
-    ? ` ${retrieval.hook_lookups_counted} of ${retrieval.hook_lookups} lookups have an in-scope count.` : "";
+  const overview = [
+    ["Active records", records.by_status.active || 0],
+    ["Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`],
+    ["Hook lookups with a delivery", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`],
+    ["Candidate acceptance", percent(records.acceptance_rate)],
+  ];
   const section = h("section", {}, h("h1", {}, "Metrics"),
-    h("p", { class: "muted" }, "These numbers come from this store only: the same data as memc report and memc stats."));
-  section.append(h("div", { class: "stats", role: "list" },
-    stat("Tasks", tasks.total, `${tasks.from_hook} from the prompt hook, ${tasks.prompts} prompts`),
-    stat("Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`, `${ratio(outcomes.judged, tasks.total)} of the tasks`),
-    stat("Lookups that delivered a record", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`, `${ratio(retrieval.hook_lookups_with_records, retrieval.hook_lookups)} of the hook lookups`),
-    stat("Missed lookups", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`, `Hook lookups that had a record in scope and delivered none. A lookup without a domain has each active record in scope.${uncounted}`),
-    stat("Agent searches", retrieval.agent_searches, `${counted(retrieval.tasks_with_repeat_searches, "task", "tasks")} searched more than once`),
-    stat("Tasks without a domain", tasks.no_domain, `${counted(tasks.no_domain_with_issue_key, "names", "name")} an issue key. ${counted(tasks.domains_from_recall, "other task", "other tasks")} took domains from an agent recall.`),
-    stat("Issue requests followed", `${tasks.issue_requests_followed} of ${tasks.issue_requests_sent}`, "Tasks that started from an issue key without a domain, and then made an agent search"),
-    stat("Worked tasks with an issue key", tasks.worked_with_issue_key, `${tasks.worked_with_issue_key_no_domain} of them have no domain. Dismissed tasks do not count.`),
-    stat("Provisional labels confirmed", sum(tasks.provisional_confirmed), `${sum(tasks.provisional_replaced)} replaced. The changed files of the task confirm an agent recall label when they share a domain family.`),
-    stat("Prompt labels that disagreed", tasks.prompt_label_disagreed, "Tasks whose changed files name no domain family of the first prompt"),
-    stat("Records without a domain", records.without_domain, "Candidate and active records with the scope unknown"),
-    stat("Submit reminders", `${reminders.with_submission} of ${reminders.sent}`, "Reminded tasks that then submitted a record"),
-    stat("Review acceptance rate", percent(records.acceptance_rate), `${records.accepted} accepted, ${records.rejected} rejected`),
-    stat("Saved checks", records.active_with_check, "Active records with a check for recheck"),
-    stat("Outcomes", `${outcomes.passed} pass · ${outcomes.failed} fail`, "Verdicts from the Tasks page or memc outcome"),
-    stat("Agent verdicts you agreed with", percent(r.verdict_proposals.agreement_rate),
-      `${r.verdict_proposals.confirmed} confirmed, ${r.verdict_proposals.changed} changed, ${r.verdict_proposals.rejected} rejected, ${r.verdict_proposals.pending} pending`),
-    stat("Records that no lookup delivered", retrieval.active_records_never_delivered, "Active records")));
-  if (!outcomes.judged) {
-    section.append(h("div", { class: "callout calm" },
-      h("p", {}, "No task has a verdict yet. Pass rates need verdicts. Record one on the ", h("a", { href: `#/${state.digest}/tasks` }, "Tasks"), " page, or with this command:"),
-      h("code", {}, "memc outcome TASK pass 'What you checked.'")));
-  }
-  section.append(h("div", { class: "grid2" },
-    smallTable("Records by status", Object.entries(records.by_status)),
-    smallTable("Tasks by domain", Object.entries(tasks.by_domain).map(([id, n]) => [id === "unknown" ? "unknown (no domain matched)" : domainName(id), n])),
-    smallTable("Tasks by domain source", Object.entries(tasks.by_scope_source)),
-    smallTable("Provisional labels by source", Object.keys(tasks.provisional_confirmed).map((source) =>
-      [source, `${tasks.provisional_confirmed[source]} confirmed, ${tasks.provisional_replaced[source]} replaced`])),
-    smallTable("Alias proposals", Object.entries(r.aliases))));
-
+    h("dl", { class: "metric-summary" },
+      overview.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
-  section.append(h("h2", {}, "Pass rate of the tasks that received each record"));
-  section.append(h("div", { class: "callout" },
-    h("strong", {}, "These pass rates are associations, not causes."),
-    h("p", {}, "A record goes to the tasks of its domains, and those tasks differ in difficulty. A high or low rate does not show that the record caused the verdict. A low rate can point to an old or out-of-scope record. Inspect it before you act.")));
+  section.append(h("h2", {}, "Task outcomes by delivered record"));
+  if (used.length) {
+    section.append(h("p", { class: "muted" }, "Pass rates show association only. They count tasks with a verdict and use deliveries before that verdict."));
+  }
   section.append(used.length
     ? h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-      h("caption", {}, "Only judged tasks count for the pass rate. A search after the verdict does not count."),
-      h("thead", {}, h("tr", {}, ["ID", "Status", "Kind", "Claim", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Record", "Status", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, used.map((s) => h("tr", {},
-        h("td", { class: "n", "data-label": "ID" }, `#${s.id}`),
-        h("td", { "data-label": "Status" }, tag(s.status, s.status)),
-        h("td", { "data-label": "Kind" }, s.kind),
-        h("td", { "data-label": "Claim" }, s.text),
+        h("td", {}, h("p", { class: "record-claim" }, s.text),
+          h("div", { class: "row-meta" }, recordReference(s.id), h("code", { class: "muted" }, s.kind))),
+        h("td", { "data-label": "Status" }, tag(recordStatusLabel(s.status), s.status)),
         h("td", { class: "n", "data-label": "Tasks" }, s.tasks),
         h("td", { class: "n", "data-label": "Passed" }, s.passed),
         h("td", { class: "n", "data-label": "Failed" }, s.failed),
         h("td", { class: "n", "data-label": "No verdict" }, s.unjudged),
         h("td", { class: "n", "data-label": "Pass rate" }, percent(s.pass_rate)))))))
-    : empty("No lookup delivered a record yet."));
-
-  section.append(h("h2", {}, "Benchmark results"));
-  section.append(h("div", { class: "card" },
-    h("p", {}, "The benchmarks and the evaluations are in memory-harness. This page does not copy their data."),
-    data.benchmark_report
-      ? h("p", {}, h("a", { href: "benchmark-report", target: "_blank", rel: "noopener noreferrer" }, "Open the benchmark report"))
-      : h("p", { class: "muted" }, "To link the report here, run ", h("code", {}, "make final-report"),
-        " in memory-harness. Then start the UI again with ", h("code", {}, "memc ui --benchmark-report PATH"),
-        ", where PATH is the file runs/report/index.html."),
-    h("p", {}, h("a", { href: HARNESS, target: "_blank", rel: "noopener noreferrer" }, "memory-harness on GitHub"))));
+    : empty("No lookup has delivered a record yet."));
+  section.append(
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Metric details"),
+      h("div", { class: "disclosure-body grid2 metric-details" },
+        smallTable("Retrieval", [
+          ["Missed lookups with records in scope", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`],
+          ["Hook lookups with scope counts", `${retrieval.hook_lookups_counted} of ${retrieval.hook_lookups}`],
+          ["Agent searches", retrieval.agent_searches],
+          ["Tasks with repeat searches", retrieval.tasks_with_repeat_searches],
+          ["Active records never delivered", retrieval.active_records_never_delivered],
+        ]),
+        smallTable("Review and verdicts", [
+          ["Candidates reviewed", `${records.accepted} accepted · ${records.rejected} rejected`],
+          ["Active records with a saved check", records.active_with_check],
+          ["Current records without a domain", records.without_domain],
+          ["Task verdicts", `${outcomes.passed} pass · ${outcomes.failed} fail`],
+          ["Proposed verdicts", `${r.verdict_proposals.confirmed} confirmed · ${r.verdict_proposals.changed} changed · ${r.verdict_proposals.rejected} rejected · ${r.verdict_proposals.pending} pending`],
+          ["Agreement with proposed verdicts", percent(r.verdict_proposals.agreement_rate)],
+          ["Submissions after a reminder", `${reminders.with_submission} of ${reminders.sent}`],
+        ]),
+        smallTable("Records by status", Object.entries(records.by_status).map(([status, count]) => [recordStatusLabel(status), count])),
+        smallTable("Task classification", [
+          ["Tasks from the prompt hook", tasks.from_hook],
+          ["Prompts", tasks.prompts],
+          ["Tasks without a domain", tasks.no_domain],
+          ["Tasks with an issue key but no domain", tasks.no_domain_with_issue_key],
+          ["Domains from agent recall", tasks.domains_from_recall],
+          ["Issue requests followed", `${tasks.issue_requests_followed} of ${tasks.issue_requests_sent}`],
+          ["Worked tasks with an issue key", tasks.worked_with_issue_key],
+          ["Worked tasks with an issue key but no domain", tasks.worked_with_issue_key_no_domain],
+          ["Provisional labels", `${sum(tasks.provisional_confirmed)} confirmed · ${sum(tasks.provisional_replaced)} replaced`],
+          ["Prompt labels that disagreed with changed files", tasks.prompt_label_disagreed],
+        ]),
+        smallTable("Tasks by domain", Object.entries(tasks.by_domain).map(([id, n]) => [domainName(id), n])),
+        smallTable("Tasks by domain source", Object.entries(tasks.by_scope_source)),
+        smallTable("Provisional labels by source", Object.keys(tasks.provisional_confirmed).map((source) =>
+          [source, `${tasks.provisional_confirmed[source]} confirmed · ${tasks.provisional_replaced[source]} replaced`])),
+        smallTable("Alias proposals", Object.entries(r.aliases)))),
+    h("p", { class: "benchmark-link" }, h("a", {
+      href: data.benchmark_report ? "benchmark-report" : HARNESS, target: "_blank", rel: "noopener noreferrer",
+    }, data.benchmark_report ? "Open the benchmark report" : "Benchmarks on GitHub")));
   return section;
 }
 
 const RENDERERS = {
-  projects: async () => projectsView(),
+  projects: projectsView,
   review: reviewView,
   records: recordsView,
   aliases: aliasesView,
@@ -1809,14 +1789,6 @@ const RENDERERS = {
 
 // The theme follows the system setting until the user selects one.
 
-function currentTheme() {
-  try {
-    return localStorage.getItem("memc-theme") || "auto";
-  } catch (error) {
-    return document.documentElement.dataset.theme || "auto";
-  }
-}
-
 function applyTheme(theme) {
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
@@ -1825,28 +1797,16 @@ function applyTheme(theme) {
   } catch (error) {
     // The theme then lasts until the page closes.
   }
-  $("#theme-button").textContent = `Theme: ${theme}`;
+  $("#theme-select").value = theme;
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  applyTheme(currentTheme());
-  $("#theme-button").addEventListener("click", () => {
-    const next = THEMES[(THEMES.indexOf(currentTheme()) + 1) % THEMES.length];
-    applyTheme(next);
-  });
+  $("#theme-select").value = document.documentElement.dataset.theme || "auto";
+  $("#theme-select").addEventListener("change", (event) => applyTheme(event.target.value));
   $("#project-select").addEventListener("change", (event) => {
     const digest = event.target.value;
-    if (!digest) {
-      location.hash = "#/projects";
-      return;
-    }
-    const view = state.view === "projects" ? "review" : state.view;
-    state.filters = { status: "", kind: "", domain: "", q: "" };
-    state.recordVisibility = "current";
-    state.taskVisibility = "current";
-    state.reviewVisibility = "current";
-    location.hash = `#/${digest}/${view}`;
+    location.hash = `#/${digest}/${state.view}`;
   });
-  window.addEventListener("hashchange", render);
+  window.addEventListener("hashchange", () => render("h1"));
   render();
 });

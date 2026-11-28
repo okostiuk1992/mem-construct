@@ -15,7 +15,7 @@ const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
-h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,listeners:{},
+h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,listeners:{},classList:{toggle(){}},querySelector(){return null;},
  append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
  setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){this.listeners[key]=fn;},focus(){},showModal(){},close(){this.closed=true;},remove(){}});
 textField=(label,value)=>{const input=h("input");return {input,label:h("label",{},label,input)};};
@@ -38,16 +38,20 @@ function text(node){return typeof node==="string" ? node : [node.textContent||""
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({domains:[],kinds:[]});
-projectApi=async(path)=>{globalThis.requestPath=path;return ["active","candidate","forgotten","superseded"].map((status,i)=>({id:i+1,status}));};
+projectApi=async(path)=>{(globalThis.requests??=[]).push(path);return ["active","candidate","forgotten","superseded"].map((status,i)=>({id:i+1,status}));};
 recordTable=(records)=>{globalThis.shown=records;return h("div");};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
 assert.deepEqual(Array.from(context.shown,r=>r.status),["active","candidate"]);
-assert.match(context.requestPath,/visibility=all/);
+assert.deepEqual(Array.from(context.requests),["records?visibility=all"]);
 const history=nodes(view).find(n=>n.tag==="button"&&n.textContent==="History (2)");
 history.attrs.onclick();await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(Array.from(context.shown,r=>r.status),["forgotten","superseded"]);
 assert.equal(history.attrs["aria-pressed"],"true");
+const status=nodes(view).find(n=>n.tag==="label"&&n.children[0].children[0]==="Status").children[1];
+status.value="forgotten";status.listeners.change();
+assert.deepEqual(Array.from(context.shown,r=>r.status),["forgotten"]);
+assert.equal(context.requests.length,1);
 assert.equal(vm.runInContext('recordStatusLabel("forgotten")',context),"Archived");
 vm.runInContext('recordReference(7).attrs.onclick()',context);
 assert.equal(vm.runInContext('state.recordVisibility',context),"all");

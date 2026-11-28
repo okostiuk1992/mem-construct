@@ -10,15 +10,28 @@ import test_ui_records_history
 class TasksHistoryFrontendTests(unittest.TestCase):
     run_frontend = test_ui_records_history.RecordsHistoryFrontendTests.run_frontend
 
-    def test_task_views_preserve_verdict_filter(self) -> None:
+    def test_task_views_show_pending_current_and_dismissed_tasks(self) -> None:
         self.run_frontend(r"""
-vm.runInContext(`projectApi=async()=>[{id:"current",dismissed:false},{id:"history",dismissed:true,verdict:{success:true}}];taskTable=rows=>{globalThis.rows=rows;return h("div");};state.taskFilter="all";`,context);
+vm.runInContext(`
+loadCatalog=async()=>({});
+projectApi=async()=>[
+  {id:"pending",dismissed:false},
+  {id:"judged",dismissed:false,verdict:{success:true}},
+  {id:"history",dismissed:true,verdict:{success:true}},
+  {id:"chat",dismissed:true}
+];
+taskTable=rows=>{globalThis.rows=rows;return h("div");};
+`,context);
 const view=await vm.runInContext("tasksView()",context);
-assert.deepEqual(Array.from(context.rows,r=>r.id),["current"]);
-const history=nodes(view).find(n=>n.tag==="button"&&text(n).includes("History (1)"));
-history.attrs.onclick();await new Promise(resolve=>setImmediate(resolve));
-assert.deepEqual(Array.from(context.rows,r=>r.id),["history"]);
-assert.equal(vm.runInContext("state.taskFilter",context),"all");
+assert.deepEqual(Array.from(context.rows,r=>r.id),["pending"]);
+const current=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Current (2)");
+current.attrs.onclick();
+assert.deepEqual(Array.from(context.rows,r=>r.id),["pending","judged"]);
+const dismissed=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Dismissed (2)");
+dismissed.attrs.onclick();
+assert.deepEqual(Array.from(context.rows,r=>r.id),["history","chat"]);
+assert.equal(current.attrs["aria-pressed"],"false");
+assert.equal(dismissed.attrs["aria-pressed"],"true");
 assert.equal(context.rows[0].verdict.success,true);
 """)
 
@@ -51,15 +64,44 @@ assert.equal(calls[1].body.confirmation,"task-token");
     def test_review_history_restore_returns_to_current(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
-vm.runInContext(`loadCatalog=async()=>({});recordReviewHistory=()=>h("div");act=async(button,work)=>work();projectApi=async(path,options)=>{calls.push({path,body:options?.body});return path.endsWith("restore")?{}:path.includes("history")?[{id:9,text:"Archived candidate",evidence:"evidence",record_version:"v9"}]:[];};state.reviewVisibility="history";state.skipped.add(9);`,context);
+vm.runInContext(`loadCatalog=async()=>({});recordReviewHistory=()=>h("div");act=async(button,work)=>work();projectApi=async(path,options)=>{calls.push({path,body:options?.body});return path.endsWith("restore")?{}:path.includes("visibility=all")?[{id:9,status:"forgotten",text:"Archived candidate",evidence:"evidence",record_version:"v9"}]:[];};state.reviewVisibility="history";state.skipped.add(9);`,context);
 const view=await vm.runInContext("reviewView()",context);
 assert.match(text(view),/Archived candidate/);
 const restore=nodes(view).find(n=>n.tag==="button"&&text(n).includes("Restore as candidate"));
 await restore.attrs.onclick({currentTarget:restore});
-assert.equal(calls[2].path,"records/9/restore");
-assert.equal(calls[2].body.record_version,"v9");
+assert.equal(calls[1].path,"records/9/restore");
+assert.equal(calls[1].body.record_version,"v9");
 assert.equal(vm.runInContext("state.reviewVisibility",context),"current");
 assert.equal(vm.runInContext("state.skipped.has(9)",context),false);
+""")
+
+    def test_skip_uses_loaded_candidates(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+loadCatalog=async()=>({});
+projectApi=async(path)=>{(globalThis.requests??=[]).push(path);return [
+  {id:1,status:"candidate",text:"First candidate"},
+  {id:2,status:"candidate",text:"Second candidate"}
+];};
+candidateCard=(record,skip)=>h("article",{},record.text,h("button",{onclick:skip},"Skip"));
+`,context);
+const view=await vm.runInContext("reviewView()",context);
+assert.match(text(view),/First candidate/);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Skip").attrs.onclick();
+assert.match(text(view),/Second candidate/);
+assert.deepEqual(Array.from(context.requests),["candidates?visibility=all"]);
+""")
+
+    def test_task_details_show_unsummarized_query_and_historical_check(self) -> None:
+        self.run_frontend(r"""
+const detail=vm.runInContext(`taskDetail({
+  id:"task", first_query:"Check the original query.", delivered:[],
+  verdict:{success:true,evidence:"Verified."},
+  proposed_verdict:{status:"confirmed",success:true},
+  verdict_history:[{status:"confirmed",success:true,check:["python","smoke.py"]}]
+},()=>{})`,context);
+assert.match(text(detail),/Check the original query/);
+assert.match(text(detail),/python smoke\.py/);
 """)
 
     def test_restored_task_preview_explains_dismissal_requirement(self) -> None:

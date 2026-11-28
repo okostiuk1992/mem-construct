@@ -1601,10 +1601,10 @@ let replacements = 0;
 const slot = {replaceChildren() {replacements++;}};
 const reloaded = context.refreshReviewedCandidate(record, {record_version: "new", text: "Changed claim"}, slot);
 const stale = {accept: true, evidence: "Earlier evidence", stale: true, record_version: "old"};
-const controls = context.reviewControls({...record, proposed_review: stale}, slot);
+const notes = context.reviewNotes({...record, proposed_review: stale});
 const sameRecord = {record_version: "same", text: "Stable claim"};
 context.refreshReviewedCandidate(sameRecord, {...sameRecord, proposed_review: stale}, slot);
-process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext("reloads", context), replacements, controls}));
+process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext("reloads", context), replacements, notes}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -1620,8 +1620,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             rendered["record"], {"record_version": "old", "text": "Visible claim"}
         )
         self.assertEqual(rendered["replacements"], 1)
-        self.assertIn("Ask Codex", json.dumps(rendered["controls"]))
-        self.assertIn("Earlier Codex recommendation", json.dumps(rendered["controls"]))
+        self.assertIn("Earlier Codex recommendation", json.dumps(rendered["notes"]))
 
     def record_assistance_preview(self, memory, mode="improve"):
         preview = self.api(

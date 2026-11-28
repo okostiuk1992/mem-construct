@@ -283,12 +283,12 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 | Page | Contents |
 |---|---|
-| Projects | Each store, with the repository name, the path, and the record and candidate counts. Select a project here or in the header. |
+| Projects | The repository name, path, and counts for active records and candidates. Select a project to open Review if candidates are pending, or Records otherwise. |
 | Review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
 | Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Tasks | By default, the tasks that need a verdict: no verdict, or a pending proposed verdict, and not dismissed. Select **All tasks** to see every task, the latest first, with its domains, first query, lookups, and delivered records. **Dismiss** hides a task that needs no verdict, such as a session with many topics. Its data stays, and **Restore** shows it again. A chat-only task is dismissed by default: the stop hook saw it end turns, and it never changed or committed files. Each action has a short description next to its button. Select a row to record or change its verdict with evidence. A verdict trains the recall policy. Confirm, change, or reject a verdict that an agent proposed. |
-| Metrics | The data of `report` and `stats`, and the pass rate of the tasks that received each record. A pass rate shows association only. |
+| Tasks | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
+| Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

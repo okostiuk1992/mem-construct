@@ -24,7 +24,7 @@
     "MEMORY_CLASSIFIER": "rules-modules",
     "MEMORY_RETRIEVAL": "hybrid",
     "MEMORY_VECTOR_GUARD": "on",
-    "MEMORY_ADAPTIVE_INITIAL": "learned",
+    "MEMORY_ADAPTIVE_INITIAL": "fixed",
     "MEMORY_ADAPTIVE_POLICY": "ucb",
     "MEMORY_INITIAL_SKIP": "empty"
   },

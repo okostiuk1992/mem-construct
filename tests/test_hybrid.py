@@ -247,12 +247,30 @@ class HybridStoreTests(Repositories):
 
         with patch.object(Store, "_adaptive_action", record):
             self.store.start("found", "fix billing invoices")
-            self.store.recall("found", "fix billing invoices", "initial")
+            found = self.store.recall("found", "fix billing invoices", "initial")
             # With no candidate, the first lookup skips without a policy choice.
             self.store.start("none", "rename a variable")
             result = self.store.recall("none", "rename a variable", "initial")
-        self.assertEqual(offered, [["recall1", "recall2", "recall3"]])
+        self.assertEqual(offered, [])
+        self.assertEqual((found["action"], len(found["records"])), ("recall1", 1))
         self.assertEqual((result["action"], result["records"]), ("skip", []))
+
+    def test_the_first_lookup_sends_one_record_after_deeper_lookups_passed(self):
+        # An older store credited recall3 with passes and recall1 with failures. The
+        # first lookup still sends one record.
+        for n in range(4):
+            task = f"older-{n}"
+            self.store.start(task, "fix billing invoices")
+            self.store.recall(task, "fix billing invoices", "initial")
+            self.store.db.execute(
+                "UPDATE events SET action=? WHERE task=?",
+                ("recall3" if n % 2 else "recall1", task),
+            )
+            self.store.db.commit()
+            self.store.outcome(task, bool(n % 2), "Checked.", 1000 if n % 2 else 5000)
+        self.store.start("next", "fix billing invoices")
+        result = self.store.recall("next", "fix billing invoices", "initial")
+        self.assertEqual((result["action"], len(result["records"])), ("recall1", 1))
 
     def test_the_frozen_settings_apply_without_a_settings_file(self):
         choices = []
@@ -268,11 +286,11 @@ class HybridStoreTests(Repositories):
             ) as sock,
         ):
             labels = self.store.start("unset", "fix billing invoices")
-            self.store.recall("unset", "fix billing invoices", "initial")
+            result = self.store.recall("unset", "fix billing invoices", "initial")
         self.assertEqual(labels["classifier"], "rules")
         self.assertEqual(labels["classifier_override"], "rules-modules")
         sock.assert_not_called()
-        self.assertEqual(choices, [["recall1", "recall2", "recall3"]])
+        self.assertEqual((choices, result["action"]), ([], "recall1"))
 
     def test_follow_ups_and_retries_do_not_embed_again(self):
         self.store.start("task", "parcel heavy limit")

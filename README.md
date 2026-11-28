@@ -327,7 +327,7 @@ MemConstruct runs only the configuration in `src/mem_construct/frozen-config.jso
 | `MEMORY_CLASSIFIER` | `rules-modules` |
 | `MEMORY_RETRIEVAL` | `hybrid` |
 | `MEMORY_VECTOR_GUARD` | `on` |
-| `MEMORY_ADAPTIVE_INITIAL` | `learned` |
+| `MEMORY_ADAPTIVE_INITIAL` | `fixed` |
 | `MEMORY_ADAPTIVE_POLICY` | `ucb` |
 | `MEMORY_INITIAL_SKIP` | `empty` |
 | `MEMORY_LEARNED_WORDING` | `off` |
@@ -336,7 +336,7 @@ You do not need to set these settings. The store refuses another value in the en
 
 The keyword rules label each task with a kind and domains. Each task label records its source in `kind_source` and `scope_source`, and `classifier_override` names `rules-modules`. When the keywords find no domain, or only background domains, a Python module whose name matches a domain ID, name, or alias supplies the scope. The label then has `scope_source` set to `module_name`. A filename alone does not establish a domain when the keywords find one.
 
-The first lookup of a task uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. The UCB policy chooses how many records the first lookup returns. The first lookup skips only when the shipped ranking finds no record. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true` to request an unseen alternative.
+The first lookup of a task uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. The first lookup returns the best ranked record, or one record for each domain. It skips only when the shipped ranking finds no record. The UCB policy chooses the action of a follow-up search. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true` to request an unseen alternative.
 
 When the shipped ranking finds no record on the first lookup, an embedder fallback delivers the nearest active record if its cosine similarity is at least 0.35. Set `MEMORY_VECTOR_MIN_SIMILARITY` to change this cutoff. The guard skips the fallback when an informative word of the request occurs in an active record. The shipped ranking rejects such a word when it is too common, and the task then usually needs no memory. Stop words, instruction words, file names, and one-letter words do not count. The event history records the similarity of each fallback record in `vector_scores`.
 

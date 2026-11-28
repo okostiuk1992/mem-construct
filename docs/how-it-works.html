@@ -65,7 +65,7 @@
         <path class="d-line" d="M560 87 H588" marker-end="url(#ah)"/>
         <rect class="d-ours" x="590" y="50" width="180" height="74" rx="6"/>
         <text class="d-t" x="606" y="78">Ranked recall</text>
-        <text class="d-s" x="606" y="98">FTS5 + domains, UCB depth,</text>
+        <text class="d-s" x="606" y="98">FTS5 + domains, one record,</text>
         <text class="d-s" x="606" y="113">guarded vector fallback</text>
         <path class="d-ok" d="M680 50 V26 H95 V48" marker-end="url(#ao)"/>
         <text class="d-s" x="300" y="20">Verified records as context, at most 2,048 bytes</text>
@@ -136,20 +136,20 @@
     <ol class="steps">
       <li><div><h3>The prompt hook starts the task</h3><p>Codex sends <code>session_id</code> and <code>turn_id</code>. Claude Code sends <code>session_id</code> and <code>prompt_id</code>. The session becomes the task ID, so further prompts in the same chat join the same task. The hook opens the store of the repository from the Git common directory, so every linked worktree uses the same store.</p></div></li>
       <li><div><h3>The classifier labels the task</h3><p>Keyword rules match the prompt against the names and aliases of the domain catalog. A Python module name in the prompt supplies the scope when the keywords find no domain, or only background domains. An explicit <code>@domain(ID)</code> label overrides both. With the <code>guarded</code> profile, the hook also asks the agent to propose aliases when no domain matched.</p></div></li>
-      <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The UCB policy selects 1, 2, or 3 records. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
+      <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The first lookup sends the best ranked record. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
       <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record.</p></div></li>
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the default, the stop hook keeps the agent working once when the task changed or committed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
       <li><div><h3>A person or a check opens the gate</h3><p><code>memc review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
-      <li><div><h3>The policy learns from the verdict</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each depth that the task used.</p></div></li>
+      <li><div><h3>The policy learns from the verdict</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each action that the follow-up searches of the task used.</p></div></li>
     </ol>
   </section>
 
   <section aria-labelledby="recall">
     <span class="eyebrow">Recall in detail</span>
     <h2 id="recall">From a prompt to 2,048 bytes</h2>
-    <p>Recall is deterministic search plus one learned choice: how many records to send. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
-    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The UCB policy chooses one, two or three records, or one per domain. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
+    <p>The first lookup is deterministic search. A learned choice applies only to follow-up searches. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
+    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The first lookup sends one record, or one record for each domain. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
       <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -176,8 +176,8 @@
         <text class="d-s" x="500" y="103">boost, one slot per proof</text>
         <path class="d-line" d="M636 77 H656" marker-end="url(#bh)"/>
         <rect class="d-ours" x="658" y="40" width="140" height="74" rx="6"/>
-        <text class="d-t" x="672" y="68">UCB depth</text>
-        <text class="d-s" x="672" y="88">1, 2 or 3 records,</text>
+        <text class="d-t" x="672" y="68">Depth</text>
+        <text class="d-s" x="672" y="88">1 record,</text>
         <text class="d-s" x="672" y="103">or one per domain</text>
         <path class="d-line" d="M798 77 H818" marker-end="url(#bh)"/>
         <rect class="d-box" x="820" y="40" width="130" height="74" rx="6"/>
@@ -207,8 +207,9 @@
 
   <section aria-labelledby="policy">
     <span class="eyebrow">The learned choice</span>
-    <h2 id="policy">How the policy picks the depth</h2>
-    <p>The first lookup chooses among three actions: send one, two, or three records. MemConstruct scores each action with the UCB rule of MemCon. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
+    <h2 id="policy">How the policy picks a follow-up action</h2>
+    <p>The first lookup sends one record, with no policy choice. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records. In six 100-task runs, the policy did not settle on a depth. In the rank test of memory-harness, ranks 2 and 3 added no needed record on the retrieval-screen splits.</p>
+    <p>Follow-up searches still use the UCB rule of MemCon. The actions are one, two, or three records, a retry, procedure ranking, consolidation, forgetting, and a skip. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
     <div class="formula">score(a) = (1.5 × pass_rate(a) − 0.5)                 # +1 on pass, −0.5 on fail
          + 0.3 × max(0, 1 − tokens(a) / tokens_max)  # efficiency bonus
          + 1.4 × √( ln N / n(a) )                     # UCB exploration, c = 1.4
@@ -222,7 +223,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
       <li>whether the task covers several domains.</li>
     </ul>
     <div class="callout">
-      <p><b>Limit.</b> MemCon reports convergence after about 30 episodes for each state. A new store has few judged tasks, so the policy mostly explores at first. The recorded evaluations measure the ranking rules more than a converged policy.</p>
+      <p><b>Limit.</b> MemCon reports convergence after about 30 episodes for each state. Few tasks need a follow-up search, so most states have few judged tasks, and the policy mostly explores. The recorded evaluations measure the ranking rules, not a converged policy.</p>
     </div>
   </section>
 
@@ -288,7 +289,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>Store</td><td><code>memory/application/store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, and the policy table. Only the store uses the database.</td></tr>
           <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
           <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
-          <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The UCB rule that selects the depth of the first lookup.</td></tr>
+          <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The UCB rule that selects the action of a follow-up search.</td></tr>
           <tr><td>Checks</td><td><code>memory/application/checks.py</code></td><td>Verifies a record when a check that the user chose to run passes.</td></tr>
           <tr><td>Review</td><td><code>memory/interface/review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
           <tr><td>Classifier</td><td><code>classification/domain/catalog.py</code></td><td>Checks a domain catalog and labels a task with keyword rules and module names. It does no I/O.</td></tr>
@@ -315,9 +316,9 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td>Keyword rules, then module names. No model.</td></tr>
           <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with the vector fallback.</td></tr>
           <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
-          <tr><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>learned</code></td><td>The policy selects the depth of the first lookup.</td></tr>
-          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>The policy uses the UCB rule.</td></tr>
-          <tr class="hl"><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
+          <tr class="hl"><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>fixed</code></td><td>The first lookup sends one record, with no policy choice.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>Follow-up searches use the UCB rule.</td></tr>
+          <tr><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
           <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td><code>off</code></td><td>Fixed by the package. The store learns no wording from tasks.</td></tr>
         </tbody>
       </table>

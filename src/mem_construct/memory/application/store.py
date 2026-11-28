@@ -106,6 +106,9 @@ from mem_construct.workspace.infrastructure.settings import (
 MAX_CHANGED_FILES = 50
 # Every new task uses this mode. Older stores can hold tasks of other modes.
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
+# With MEMORY_ADAPTIVE_INITIAL=fixed, the first lookup of a task with candidates sends
+# one record. frozen-config.json records the evidence.
+FIRST_LOOKUP_ACTION = "recall1"
 STOP_WORDS = frozenset(
     "a an and are as at by for from in into is it of on or that the this to with".split()
 )
@@ -2125,9 +2128,9 @@ class Store:
             if cover:
                 action = "cover"
             elif not seq and not stuck and candidates:
-                # The policy learns how many records the first lookup returns. It skips
-                # only when the shipped ranking finds no record.
-                action = self._adaptive_action(state, ["recall1", "recall2", "recall3"])
+                # The first lookup sends the best ranked record, with no policy choice.
+                # It skips only when the shipped ranking finds no record.
+                action = FIRST_LOOKUP_ACTION
             elif not seq and not stuck:
                 action = "skip"
             else:

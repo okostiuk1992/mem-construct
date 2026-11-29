@@ -150,7 +150,7 @@
       "gain": "bashtage__arch-752 verified 8 of 10 attempts with margin 1.25 and 3 of 10 with one record. Its extra record names a gold-patch file.",
       "margin_1.5": "In M1, margin 1.5 verified 64/110 against 72/110 for one record (per case -0.073, 95% -0.155 to 0.000).",
       "cost": "Uncached input per verified fix: one record 65,878, margin 1.25 57,181 on the 13 cases. The largest margin 1.25 delivery held 993 bytes.",
-      "sdebench": "A replay of the 223 sde-bench first lookups with two or more candidates adds records in 5, 13 bytes per lookup on average. C1, C2 and G1 thus describe this freeze approximately.",
+      "sdebench": "A replay of the 275 kept sde-bench stores with this freeze changes 5 deliveries, the ungated G1 attempts of boltons-sched-history-001. There the margin adds the commit decision next to the wrong note. C1, C2 and the gated arm of G1 deliver the same records, so they describe this freeze.",
       "fixture": "make screen-built keeps each needed record and changes 97 of 352 deliveries. Exact deliveries fall from 0.796 to 0.610, because unneeded records rise from 61 to 180. make live-deliveries changes 3 of 16 first lookups with their first records kept. make eval-retrieval delivers the same records.",
       "decision": "On 2026-11-29 the user approved the score margin 1.25 for the first lookup.",
       "sources": [
@@ -158,6 +158,7 @@
         "results/m2-candidates-2026-11-29.md",
         "results/m2-margin-2026-11-29.md",
         "results/sdebench-margin-2026-11-28.md",
+        "results/sdebench-freeze-replay-2026-11-29.md",
         "results/finalist-screens.md"
       ]
     }

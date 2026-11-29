@@ -1308,6 +1308,31 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(verdict({"verdict": "pass", "evidence": "x"}).status, 400)
 
+    def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
+        verified = self.record("Refunds round down.", "r")
+        pending = self.s.submit("old", "Refund totals exclude fees.", "Test output.", ["r"])
+        self.s.recall("new", "refund rounding")
+
+        tasks = {task["id"]: task for task in self.api("GET", "tasks").json()}
+        self.assertEqual(tasks["new"]["delivered"], [verified])
+        self.assertNotIn("produced", tasks["old"])
+        self.assertEqual(self.api("GET", "tasks/produced?task=new").json(), [])
+        self.assertEqual(
+            self.api("GET", "tasks/produced?task=old").json(),
+            [
+                {"id": verified, "status": "active", "preview": "Refunds round down."},
+                {
+                    "id": pending["id"],
+                    "status": "candidate",
+                    "preview": "Refund totals exclude fees.",
+                },
+            ],
+        )
+        self.s.edit(pending["id"], "verify", "Confirmed by maintainer.")
+        produced = self.api("GET", "tasks/produced?task=old").json()
+        self.assertEqual(produced[1]["status"], "active")
+        self.assertEqual(self.api("GET", "tasks/produced").status, 400)
+
     def test_task_list_hides_pasted_content_tags(self):
         self.s.recall(
             "new", '<pasted_content id="c303">Fix the refund\nexport.</pasted_content>'

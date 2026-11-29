@@ -97,6 +97,7 @@ main[aria-busy="true"] { opacity: 0.55; transition: opacity 0.2s 0.15s; }
 section { display: grid; gap: 14px; min-width: 0; }
 main > .reading-column { max-width: var(--reading-width); }
 main > section > h2 { margin-block-start: 10px; }
+.page-intro { display: grid; gap: 6px; }
 
 /* Controls. */
 button, select, input, textarea { font: inherit; color: inherit; }
@@ -311,7 +312,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .record-claim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .record-views { display: flex; flex-wrap: wrap; gap: 6px; }
 .record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
-.record-reference { padding: 2px 6px; font-size: inherit; }
 .permanent-removal { border-top: 1px solid var(--rule); padding-top: 16px; }
 .permanent-removal > p { margin-block: 12px; }
 @media (pointer: coarse) {

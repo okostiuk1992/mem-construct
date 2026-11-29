@@ -169,7 +169,7 @@ Follow-up edits to a pending change request an updated verdict. After the earlie
 
 Verdict requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 
-A proposed verdict trains nothing until you decide. Review it on the **Tasks** page of the UI, or with the `verdicts` command:
+A proposed verdict trains nothing until you decide. Review it on the **Task verdicts** page of the UI, or with the `verdicts` command:
 
 ```sh
 mem-construct verdicts list
@@ -179,9 +179,9 @@ mem-construct verdicts change TASK 'What you checked.'
 mem-construct verdicts reject TASK
 ```
 
-`request` asks Codex to judge a task that has no verdict and no pending proposal. Codex reads the first query, the commits since the task started, and an excerpt of the task transcripts. The excerpt holds up to 80,000 characters. It keeps the user requests and the agent answers first, each clipped to 2,000 characters. The latest tool lines fill the rest of the space. It runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal like the proposal of an agent. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`. The **Tasks** page has the same action. It shows the command first, and it runs only after you confirm.
+`request` asks Codex to judge a task that has no verdict and no pending proposal. Codex reads the first query, the commits since the task started, and an excerpt of the task transcripts. The excerpt holds up to 80,000 characters. It keeps the user requests and the agent answers first, each clipped to 2,000 characters. The latest tool lines fill the rest of the space. It runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal like the proposal of an agent. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`. The **Task verdicts** page has the same action. It shows the command first, and it runs only after you confirm.
 
-The **Review** page has a similar action for a candidate record. Codex reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with its evidence. Codex does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
+The **Memory review** page has a similar action for a candidate record. Codex reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with its evidence. Codex does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
 `confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 
@@ -206,7 +206,7 @@ Claude Code reloads the hook when the settings file changes. It asks you to appr
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 
-For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Tasks page shows this context. New verdict proposals identify the summary revision and repository snapshot that they assess. Later changes can make a proposal stale. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
+For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Task verdicts page shows this context. New verdict proposals identify the summary revision and repository snapshot that they assess. Later changes can make a proposal stale. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
 
 ## Verify and correct knowledge
 
@@ -243,7 +243,7 @@ mem-construct report
 | `outcomes` | Tasks with a recorded verdict, and the tasks that passed or failed. |
 | `aliases` | Alias proposals for each status. |
 
-An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts. Without `outcome` or the **Tasks** page of the UI, the `outcomes` section stays at zero.
+An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts. Without `outcome` or the **Task verdicts** page of the UI, the `outcomes` section stays at zero.
 
 Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history. Completion of a Codex turn alone earns no reward.
 
@@ -283,11 +283,11 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 | Page | Contents |
 |---|---|
-| Projects | The repository name, path, and counts for active records and candidates. Select a project to open Review if candidates are pending, or Records otherwise. |
-| Review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
+| Projects | The repository name, path, and counts for active records and candidates. Select a project to open Memory review if candidates are pending, or Records otherwise. |
+| Memory review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
 | Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Tasks | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
+| Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.

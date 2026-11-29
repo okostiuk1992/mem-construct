@@ -191,9 +191,33 @@ status.value="forgotten";status.listeners.change();
 assert.deepEqual(Array.from(context.shown,r=>r.status),["forgotten"]);
 assert.equal(context.requests.length,1);
 assert.equal(vm.runInContext('recordStatusLabel("forgotten")',context),"Archived");
-vm.runInContext('recordReference(7).attrs.onclick()',context);
-assert.equal(vm.runInContext('state.recordVisibility',context),"all");
-assert.equal(vm.runInContext('state.openRecord',context),7);
+const link=vm.runInContext('recordReference(7)',context);
+assert.equal(link.tag,"a");
+assert.equal(link.attrs.href,"#/project/records?record=7");
+context.location.hash=link.attrs.href;
+vm.runInContext("render=()=>{ globalThis.rendered=true; }",context);
+const event={button:0,preventDefault(){this.prevented=true;}};
+link.attrs.onclick({...event,ctrlKey:true});
+assert.equal(context.rendered,undefined);
+link.attrs.onclick(event);
+assert.equal(event.prevented,true);
+assert.equal(context.rendered,true);
+""")
+
+    def test_record_link_opens_the_requested_record_with_filters_cleared(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+location.hash="#/"+"a".repeat(64)+"/records?record=7";
+state.recordVisibility="history";
+state.filters={status:"forgotten",kind:"rule",domain:"food",q:"filter"};
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async(path)=>{globalThis.request=path;return [{id:7,status:"candidate"}];};
+recordTable=(records)=>{globalThis.shown=records;return h("div");};
+`,context);
+await vm.runInContext("recordsView(parseHash().record)",context);
+assert.equal(context.request,"records?visibility=all");
+assert.equal(vm.runInContext("state.openRecord",context),7);
+assert.deepEqual(Array.from(context.shown,r=>r.id),[7]);
 """)
 
     def test_delete_requires_exact_phrase_and_bound_preview(self) -> None:

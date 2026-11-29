@@ -95,12 +95,12 @@ memc ui
 `memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`.
 
 1. Select a project on the **Projects** page or in the header.
-2. On **Review**, decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
+2. On **Memory review**, decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
 3. On **Records**, filter the records. Select a row to verify, pin, change the domains, archive, restore, or recheck the record.
 4. On **Aliases**, select one or more proposals. Then accept or reject them.
 5. On **Metrics**, read the counts of the store and the pass rate of each record.
 
-On **Review**, select **Ask Codex** to add optional context and choose **Review again** or **Propose improvements**.
+On **Memory review**, select **Ask Codex** to add optional context and choose **Review again** or **Propose improvements**.
 A recommendation never replaces independent verification. You can request another review after any recommendation.
 
 For improvements, compare the highlighted changes to the claim, evidence, example, and check.
@@ -125,7 +125,7 @@ Follow **Revision of** or **Replaced by** to open the related record.
 Permanent deletion is available only for archived and superseded records under **Permanent removal**.
 Review the claim and deletion effects. Type the displayed confirmation phrase before selecting **Delete permanently**.
 Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
-Permanent deletion cannot be undone. **Reject** on Review still archives the candidate and records the rejection.
+Permanent deletion cannot be undone. **Reject** on Memory review still archives the candidate and records the rejection.
 
 On **Records**, select **Show details** to expand a compact claim and read its verification evidence.
 Domain names appear in the table. Expanded details retain the technical domain IDs.
@@ -221,7 +221,7 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
-The Tasks page shows the latest summary and the milestone assessments.
+The Task verdicts page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
 Select **Suggest with Codex** to review suggestions and their reasons from the available task evidence.
@@ -281,9 +281,9 @@ memc outcome TASK pass 'All settlement checks passed.'
 
 ### Task and review history
 
-Tasks opens in **Current**. **History** contains dismissed tasks and preserves their summaries, assessments, and verdicts.
-The verdict filter applies within each view. Select **All tasks in this view** to see completed tasks.
-**Restore** returns a dismissed task to Current without changing its verdict.
+Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+**Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.
+**Restore** returns a dismissed task to **Current** with its existing verdict.
 
 For a dismissed task, open **Permanent removal** and select **Review deletion…**.
 Review the task and the records that the store will keep.
@@ -291,6 +291,6 @@ Type the displayed confirmation phrase before selecting **Delete permanently**.
 Deletion removes the task, its stored history, and the links from its memory records.
 The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
 
-Review **History** contains archived and rejected candidates. **Restore as candidate** returns them for independent verification.
+**History** in Memory review contains archived and rejected candidates. **Restore as candidate** returns them for independent verification.
 **Skip** hides a candidate temporarily. **Archive** moves it to History and records a rejection, like **Reject**.
 Archiving a candidate does not accept or reject a task verdict.

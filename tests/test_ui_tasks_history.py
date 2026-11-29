@@ -35,6 +35,61 @@ assert.equal(dismissed.attrs["aria-pressed"],"true");
 assert.equal(context.rows[0].verdict.success,true);
 """)
 
+    def test_source_task_links_open_the_task_in_its_view(self) -> None:
+        self.run_frontend(r"""
+const digest="a".repeat(64);
+const id="source / task ? # &";
+Object.assign(context,{digest,id});
+vm.runInContext(`
+state.digest=digest;
+loadCatalog=async()=>({});
+projectApi=async()=>[
+  {id,dismissed:true},
+  {id:"completed",dismissed:false,verdict:{success:true}},
+];
+taskTable=(rows)=>{globalThis.rows=rows;return h("div");};
+location.hash=sourceTaskFact({task:id})[1].attrs.href;
+`,context);
+const route=vm.runInContext("parseHash()",context);
+assert.equal(route.view,"tasks");
+assert.equal(route.task,id);
+const view=await vm.runInContext("tasksView(parseHash().task)",context);
+const dismissed=nodes(view).find(n=>n.textContent==="Dismissed (1)");
+assert.equal(dismissed.attrs["aria-pressed"],"true");
+assert.deepEqual(Array.from(context.rows,r=>r.id),[id]);
+assert.equal(vm.runInContext("state.openTask",context),id);
+
+const currentView=await vm.runInContext('tasksView("completed")',context);
+const current=nodes(currentView).find(n=>n.textContent==="Current (1)");
+assert.equal(current.attrs["aria-pressed"],"true");
+assert.equal(vm.runInContext("state.openTask",context),"completed");
+
+const missing=await vm.runInContext('tasksView("missing")',context);
+assert.match(text(missing),/This source task is no longer available/);
+assert.equal(vm.runInContext("state.openTask",context),null);
+assert.equal(vm.runInContext("sourceTaskFact({task:null})",context),null);
+""")
+
+    def test_old_linked_task_load_cannot_change_the_current_view(self) -> None:
+        self.run_frontend(r"""
+let finish;
+context.oldTasks=new Promise(resolve=>{finish=resolve;});
+vm.runInContext(`
+loadCatalog=async()=>({});
+projectApi=()=>oldTasks;
+`,context);
+const oldView=vm.runInContext('tasksView("old")',context);
+vm.runInContext(`
+++state.renderCount;
+state.openTask="current";
+state.taskFilter="all";
+`,context);
+finish([{id:"old",dismissed:true}]);
+await oldView;
+assert.equal(vm.runInContext("state.openTask",context),"current");
+assert.equal(vm.runInContext("state.taskFilter",context),"all");
+""")
+
     def test_task_domains_preserve_inputs_and_render_the_save_response(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
@@ -159,16 +214,57 @@ assert.match(text(view),/Second candidate/);
 assert.deepEqual(Array.from(context.requests),["candidates?visibility=all"]);
 """)
 
+    def test_pending_memory_link_opens_the_requested_candidate(self) -> None:
+        self.run_frontend(r"""
+const digest="a".repeat(64);
+context.digest=digest;
+context.location.hash=`#/${digest}/review?record=2`;
+context.window={history:{replaceState(_state,_title,hash){context.location.hash=hash;}}};
+vm.runInContext(`
+state.digest=digest;
+state.reviewVisibility="history";
+state.skipped.add(2);
+loadCatalog=async()=>({});
+projectApi=async()=>[
+  {id:1,status:"candidate",text:"First candidate"},
+  {id:2,status:"candidate",text:"Linked candidate"}
+];
+candidateCard=(record,skip)=>h("article",{},record.text,h("button",{onclick:skip},"Skip"));
+`,context);
+assert.equal(vm.runInContext("parseHash().record",context),2);
+const view=await vm.runInContext("reviewView(parseHash().record)",context);
+assert.match(text(view),/Linked candidate/);
+assert.doesNotMatch(text(view),/First candidate/);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Skip").attrs.onclick();
+assert.match(text(view),/First candidate/);
+assert.equal(context.location.hash,`#/${digest}/review`);
+
+const stale=await vm.runInContext("reviewView(9)",context);
+assert.match(text(stale),/This memory is no longer pending/);
+assert.equal(nodes(stale).find(n=>n.tag==="a").attrs.href,`#/${digest}/records?record=9`);
+""")
+
     def test_task_details_show_unsummarized_query_and_historical_check(self) -> None:
         self.run_frontend(r"""
+const requests=[];context.requests=requests;
+vm.runInContext(`projectApi=async path=>{requests.push(path);return [
+    {id:7,status:"candidate",preview:"Pending claim."},
+    {id:8,status:"active",preview:"Verified claim."}
+  ];};`,context);
 const detail=vm.runInContext(`taskDetail({
   id:"task", first_query:"Check the original query.", delivered:[],
   verdict:{success:true,evidence:"Verified."},
   proposed_verdict:{status:"confirmed",success:true},
   verdict_history:[{status:"confirmed",success:true,check:["python","smoke.py"]}]
 },()=>{})`,context);
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(requests,["tasks/produced?task=task"]);
 assert.match(text(detail),/Check the original query/);
 assert.match(text(detail),/python smoke\.py/);
+const links=nodes(detail).filter(n=>n.tag==="a"&&n.attrs.href.includes("?record="));
+assert.deepEqual(links.map(n=>n.attrs.href),["#/project/review?record=7","#/project/records?record=8"]);
+assert.match(text(detail),/Record #7\s+Pending\s+Pending claim/);
+assert.match(text(detail),/Record #8\s+Verified\s+Verified claim/);
 """)
 
     def test_restored_task_preview_explains_dismissal_requirement(self) -> None:

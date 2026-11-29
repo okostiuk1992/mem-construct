@@ -284,6 +284,12 @@ class ProposedReview(TypedDict):
 VERDICT_DECISIONS = ("confirm", "change", "reject")
 
 
+class ProducedMemory(TypedDict):
+    id: int
+    status: str
+    preview: str
+
+
 class TaskListItem(TypedDict):
     id: str
     kind: str
@@ -318,6 +324,7 @@ class TaskDeletionPreview(TypedDict):
 
 # The task list shows the start of the first query. The full text stays in the store.
 FIRST_QUERY_PREVIEW = 300
+PRODUCED_MEMORY_PREVIEW = 180
 # Claude Code wraps pasted text in these tags. The preview shows only the pasted text.
 PASTED_CONTENT_TAG = re.compile(r"</?pasted_content\b[^>]*>")
 
@@ -3042,6 +3049,19 @@ class Store:
             code_snapshot=context["code_snapshot"] if context else None,
             turn_revision=context["turn_revision"] if context else None,
         )
+
+    def list_produced_memories(self, task: str) -> list[ProducedMemory]:
+        """Return previews of the memories submitted by a task."""
+        produced = []
+        for memory, status, text in self.db.execute(
+            "SELECT id,status,substr(text,1,?) FROM memories WHERE task=? ORDER BY id",
+            (PRODUCED_MEMORY_PREVIEW + 1, task),
+        ):
+            preview = text
+            if len(text) > PRODUCED_MEMORY_PREVIEW:
+                preview = text[:PRODUCED_MEMORY_PREVIEW].rstrip() + "…"
+            produced.append(ProducedMemory(id=memory, status=status, preview=preview))
+        return produced
 
     def task_list(self) -> list[TaskListItem]:
         """Return each task with its first query, lookups, deliveries, and verdict.

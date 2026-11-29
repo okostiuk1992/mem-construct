@@ -162,8 +162,9 @@ class RetrievalTests(ProjectFixture):
         )
 
     def test_stuck_retry_reveals_an_alternative_without_new_scope_bias(self):
-        self.record("Use the east transit entrance.", "s")
-        self.record("Use the west transit entrance.", "s")
+        # The first lookup sends the three tied records, so the fourth is the alternative.
+        for side in ("east", "west", "north", "south"):
+            self.record(f"Use the {side} transit entrance.", "s")
         self.begin("stuck", ["s"])
         first = self.ids("stuck", "transit entrance")
         second = self.ids("stuck", "transit entrance", stuck=True)

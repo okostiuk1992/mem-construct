@@ -3,7 +3,11 @@ import unittest
 from unittest.mock import patch
 
 from mem_construct.memory.domain.policy import within_margin
-from mem_construct.workspace.infrastructure.settings import first_lookup_margin
+from mem_construct.workspace.infrastructure.settings import (
+    FIRST_LOOKUP_MARGIN_SETTING,
+    FIXED_SETTINGS,
+    check_fixed_settings,
+)
 
 
 class WithinMarginTests(unittest.TestCase):
@@ -21,24 +25,18 @@ class WithinMarginTests(unittest.TestCase):
 
 
 class FirstLookupMarginSettingTests(unittest.TestCase):
-    def test_off_is_the_default(self):
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertIsNone(first_lookup_margin())
-        with patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": "off"}):
-            self.assertIsNone(first_lookup_margin())
+    def test_the_frozen_margin_is_one_and_a_quarter(self):
+        self.assertEqual(FIXED_SETTINGS[FIRST_LOOKUP_MARGIN_SETTING], "1.25")
+        with patch.dict(os.environ, {FIRST_LOOKUP_MARGIN_SETTING: "1.25"}):
+            check_fixed_settings()
 
-    def test_a_number_of_at_least_one_is_the_margin(self):
-        for raw, value in (("1", 1.0), ("1.5", 1.5)):
-            with patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": raw}):
-                self.assertEqual(first_lookup_margin(), value)
-
-    def test_other_values_are_refused(self):
-        for raw in ("0.9", "-2", "nan", "inf", "on", ""):
+    def test_other_margins_are_refused(self):
+        for raw in ("off", "1.5", "1"):
             with (
-                patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": raw}),
-                self.assertRaises(ValueError),
+                patch.dict(os.environ, {FIRST_LOOKUP_MARGIN_SETTING: raw}),
+                self.assertRaisesRegex(ValueError, "MEMORY_FIRST_LOOKUP_MARGIN=1.25"),
             ):
-                first_lookup_margin()
+                check_fixed_settings()
 
 
 if __name__ == "__main__":

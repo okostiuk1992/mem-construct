@@ -252,58 +252,49 @@ class HybridStoreTests(Repositories):
             self.store.start("none", "rename a variable")
             result = self.store.recall("none", "rename a variable", "initial")
         self.assertEqual(offered, [])
-        self.assertEqual((found["action"], len(found["records"])), ("recall1", 1))
+        self.assertEqual((found["action"], len(found["records"])), ("recall3", 1))
         self.assertEqual((result["action"], result["records"]), ("skip", []))
 
-    def test_the_first_lookup_sends_one_record_after_deeper_lookups_passed(self):
-        # An older store credited recall3 with passes and recall1 with failures. The
-        # first lookup still sends one record.
+    def test_the_first_lookup_ignores_the_credited_depths_of_older_stores(self):
+        # An older store credited recall1 with passes and recall3 with failures. The
+        # first lookup still applies the margin rule.
         for n in range(4):
             task = f"older-{n}"
             self.store.start(task, "fix billing invoices")
             self.store.recall(task, "fix billing invoices", "initial")
             self.store.db.execute(
                 "UPDATE events SET action=? WHERE task=?",
-                ("recall3" if n % 2 else "recall1", task),
+                ("recall1" if n % 2 else "recall3", task),
             )
             self.store.db.commit()
             self.store.outcome(task, bool(n % 2), "Checked.", 1000 if n % 2 else 5000)
         self.store.start("next", "fix billing invoices")
         result = self.store.recall("next", "fix billing invoices", "initial")
-        self.assertEqual((result["action"], len(result["records"])), ("recall1", 1))
+        self.assertEqual((result["action"], len(result["records"])), ("recall3", 1))
 
-    def test_the_margin_experiment_keeps_close_records_on_the_first_lookup(self):
+    def test_the_first_lookup_keeps_the_records_within_the_margin(self):
         query = "fix billing invoices"
         self.verified(self.store, "Billing invoices list the tax of each line.", "b")
         self.verified(self.store, "Billing exports run at night.", "b")
-        with patch(
-            "mem_construct.memory.application.store.FIRST_LOOKUP_ACTION", "recall3"
-        ):
-            self.store.start("deep", query)
-            deep = self.store.recall("deep", query, "initial")
-        self.assertGreater(len(deep["records"]), 1)
-
         deliveries = {}
-        for margin in ("off", "1", "1000"):
-            with patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": margin}):
+        for margin in (1.0, 1000.0):
+            with patch(
+                "mem_construct.memory.application.store.FIRST_LOOKUP_MARGIN", margin
+            ):
                 self.store.start(f"margin-{margin}", query)
                 result = self.store.recall(f"margin-{margin}", query, "initial")
-            deliveries[margin] = (
-                result["action"],
-                [r["id"] for r in result["records"]],
-            )
+            deliveries[margin] = [r["id"] for r in result["records"]]
 
-        ids = [r["id"] for r in deep["records"]]
-        self.assertEqual(deliveries["off"], ("recall1", ids[:1]))
-        self.assertEqual(deliveries["1000"], ("recall3", ids))
-        self.assertEqual(deliveries["1"][1][:1], ids[:1])
-        self.assertLess(len(deliveries["1"][1]), len(ids))
+        wide = deliveries[1000.0]
+        self.assertGreater(len(wide), 1)
+        self.assertEqual(deliveries[1.0][:1], wide[:1])
+        self.assertLess(len(deliveries[1.0]), len(wide))
 
-    def test_the_margin_experiment_leaves_follow_up_searches_to_the_policy(self):
+    def test_the_margin_leaves_follow_up_searches_to_the_policy(self):
         self.store.start("task", "fix billing invoices")
         self.store.recall("task", "fix billing invoices", "initial")
         with (
-            patch.dict(os.environ, {"MEMORY_FIRST_LOOKUP_MARGIN": "1000"}),
+            patch("mem_construct.memory.application.store.FIRST_LOOKUP_MARGIN", 1000.0),
             patch(
                 "mem_construct.memory.application.store.ucb_action",
                 lambda credited, available: "recall1",
@@ -330,7 +321,7 @@ class HybridStoreTests(Repositories):
         self.assertEqual(labels["classifier"], "rules")
         self.assertEqual(labels["classifier_override"], "rules-modules")
         sock.assert_not_called()
-        self.assertEqual((choices, result["action"]), ([], "recall1"))
+        self.assertEqual((choices, result["action"]), ([], "recall3"))
 
     def test_follow_ups_and_retries_do_not_embed_again(self):
         self.store.start("task", "parcel heavy limit")

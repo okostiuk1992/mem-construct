@@ -98,11 +98,11 @@ from mem_construct.workspace.infrastructure.project import (
     worktree_content,
 )
 from mem_construct.workspace.infrastructure.settings import (
+    FIRST_LOOKUP_MARGIN_SETTING,
     FIXED_SETTINGS,
     catalog_formatter_setting,
     catalog_setting,
     check_fixed_settings,
-    first_lookup_margin,
     recall_token_budget,
     vector_min_similarity,
 )
@@ -112,12 +112,11 @@ from mem_construct.workspace.infrastructure.settings import (
 MAX_CHANGED_FILES = 50
 # Every new task uses this mode. Older stores can hold tasks of other modes.
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
-# With MEMORY_ADAPTIVE_INITIAL=fixed, the first lookup of a task with candidates sends
-# one record. frozen-config.json records the evidence.
-FIRST_LOOKUP_ACTION = "recall1"
-# With MEMORY_FIRST_LOOKUP_MARGIN set, the first lookup picks up to this many records,
-# and keeps the records within the margin of the first one.
-FIRST_LOOKUP_MARGIN_ACTION = "recall3"
+# With MEMORY_ADAPTIVE_INITIAL=fixed, the first lookup of a task with candidates picks
+# up to three records. It keeps the records within FIRST_LOOKUP_MARGIN of the first one.
+# frozen-config.json records the evidence.
+FIRST_LOOKUP_ACTION = "recall3"
+FIRST_LOOKUP_MARGIN = float(FIXED_SETTINGS[FIRST_LOOKUP_MARGIN_SETTING])
 STOP_WORDS = frozenset(
     "a an and are as at by for from in into is it of on or that the this to with".split()
 )
@@ -2204,7 +2203,6 @@ class Store:
 
             scored = self._scored_rank(query, scopes, True, False, True, prefer)
             candidates = [record for _, record in scored]
-            margin = first_lookup_margin()
             available = ["recall1", "recall2", "recall3"]
             if any(r["kind"] == "procedure" for r in candidates):
                 available.append("procedure")
@@ -2226,13 +2224,10 @@ class Store:
             if cover:
                 action = "cover"
             elif not seq and not stuck and candidates:
-                # The first lookup sends the best ranked record, with no policy choice.
-                # It skips only when the shipped ranking finds no record.
-                action = (
-                    FIRST_LOOKUP_ACTION
-                    if margin is None
-                    else FIRST_LOOKUP_MARGIN_ACTION
-                )
+                # The first lookup sends the best ranked record and the records within
+                # the margin, with no policy choice. It skips only when the shipped
+                # ranking finds no record.
+                action = FIRST_LOOKUP_ACTION
             elif not seq and not stuck:
                 action = "skip"
             else:
@@ -2288,9 +2283,9 @@ class Store:
 
             count = {"recall1": 1, "recall3": 3, "cover": 1, "skip": 0}.get(action, 2)
             records = self._select(ranked, count, prefer) if count else []
-            if margin is not None and not seq and action == FIRST_LOOKUP_MARGIN_ACTION:
+            if not seq and action == FIRST_LOOKUP_ACTION:
                 keys = {record["id"]: key for key, record in scored}
-                kept = within_margin([keys[r["id"]] for r in records], margin)
+                kept = within_margin([keys[r["id"]] for r in records], FIRST_LOOKUP_MARGIN)
                 records = [records[i] for i in kept]
 
             vector_scores: dict[str, float] = {}

@@ -65,7 +65,7 @@
         <path class="d-line" d="M560 87 H588" marker-end="url(#ah)"/>
         <rect class="d-ours" x="590" y="50" width="180" height="74" rx="6"/>
         <text class="d-t" x="606" y="78">Ranked recall</text>
-        <text class="d-s" x="606" y="98">FTS5 + domains, one record,</text>
+        <text class="d-s" x="606" y="98">FTS5 + domains, margin 1.25,</text>
         <text class="d-s" x="606" y="113">guarded vector fallback</text>
         <path class="d-ok" d="M680 50 V26 H95 V48" marker-end="url(#ao)"/>
         <text class="d-s" x="300" y="20">Verified records as context, at most 2,048 bytes</text>
@@ -136,7 +136,7 @@
     <ol class="steps">
       <li><div><h3>The prompt hook starts the task</h3><p>Codex sends <code>session_id</code> and <code>turn_id</code>. Claude Code sends <code>session_id</code> and <code>prompt_id</code>. The session becomes the task ID, so further prompts in the same chat join the same task. The hook opens the store of the repository from the Git common directory, so every linked worktree uses the same store.</p></div></li>
       <li><div><h3>The classifier labels the task</h3><p>Keyword rules match the prompt against the names and aliases of the domain catalog. A Python module name in the prompt supplies the scope when the keywords find no domain, or only background domains. An explicit <code>@domain(ID)</code> label overrides both. With the <code>guarded</code> profile, the hook also asks the agent to propose aliases when no domain matched.</p></div></li>
-      <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The first lookup sends the best ranked record. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
+      <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The first lookup sends the best ranked record and up to two close records. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
       <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record.</p></div></li>
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the default, the stop hook keeps the agent working once when the task changed or committed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
@@ -149,7 +149,7 @@
     <span class="eyebrow">Recall in detail</span>
     <h2 id="recall">From a prompt to 2,048 bytes</h2>
     <p>The first lookup is deterministic search. A learned choice applies only to follow-up searches. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
-    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The first lookup sends one record, or one record for each domain. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
+    <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The first lookup sends one record, or one record for each domain, plus up to two records within a score margin of 1.25. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
       <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="bh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -208,7 +208,7 @@
   <section aria-labelledby="policy">
     <span class="eyebrow">The learned choice</span>
     <h2 id="policy">How the policy picks a follow-up action</h2>
-    <p>The first lookup sends one record, with no policy choice. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records. In six 100-task runs, the policy did not settle on a depth. In the rank test of memory-harness, ranks 2 and 3 added no needed record on the retrieval-screen splits.</p>
+    <p>The first lookup has no policy choice. It sends the best ranked record and up to two more records within a score margin. A later record stays when it matches at least as many references as the first one, and its score times 1.25 reaches the first score. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records, and it did not settle on a depth in six 100-task runs. From 2026-11-28 to 2026-11-29, the first lookup sent one record. In the live VibeMemBench runs M1 and M2 of memory-harness, the margin caused no measurable loss, and it fixed one case that one record missed.</p>
     <p>Follow-up searches still use the UCB rule of MemCon. The actions are one, two, or three records, a retry, procedure ranking, consolidation, forgetting, and a skip. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
     <div class="formula">score(a) = (1.5 × pass_rate(a) − 0.5)                 # +1 on pass, −0.5 on fail
          + 0.3 × max(0, 1 − tokens(a) / tokens_max)  # efficiency bonus
@@ -316,9 +316,10 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td>Keyword rules, then module names. No model.</td></tr>
           <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with the vector fallback.</td></tr>
           <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
-          <tr class="hl"><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>fixed</code></td><td>The first lookup sends one record, with no policy choice.</td></tr>
+          <tr class="hl"><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>fixed</code></td><td>The first lookup has no policy choice.</td></tr>
           <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>Follow-up searches use the UCB rule.</td></tr>
           <tr><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
+          <tr class="hl"><td><code>MEMORY_FIRST_LOOKUP_MARGIN</code></td><td><code>1.25</code></td><td>The first lookup adds up to two records within this score margin of the best one.</td></tr>
           <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td><code>off</code></td><td>Fixed by the package. The store learns no wording from tasks.</td></tr>
         </tbody>
       </table>

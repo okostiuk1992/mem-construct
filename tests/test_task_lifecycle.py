@@ -40,7 +40,9 @@ class TaskLifecycleTests(ProjectFixture):
             preview["preserved_records"], [record["id"] for record in expected]
         )
         self.assertTrue(self.delete("old")["deleted"])
-        self.assertEqual([self.s.inspect(record["id"]) for record in expected], expected)
+        self.assertEqual(
+            [self.s.inspect(record["id"]) for record in expected], expected
+        )
         self.assertEqual(self.s.inspect(unrelated)["task"], "new")
         self.assertEqual(self.s.db.execute("PRAGMA foreign_key_check").fetchall(), [])
 

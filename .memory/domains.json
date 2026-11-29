@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "domains": [
+    {
+      "id": "task-verdict-eligibility",
+      "name": "Task Verdict Eligibility",
+      "description": "Rules that determine which tasks with pending verdict proposals appear in verdict queues and contribute to badge counts."
+    }
+  ]
+}

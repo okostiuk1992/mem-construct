@@ -464,8 +464,13 @@ class IntegrationTests(ProjectFixture):
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
                     {
-                        "recall", "submit", "inspect", "propose_verdict",
-                        "update_task_summary", "get_task_summary", "record_milestone",
+                        "recall",
+                        "submit",
+                        "inspect",
+                        "propose_verdict",
+                        "update_task_summary",
+                        "get_task_summary",
+                        "record_milestone",
                     },
                 )
 

@@ -1,11 +1,17 @@
 {
   "version": 1,
   "name": "harness-filenames+minilm-l6-guarded",
-  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision, the source delivery of the 2026-11-27 decision, and the one-record first lookup of the 2026-11-28 decision. Phase 5 compares it with other memory systems. It is not the default.",
-  "frozen": "2026-11-28",
-  "code_commit": "68777c43ebff23dba4f9506b41b8f3a42c2c7125",
-  "tag": "frozen/guarded-depth1-2026-11-28",
+  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision, the source delivery of the 2026-11-27 decision, and the first-lookup score margin of the 2026-11-29 decision. Phase 5 compares it with other memory systems. It is not the default.",
+  "frozen": "2026-11-29",
+  "code_commit": "b7a3b15a21eff212160fbf376cbc76845de217e6",
+  "tag": "frozen/guarded-margin-2026-11-29",
   "previous": [
+    {
+      "frozen": "2026-11-28",
+      "code_commit": "68777c43ebff23dba4f9506b41b8f3a42c2c7125",
+      "tag": "frozen/guarded-depth1-2026-11-28",
+      "note": "This freeze sent one record on the first lookup, with no MEMORY_FIRST_LOOKUP_MARGIN. Reports that name this tag, T1b among them, used it. The frozen arm of M1 and M2 ran this rule against the margin arms."
+    },
     {
       "frozen": "2026-11-27",
       "code_commit": "3f00440d5e9a383ae33a0151981e0324243bcf02",
@@ -134,6 +140,24 @@
         "results/policy-learning-2026-11-27.md",
         "results/rank-depth-2026-11-28.md",
         "results/t1-depth-replay-2026-11-28.json",
+        "results/finalist-screens.md"
+      ]
+    },
+    "first_lookup_margin_against_one_record": {
+      "runs": "VibeMemBench with gpt-6.2-sol and Codex 0.171.0-alpha.13.2, 10 attempts per arm and case, 600 seconds and 200,000 uncached input tokens per attempt. M1 ran 11 cases with three arms on 2026-11-28. M2 ran 8 more cases with two arms on 2026-11-29.",
+      "candidates": "An offline replay of 52 VibeMemBench cases found 14 where margin 1.25 adds a record, and 2 where the extra record names a new gold file. One of the 14 is gold-blocked.",
+      "verified": "13 candidate cases: one record 80/130, margin 1.25 85/130. Per case +0.038 (95% -0.031 to +0.131). M2 alone: 57/80 for both arms, 0.000 (95% -0.062 to +0.050).",
+      "gain": "bashtage__arch-752 verified 8 of 10 attempts with margin 1.25 and 3 of 10 with one record. Its extra record names a gold-patch file.",
+      "margin_1.5": "In M1, margin 1.5 verified 64/110 against 72/110 for one record (per case -0.073, 95% -0.155 to 0.000).",
+      "cost": "Uncached input per verified fix: one record 65,878, margin 1.25 57,181 on the 13 cases. The largest margin 1.25 delivery held 993 bytes.",
+      "sdebench": "A replay of the 223 sde-bench first lookups with two or more candidates adds records in 5, 13 bytes per lookup on average. C1, C2 and G1 thus describe this freeze approximately.",
+      "fixture": "make screen-built keeps each needed record and changes 97 of 352 deliveries. Exact deliveries fall from 0.796 to 0.610, because unneeded records rise from 61 to 180. make live-deliveries changes 3 of 16 first lookups with their first records kept. make eval-retrieval delivers the same records.",
+      "decision": "On 2026-11-29 the user approved the score margin 1.25 for the first lookup.",
+      "sources": [
+        "results/m1-margin-2026-11-28.md",
+        "results/m2-candidates-2026-11-29.md",
+        "results/m2-margin-2026-11-29.md",
+        "results/sdebench-margin-2026-11-28.md",
         "results/finalist-screens.md"
       ]
     }

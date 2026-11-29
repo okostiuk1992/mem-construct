@@ -48,7 +48,11 @@ from mem_construct.agents.application.summarize_task import (
     prepare_summary,
 )
 from mem_construct.agents.infrastructure.summary import run_summary_generation
-from mem_construct.agents.application.suggest_task_domains import suggest_task_domains
+from mem_construct.agents.application.suggest_task_domains import (
+    propose_new_domain,
+    suggest_task_domains,
+)
+from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_improvement,
 )
@@ -799,6 +803,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.CREATED, self.create_domain(digest, self.body())
             )
+        if parts == ["catalog", "domains", "propose"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.propose_new_domain(digest, self.body())
+            )
         if parts == ["tasks", "domains"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.confirm_task_domains(digest, self.body())
@@ -966,12 +974,36 @@ class Handler(BaseHTTPRequestHandler):
             }
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:
-        domain = text_value(body, "id", 100)
-        name = text_value(body, "name", 140)
+        domain = text_value(body, "id", DOMAIN_FIELD_LIMITS["id"])
+        name = text_value(body, "name", DOMAIN_FIELD_LIMITS["name"])
+        description = text_value(
+            body, "description", DOMAIN_FIELD_LIMITS["description"]
+        )
         if not domain or not name:
             raise ValueError("Enter a domain ID and name.")
         with self.server.open_store(digest, vectors=False) as store:
-            return store.create_domain(domain, name)
+            return store.create_domain(
+                domain, name, (description or "") if "description" in body else None
+            )
+
+    def propose_new_domain(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        record = int_value(body, "record")
+        if (task is None) == (record is None):
+            raise ValueError("Select one task or record.")
+        with self.server.open_store(digest, vectors=False) as store:
+            evidence = (
+                store.inspect(record)
+                if record is not None
+                else store.summary_evidence(task or "")
+            )
+            nodes = store.nodes
+            codex = judge_codex_setting()
+        return {
+            "draft": propose_new_domain(
+                codex, evidence, nodes, from_record=record is not None
+            )
+        }
 
     def confirm_task_domains(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

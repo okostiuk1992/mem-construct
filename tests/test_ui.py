@@ -14,6 +14,9 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
+from mem_construct.agents.application.suggest_task_domains import (
+    CATALOG_PROMPT_MAX_CHARS,
+)
 from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
@@ -300,6 +303,101 @@ class HandlerTests(ProjectFixture):
         prompt = codex.call_args.args[1]
         self.assertIn("Refund export", prompt)
         self.assertIn("Transcript:\n(none)", prompt)
+
+    def test_domain_drafts_use_item_evidence_and_require_separate_creation(
+        self,
+    ) -> None:
+        self.s.recall("old", "Keep refund export audit entries.", "lookup")
+        record = self.candidate("Keep an audit entry for each refund export.")
+        path = "catalog/domains/propose"
+        draft = {
+            "id": "audit-exports",
+            "name": "Audit exports",
+            "description": "Evidence for exported audit entries.",
+            "reason": "Refund export audit history extends the existing refund domain.",
+        }
+        original = self.s.catalog_path().read_bytes()
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            return_value=json.dumps({"draft": draft}),
+        ) as codex:
+            for item, evidence in (
+                ({"task": "old"}, "Keep refund export audit entries."),
+                ({"record": record}, "Keep an audit entry for each refund export."),
+            ):
+                response = self.api("POST", path, item)
+                self.assertEqual(response.status, 200, response.body)
+                self.assertEqual(response.json(), {"draft": draft})
+                self.assertIn(evidence, codex.call_args.args[1])
+        self.assertEqual(self.s.catalog_path().read_bytes(), original)
+        self.assertEqual(
+            self.api("POST", path, {"task": "old", "record": record}).status, 400
+        )
+        edited = {key: draft[key] for key in ("id", "name", "description")}
+        edited["description"] = "Reviewed description."
+        self.assertEqual(self.api("POST", "catalog/domains", edited).json(), edited)
+        catalog = json.loads(self.s.catalog_path().read_text())
+        self.assertIn(edited, catalog["domains"])
+        legacy = {"id": edited["id"], "name": edited["name"]}
+        self.assertEqual(self.api("POST", "catalog/domains", legacy).json(), legacy)
+        self.assertEqual(
+            self.api("POST", "catalog/domains", {**legacy, "description": ""}).status,
+            400,
+        )
+        self.assertEqual(json.loads(self.s.inspect(record)["scopes"]), ["r"])
+        task = next(task for task in self.s.task_list() if task["id"] == "old")
+        self.assertIsNone(task["confirmed_domains"])
+
+    def test_large_catalog_preserves_ids_in_task_and_record_proposals(self) -> None:
+        record = self.candidate()
+        catalog = [
+            {
+                "id": f"domain-{index}",
+                "name": f"Domain {index}",
+                "description": "x" * 600,
+            }
+            for index in range(200)
+        ]
+        self.s.catalog_path().write_text(json.dumps({"version": 1, "domains": catalog}))
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            return_value='{"draft":null}',
+        ) as codex:
+
+            def propose(item):
+                response = self.api("POST", "catalog/domains/propose", item)
+                self.assertEqual(response.status, 200, response.body)
+                prompt = codex.call_args.args[1]
+                self.assertLessEqual(len(prompt), 120_000)
+                catalog_text = prompt.split("Project catalog:\n", 1)[1]
+                payload, end = json.JSONDecoder().raw_decode(catalog_text)
+                self.assertLessEqual(end, CATALOG_PROMPT_MAX_CHARS)
+                return payload
+
+            ids = [domain["id"] for domain in catalog]
+            for item in ({"task": "old"}, {"record": record}):
+                payload = propose(item)
+                self.assertEqual([domain["id"] for domain in payload], ids)
+                self.assertLess(
+                    len(payload[0]["description"]), len(catalog[0]["description"])
+                )
+
+            for domain in catalog:
+                domain["name"] = "x" * 300
+            self.s.catalog_path().write_text(
+                json.dumps({"version": 1, "domains": catalog})
+            )
+            self.assertEqual(propose({"task": "old"}), {"ids": ids})
+
+            for index, domain in enumerate(catalog):
+                domain["id"] = f"domain-{index}-" + "x" * 250
+            self.s.catalog_path().write_text(
+                json.dumps({"version": 1, "domains": catalog})
+            )
+            response = self.api("POST", "catalog/domains/propose", {"task": "old"})
+            self.assertEqual(response.status, 400)
+            self.assertIn("too many domain IDs", response.json()["error"])
+            self.assertEqual(codex.call_count, 3)
 
     # The guard.
 

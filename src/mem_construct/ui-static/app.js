@@ -156,14 +156,28 @@ function textField(label, value, attrs = {}) {
 function domainPicker(selected, catalog = state.catalog.domains, includeFallbacks = true) {
   const names = new Map(catalog.map((d) => [d.id, d.name]));
   const ids = includeFallbacks ? [...names.keys(), "project", "unknown"] : [...names.keys()];
-  const boxes = ids.map((id) => {
-    const box = h("input", { type: "checkbox", value: id, checked: selected.includes(id) });
+  function option(id, checked) {
+    const box = h("input", { type: "checkbox", value: id, checked });
     const name = names.get(id);
     const text = name && name !== id ? h("span", {}, name, " ", h("code", {}, id)) : h("span", {}, id);
     return { id, box, label: h("label", {}, box, text) };
-  });
+  }
+  const boxes = ids.map((id) => option(id, selected.includes(id)));
+  const node = h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label));
   return {
-    node: h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label)),
+    node,
+    addDomain(entry) {
+      if (!names.has(entry.id)) {
+        names.set(entry.id, entry.name);
+        const added = option(entry.id, true);
+        boxes.push(added);
+        node.append(added.label);
+      }
+      for (const { id, box } of boxes) {
+        if (id === entry.id) { box.checked = true; }
+        if (id === "project" || id === "unknown") { box.checked = false; }
+      }
+    },
     values: () => boxes.filter((b) => b.box.checked).map((b) => b.id),
     check: (ids) => {
       const suggested = new Set(ids);
@@ -177,6 +191,82 @@ function domainPicker(selected, catalog = state.catalog.domains, includeFallback
         label.hidden = !`${names.get(id) || ""} ${id}`.toLocaleLowerCase().includes(search);
       }
     },
+  };
+}
+
+function newDomainEditor(item, picker, actions, onCreate) {
+  const digest = state.digest;
+  const request = (suffix, body) => api(`projects/${digest}/catalog/domains${suffix}`, { body });
+  const id = textField("Domain ID", "");
+  const name = textField("Domain name", "");
+  const description = textField("Domain description", "", { multiline: true });
+  id.input.maxLength = 100;
+  name.input.maxLength = 140;
+  description.input.maxLength = 600;
+  const reason = h("p", { class: "muted", hidden: true });
+  const status = h("p", { role: "status" });
+  const propose = h("button", { type: "button" }, "Propose new domain");
+  const create = h("button", { type: "button" }, "Create domain");
+  const fields = [id.input, name.input, description.input];
+  const buttons = [...actions, propose, create];
+  async function lock(work) {
+    if (create.disabled) { return; }
+    for (const button of buttons) { button.disabled = true; }
+    for (const input of fields) { input.readOnly = true; }
+    try {
+      await work();
+    } finally {
+      for (const button of buttons) { button.disabled = false; }
+      for (const input of fields) { input.readOnly = false; }
+    }
+  }
+  const run = (status, message, work) => lock(async () => {
+    status.textContent = message;
+    try {
+      await work();
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  });
+  propose.onclick = () => run(status, "Codex is reading the evidence…", async () => {
+    const { draft } = await request("/propose", item);
+    if (!draft) {
+      reason.hidden = true;
+      status.textContent = "Codex found no need for a new domain.";
+      return;
+    }
+    id.input.value = draft.id;
+    name.input.value = draft.name;
+    description.input.value = draft.description;
+    reason.textContent = draft.reason;
+    reason.hidden = false;
+    status.textContent = "Review and edit the draft before creating the domain.";
+  });
+  create.onclick = () => run(status, "Creating the catalog domain…", async () => {
+    const entry = await request("", {
+      id: id.input.value.trim(),
+      name: name.input.value.trim(),
+      description: description.input.value.trim(),
+    });
+    if (state.digest === digest && state.catalog && !state.catalog.domains.some(({ id }) => id === entry.id)) {
+      state.catalog = { ...state.catalog, domains: [...state.catalog.domains, entry] };
+    }
+    picker.addDomain(entry);
+    onCreate?.();
+    for (const input of fields) { input.value = ""; }
+    reason.hidden = true;
+    status.textContent = "Domain created. Save domains to assign it.";
+  });
+  return {
+    lock,
+    run,
+    node: h("details", { class: "section-disclosure" },
+      h("summary", {}, "Add to the project catalog"),
+      h("div", { class: "disclosure-body" },
+        h("p", { class: "muted" }, "Codex receives the available evidence for this item."),
+        h("div", { class: "actions" }, propose),
+        id.label, name.label, description.label, reason, status,
+        h("div", { class: "actions" }, create))),
   };
 }
 
@@ -729,18 +819,17 @@ function candidateCard(record, skipCandidate, markVerified) {
       return finish(`Record ${record.id} is active.`);
     }),
   }, "Accept with proof");
-  const saveDomains = h("button", {
-    type: "button",
-    onclick: (event) => act(event.currentTarget, async () => {
-      await projectApi(`records/${record.id}/scope`, {
-        body: { scopes: picker.values(), expect: "candidate", record_version: record.record_version },
-      });
-      return finish("Domains saved. The verification fields were reset.");
-    }),
-  }, "Save domains");
+  const saveDomains = h("button", { type: "button" }, "Save domains");
+  const newDomain = newDomainEditor({ record: record.id }, picker, [saveDomains]);
+  saveDomains.onclick = () => newDomain.lock(() => act(saveDomains, async () => {
+    await projectApi(`records/${record.id}/scope`, {
+      body: { scopes: picker.values(), expect: "candidate", record_version: record.record_version },
+    });
+    return finish("Domains saved. The verification fields were reset.");
+  }));
   const domainEditor = h("details", { class: "domain-editor" },
     h("summary", {}, "Edit domains"),
-    picker.node,
+    picker.node, newDomain.node,
     h("div", { class: "actions" }, saveDomains));
   const reject = h("button", {
     type: "button",
@@ -1126,15 +1215,15 @@ function recordDetail(record, reload) {
         }, "Verify"))));
   }
   const picker = domainPicker(domains(record));
+  const saveDomains = h("button", { type: "button" }, "Save domains");
+  const newDomain = newDomainEditor({ record: record.id }, picker, [saveDomains]);
+  saveDomains.onclick = () => newDomain.lock(() => act(saveDomains, async () => {
+    await post("scope", { scopes: picker.values() });
+    changed(`The domains of record ${record.id} changed.`);
+  }));
   const editDomains = h("details", { class: "section-disclosure" }, h("summary", {}, "Edit domains"),
-    h("div", { class: "disclosure-body" }, picker.node,
-      h("div", { class: "actions" }, h("button", {
-        type: "button",
-        onclick: (event) => act(event.currentTarget, async () => {
-          await post("scope", { scopes: picker.values() });
-          changed(`The domains of record ${record.id} changed.`);
-        }),
-      }, "Save domains"))));
+    h("div", { class: "disclosure-body" }, picker.node, newDomain.node,
+      h("div", { class: "actions" }, saveDomains)));
 
   const button = (label, cls, work) => h("button", {
     type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
@@ -1391,20 +1480,17 @@ function editTaskDomains(task, onSave) {
   const digest = state.digest;
   const request = (path, body) => api(`projects/${digest}/${path}`, { body });
   const original = task.original_lookup_domains;
-  let catalog = state.catalog.domains;
-  let picker = domainPicker(task.confirmed_domains ?? task.scopes, catalog, false);
+  const picker = domainPicker(task.confirmed_domains ?? task.scopes, state.catalog.domains, false);
   const search = textField("Search domains", "", { type: "search" });
-  const options = h("div", {}, picker.node);
   const suggestions = h("ul", { class: "plain-list" });
   const status = h("p", { role: "status" });
-  const id = textField("Domain ID");
-  const name = textField("Domain name");
-  id.input.maxLength = 100;
-  name.input.maxLength = 140;
   const suggest = h("button", { type: "button" }, "Suggest with Codex");
-  const create = h("button", { type: "button" }, "Create domain");
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const save = h("button", { type: "button", class: "primary" }, "Save domains");
+  const newDomain = newDomainEditor({ task: task.id }, picker, [save, suggest, cancel], () => {
+    search.input.value = "";
+    picker.filter("");
+  });
   const dialog = h("dialog", { "aria-labelledby": "task-domains-title" },
     h("div", { class: "dialog-body" },
       h("h2", { id: "task-domains-title" }, "Edit task domains"),
@@ -1412,27 +1498,11 @@ function editTaskDomains(task, onSave) {
       h("div", { class: "row-meta" }, "Original lookup ", original ? taskDomainTags(original) : "None recorded"),
       h("div", { class: "actions" }, suggest),
       h("p", { class: "muted" }, "Codex receives task evidence, including available transcript excerpts."),
-      suggestions, search.label, options,
-      h("details", { class: "section-disclosure" },
-        h("summary", {}, "Add to the project catalog"),
-        id.label, name.label, create),
+      suggestions, search.label, picker.node, newDomain.node,
       status, h("div", { class: "actions" }, cancel, save)));
 
-  async function run(message, work) {
-    if (save.disabled) { return; }
-    suggest.disabled = create.disabled = save.disabled = cancel.disabled = true;
-    status.textContent = message;
-    try {
-      await work();
-    } catch (error) {
-      status.textContent = error.message;
-    } finally {
-      suggest.disabled = create.disabled = save.disabled = cancel.disabled = false;
-    }
-  }
-
   search.input.addEventListener("input", () => picker.filter(search.input.value));
-  suggest.onclick = () => run("Codex is reading the task evidence…", async () => {
+  suggest.onclick = () => newDomain.run(status, "Codex is reading the task evidence…", async () => {
     const result = await request("tasks/domains/suggest", { task: task.id });
     suggestions.replaceChildren(...result.suggestions.map(({ id, reason }) =>
       h("li", {}, h("strong", {}, domainName(id)), " ", reason)));
@@ -1441,18 +1511,7 @@ function editTaskDomains(task, onSave) {
       ? "Review the selected domains before saving."
       : "Codex found no supported domains.";
   });
-  create.onclick = () => run("Creating the catalog domain…", async () => {
-    const entry = await request("catalog/domains", { id: id.input.value.trim(), name: name.input.value.trim() });
-    if (!catalog.some((domain) => domain.id === entry.id)) { catalog = [...catalog, entry]; }
-    if (state.digest === digest && state.catalog) {
-      state.catalog = { ...state.catalog, domains: catalog };
-    }
-    id.input.value = name.input.value = search.input.value = "";
-    picker = domainPicker([...picker.values(), entry.id], catalog, false);
-    options.replaceChildren(picker.node);
-    status.textContent = "The catalog now includes this domain. Save the selection to assign it to the task.";
-  });
-  save.onclick = () => run("Saving task domains…", async () => {
+  save.onclick = () => newDomain.run(status, "Saving task domains…", async () => {
     const { confirmed_domains: confirmed } = await request("tasks/domains", { task: task.id, scopes: picker.values() });
     onSave(confirmed);
     dialog.close();
@@ -1460,7 +1519,7 @@ function editTaskDomains(task, onSave) {
       say("Task domains saved.");
     }
   });
-  cancel.onclick = () => dialog.close();
+  cancel.onclick = () => { if (!save.disabled) { dialog.close(); } };
   dialog.addEventListener("cancel", (event) => { if (save.disabled) { event.preventDefault(); } });
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);

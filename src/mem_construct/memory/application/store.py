@@ -567,9 +567,13 @@ class Store:
     def catalog_path(self) -> Path:
         return self.root / catalog_setting()
 
-    def create_domain(self, domain: str, name: str) -> dict[str, str]:
+    def create_domain(
+        self, domain: str, name: str, description: str | None = None
+    ) -> dict[str, str]:
         path = self.catalog_path()
         entry = {"id": domain, "name": name}
+        if description:
+            entry["description"] = description
         while True:
             previous = catalog_text(path)
             data: dict[str, Any] = (
@@ -579,7 +583,10 @@ class Store:
             )
             nodes = checked_catalog(data)
             if domain in nodes:
-                if nodes[domain]["name"] == name:
+                if nodes[domain]["name"] == name and (
+                    description is None
+                    or nodes[domain].get("description", "") == description
+                ):
                     self.nodes = nodes
                     return entry
                 raise ValueError(f"The domain ID {domain} already exists.")

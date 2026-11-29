@@ -225,7 +225,9 @@ The Tasks page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
 Select **Suggest with Codex** to review suggestions and their reasons from the available task evidence.
-Use **Create domain** to add a domain to the project catalog.
+Use **Propose new domain** in a task or record editor to draft a catalog entry from its evidence.
+You can edit the domain name, ID, and description.
+Use **Create domain** to add the entry to the project catalog.
 Select **Save domains** to store the confirmed selection for this task.
 The dialog shows the original lookup domains. Task verdicts are recorded independently.
 

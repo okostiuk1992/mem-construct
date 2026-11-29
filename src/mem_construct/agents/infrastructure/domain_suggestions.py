@@ -1,9 +1,13 @@
 """Generate catalog domain suggestions from task evidence."""
 
 import json
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from mem_construct.agents.infrastructure.judge import run_codex
+from mem_construct.classification.domain.catalog import (
+    DOMAIN_FIELD_LIMITS,
+    usable_domain_id,
+)
 
 INSTRUCTIONS = (
     "Classify this task using only the supplied project catalog. "
@@ -64,3 +68,55 @@ def suggest_domains(
             suggestions.append({"id": domain, "reason": reason.strip()})
             seen.add(domain)
     return suggestions
+
+
+DOMAIN_DRAFT_LIMITS = {**DOMAIN_FIELD_LIMITS, "reason": 500}
+DOMAIN_DRAFT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "draft": {
+            "anyOf": [
+                {"type": "null"},
+                {
+                    "type": "object",
+                    "properties": {
+                        field: {"type": "string"} for field in DOMAIN_DRAFT_LIMITS
+                    },
+                    "required": list(DOMAIN_DRAFT_LIMITS),
+                    "additionalProperties": False,
+                },
+            ]
+        }
+    },
+    "required": ["draft"],
+    "additionalProperties": False,
+}
+
+
+class DomainDraft(TypedDict):
+    id: str
+    name: str
+    description: str
+    reason: str
+
+
+def draft_domain(codex: str, prompt: str, existing: set[str]) -> DomainDraft | None:
+    try:
+        reply = json.loads(run_codex(codex, prompt, DOMAIN_DRAFT_SCHEMA))
+    except json.JSONDecodeError:
+        raise RuntimeError("Codex did not return a valid domain draft.") from None
+    if not isinstance(reply, dict) or set(reply) != {"draft"}:
+        raise RuntimeError("Codex did not return a domain draft.")
+    draft = reply["draft"]
+    if draft is None:
+        return None
+    if not isinstance(draft, dict) or set(draft) != DOMAIN_DRAFT_LIMITS.keys():
+        raise RuntimeError("Codex returned an incomplete domain draft.")
+    for field, limit in DOMAIN_DRAFT_LIMITS.items():
+        value = draft[field]
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
+            raise RuntimeError(f"Codex returned invalid domain text for {field}.")
+        draft[field] = value.strip()
+    if not usable_domain_id(draft["id"]) or draft["id"] in existing:
+        raise RuntimeError("Codex did not propose a new valid domain ID.")
+    return cast(DomainDraft, draft)

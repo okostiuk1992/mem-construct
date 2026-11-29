@@ -1035,10 +1035,21 @@ class Handler(BaseHTTPRequestHandler):
             current = store.candidates() if visibility != "history" else []
             if visibility == "current":
                 return current
+            current_ids = {record["id"] for record in current}
             history = [
                 record
                 for record in store.records()
-                if record["status"] == "forgotten" and record["previous"] == "candidate"
+                if record["id"] not in current_ids
+                and (
+                    (
+                        record["status"] == "forgotten"
+                        and record["previous"] == "candidate"
+                    )
+                    or any(
+                        entry["event"] in ("accepted", "rejected")
+                        for entry in record["review_history"]
+                    )
+                )
             ]
             return current + history
 

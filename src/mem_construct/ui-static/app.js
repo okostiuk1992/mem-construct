@@ -534,11 +534,17 @@ async function reviewView(linkedRecord) {
   if (linkedRecord) { state.reviewVisibility = "current"; }
   const [records] = await Promise.all([projectApi("candidates?visibility=all"), loadCatalog()]);
   let candidates = records.filter((record) => record.status === "candidate");
-  const history = records.filter((record) => record.status === "forgotten");
+  const history = new Map();
+  function rememberReview(record) {
+    const decisions = (record.review_history || []).filter((entry) => ["accepted", "rejected"].includes(entry.event));
+    const canRestore = record.status === "forgotten" && record.previous === "candidate";
+    if (decisions.length || canRestore) { history.set(record.id, { record, decisions, canRestore }); }
+  }
+  records.forEach(rememberReview);
   const section = h("section", {});
   const heading = h("h1", { tabindex: "-1" }, "Memory review");
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Memory review views" });
-  const buttons = [["current", `Pending (${candidates.length})`], ["history", `History (${history.length})`]].map(([view, label]) =>
+  const buttons = [["current", `Pending (${candidates.length})`], ["history", `History (${history.size})`]].map(([view, label]) =>
     h("button", { type: "button", onclick: () => {
       clearLink();
       state.reviewVisibility = view;
@@ -570,20 +576,21 @@ async function reviewView(linkedRecord) {
     buttons[0].setAttribute("aria-pressed", String(!archived));
     buttons[1].setAttribute("aria-pressed", String(archived));
     if (archived) {
-      if (!history.length) {
-        content.replaceChildren(empty("No archived candidates."));
+      if (!history.size) {
+        content.replaceChildren(empty("No review decisions or archived candidates."));
         return;
       }
-      content.replaceChildren(...history.map((record) =>
-        h("article", { class: "card" }, h("h2", {}, `Record #${record.id}`),
-          h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence], sourceTaskFact(record)]), recordReviewHistory(record),
-          h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
+      content.replaceChildren(...Array.from(history.values(), ({ record, decisions, canRestore }) =>
+        h("article", { class: "card" }, h("h2", {}, recordReference(record.id)),
+          h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence], sourceTaskFact(record)]),
+          decisions.length ? reviewHistoryList(decisions) : h("p", { class: "muted" }, "Archived candidate"),
+          canRestore ? h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
             await projectApi(`records/${record.id}/restore`, { body: { record_version: record.record_version } });
             state.skipped.delete(record.id);
             state.reviewVisibility = "current";
             say(`Record ${record.id} was restored as an unverified candidate.`);
             return render("#candidate-claim");
-          }) }, "Restore as candidate"))));
+          }) }, "Restore as candidate") : null)));
       return;
     }
     if (linkedRecord && !linked) {
@@ -610,11 +617,14 @@ async function reviewView(linkedRecord) {
       clearLink();
       state.skipped.add(record.id);
       advance();
-    }, () => {
+    }, (updated) => {
       if (linkedRecord === record.id) { clearLink(); }
       candidates = candidates.filter((candidate) => candidate.id !== record.id);
+      rememberReview(updated);
       buttons[0].textContent = `Pending (${candidates.length})`;
-      if (displayedCandidate === record && content.isConnected && !card.isConnected) { paint(); }
+      buttons[1].textContent = `History (${history.size})`;
+      if (state.reviewVisibility === "history"
+        || (displayedCandidate === record && content.isConnected && !card.isConnected)) { paint(); }
     });
     content.append(card);
   }
@@ -653,13 +663,17 @@ function assessedRecordContent(snapshot) {
 function recordReviewHistory(record) {
   if (!record.review_history?.length) { return null; }
   return h("details", {}, h("summary", {}, `Review history (${record.review_history.length})`),
-    h("ol", {}, record.review_history.map((entry) => h("li", {},
+    reviewHistoryList(record.review_history));
+}
+
+function reviewHistoryList(entries) {
+  return h("ol", {}, entries.map((entry) => h("li", {},
       h("strong", {}, entry.event === "recommendation" ? `Codex recommended ${entry.accept ? "accept" : "reject"}`
         : entry.event === "accepted" ? "Record accepted" : "Record rejected"),
       h("p", {}, entry.evidence),
       h("small", { class: "muted" }, entry.record_version ? `Record version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
       entry.record_snapshot ? h("details", {}, h("summary", {}, "Assessed content"), assessedRecordContent(entry.record_snapshot))
-        : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry.")))));
+        : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry."))));
 }
 
 function reviewNotes(record) {
@@ -858,15 +872,15 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
     class: "primary",
     onclick: async (event) => {
       const trigger = event.currentTarget;
-      const verified = await act(trigger, async () => {
+      const verifiedRecord = await act(trigger, async () => {
         needExample("Enter a concrete input and its expected result.");
         const result = await runCheck(record.id, "proposed", exampleValue(), record.record_version);
-        if (!result) { return false; }
+        if (!result) { return null; }
         results.replaceChildren(checkResult(result));
-        return result.verified;
+        return result.verified ? result.record : null;
       });
-      if (verified) {
-        resolveCandidate();
+      if (verifiedRecord) {
+        resolveCandidate(verifiedRecord);
         for (const button of buttons) { button.disabled = true; }
         const next = h("button", { type: "button", class: "primary", onclick: () => render("#candidate-claim") }, "Next candidate");
         results.append(next);
@@ -883,10 +897,10 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
         throw new Error("Enter what you checked.");
       }
       needExample("Enter a concrete input and its expected result.");
-      await projectApi(`records/${record.id}/verify`, {
+      const updated = await projectApi(`records/${record.id}/verify`, {
         body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
       });
-      resolveCandidate();
+      resolveCandidate(updated);
       return finish(`Record ${record.id} is active.`);
     }),
   }, "Accept with proof");
@@ -896,8 +910,8 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
     type: "button",
     class: "danger",
     onclick: (event) => act(event.currentTarget, async () => {
-      await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
-      resolveCandidate();
+      const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
+      resolveCandidate(updated);
       return finish(`Record ${record.id} was rejected. You can restore it from History.`);
     }),
   }, "Reject");

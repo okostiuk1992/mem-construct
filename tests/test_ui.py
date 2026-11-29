@@ -1440,18 +1440,41 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         ).json()
         self.assertEqual(restored["verdict"], before)
         candidate = self.candidate("Rejected candidate.")
-        active = self.record("Archived active record.", "r")
-        self.s.edit(candidate, "forget")
-        self.s.edit(active, "forget")
+        accepted = self.record("Accepted candidate.", "r")
+        archived = self.record("Archived active record.", "r")
+        self.s.edit(candidate, "forget", "The test contradicted the claim.")
+        self.s.edit(archived, "forget")
         history = self.api("GET", "candidates?visibility=history").json()
-        self.assertEqual([record["id"] for record in history], [candidate])
+        self.assertEqual(
+            [record["id"] for record in history], [candidate, accepted, archived]
+        )
+        self.assertEqual(
+            [record["review_history"][-1]["event"] for record in history],
+            ["rejected", "accepted", "accepted"],
+        )
+        self.assertEqual(
+            history[1]["review_history"][-1]["evidence"], "Confirmed by maintainer."
+        )
         self.assertEqual(self.api("GET", "candidates").json(), [])
         version = history[0]["record_version"]
         restored = self.api(
             "POST", f"records/{candidate}/restore", {"record_version": version}
         )
         self.assertEqual(restored.json()["status"], "candidate")
-        self.assertEqual(self.api("GET", "candidates?visibility=history").json(), [])
+        self.assertEqual(
+            [record["id"] for record in self.api("GET", "candidates").json()],
+            [candidate],
+        )
+        for visibility in ("history", "all"):
+            self.assertEqual(
+                [
+                    record["id"]
+                    for record in self.api(
+                        "GET", f"candidates?visibility={visibility}"
+                    ).json()
+                ],
+                [candidate, accepted, archived],
+            )
         self.assertEqual(self.api("GET", "tasks?visibility=invalid").status, 400)
         self.assertEqual(self.api("GET", "candidates?visibility=invalid").status, 400)
 

@@ -291,6 +291,7 @@ Type the displayed confirmation phrase before selecting **Delete permanently**.
 Deletion removes the task, its stored history, and the links from its memory records.
 The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
 
-**History** in Memory review contains archived and rejected candidates. **Restore as candidate** returns them for independent verification.
+**History** in Memory review shows recorded acceptances and rejections, their proof when available, and links to the records.
+It also shows archived candidates from older stores. **Restore as candidate** returns an archived candidate for independent verification.
 **Skip** hides a candidate temporarily. **Archive** moves it to History and records a rejection, like **Reject**.
 Archiving a candidate does not accept or reject a task verdict.

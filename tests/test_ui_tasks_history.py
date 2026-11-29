@@ -186,15 +186,62 @@ assert.equal(calls[1].body.confirmation,"task-token");
     def test_review_history_restore_returns_to_current(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
-vm.runInContext(`loadCatalog=async()=>({});recordReviewHistory=()=>h("div");act=async(button,work)=>work();projectApi=async(path,options)=>{calls.push({path,body:options?.body});return path.endsWith("restore")?{}:path.includes("visibility=all")?[{id:9,status:"forgotten",text:"Archived candidate",evidence:"evidence",record_version:"v9"}]:[];};state.reviewVisibility="history";state.skipped.add(9);`,context);
+vm.runInContext(`
+loadCatalog=async()=>({});
+act=async(button,work)=>work();
+const records=[
+  {id:9,status:"forgotten",previous:"candidate",text:"Rejected claim",record_version:"v9",
+    review_history:[{event:"rejected",evidence:"Rejection proof"}]},
+  {id:10,status:"active",text:"Accepted claim",proof:"Later proof",
+    review_history:[{event:"accepted",evidence:"Acceptance proof"}]},
+  {id:11,status:"forgotten",previous:"active",text:"Archived after acceptance",
+    review_history:[{event:"accepted",evidence:"Earlier proof"}]},
+  {id:12,status:"candidate",text:"Pending claim",
+    review_history:[{event:"recommendation",accept:true,evidence:"Unconfirmed recommendation"}]},
+];
+projectApi=async(path,options)=>{
+  calls.push({path,body:options?.body});
+  return path.endsWith("restore")?{}:records;
+};
+state.digest="project";
+state.reviewVisibility="history";
+state.skipped.add(9);
+`,context);
 const view=await vm.runInContext("reviewView()",context);
-assert.match(text(view),/Archived candidate/);
-const restore=nodes(view).find(n=>n.tag==="button"&&text(n).includes("Restore as candidate"));
+assert.match(text(view),/History \(3\)/);
+assert.match(text(view),/Record rejected\s+Rejection proof/);
+assert.match(text(view),/Record accepted\s+Acceptance proof/);
+assert.match(text(view),/Record accepted\s+Earlier proof/);
+assert.doesNotMatch(text(view),/Later proof|Unconfirmed recommendation|Pending claim/);
+const link=nodes(view).find(n=>n.tag==="a"&&text(n).trim()==="Record #10");
+assert.equal(link.attrs.href,"#/project/records?record=10");
+const restores=nodes(view).filter(n=>n.tag==="button"&&text(n).includes("Restore as candidate"));
+assert.equal(restores.length,1);
+const [restore]=restores;
 await restore.attrs.onclick({currentTarget:restore});
 assert.equal(calls[1].path,"records/9/restore");
 assert.equal(calls[1].body.record_version,"v9");
 assert.equal(vm.runInContext("state.reviewVisibility",context),"current");
 assert.equal(vm.runInContext("state.skipped.has(9)",context),false);
+""")
+
+    def test_review_history_updates_without_advancing_to_the_next_candidate(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+loadCatalog=async()=>({});
+projectApi=async()=>[{id:9,status:"candidate",text:"A claim"}];
+candidateCard=(record,skip,resolve)=>{
+  globalThis.resolveCandidate=resolve;
+  return h("article",{},record.text);
+};
+`,context);
+const view=await vm.runInContext("reviewView()",context);
+const history=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="History (0)");
+history.attrs.onclick();
+context.resolveCandidate({id:9,status:"active",text:"A claim",
+  review_history:[{event:"accepted",evidence:"The suggested check passed."}]});
+assert.equal(history.textContent,"History (1)");
+assert.match(text(view),/Record accepted\s+The suggested check passed/);
 """)
 
     def test_skip_uses_loaded_candidates(self) -> None:

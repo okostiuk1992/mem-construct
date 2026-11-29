@@ -34,6 +34,144 @@ function text(node){return typeof node==="string" ? node : [node.textContent||""
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_unchanged_record_domains_show_the_uncreated_draft(self) -> None:
+        self.run_frontend(r"""
+const notices=[];const saved=[];const writes=[];
+context.notice=(message)=>notices.push(message);
+context.saved=(record)=>saved.push(record);
+context.write=(path,options)=>{writes.push(options.body);return {id:7,scopes:'["food"]'};};
+const editor=vm.runInContext(`
+state.catalog={domains:[{id:"food",name:"Food"}]};
+say=(message)=>notice(message);
+projectApi=(...args)=>write(...args);
+recordDomainsEditor({id:7,scopes:'["unknown"]',record_version:"v1"},saved).node
+`,context);
+const all=nodes(editor);
+all.find(n=>n.tag==="input"&&n.value==="unknown").checked=true;
+const save=all.find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
+const draft=all.find(n=>n.tag==="details"&&n!==editor);
+assert.ok(all.indexOf(save)<all.indexOf(draft));
+await save.onclick();
+assert.deepEqual(notices,["No domain changes to save."]);
+nodes(draft).find(n=>n.tag==="input").value="new-domain";
+await save.onclick();
+assert.equal(draft.open,true);
+assert.match(text(draft),/Select Create domain first/);
+all.find(n=>n.tag==="input"&&n.value==="unknown").checked=false;
+all.find(n=>n.tag==="input"&&n.value==="food").checked=true;
+await save.onclick();
+assert.equal(writes.length,0);
+nodes(draft).find(n=>n.tag==="button"&&text(n).trim()==="Clear draft").onclick();
+await save.onclick();
+assert.deepEqual(Array.from(writes[0].scopes),["food"]);
+assert.equal(saved[0].scopes,'["food"]');
+""")
+
+    def test_record_picker_preserves_assigned_ids_missing_from_cached_catalog(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const picker=vm.runInContext(`
+state.catalog={domains:[]};
+domainPicker(["other-tab"])
+`,context);
+const missing=nodes(picker.node).find(n=>n.tag==="input"&&n.value==="other-tab");
+assert.equal(missing.attrs.checked,true);
+missing.checked=true;
+picker.includeDomain({id:"other-tab",name:"Other tab"});
+picker.includeDomain({id:"new-option",name:"New option"});
+assert.equal(nodes(picker.node).find(n=>n.tag==="input"&&n.value==="other-tab"),missing);
+assert.match(text(picker.node),/Other tab/);
+assert.match(text(picker.node),/New option/);
+assert.deepEqual(Array.from(picker.values()),["other-tab"]);
+""")
+
+    def test_record_domain_save_updates_filtered_list_and_counts_without_reload(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+let reads=0;
+context.fetchRecords=async()=>{reads++;return [
+  {id:7,status:"active",scopes:'["food"]'},
+  {id:8,status:"active",scopes:'["food"]'}
+];};
+vm.runInContext(`
+state.filters.domain="food";
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=fetchRecords;
+recordTable=(rows,reload,paint,onSaved)=>{
+  globalThis.rows=rows;
+  globalThis.onSaved=onSaved;
+  return h("div");
+};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+view.isConnected=true;
+context.onSaved({id:7,status:"active",scopes:'["food","training"]'},context.rows[0]);
+assert.equal(context.rows[0].scopes,'["food","training"]');
+context.onSaved({id:7,status:"active",scopes:'["training"]'},context.rows[0]);
+assert.deepEqual(Array.from(context.rows,r=>r.id),[8]);
+assert.ok(nodes(view).some(n=>n.tag==="button"&&n.textContent==="Current (1)"));
+assert.equal(reads,1);
+""")
+
+    def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
+        self.run_frontend(r"""
+const card=vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{
+  const result=field(...args);
+  result.input.setSelectionRange=()=>{};
+  return result;
+};
+candidateCard({id:7,kind:"fact",status:"candidate",scopes:'["unknown"]'},()=>{},()=>{})
+`,context);
+const editor=nodes(card).find(n=>n.tag==="details"&&n.attrs.class==="domain-editor");
+const controls=nodes(editor);
+const picker=controls.find(n=>n.attrs.class==="domain-picker");
+const save=controls.find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
+const catalog=controls.find(n=>n.tag==="summary"&&text(n).trim()==="Add to the project catalog");
+assert.ok(controls.indexOf(picker)<controls.indexOf(save));
+assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
+""")
+
+    def test_record_domain_save_reconciles_an_overlapping_filter_request(self) -> None:
+        self.run_frontend(r"""
+const pending=[];
+const old={id:7,status:"active",scopes:'["food"]'};
+const saved={id:7,status:"active",scopes:'["training"]'};
+context.fetchRecords=()=>pending.length===0 ? (pending.push(null),[old]) :
+  new Promise(resolve=>pending.push(resolve));
+vm.runInContext(`
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=fetchRecords;
+recordTable=(rows,reload,paint,onSaved)=>{
+  globalThis.rows=rows;
+  globalThis.onSaved=onSaved;
+  globalThis.reloadRecords=reload;
+  return h("div");
+};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+view.isConnected=true;
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+vm.runInContext('state.filters.domain="training"',context);
+let filter=context.reloadRecords();
+let save=context.onSaved(saved,old);
+assert.equal(pending.length,3);
+pending[2]([saved]); await save;
+pending[1]([]); await filter;
+assert.equal(context.rows[0].scopes,saved.scopes);
+
+filter=context.reloadRecords();
+pending[3]([]); await filter;
+save=context.onSaved(saved,old);
+assert.equal(pending.length,5);
+pending[4]([saved]); await save; await flush();
+assert.equal(context.rows[0].scopes,saved.scopes);
+""")
+
     def test_current_history_counts_and_related_record_navigation(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`

@@ -155,24 +155,34 @@ function textField(label, value, attrs = {}) {
 // Domain IDs come from the catalog. "project" and "unknown" stand alone.
 function domainPicker(selected, catalog = state.catalog.domains, includeFallbacks = true) {
   const names = new Map(catalog.map((d) => [d.id, d.name]));
-  const ids = includeFallbacks ? [...names.keys(), "project", "unknown"] : [...names.keys()];
+  const ids = includeFallbacks ? new Set([...names.keys(), ...selected, "project", "unknown"]) : names.keys();
+  function caption(id) {
+    const name = names.get(id);
+    return name && name !== id ? h("span", {}, name, " ", h("code", {}, id)) : h("span", {}, id);
+  }
   function option(id, checked) {
     const box = h("input", { type: "checkbox", value: id, checked });
-    const name = names.get(id);
-    const text = name && name !== id ? h("span", {}, name, " ", h("code", {}, id)) : h("span", {}, id);
-    return { id, box, label: h("label", {}, box, text) };
+    return { id, box, label: h("label", {}, box, caption(id)) };
   }
-  const boxes = ids.map((id) => option(id, selected.includes(id)));
+  const boxes = Array.from(ids, id => option(id, selected.includes(id)));
   const node = h("div", { class: "domain-picker", role: "group", "aria-label": "Domains" }, boxes.map((b) => b.label));
+  function includeDomain(entry) {
+    if (names.get(entry.id) === entry.name) { return; }
+    names.set(entry.id, entry.name);
+    const existing = boxes.find(({ id }) => id === entry.id);
+    if (existing) {
+      existing.label.replaceChildren(existing.box, caption(entry.id));
+    } else {
+      const added = option(entry.id, false);
+      boxes.push(added);
+      node.append(added.label);
+    }
+  }
   return {
     node,
+    includeDomain,
     addDomain(entry) {
-      if (!names.has(entry.id)) {
-        names.set(entry.id, entry.name);
-        const added = option(entry.id, true);
-        boxes.push(added);
-        node.append(added.label);
-      }
+      includeDomain(entry);
       for (const { id, box } of boxes) {
         if (id === entry.id) { box.checked = true; }
         if (id === "project" || id === "unknown") { box.checked = false; }
@@ -207,8 +217,17 @@ function newDomainEditor(item, picker, actions, onCreate) {
   const status = h("p", { role: "status" });
   const propose = h("button", { type: "button" }, "Propose new domain");
   const create = h("button", { type: "button" }, "Create domain");
+  const clear = h("button", { type: "button", class: "quiet" }, "Clear draft");
   const fields = [id.input, name.input, description.input];
-  const buttons = [...actions, propose, create];
+  function clearDraft() {
+    for (const input of fields) { input.value = ""; }
+    reason.hidden = true;
+  }
+  clear.onclick = () => {
+    clearDraft();
+    status.textContent = "Draft cleared.";
+  };
+  const buttons = [...actions, propose, create, clear];
   async function lock(work) {
     if (create.disabled) { return; }
     for (const button of buttons) { button.disabled = true; }
@@ -253,20 +272,26 @@ function newDomainEditor(item, picker, actions, onCreate) {
     }
     picker.addDomain(entry);
     onCreate?.();
-    for (const input of fields) { input.value = ""; }
-    reason.hidden = true;
+    clearDraft();
     status.textContent = "Domain created. Save domains to assign it.";
   });
+  const node = h("details", { class: "section-disclosure" },
+    h("summary", {}, "Add to the project catalog"),
+    h("div", { class: "disclosure-body" },
+      h("p", { class: "muted" }, "Codex receives the available evidence for this item."),
+      h("div", { class: "actions" }, propose),
+      id.label, name.label, description.label, reason, status,
+      h("div", { class: "actions" }, create, clear)));
   return {
     lock,
     run,
-    node: h("details", { class: "section-disclosure" },
-      h("summary", {}, "Add to the project catalog"),
-      h("div", { class: "disclosure-body" },
-        h("p", { class: "muted" }, "Codex receives the available evidence for this item."),
-        h("div", { class: "actions" }, propose),
-        id.label, name.label, description.label, reason, status,
-        h("div", { class: "actions" }, create))),
+    node,
+    showUncreatedDraft() {
+      if (!fields.some(input => input.value.trim())) { return false; }
+      node.open = true;
+      status.textContent = "Select Create domain first. Then use Save domains to assign it. Select Clear draft to discard it.";
+      return true;
+    },
   };
 }
 
@@ -348,12 +373,14 @@ async function loadProjects() {
   state.projects = await api("projects");
 }
 
-async function loadCatalog() {
-  if (state.catalog) { return state.catalog; }
+async function loadCatalog(refresh = false) {
+  const previous = state.catalog;
+  if (previous && !refresh) { return previous; }
   const digest = state.digest;
   const catalog = await projectApi("catalog");
-  if (state.digest === digest) { state.catalog = catalog; }
-  return catalog;
+  if (state.digest !== digest) { return catalog; }
+  if (state.catalog === previous || !state.catalog) { state.catalog = catalog; }
+  return state.catalog;
 }
 
 function currentProject() {
@@ -769,7 +796,6 @@ function candidateCard(record, skipCandidate, markVerified) {
   example.input.setSelectionRange(0, 0);
   const proof = textField("What did you verify?", "", { multiline: true, rows: 2 });
   proof.input.required = true;
-  const picker = domainPicker(domains(record));
   const exampleValue = () => example.input.value.trim();
   const needExample = (message) => {
     if (!rule || exampleValue()) { return; }
@@ -819,18 +845,8 @@ function candidateCard(record, skipCandidate, markVerified) {
       return finish(`Record ${record.id} is active.`);
     }),
   }, "Accept with proof");
-  const saveDomains = h("button", { type: "button" }, "Save domains");
-  const newDomain = newDomainEditor({ record: record.id }, picker, [saveDomains]);
-  saveDomains.onclick = () => newDomain.lock(() => act(saveDomains, async () => {
-    await projectApi(`records/${record.id}/scope`, {
-      body: { scopes: picker.values(), expect: "candidate", record_version: record.record_version },
-    });
-    return finish("Domains saved. The verification fields were reset.");
-  }));
-  const domainEditor = h("details", { class: "domain-editor" },
-    h("summary", {}, "Edit domains"),
-    picker.node, newDomain.node,
-    h("div", { class: "actions" }, saveDomains));
+  const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
+    () => finish("Domains saved. The verification fields were reset."), "candidate");
   const reject = h("button", {
     type: "button",
     class: "danger",
@@ -947,7 +963,9 @@ async function recordsView() {
     table);
 
   let records = null;
+  let loadedDomain = "";
   let loadNumber = 0;
+  let settledLoad = 0;
   async function loadTable() {
     const load = ++loadNumber;
     const params = new URLSearchParams({ visibility: "all" });
@@ -959,6 +977,7 @@ async function recordsView() {
       fetched = await projectApi(`records?${params}`);
     } catch (error) {
       if (load === loadNumber) {
+        settledLoad = load;
         records = null;
         updateStatusOptions();
         table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message)));
@@ -966,7 +985,22 @@ async function recordsView() {
       return;
     }
     if (load !== loadNumber) { return; }
+    settledLoad = load;
     records = fetched;
+    loadedDomain = params.get("domain") || "";
+    paint();
+  }
+
+  function onDomainsSaved(saved, previous) {
+    if (!section.isConnected) { return; }
+    const index = records?.indexOf(previous) ?? -1;
+    if (settledLoad !== loadNumber || index < 0) { return loadTable(); }
+    if (!loadedDomain || domains(saved).includes(loadedDomain)) {
+      records[index] = saved;
+    } else {
+      records.splice(index, 1);
+      if (state.openRecord === saved.id) { state.openRecord = null; }
+    }
     paint();
   }
 
@@ -984,10 +1018,49 @@ async function recordsView() {
     if (!records) { return; }
     const shown = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
       && (!state.filters.status || record.status === state.filters.status));
-    table.replaceChildren(recordTable(shown, loadTable, paintRows));
+    table.replaceChildren(recordTable(shown, loadTable, paintRows, onDomainsSaved));
   }
   await loadTable();
   return section;
+}
+
+function refreshDomainsOnOpen(editor, picker) {
+  const digest = state.digest;
+  editor.addEventListener("toggle", async () => {
+    if (!editor.open) { return; }
+    try {
+      const catalog = await loadCatalog(true);
+      if (state.digest !== digest || !editor.isConnected) { return; }
+      for (const domain of catalog.domains) { picker.includeDomain(domain); }
+    } catch (error) {
+      if (editor.isConnected) { say(error.message, true); }
+    }
+  });
+}
+
+function recordDomainsEditor(record, onSaved, expect) {
+  const picker = domainPicker(domains(record));
+  const save = h("button", { type: "button" }, "Save domains");
+  const newDomain = newDomainEditor({ record: record.id }, picker, [save]);
+  save.onclick = () => newDomain.lock(() => act(save, async () => {
+    if (newDomain.showUncreatedDraft()) { return; }
+    const scopes = picker.values();
+    const previous = domains(record);
+    if (scopes.length === previous.length && scopes.every(id => previous.includes(id))) {
+      say("No domain changes to save.");
+      return;
+    }
+    const saved = await projectApi(`records/${record.id}/scope`, {
+      body: { scopes, expect, record_version: record.record_version },
+    });
+    return onSaved(saved);
+  }));
+  const contents = [picker.node, h("div", { class: "actions" }, save), newDomain.node];
+  const editor = h("details", { class: expect ? "domain-editor" : "section-disclosure" },
+    h("summary", {}, "Edit domains"),
+    expect ? contents : h("div", { class: "disclosure-body" }, contents));
+  refreshDomainsOnOpen(editor, picker);
+  return { node: editor, save };
 }
 
 function automatedCheckLabel(record) {
@@ -1010,7 +1083,7 @@ function detailButton(kind, id, isOpen, toggle) {
   }, label);
 }
 
-function recordTable(records, reload, paint = reload) {
+function recordTable(records, reload, paint = reload, onDomainsSaved = reload) {
   if (!records.length) { return empty("No record matches the filters."); }
   const body = h("tbody", {});
   for (const record of records) {
@@ -1029,7 +1102,7 @@ function recordTable(records, reload, paint = reload) {
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `record-detail-${record.id}`, hidden: !isOpen },
-      isOpen ? h("td", { colspan: "4" }, recordDetail(record, reload)) : null));
+      isOpen ? h("td", { colspan: "4" }, recordDetail(record, reload, onDomainsSaved)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
     h("caption", { class: "visually-hidden" }, counted(records.length, "record", "records")),
@@ -1183,7 +1256,7 @@ async function deleteTaskDialog(task, reload, trigger) {
   dialog.showModal();
 }
 
-function recordDetail(record, reload) {
+function recordDetail(record, reload, onDomainsSaved) {
   const results = h("div", { class: "results" });
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
@@ -1214,16 +1287,10 @@ function recordDetail(record, reload) {
           }),
         }, "Verify"))));
   }
-  const picker = domainPicker(domains(record));
-  const saveDomains = h("button", { type: "button" }, "Save domains");
-  const newDomain = newDomainEditor({ record: record.id }, picker, [saveDomains]);
-  saveDomains.onclick = () => newDomain.lock(() => act(saveDomains, async () => {
-    await post("scope", { scopes: picker.values() });
-    changed(`The domains of record ${record.id} changed.`);
-  }));
-  const editDomains = h("details", { class: "section-disclosure" }, h("summary", {}, "Edit domains"),
-    h("div", { class: "disclosure-body" }, picker.node, newDomain.node,
-      h("div", { class: "actions" }, saveDomains)));
+  const editDomains = recordDomainsEditor(record, saved => {
+    say(`The domains of record ${saved.id} changed.`);
+    return onDomainsSaved(saved, record);
+  }).node;
 
   const button = (label, cls, work) => h("button", {
     type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),

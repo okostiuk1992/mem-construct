@@ -89,6 +89,8 @@ class RepositoryFixture(unittest.TestCase):
         # Only the settings of this test reach the CLI.
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("MEMORY_")}
         self.env["MEMORY_STATE"] = str(self.base / "state")
+        # A push must not start a real Codex. The push hook test turns this on.
+        self.env["MEMORY_SUMMARY_ON_PUSH"] = "off"
         # The frozen configuration needs the worker, so install checks that it answers.
         self.worker = FakeWorker(self.base / "w.sock")
         self.addCleanup(self.worker.close)

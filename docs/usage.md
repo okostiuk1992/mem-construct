@@ -244,9 +244,10 @@ Optional reassessment runs after the summary is applied. It produces a pending v
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
 
-With `MEMORY_SUMMARY_ON_PUSH=on`, a `git push` of an agent starts a summary draft of its task.
+A `git push` of an agent starts a summary draft of its task.
 Codex receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
-It receives no additional context. The setting is `off` by default.
+It receives no additional context. A session without a task starts no draft.
+`MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to Codex after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
 A push while a draft of the task runs starts no new draft. The push hook tells you so.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.

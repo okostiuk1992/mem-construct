@@ -386,6 +386,12 @@ class TaskStore(CatalogStore):
             ).fetchone()
         return review["task"] if review else task
 
+    def has_task(self, task: str) -> bool:
+        return (
+            self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
+            is not None
+        )
+
     def _head_follows(self, start: str, head: str) -> bool:
         """Whether HEAD at the end of a turn descends from HEAD at its start.
 

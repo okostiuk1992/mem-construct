@@ -126,8 +126,8 @@ def summary_on_push_setting() -> bool:
 
     Codex receives the task evidence and transcripts. The user applies the draft.
     """
-    # Off by default. The user opts in to send this evidence without a prompt.
-    return switch_setting("MEMORY_SUMMARY_ON_PUSH", "off")
+    # On by default. Set it off to send no task evidence to Codex after a push.
+    return switch_setting("MEMORY_SUMMARY_ON_PUSH", "on")
 
 
 def judge_codex_setting() -> str:

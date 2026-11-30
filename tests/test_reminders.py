@@ -310,12 +310,11 @@ class PushHookTests(RepositoryFixture):
                 self.assertEqual(list(reply), ["systemMessage"])
                 self.assertIn("1 candidates to review", reply["systemMessage"])
 
-    def test_a_push_starts_a_summary_draft_only_when_on(self):
+    def test_a_push_starts_a_summary_draft_unless_off(self):
         with patch.dict(os.environ, {"MEMORY_STATE": self.env["MEMORY_STATE"]}):
             apply_settings(self.main)
             store = Store(self.main, vectors=False)
         self.addCleanup(store.close)
-        store.start("s1", "Fix the refund export.")
         codex = self.base / "codex"
         codex.write_text(
             FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
@@ -326,17 +325,22 @@ class PushHookTests(RepositoryFixture):
             "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
         }
 
+        # The setting is on by default. The fixture turns it off for other tests.
+        del self.env["MEMORY_SUMMARY_ON_PUSH"]
         run = self.tool("git push", env=env)
+        self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
+
+        store.start("s1", "Fix the refund export.")
+        run = self.tool("git push", env=env | {"MEMORY_SUMMARY_ON_PUSH": "off"})
         self.assertEqual((run.returncode, run.stdout), (0, ""))
         self.assertIsNone(store.summary_draft("s1"))
 
-        on = {"MEMORY_SUMMARY_ON_PUSH": "on"}
         active = store.claim_summary_draft("s1")
-        run = self.tool("git push", env=env | on)
+        run = self.tool("git push", env=env)
         self.assertIn("already running", json.loads(run.stdout)["systemMessage"])
         store.discard_summary_draft("s1", active)
 
-        run = self.tool("git push", env=env | on)
+        run = self.tool("git push", env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(
             "Codex is drafting a summary of task s1",

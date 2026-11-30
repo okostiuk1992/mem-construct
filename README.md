@@ -187,7 +187,7 @@ The **Memory review** page has a similar action for a candidate record. Codex re
 
 The setting is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
 
-To get a Codex summary draft after each agent push, set `"MEMORY_SUMMARY_ON_PUSH": "on"`. It is `off` by default, because Codex then receives task transcripts without a prompt. See [task context](docs/usage.md#maintain-context-for-a-long-task).
+After each agent push, Codex drafts a task summary for you to apply. Codex then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code
 

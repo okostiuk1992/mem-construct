@@ -224,22 +224,36 @@ def parse_tool_request(value: object) -> ToolRequest:
     )
 
 
-# These words end one command in a shell line. Options before them belong to it.
-COMMAND_SEPARATORS = {"&&", "||", ";", "|", "&"}
+# The shell splits words at these characters, also without spaces around them.
+SHELL_PUNCTUATION = "();<>|&\n"
+# A token of punctuation with one of these characters ends a command, as in
+# "make test && git push" or a new line. A redirection such as "<<" does not.
+COMMAND_ENDS = set(";|&\n()")
 # These Git options take the next word as their value.
 GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
 
+def ends_command(word: str) -> bool:
+    return set(word) <= set(SHELL_PUNCTUATION) and bool(set(word) & COMMAND_ENDS)
+
+
 def runs_git_push(command: str) -> bool:
-    """Whether a shell line runs git push. A line that shlex cannot split is not one."""
+    """Whether shell input runs git push. Input that shlex cannot split is not one.
+
+    The input can hold several commands on several lines, as after a heredoc.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCTUATION)
+    lexer.whitespace_split = True
+    # A new line ends a command, so it is punctuation and not whitespace.
+    lexer.whitespace = " \t\r"
     try:
-        words = shlex.split(command)
+        words = list(lexer)
     except ValueError:
         return False
 
-    # Each command starts at the line start or after a separator. Skip variable
+    # Each command starts at the input start or after a command end. Skip variable
     # assignments before the program name, as in GIT_TRACE=1 git push.
-    starts = [0] + [i + 1 for i, word in enumerate(words) if word in COMMAND_SEPARATORS]
+    starts = [0] + [i + 1 for i, word in enumerate(words) if ends_command(word)]
     for index in starts:
         while index < len(words) and "=" in words[index]:
             index += 1

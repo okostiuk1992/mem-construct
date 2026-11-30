@@ -303,6 +303,10 @@ class PushHookTests(RepositoryFixture):
                 "git -C ../main push -q origin HEAD:main",
                 "make test && /usr/bin/git push --force-with-lease",
                 "GIT_TRACE=1 git push",
+                "make test\ngit push",
+                "make;git push",
+                "(cd ../main && git push)",
+                "git commit -q -F - <<'EOF'\nFix the ledger.\nEOF\ngit push -q",
             ):
                 run = self.tool(command, host=host)
                 self.assertEqual(run.returncode, 0, run.stderr)
@@ -361,6 +365,8 @@ class PushHookTests(RepositoryFixture):
             "echo git push",
             "git log; echo push",
             "unclosed 'quote",
+            "echo 'one\ngit push'",
+            "git commit -m 'Fix.\ngit push later'",
         ):
             run = self.tool(command)
             self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))

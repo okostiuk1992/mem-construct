@@ -110,7 +110,7 @@ The line can also name modules without a domain, catalog entries for removed mod
 
 The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. A refusal stops the install before the first write. Add the `remind` line to that hook yourself, and install with `--no-git-hooks`. `uninstall` removes the hooks that install wrote. Use `uninstall --no-git-hooks` to keep them.
 
-When an agent pushes, the agent sees the `pre-push` output, but you do not. For that case, `install` adds a push hook to the agent configuration. It is a `PostToolUse` hook on the `Bash` tool. After a command that runs `git push`, it returns the reminder line as `systemMessage`, and the agent shows that message to you. Claude Code runs the hook only for `Bash(git push *)`. Codex has no such filter, so the hook runs after each shell command and returns at once for other commands. The push hook creates no store. It does not need the Git hooks.
+When an agent pushes, the agent sees the `pre-push` output, but you do not. For that case, `install` adds a push hook to the agent configuration. It is a `PostToolUse` hook on the `Bash` tool. After a command that runs `git push`, also after `&&`, `;`, or on a later line of the same input, it returns the reminder line as `systemMessage`, and the agent shows that message to you. Claude Code runs the hook only for `Bash(git push *)`. Codex has no such filter, so the hook runs after each shell command and returns at once for other commands. The push hook creates no store. It does not need the Git hooks.
 
 ### Maintain the catalog
 

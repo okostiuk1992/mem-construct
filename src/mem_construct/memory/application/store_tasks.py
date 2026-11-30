@@ -265,9 +265,7 @@ class TaskStore(CatalogStore):
             return None
 
         after = worktree_content(self.root)
-        if before["head"] not in (after.head, "unborn") and not is_ancestor(
-            self.root, before["head"], after.head
-        ):
+        if not self._head_follows(before["head"], after.head):
             return None
 
         with self.db:
@@ -370,10 +368,8 @@ class TaskStore(CatalogStore):
         if turn is not None and before["turn"] != turn:
             return None
         head = self.head()
-        if head in (before["head"], "unborn"):
-            return None
-        if before["head"] != "unborn" and not is_ancestor(
-            self.root, before["head"], head
+        if head in (before["head"], "unborn") or not self._head_follows(
+            before["head"], head
         ):
             return None
 
@@ -389,6 +385,13 @@ class TaskStore(CatalogStore):
                 (task,),
             ).fetchone()
         return review["task"] if review else task
+
+    def _head_follows(self, start: str, head: str) -> bool:
+        """Whether HEAD at the end of a turn descends from HEAD at its start.
+
+        A checkout of an unrelated branch does not. An unborn start has no history.
+        """
+        return start in (head, "unborn") or is_ancestor(self.root, start, head)
 
     def _create_followup_review(self, task: str, head: str) -> str:
         """Create a review task inside the caller transaction."""

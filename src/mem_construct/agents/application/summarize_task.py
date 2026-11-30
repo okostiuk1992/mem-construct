@@ -8,6 +8,7 @@ from mem_construct.agents.application.judge_verdict import judge_prompt
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_INSTRUCTIONS,
     run_summary_generation,
+    start_summary_draft,
 )
 from mem_construct.memory.application.store import Store
 
@@ -54,19 +55,23 @@ def prepare_summary(
     )
 
 
-def draft_summary(
-    store: Store, task: str, codex: str, run: float | None = None
-) -> float | None:
-    """Generate a summary draft that the user applies later, and return its run.
+def start_summary_draft_run(store: Store, project: str, task: str) -> float | None:
+    """Claim a summary draft run and start it in the background. Return the run.
 
-    Without a run that a caller claimed, claim one. Return None when another run of
-    the task is active. Codex runs outside the store lock. A failure is saved with
-    the draft and raised again.
+    Return None when another run of the task is active.
     """
-    if run is None:
-        run = store.claim_summary_draft(task)
-        if run is None:
-            return None
+    run = store.claim_summary_draft(task)
+    if run is not None:
+        start_summary_draft(project, task, run)
+    return run
+
+
+def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
+    """Generate the summary draft of a claimed run. The user applies it later.
+
+    Codex runs outside the store lock. A failure is saved with the draft and
+    raised again.
+    """
     try:
         prepared = prepare_summary(store, task)
         proposal = run_summary_generation(codex, prepared.prompt)
@@ -76,4 +81,3 @@ def draft_summary(
     store.save_summary_draft(
         task, run, proposal, prepared.base_revision, prepared.covered_turn
     )
-    return run

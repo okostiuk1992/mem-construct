@@ -13,7 +13,7 @@ from typing import TypedDict, TypeGuard
 
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
-from mem_construct.agents.infrastructure.summary import start_summary_draft
+from mem_construct.agents.application.summarize_task import start_summary_draft_run
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,
@@ -275,19 +275,19 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     store = Store(project, vectors=False)
     lines = [reminder(store)]
     if draft and payload["session_id"]:
-        lines.append(start_push_draft(store, project, hook_task(payload["session_id"])))
+        task = hook_task(payload["session_id"])
+        started = start_summary_draft_run(store, project, task) is not None
+        lines.append(push_draft_line(task, started))
     return " ".join(line for line in lines if line) or None
 
 
-def start_push_draft(store: Store, project: str, task: str) -> str:
-    """Claim a summary draft run of the task, start it, and return the line for the user."""
-    run = store.claim_summary_draft(task)
-    if run is None:
+def push_draft_line(task: str, started: bool) -> str:
+    """Tell the user whether this push started a summary draft."""
+    if not started:
         return (
             f"A summary draft of task {task} is already running. "
             "It does not include this push."
         )
-    start_summary_draft(project, task, run)
     return (
         f"Codex is drafting a summary of task {task}. "
         "Apply it on the Task verdicts page."

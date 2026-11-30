@@ -61,15 +61,18 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
 
     def test_draft_saves_a_proposal_or_the_failure(self):
+        run = self.s.claim_summary_draft("new")
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
-            self.assertIsNotNone(draft_summary(self.s, "new", str(self.codex)))
+            draft_summary(self.s, "new", str(self.codex), run)
         draft = self.s.summary_draft("new")
         self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
         self.assertIsNone(self.s.task_summary("new"))
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaises(RuntimeError):
-                draft_summary(self.s, "new", str(self.codex))
+                draft_summary(
+                    self.s, "new", str(self.codex), self.s.claim_summary_draft("new")
+                )
         self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
     def test_preparation_captures_revision_and_latest_turn(self):

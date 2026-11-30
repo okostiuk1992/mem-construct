@@ -643,14 +643,19 @@ def run_verdicts(c: StoreCommand) -> object:
 
 
 def run_summary_draft(c: StoreCommand) -> object:
+    task = c.args.task
     try:
-        run = draft_summary(c.store, c.args.task, judge_codex_setting(), c.args.run)
+        # The push hook claims the run. A manual command claims its own.
+        run = (
+            c.args.run if c.args.run is not None else c.store.claim_summary_draft(task)
+        )
+        if run is None:
+            return {"task": task, "status": "running elsewhere"}
+        draft_summary(c.store, task, judge_codex_setting(), run)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"mem-construct summary-draft: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    if run is None:
-        return {"task": c.args.task, "status": "running elsewhere"}
-    return c.store.summary_draft(c.args.task)
+    return c.store.summary_draft(task)
 
 
 def run_task_summary(c: StoreCommand) -> object:

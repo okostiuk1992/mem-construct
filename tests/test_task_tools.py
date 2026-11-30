@@ -46,6 +46,13 @@ class TaskToolTests(ProjectFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
+    def test_summary_draft_command_claims_its_own_run(self):
+        self.s.claim_summary_draft("old")
+        self.assertEqual(
+            json.loads(self.cli("summary-draft", "old")),
+            {"task": "old", "status": "running elsewhere"},
+        )
+
     def test_mcp_summary_and_milestone_round_trip(self):
         calls = [
             (

@@ -7,7 +7,6 @@ from typing import Any, TypedDict, cast
 
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
-    CodeSnapshots,
     SummaryDraft,
     VerdictHistoryItem,
     Milestone,
@@ -71,20 +70,13 @@ class TaskListItem(TypedDict):
 PRODUCED_MEMORY_PREVIEW = 180
 
 
-def same_code(context: sqlite3.Row, current: CodeSnapshots) -> bool:
-    """Whether the assessed code is current. A catalog edit does not count."""
-    if context["code_snapshot_without_catalog"] is None:
-        return context["code_snapshot"] == current["full"]
-    return context["code_snapshot_without_catalog"] == current["without_catalog"]
-
-
 class VerdictStore(SummaryStore):
     def _proposed_verdict(
-        self, row: sqlite3.Row, snapshots: dict[str, CodeSnapshots | None] | None = None
+        self, row: sqlite3.Row, current_code: dict[str, bool | None] | None = None
     ) -> ProposedVerdict:
         context = self.db.execute(
-            """SELECT c.task,c.summary_revision,c.code_snapshot,c.code_snapshot_without_catalog,
-            c.turn_revision,coalesce(c.root,?) AS root,r.turn_revision AS review_revision
+            """SELECT c.task,c.summary_revision,c.code_snapshot,c.turn_revision,coalesce(c.root,?) AS root,
+            r.turn_revision AS review_revision
             FROM verdict_contexts c LEFT JOIN change_reviews r ON r.task=c.task WHERE c.task=?""",
             (str(self.root), row["task"]),
         ).fetchone()
@@ -94,11 +86,11 @@ class VerdictStore(SummaryStore):
             root = Path(context["root"])
             unavailable = not root.is_dir() or not (root / ".git").exists()
         if context is not None and row["status"] == "pending":
-            if snapshots is None:
-                snapshots = self._verdict_snapshots(row["task"])
-            current = snapshots.get(row["task"])
+            if current_code is None:
+                current_code = self._current_code(row["task"])
+            current = current_code.get(row["task"])
             unavailable = current is None
-            stale = current is None or not same_code(context, current)
+            stale = not current
             if context["code_snapshot"].startswith("tree:"):
                 stale = stale or context["turn_revision"] != context["review_revision"]
             else:
@@ -149,9 +141,9 @@ class VerdictStore(SummaryStore):
         ):
             delivered.setdefault(task, set()).add(memory)
 
-        snapshots = self._verdict_snapshots()
+        current_code = self._current_code()
         proposals = {
-            row["task"]: self._proposed_verdict(row, snapshots)
+            row["task"]: self._proposed_verdict(row, current_code)
             for row in self.db.execute("SELECT * FROM proposed_outcomes")
         }
 
@@ -430,9 +422,9 @@ class VerdictStore(SummaryStore):
         return history
 
     def verdict_proposals(self, status: str = "pending") -> list[dict[str, Any]]:
-        snapshots = self._verdict_snapshots() if status == "pending" else {}
+        current_code = self._current_code() if status == "pending" else {}
         return [
-            {"task": row["task"], **self._proposed_verdict(row, snapshots)}
+            {"task": row["task"], **self._proposed_verdict(row, current_code)}
             for row in self.db.execute(
                 "SELECT * FROM proposed_outcomes WHERE status=? ORDER BY task",
                 (status,),
@@ -453,7 +445,7 @@ class VerdictStore(SummaryStore):
         if decision == "change" and not (evidence and evidence.strip()):
             raise ValueError("Give your evidence for the changed verdict.")
 
-        snapshots = self._verdict_snapshots(task) if decision != "reject" else {}
+        current_code = self._current_code(task) if decision != "reject" else {}
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute(
@@ -463,7 +455,10 @@ class VerdictStore(SummaryStore):
             if row is None or row["status"] != "pending":
                 raise ValueError(f"Task {task} has no pending proposed verdict.")
 
-            if decision != "reject" and self._proposed_verdict(row, snapshots)["stale"]:
+            if (
+                decision != "reject"
+                and self._proposed_verdict(row, current_code)["stale"]
+            ):
                 raise ValueError(
                     "The proposed verdict is stale. Request a new assessment."
                 )

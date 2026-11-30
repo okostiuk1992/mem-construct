@@ -43,11 +43,6 @@ class SummaryDraft(TypedDict):
     error: str | None
 
 
-class CodeSnapshots(TypedDict):
-    full: str
-    without_catalog: str
-
-
 class Milestone(AssessmentContext):
     id: int
     task: str

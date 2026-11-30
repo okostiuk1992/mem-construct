@@ -71,6 +71,22 @@ class TaskSummaryTests(ProjectFixture):
         (self.root / "new.py").write_text("changed = True\n")
         self.assertTrue(self.s.verdict_proposals()[0]["stale"])
 
+    def test_unchanged_code_skips_the_catalog_free_snapshot(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        with patch.object(
+            store_summaries, "code_snapshot", wraps=code_snapshot
+        ) as snapshots:
+            self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+            self.assertEqual([c.args[1] for c in snapshots.call_args_list], [None])
+            (self.root / ".memory/domains.json").write_text(
+                '{"version": 1, "domains": []}\n'
+            )
+            self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+            self.assertEqual(
+                [c.args[1] for c in snapshots.call_args_list],
+                [None, None, ".memory/domains.json"],
+            )
+
     def test_older_context_without_catalog_snapshot_compares_full_snapshot(self):
         self.s.propose_outcome("old", True, "Checks pass.")
         self.s.db.execute(

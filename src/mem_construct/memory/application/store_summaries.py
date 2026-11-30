@@ -9,7 +9,6 @@ from typing import cast
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     SummaryDraft,
-    CodeSnapshots,
     TASK_SUMMARY_MAX_CHARS,
     TASK_COVERED_TURN_MAX_CHARS,
     Milestone,
@@ -189,26 +188,16 @@ class SummaryStore(ReportStore):
         except ValueError:
             return None
 
-    def _code_snapshots(
-        self, root: Path, tree: bool, commit: str | None
-    ) -> CodeSnapshots:
-        """Return the code snapshot of a worktree, with and without the catalog."""
-        catalog = self._catalog_in(root)
+    def _code_snapshot(
+        self, root: Path, tree: bool, commit: str | None, catalog: str | None
+    ) -> str:
+        """Return the code snapshot of a worktree. The snapshot ignores the catalog path."""
         if commit:
-            full = git(root, "rev-parse", f"{commit}^{{tree}}")
-            return CodeSnapshots(
-                full=f"tree:{full}",
-                without_catalog=f"tree:{tree_without(root, full, catalog)}",
-            )
+            committed = git(root, "rev-parse", f"{commit}^{{tree}}")
+            return f"tree:{tree_without(root, committed, catalog)}"
         if tree:
-            content = worktree_content(root, catalog)
-            return CodeSnapshots(
-                full=f"tree:{content.tree}",
-                without_catalog=f"tree:{content.tree_without_excluded}",
-            )
-        return CodeSnapshots(
-            full=code_snapshot(root), without_catalog=code_snapshot(root, catalog)
-        )
+            return f"tree:{worktree_content(root, catalog).tree_without_excluded}"
+        return code_snapshot(root, catalog)
 
     def _assessment_context(
         self, task: str, summary: TaskSummary | None
@@ -224,24 +213,44 @@ class SummaryStore(ReportStore):
             turn = self.db.execute(
                 "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
             ).fetchone()[0]
-        snapshots = self._code_snapshots(
-            root, review is not None, review["commit_hash"] if review else None
-        )
+        commit = review["commit_hash"] if review else None
         return AssessmentContext(
             summary_revision=summary["revision"] if summary else 0,
-            code_snapshot=snapshots["full"],
-            code_snapshot_without_catalog=snapshots["without_catalog"],
+            code_snapshot=self._code_snapshot(root, bool(review), commit, None),
+            code_snapshot_without_catalog=self._code_snapshot(
+                root, bool(review), commit, self._catalog_in(root)
+            ),
             turn_revision=turn,
             worktree_root=str(root),
         )
 
-    def _verdict_snapshots(
-        self, task: str | None = None
-    ) -> dict[str, CodeSnapshots | None]:
-        snapshots: dict[str, CodeSnapshots | None] = {}
-        cache: dict[tuple[str, bool, str | None], CodeSnapshots | None] = {}
+    def _current_code(self, task: str | None = None) -> dict[str, bool | None]:
+        """Tell for each pending proposal whether its assessed code is current.
+
+        The value is None when the worktree is unavailable. A catalog edit does not
+        count. The catalog-free snapshot is read only when the full snapshot differs.
+        Older contexts without it compare the full snapshot.
+        """
+        cache: dict[tuple[str, bool, str | None, bool], str | None] = {}
+
+        def snapshot(
+            root_text: str, tree: bool, commit: str | None, without_catalog: bool
+        ) -> str | None:
+            key = (root_text, tree, commit, without_catalog)
+            if key not in cache:
+                try:
+                    root = Path(root_text)
+                    self._validate_worktree(root)
+                    catalog = self._catalog_in(root) if without_catalog else None
+                    cache[key] = self._code_snapshot(root, tree, commit, catalog)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    cache[key] = None
+            return cache[key]
+
+        current: dict[str, bool | None] = {}
         rows = self.db.execute(
-            """SELECT c.task,c.code_snapshot,coalesce(c.root,?) AS root,r.commit_hash
+            """SELECT c.task,c.code_snapshot,c.code_snapshot_without_catalog,
+            coalesce(c.root,?) AS root,r.commit_hash
             FROM verdict_contexts c JOIN proposed_outcomes p ON p.task=c.task
             LEFT JOIN change_reviews r ON r.task=c.task
             WHERE p.status='pending' AND (? IS NULL OR c.task=?)""",
@@ -250,16 +259,18 @@ class SummaryStore(ReportStore):
         for row in rows:
             tree = row["code_snapshot"].startswith("tree:")
             commit = row["commit_hash"] if tree else None
-            key = (row["root"], tree, commit)
-            if key not in cache:
-                try:
-                    root = Path(row["root"])
-                    self._validate_worktree(root)
-                    cache[key] = self._code_snapshots(root, tree, commit)
-                except (OSError, ValueError, subprocess.CalledProcessError):
-                    cache[key] = None
-            snapshots[row["task"]] = cache[key]
-        return snapshots
+            full = snapshot(row["root"], tree, commit, False)
+            stored = row["code_snapshot_without_catalog"]
+            if full is None:
+                current[row["task"]] = None
+            elif full == row["code_snapshot"] or stored is None:
+                current[row["task"]] = full == row["code_snapshot"]
+            else:
+                without_catalog = snapshot(row["root"], tree, commit, True)
+                current[row["task"]] = (
+                    None if without_catalog is None else without_catalog == stored
+                )
+        return current
 
     def claim_summary_draft(self, task: str) -> float | None:
         """Start a summary draft run of a task, and return its start time.

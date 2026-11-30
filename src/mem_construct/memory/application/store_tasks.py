@@ -373,10 +373,17 @@ class TaskStore(CatalogStore):
             )
             if claimed.rowcount != 1:
                 return None
-            review = self.db.execute(
-                "SELECT task FROM change_reviews WHERE source_task=? ORDER BY rowid DESC LIMIT 1",
-                (task,),
-            ).fetchone()
+        return self.latest_review_task(task)
+
+    def latest_review_task(self, task: str) -> str:
+        """Return the review that covers the latest work of a conversation.
+
+        A conversation without a change review is its own review.
+        """
+        review = self.db.execute(
+            "SELECT task FROM change_reviews WHERE source_task=? ORDER BY rowid DESC LIMIT 1",
+            (task,),
+        ).fetchone()
         return review["task"] if review else task
 
     def has_task(self, task: str) -> bool:

@@ -288,9 +288,11 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     draft = summary_on_push_setting()
     store = Store(project, vectors=False)
     lines = [reminder(store)]
-    task = hook_task(payload["session_id"]) if payload["session_id"] else None
-    # A session without a task has no evidence to summarize.
-    if draft and task is not None and store.has_task(task):
+    session_task = hook_task(payload["session_id"]) if payload["session_id"] else None
+    # A session without a task has no evidence to summarize. The draft goes to the
+    # review where the user decides the verdict.
+    if draft and session_task is not None and store.has_task(session_task):
+        task = store.latest_review_task(session_task)
         started = start_summary_draft_run(store, project, task) is not None
         lines.append(push_draft_line(task, started))
     return " ".join(line for line in lines if line) or None

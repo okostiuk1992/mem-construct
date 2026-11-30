@@ -488,6 +488,26 @@ class AgentVerdictTests(StopHookFixture):
         (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
         followup = self.requested_review("followup")
         self.assertNotEqual(followup, original)
+        self.assertEqual(store.latest_review_task("s1"), followup)
+        # A push drafts the summary of the review where the user decides.
+        push = {
+            "cwd": str(self.main),
+            "session_id": "s1",
+            "hook_event_name": "PostToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git push"},
+        }
+        env = {
+            **self.env,
+            "MEMORY_SUMMARY_ON_PUSH": "on",
+            "MEMORY_JUDGE_CODEX": "false",
+        }
+        run = self.cli(self.main, "hook", stdin=json.dumps(push), env=env)
+        self.assertIn(
+            f"summary of task {followup}", json.loads(run.stdout)["systemMessage"]
+        )
+        self.assertIsNotNone(store.summary_draft(followup))
+        self.assertIsNone(store.summary_draft(original))
         store.propose_outcome(followup, False, "The new test fails.")
         store.decide_verdict(followup, "confirm")
         self.assertEqual(

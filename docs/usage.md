@@ -221,6 +221,8 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
+When agent verdicts are on, the stop hook asks the agent once to update the summary after a turn that adds commits.
+A turn that only pushes does not get this request.
 The Task verdicts page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.

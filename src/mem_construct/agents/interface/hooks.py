@@ -114,6 +114,15 @@ def verdict_request(task: str) -> str:
     )
 
 
+def commit_summary_request(task: str) -> str:
+    """Ask for a summary that records the commits of this turn."""
+    return (
+        f"Before you stop, update the summary for task {task} with the commits of this "
+        "turn. Give the commit subjects and whether you pushed them. Do not propose a "
+        "verdict again unless the code changed."
+    )
+
+
 class HookRequest(TypedDict):
     cwd: str
     session_id: str
@@ -354,6 +363,12 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
         )
         if review is not None:
             reasons.append(verdict_request(review))
+        else:
+            committed = store.claim_commit_summary(
+                task, payload["session_id"], payload["turn_id"]
+            )
+            if committed is not None:
+                reasons.append(commit_summary_request(committed))
     return "\n".join(reasons) or None
 
 

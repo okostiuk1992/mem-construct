@@ -382,6 +382,10 @@ class AgentVerdictTests(StopHookFixture):
         self.prompt(turn="commit", text="Commit this change.")
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-qm", "Billing")
+        self.assertIn(
+            f"update the summary for task {review} with the commits",
+            json.loads(self.stop(turn_id="commit").stdout)["reason"],
+        )
         self.assertEqual(self.stop(turn_id="commit").stdout, "")
         self.prompt(turn="push", text="Push this commit.")
         remote = self.base / "remote.git"
@@ -408,7 +412,8 @@ class AgentVerdictTests(StopHookFixture):
             '{"version": 1, "domains": []}\n'
         )
         self.assertFalse(store.verdict_proposals()[0]["stale"])
-        (self.main / "billing.py").write_text("ROUND = 4\n")
+        # A new size avoids a racily clean index entry after the commit.
+        (self.main / "billing.py").write_text("ROUND = 40\n")
         self.assertTrue(store.verdict_proposals()[0]["stale"])
 
     def test_committing_a_catalog_edit_keeps_proposal_current(self):
@@ -513,7 +518,9 @@ class AgentVerdictTests(StopHookFixture):
         self.prompt()
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
-        self.assertEqual(self.stop().stdout, "")
+        reason = json.loads(self.stop().stdout)["reason"]
+        self.assertIn("with the commits of this turn", reason)
+        self.assertNotIn("propose_verdict tool once", reason)
         self.assertEqual(self.review_store().verdict_proposals(), [])
 
     def test_the_tool_is_on_by_default_and_can_be_off(self):

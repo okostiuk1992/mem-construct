@@ -357,6 +357,39 @@ class TaskStore(CatalogStore):
             )
         return review
 
+    def claim_commit_summary(
+        self, task: str, session: str, turn: str | None
+    ) -> str | None:
+        """Request one summary update for a turn that added commits.
+
+        Return the task of the latest change review, or the task itself.
+        """
+        before = self._latest_review_turn(task, session)
+        if before is None or before["head"] is None or before["requested"]:
+            return None
+        if turn is not None and before["turn"] != turn:
+            return None
+        head = self.head()
+        if head in (before["head"], "unborn"):
+            return None
+        if before["head"] != "unborn" and not is_ancestor(
+            self.root, before["head"], head
+        ):
+            return None
+
+        with self.db:
+            claimed = self.db.execute(
+                "UPDATE review_turns SET requested=1 WHERE session=? AND turn=? AND requested=0",
+                (session, before["turn"]),
+            )
+            if claimed.rowcount != 1:
+                return None
+            review = self.db.execute(
+                "SELECT task FROM change_reviews WHERE source_task=? ORDER BY rowid DESC LIMIT 1",
+                (task,),
+            ).fetchone()
+        return review["task"] if review else task
+
     def _create_followup_review(self, task: str, head: str) -> str:
         """Create a review task inside the caller transaction."""
         review = uuid.uuid4().hex

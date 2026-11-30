@@ -66,6 +66,21 @@ def start_summary_draft_run(store: Store, project: str, task: str) -> float | No
     return run
 
 
+def start_pushed_summary_draft(store: Store, project: str, task: str) -> float | None:
+    """Start the summary draft of a conversation that pushed, and return its run.
+
+    The draft goes to the latest review of the conversation, where the user decides
+    the verdict. The push stays recorded while another draft run is active, so a
+    later turn end starts it.
+    """
+    if not store.has_summary_push(task):
+        return None
+    run = start_summary_draft_run(store, project, store.latest_review_task(task))
+    if run is not None:
+        store.clear_summary_push(task)
+    return run
+
+
 def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
     """Generate the summary draft of a claimed run. The user applies it later.
 

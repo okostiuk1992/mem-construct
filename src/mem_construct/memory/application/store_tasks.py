@@ -500,6 +500,7 @@ class TaskStore(CatalogStore):
             "milestone_assessments",
             "task_heads",
             "summary_drafts",
+            "summary_pushes",
         ):
             owned[table] = sorted(
                 (

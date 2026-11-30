@@ -365,6 +365,25 @@ class SummaryStore(ReportStore):
             error=error,
         )
 
+    def record_summary_push(self, task: str) -> None:
+        """Remember that a conversation pushed, so its turn end starts a draft."""
+        with self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO summary_pushes(task) VALUES(?)", (task,)
+            )
+
+    def has_summary_push(self, task: str) -> bool:
+        return (
+            self.db.execute(
+                "SELECT 1 FROM summary_pushes WHERE task=?", (task,)
+            ).fetchone()
+            is not None
+        )
+
+    def clear_summary_push(self, task: str) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM summary_pushes WHERE task=?", (task,))
+
     def apply_summary_draft(self, task: str, run: float) -> TaskSummary:
         """Save the reviewed draft as the task summary.
 

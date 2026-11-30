@@ -13,7 +13,7 @@ from typing import TypedDict, TypeGuard
 
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
-from mem_construct.agents.application.summarize_task import start_summary_draft_run
+from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,
@@ -273,7 +273,8 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
 
     The agent sees the output of the pre-push Git hook, but the user does not. The
     agent shows this reply to the user. The hook creates no store. With
-    MEMORY_SUMMARY_ON_PUSH=on, it also starts a Codex summary draft of the task.
+    MEMORY_SUMMARY_ON_PUSH=on, it records the push. The stop hook starts a Codex
+    summary draft when the turn ends.
     """
     payload = parse_tool_request(request)
     command = payload["command"]
@@ -288,27 +289,15 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     draft = summary_on_push_setting()
     store = Store(project, vectors=False)
     lines = [reminder(store)]
-    session_task = hook_task(payload["session_id"]) if payload["session_id"] else None
-    # A session without a task has no evidence to summarize. The draft goes to the
-    # review where the user decides the verdict.
-    if draft and session_task is not None and store.has_task(session_task):
-        task = store.latest_review_task(session_task)
-        started = start_summary_draft_run(store, project, task) is not None
-        lines.append(push_draft_line(task, started))
-    return " ".join(line for line in lines if line) or None
-
-
-def push_draft_line(task: str, started: bool) -> str:
-    """Tell the user whether this push started a summary draft."""
-    if not started:
-        return (
-            f"A summary draft of task {task} is already running. "
-            "It does not include this push."
+    task = hook_task(payload["session_id"]) if payload["session_id"] else None
+    # A session without a task has no evidence to summarize.
+    if draft and task is not None and store.has_task(task):
+        store.record_summary_push(task)
+        lines.append(
+            "Codex drafts a summary of this conversation when the turn ends. "
+            "Apply it on the Task verdicts page."
         )
-    return (
-        f"Codex is drafting a summary of task {task}. "
-        "Apply it on the Task verdicts page."
-    )
+    return " ".join(line for line in lines if line) or None
 
 
 def hook_task(session_id: str) -> str:
@@ -376,23 +365,32 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
     The submit reminder goes once per task. A verdict request follows a changed
-    review snapshot. The hook skips a continuation that a stop hook started.
+    review snapshot. The hook asks nothing in a continuation that a stop hook
+    started. When the turn ends, a push in it starts the summary draft.
     """
     payload = parse_stop_request(request)
-    if payload["stop_hook_active"]:
-        return None
-
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
-    ask_submit = submit_reminder_setting()
-    ask_verdict = agent_verdicts_setting()
+    draft = summary_on_push_setting()
     if not store_exists(project):
         # The prompt hook creates the store. Without it, there is no task.
         return None
 
-    # The stop and the label are recorded with both requests off.
     store = Store(project, vectors=False)
+    reason = None if payload["stop_hook_active"] else stop_reason(store, task, payload)
+    # The draft starts after the agent saved its own summary update, so the user
+    # can apply it, and after the stop chose the review of this turn.
+    if reason is None and draft:
+        start_pushed_summary_draft(store, project, task)
+    return reason
+
+
+def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
+    """Return the requests for the agent at the end of a turn, or None."""
+    ask_submit = submit_reminder_setting()
+    ask_verdict = agent_verdicts_setting()
+    # The stop and the label are recorded with both requests off.
     # A task that committed its work leaves a clean worktree.
     worked = has_changes(store.root) or store.has_task_commits(task)
     # A task that never changes or commits files is a chat. It needs no verdict.

@@ -4,14 +4,18 @@ import asyncio
 import json
 import os
 import sqlite3
+import stat
 import sys
+import time
 from contextlib import closing
 from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from test_judge import FAKE_CODEX
 from test_repository_install import RepositoryFixture, git, mcp_calls
+from test_task_tools import SUMMARY
 
 from mem_construct.agents.infrastructure.install_common import (
     HOOK_MARKER,
@@ -488,8 +492,35 @@ class AgentVerdictTests(StopHookFixture):
         (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
         followup = self.requested_review("followup")
         self.assertNotEqual(followup, original)
-        self.assertEqual(store.latest_review_task("s1"), followup)
-        # A push drafts the summary of the review where the user decides.
+        store.propose_outcome(followup, False, "The new test fails.")
+        store.decide_verdict(followup, "confirm")
+        self.assertEqual(
+            store.task_verdict_history(original)[0]["evidence"], "Original checks pass."
+        )
+        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+
+    def test_a_push_drafts_the_review_of_its_turn_when_the_turn_ends(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        original = self.requested_review()
+        store.propose_outcome(original, True, "Original checks pass.")
+        store.decide_verdict(original, "confirm")
+        codex = self.base / "codex"
+        codex.write_text(
+            FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
+        )
+        codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
+        env = {
+            **self.on,
+            "MEMORY_SUMMARY_ON_PUSH": "on",
+            "MEMORY_JUDGE_CODEX": str(codex),
+            "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
+        }
+
+        # The turn changes files and pushes before the stop opens its review.
+        self.prompt(turn="followup", text="Add another rounding mode.", env=env)
+        (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
         push = {
             "cwd": str(self.main),
             "session_id": "s1",
@@ -497,23 +528,27 @@ class AgentVerdictTests(StopHookFixture):
             "tool_name": "Bash",
             "tool_input": {"command": "git push"},
         }
-        env = {
-            **self.env,
-            "MEMORY_SUMMARY_ON_PUSH": "on",
-            "MEMORY_JUDGE_CODEX": "false",
-        }
         run = self.cli(self.main, "hook", stdin=json.dumps(push), env=env)
-        self.assertIn(
-            f"summary of task {followup}", json.loads(run.stdout)["systemMessage"]
-        )
-        self.assertIsNotNone(store.summary_draft(followup))
+        self.assertIn("when the turn ends", json.loads(run.stdout)["systemMessage"])
         self.assertIsNone(store.summary_draft(original))
-        store.propose_outcome(followup, False, "The new test fails.")
-        store.decide_verdict(followup, "confirm")
-        self.assertEqual(
-            store.task_verdict_history(original)[0]["evidence"], "Original checks pass."
-        )
-        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+
+        # The stop asks for the verdict of the new review. The agent then works.
+        reason = json.loads(self.stop(turn_id="followup", env=env).stdout)["reason"]
+        followup = store.latest_review_task("s1")
+        self.assertNotEqual(followup, original)
+        self.assertIn(f"task {followup}", reason)
+        self.assertIsNone(store.summary_draft(followup))
+
+        # The continuation ends the turn and starts the draft of the new review.
+        run = self.stop(turn_id="followup", active=True, env=env)
+        self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
+        deadline = time.monotonic() + 30
+        while (store.summary_draft(followup) or {}).get("status") != "ready":
+            self.assertLess(time.monotonic(), deadline, store.summary_draft(followup))
+            time.sleep(0.2)
+        self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
+        self.assertIsNone(store.summary_draft(original))
+        self.assertFalse(store.has_summary_push("s1"))
 
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()

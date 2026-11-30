@@ -339,23 +339,42 @@ class PushHookTests(RepositoryFixture):
         self.assertEqual((run.returncode, run.stdout), (0, ""))
         self.assertIsNone(store.summary_draft("s1"))
 
-        active = store.claim_summary_draft("s1")
-        run = self.tool("git push", env=env)
-        self.assertIn("already running", json.loads(run.stdout)["systemMessage"])
-        store.discard_summary_draft("s1", active)
-
         run = self.tool("git push", env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(
-            "Codex is drafting a summary of task s1",
+            "Codex drafts a summary of this conversation when the turn ends",
             json.loads(run.stdout)["systemMessage"],
         )
+        self.assertTrue(store.has_summary_push("s1"))
+        self.assertIsNone(store.summary_draft("s1"))
+
+        # A turn end during an active draft keeps the push for a later turn end.
+        active = store.claim_summary_draft("s1")
+        self.assertEqual(self.turn_end(env).returncode, 0)
+        self.assertTrue(store.has_summary_push("s1"))
+        store.discard_summary_draft("s1", active)
+
+        run = self.turn_end(env)
+        self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
+        self.assertFalse(store.has_summary_push("s1"))
         deadline = time.monotonic() + 30
         while (store.summary_draft("s1") or {}).get("status") != "ready":
             self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))
             time.sleep(0.2)
         self.assertEqual(store.summary_draft("s1")["proposal"], SUMMARY)
         self.assertIsNone(store.task_summary("s1"))
+
+    def turn_end(self, env):
+        """End the turn with the stop of a continuation, which asks nothing."""
+        request = {
+            "cwd": str(self.main),
+            "session_id": "s1",
+            "hook_event_name": "Stop",
+            "stop_hook_active": True,
+        }
+        return self.cli(
+            self.main, "hook", stdin=json.dumps(request), env={**self.env, **env}
+        )
 
     def test_other_commands_and_tools_get_no_reply(self):
         self.wait_for_review()

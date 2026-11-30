@@ -65,7 +65,8 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
  summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL,
  UNIQUE(task,title,evidence,status,summary_revision,code_snapshot,turn_revision));
 CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES proposed_outcomes(task),
- summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL, root TEXT);
+ summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL, root TEXT,
+ code_snapshot_without_catalog TEXT);
 CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
  decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);
@@ -180,6 +181,11 @@ def migrate_verdict_contexts(db: sqlite3.Connection) -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(verdict_contexts)")}
         if "root" not in columns:
             db.execute("ALTER TABLE verdict_contexts ADD COLUMN root TEXT")
+        # Older contexts have no value. Their staleness compares the full snapshot.
+        if "code_snapshot_without_catalog" not in columns:
+            db.execute(
+                "ALTER TABLE verdict_contexts ADD COLUMN code_snapshot_without_catalog TEXT"
+            )
         legacy = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verdict_worktrees'"
         ).fetchone()

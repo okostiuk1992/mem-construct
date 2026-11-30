@@ -248,6 +248,8 @@ If an older summary exceeds the limit, replace it with a shorter summary before 
 
 New verdict proposals identify the summary revision and repository snapshot that they assess.
 The snapshot includes uncommitted changes. It identifies repository state without storing file contents in the proposal.
+The snapshot ignores the domain catalog. An accepted alias or a domain edit does not make a proposal stale.
+A proposal without a change review is an exception. Each commit, also a catalog-only commit, makes it stale.
 If the assessed state changes, the proposal becomes stale. Request another assessment before confirming or changing its verdict.
 Older proposals without this context remain visible as unversioned proposals.
 A rejected proposal can receive another assessment. The rejection remains in its assessment history.

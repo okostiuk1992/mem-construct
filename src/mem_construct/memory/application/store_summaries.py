@@ -7,6 +7,7 @@ from typing import cast
 
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
+    CodeSnapshots,
     TASK_SUMMARY_MAX_CHARS,
     TASK_COVERED_TURN_MAX_CHARS,
     Milestone,
@@ -18,8 +19,10 @@ from mem_construct.workspace.infrastructure.project import (
     code_snapshot,
     git,
     git_common_dir,
+    tree_without,
     worktree_content,
 )
+from mem_construct.workspace.infrastructure.settings import catalog_setting
 from mem_construct.memory.application.store_reports import ReportStore
 
 
@@ -169,6 +172,35 @@ class SummaryStore(ReportStore):
     def assessment_context(self, task: str) -> AssessmentContext:
         return self._assessment_context(task, self.task_summary(task))
 
+    def _catalog_in(self, root: Path) -> str | None:
+        """Return the catalog path relative to a worktree, or None outside it."""
+        catalog = (root / catalog_setting()).resolve()
+        try:
+            return catalog.relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return None
+
+    def _code_snapshots(
+        self, root: Path, tree: bool, commit: str | None
+    ) -> CodeSnapshots:
+        """Return the code snapshot of a worktree, with and without the catalog."""
+        catalog = self._catalog_in(root)
+        if commit:
+            full = git(root, "rev-parse", f"{commit}^{{tree}}")
+            return CodeSnapshots(
+                full=f"tree:{full}",
+                without_catalog=f"tree:{tree_without(root, full, catalog)}",
+            )
+        if tree:
+            content = worktree_content(root, catalog)
+            return CodeSnapshots(
+                full=f"tree:{content.tree}",
+                without_catalog=f"tree:{content.tree_without_excluded}",
+            )
+        return CodeSnapshots(
+            full=code_snapshot(root), without_catalog=code_snapshot(root, catalog)
+        )
+
     def _assessment_context(
         self, task: str, summary: TaskSummary | None
     ) -> AssessmentContext:
@@ -179,27 +211,26 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if review:
             turn = review["turn_revision"]
-            tree = (
-                git(root, "rev-parse", f"{review['commit_hash']}^{{tree}}")
-                if review["commit_hash"]
-                else worktree_content(root).tree
-            )
-            snapshot = f"tree:{tree}"
         else:
             turn = self.db.execute(
                 "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
             ).fetchone()[0]
-            snapshot = code_snapshot(root)
+        snapshots = self._code_snapshots(
+            root, review is not None, review["commit_hash"] if review else None
+        )
         return AssessmentContext(
             summary_revision=summary["revision"] if summary else 0,
-            code_snapshot=snapshot,
+            code_snapshot=snapshots["full"],
+            code_snapshot_without_catalog=snapshots["without_catalog"],
             turn_revision=turn,
             worktree_root=str(root),
         )
 
-    def _verdict_snapshots(self, task: str | None = None) -> dict[str, str | None]:
-        snapshots: dict[str, str | None] = {}
-        cache: dict[tuple[str, bool, str | None], str | None] = {}
+    def _verdict_snapshots(
+        self, task: str | None = None
+    ) -> dict[str, CodeSnapshots | None]:
+        snapshots: dict[str, CodeSnapshots | None] = {}
+        cache: dict[tuple[str, bool, str | None], CodeSnapshots | None] = {}
         rows = self.db.execute(
             """SELECT c.task,c.code_snapshot,coalesce(c.root,?) AS root,r.commit_hash
             FROM verdict_contexts c JOIN proposed_outcomes p ON p.task=c.task
@@ -215,14 +246,7 @@ class SummaryStore(ReportStore):
                 try:
                     root = Path(row["root"])
                     self._validate_worktree(root)
-                    if commit:
-                        cache[key] = "tree:" + git(
-                            root, "rev-parse", f"{commit}^{{tree}}"
-                        )
-                    elif tree:
-                        cache[key] = "tree:" + worktree_content(root).tree
-                    else:
-                        cache[key] = code_snapshot(root)
+                    cache[key] = self._code_snapshots(root, tree, commit)
                 except (OSError, ValueError, subprocess.CalledProcessError):
                     cache[key] = None
             snapshots[row["task"]] = cache[key]

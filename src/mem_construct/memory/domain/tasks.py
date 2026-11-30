@@ -31,6 +31,13 @@ class AssessmentContext(TypedDict):
     summary_revision: int
     code_snapshot: str
     turn_revision: int
+    # The snapshot without the domain catalog. A catalog edit does not make a verdict stale.
+    code_snapshot_without_catalog: NotRequired[str]
+
+
+class CodeSnapshots(TypedDict):
+    full: str
+    without_catalog: str
 
 
 class Milestone(AssessmentContext):

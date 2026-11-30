@@ -7,6 +7,7 @@ from typing import Any, TypedDict, cast
 
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
+    CodeSnapshots,
     VerdictHistoryItem,
     Milestone,
     TaskSummary,
@@ -67,13 +68,20 @@ class TaskListItem(TypedDict):
 PRODUCED_MEMORY_PREVIEW = 180
 
 
+def same_code(context: sqlite3.Row, current: CodeSnapshots) -> bool:
+    """Whether the assessed code is current. A catalog edit does not count."""
+    if context["code_snapshot_without_catalog"] is None:
+        return context["code_snapshot"] == current["full"]
+    return context["code_snapshot_without_catalog"] == current["without_catalog"]
+
+
 class VerdictStore(SummaryStore):
     def _proposed_verdict(
-        self, row: sqlite3.Row, snapshots: dict[str, str | None] | None = None
+        self, row: sqlite3.Row, snapshots: dict[str, CodeSnapshots | None] | None = None
     ) -> ProposedVerdict:
         context = self.db.execute(
-            """SELECT c.task,c.summary_revision,c.code_snapshot,c.turn_revision,coalesce(c.root,?) AS root,
-            r.turn_revision AS review_revision
+            """SELECT c.task,c.summary_revision,c.code_snapshot,c.code_snapshot_without_catalog,
+            c.turn_revision,coalesce(c.root,?) AS root,r.turn_revision AS review_revision
             FROM verdict_contexts c LEFT JOIN change_reviews r ON r.task=c.task WHERE c.task=?""",
             (str(self.root), row["task"]),
         ).fetchone()
@@ -85,9 +93,9 @@ class VerdictStore(SummaryStore):
         if context is not None and row["status"] == "pending":
             if snapshots is None:
                 snapshots = self._verdict_snapshots(row["task"])
-            snapshot = snapshots.get(row["task"])
-            unavailable = snapshot is None
-            stale = unavailable or context["code_snapshot"] != snapshot
+            current = snapshots.get(row["task"])
+            unavailable = current is None
+            stale = current is None or not same_code(context, current)
             if context["code_snapshot"].startswith("tree:"):
                 stale = stale or context["turn_revision"] != context["review_revision"]
             else:
@@ -387,14 +395,18 @@ class VerdictStore(SummaryStore):
                     f"The user already decided the verdict of task {task}."
                 )
             self.db.execute(
-                """INSERT INTO verdict_contexts(task,summary_revision,code_snapshot,turn_revision,root)
-                VALUES(?,?,?,?,?) ON CONFLICT(task)
+                """INSERT INTO verdict_contexts
+                (task,summary_revision,code_snapshot,code_snapshot_without_catalog,turn_revision,root)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(task)
                 DO UPDATE SET summary_revision=excluded.summary_revision,
-                code_snapshot=excluded.code_snapshot,turn_revision=excluded.turn_revision,root=excluded.root""",
+                code_snapshot=excluded.code_snapshot,
+                code_snapshot_without_catalog=excluded.code_snapshot_without_catalog,
+                turn_revision=excluded.turn_revision,root=excluded.root""",
                 (
                     task,
                     context["summary_revision"],
                     context["code_snapshot"],
+                    context.get("code_snapshot_without_catalog"),
                     context["turn_revision"],
                     str(assessment_root),
                 ),

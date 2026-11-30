@@ -6,6 +6,8 @@ import os
 import re
 import subprocess
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import copyfile
@@ -72,9 +74,65 @@ class WorktreeContent:
     head: str
     committed_tree: str | None
     tree: str
+    # The tree without the excluded path, or the tree when no path is excluded.
+    tree_without_excluded: str
 
 
-def worktree_content(root: Path) -> WorktreeContent:
+@contextmanager
+def scratch_git(
+    root: Path, index: Path | None
+) -> Iterator[tuple[list[str], dict[str, str]]]:
+    """Give a Git command and environment for a copied index and temporary objects.
+
+    The real index and object store do not change. Git reads their objects.
+    """
+    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+    with tempfile.TemporaryDirectory(prefix="memc-review-") as temporary:
+        scratch = Path(temporary)
+        temporary_index = scratch / "index"
+        if index is not None and index.exists():
+            copyfile(index, temporary_index)
+        temporary_objects = scratch / "objects"
+        temporary_objects.mkdir()
+        (temporary_objects / "info").mkdir()
+        (temporary_objects / "info" / "alternates").write_text(objects + "\n")
+        env = {
+            **os.environ,
+            "GIT_INDEX_FILE": str(temporary_index),
+            "GIT_OBJECT_DIRECTORY": str(temporary_objects),
+        }
+        yield ["git", "-C", str(root), "-c", "core.splitIndex=false"], env
+
+
+def write_tree_without(command: list[str], env: dict[str, str], excluded: str) -> str:
+    """Remove a path from the scratch index and write its tree."""
+    subprocess.run(
+        command
+        + [
+            "rm",
+            "-q",
+            "--cached",
+            "-r",
+            "--ignore-unmatch",
+            "--",
+            f":(literal){excluded}",
+        ],
+        env=env,
+        check=True,
+    )
+    return subprocess.check_output(command + ["write-tree"], env=env, text=True).strip()
+
+
+def tree_without(root: Path, tree: str, excluded: str | None) -> str:
+    """Return a tree without the excluded path. Git keeps the real stores unchanged."""
+    if excluded is None:
+        return tree
+    with scratch_git(root, None) as (command, env):
+        subprocess.run(command + ["read-tree", tree], env=env, check=True)
+        return write_tree_without(command, env, excluded)
+
+
+def worktree_content(root: Path, excluded: str | None = None) -> WorktreeContent:
     """Read the effective Git tree without changing the index or object store."""
     try:
         head = git(root, "rev-parse", "--verify", "HEAD")
@@ -86,41 +144,30 @@ def worktree_content(root: Path) -> WorktreeContent:
     if committed_tree and not git(
         root, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"
     ):
-        return WorktreeContent(head, committed_tree, committed_tree)
+        without = tree_without(root, committed_tree, excluded)
+        return WorktreeContent(head, committed_tree, committed_tree, without)
 
     index = Path(
         git(root, "rev-parse", "--path-format=absolute", "--git-path", "index")
     )
-    objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-    with tempfile.TemporaryDirectory(prefix="memc-review-") as temporary:
-        scratch = Path(temporary)
-        temporary_index = scratch / "index"
-        if index.exists():
-            copyfile(index, temporary_index)
-        temporary_objects = scratch / "objects"
-        temporary_objects.mkdir()
-        (temporary_objects / "info").mkdir()
-        (temporary_objects / "info" / "alternates").write_text(objects + "\n")
-        env = {
-            **os.environ,
-            "GIT_INDEX_FILE": str(temporary_index),
-            "GIT_OBJECT_DIRECTORY": str(temporary_objects),
-        }
-        command = ["git", "-C", str(root), "-c", "core.splitIndex=false"]
-        if not temporary_index.exists() and committed_tree:
+    with scratch_git(root, index) as (command, env):
+        if not index.exists() and committed_tree:
             subprocess.run(command + ["read-tree", head], env=env, check=True)
         subprocess.run(command + ["add", "-A", "--"], env=env, check=True)
         tree = subprocess.check_output(
             command + ["write-tree"], env=env, text=True
         ).strip()
-    return WorktreeContent(head, committed_tree, tree)
+        without = write_tree_without(command, env, excluded) if excluded else tree
+    return WorktreeContent(head, committed_tree, tree, without)
 
 
-def code_snapshot(root: Path) -> str:
+def code_snapshot(root: Path, excluded: str | None = None) -> str:
     """Hash the commit, index, worktree changes, and nonignored untracked content.
 
-    Store only the digest. Do not store file contents in assessment metadata.
+    The hash ignores the worktree changes of the excluded path. Store only the digest.
+    Do not store file contents in assessment metadata.
     """
+    pathspec = ["--", ".", f":(exclude,literal){excluded}"] if excluded else []
     digest = hashlib.sha256()
     try:
         head = git(root, "rev-parse", "--verify", "HEAD")
@@ -132,8 +179,12 @@ def code_snapshot(root: Path) -> str:
         ("diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv"),
         ("status", "--porcelain=v1", "-z", "--untracked-files=all"),
     ):
-        digest.update(subprocess.check_output(["git", "-C", str(root), *args]))
+        digest.update(
+            subprocess.check_output(["git", "-C", str(root), *args, *pathspec])
+        )
     for name in sorted(git_paths(root, "ls-files", "--others", "--exclude-standard")):
+        if name == excluded:
+            continue
         path = root / name
         digest.update(os.fsencode(name) + b"\0")
         if path.is_symlink():

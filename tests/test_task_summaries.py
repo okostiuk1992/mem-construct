@@ -61,6 +61,26 @@ class TaskSummaryTests(ProjectFixture):
         self.assertTrue(self.s.verdict_proposals()[0]["stale"])
         self.s.decide_verdict("old", "reject")
 
+    def test_catalog_edit_keeps_verdict_current(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        (self.root / ".memory/domains.json").write_text(
+            '{"version": 1, "domains": []}\n'
+        )
+        self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+        (self.root / "new.py").write_text("changed = True\n")
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+
+    def test_older_context_without_catalog_snapshot_compares_full_snapshot(self):
+        self.s.propose_outcome("old", True, "Checks pass.")
+        self.s.db.execute(
+            "UPDATE verdict_contexts SET code_snapshot_without_catalog=NULL"
+        )
+        self.assertFalse(self.s.verdict_proposals()[0]["stale"])
+        (self.root / ".memory/domains.json").write_text(
+            '{"version": 1, "domains": []}\n'
+        )
+        self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+
     def test_judge_context_preserves_snapshot_at_start(self):
         context = self.s.judge_evidence("old")["assessment_context"]
         (self.root / "new.py").write_text("changed = True\n")

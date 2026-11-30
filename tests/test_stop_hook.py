@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import os
 import sqlite3
 import sys
 from contextlib import closing
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -390,6 +392,54 @@ class AgentVerdictTests(StopHookFixture):
         self.assertFalse(pending["stale"])
         self.assertEqual(pending["evidence"], "Refined checks pass.")
         store.decide_verdict(review, "confirm")
+
+    def test_catalog_edit_after_commit_in_the_review_turn_keeps_proposal_current(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        review = self.requested_review()
+        store.propose_outcome(review, True, "Checks pass.")
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Billing")
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
+
+        (self.main / ".memory").mkdir()
+        (self.main / ".memory/domains.json").write_text(
+            '{"version": 1, "domains": []}\n'
+        )
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
+        (self.main / "billing.py").write_text("ROUND = 4\n")
+        self.assertTrue(store.verdict_proposals()[0]["stale"])
+
+    def test_committing_a_catalog_edit_keeps_proposal_current(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        (self.main / ".memory").mkdir()
+        catalog = self.main / ".memory/domains.json"
+        catalog.write_text('{"version": 1, "domains": []}\n')
+        review = self.requested_review()
+        store.propose_outcome(review, True, "Checks pass.")
+
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Billing and catalog")
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
+        catalog.write_text('{"version": 1, "domains": [{"id": "b"}]}\n')
+        git("-C", str(self.main), "commit", "-qam", "Catalog only")
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
+
+    def test_catalog_outside_the_repository_keeps_snapshots_available(self):
+        store = self.review_store()
+        outside = self.base / "platform-domains.json"
+        outside.write_text('{"version": 1, "domains": []}\n')
+        self.prompt()
+        self.change()
+        review = self.requested_review()
+        with patch.dict(os.environ, {"MEMORY_CATALOG": str(outside)}):
+            store.propose_outcome(review, True, "Checks pass.")
+            [pending] = store.verdict_proposals()
+            self.assertFalse(pending["snapshot_unavailable"])
+            self.assertFalse(pending["stale"])
 
     def test_followup_after_commit_opens_a_distinct_pending_review(self):
         store = self.review_store()

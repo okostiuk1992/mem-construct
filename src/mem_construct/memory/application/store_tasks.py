@@ -302,14 +302,13 @@ class TaskStore(CatalogStore):
             ):
                 return None
 
+            # A chat keeps one review until the user decides it. Later changes,
+            # also after a commit, refine that review instead of opening another.
             if latest:
                 decided = latest["decided"] or latest["status"] not in (None, "pending")
-                separate = (
-                    committed or decided or before["tree"] == before["committed_tree"]
-                )
                 review = (
                     self._create_followup_review(task, before["head"])
-                    if separate
+                    if decided
                     else latest["task"]
                 )
             else:
@@ -324,13 +323,7 @@ class TaskStore(CatalogStore):
                 decided = self.db.execute(
                     "SELECT 1 FROM outcomes WHERE task=?", (task,)
                 ).fetchone()
-                separate = decided or (
-                    proposal
-                    and (
-                        proposal["status"] != "pending"
-                        or before["tree"] == before["committed_tree"]
-                    )
-                )
+                separate = decided or (proposal and proposal["status"] != "pending")
                 review = (
                     self._create_followup_review(task, before["head"])
                     if separate

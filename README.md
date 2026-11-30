@@ -165,7 +165,7 @@ A verdict trains the recall policy, so an agent cannot record one directly. With
 
 The stop hook compares the repository contents at the start and end of each prompt. It asks for a verdict when those contents change. Staging, committing, or pushing the same files leaves the review queue unchanged.
 
-Follow-up edits to a pending change request an updated verdict. After the earlier change is committed or has a decision, a prompt that changes files opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary and verdict under the task ID in the stop reply.
+Follow-up edits to a pending change request an updated verdict, also after a commit. A conversation keeps one review until you decide its verdict. After that decision, a prompt that changes files opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary and verdict under the task ID in the stop reply.
 
 Verdict requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 

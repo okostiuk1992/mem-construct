@@ -446,7 +446,7 @@ class AgentVerdictTests(StopHookFixture):
             self.assertFalse(pending["snapshot_unavailable"])
             self.assertFalse(pending["stale"])
 
-    def test_followup_after_commit_opens_a_distinct_pending_review(self):
+    def test_changes_after_a_commit_refine_the_undecided_review(self):
         store = self.review_store()
         self.prompt()
         self.change()
@@ -457,32 +457,25 @@ class AgentVerdictTests(StopHookFixture):
         git("-C", str(self.main), "commit", "-qm", "Billing")
         self.prompt(turn="followup", text="Add shipping fees.")
         (self.main / "shipping.py").write_text("FEE = 3\n")
-        followup = self.requested_review("followup")
-        self.assertNotEqual(followup, original)
-        self.assertEqual(self.stop(turn_id="followup").stdout, "")
+        self.assertEqual(self.requested_review("followup"), original)
+        self.assertTrue(store.verdict_proposals()[0]["stale"])
         _, [reply] = self.tools(
             self.on,
             [
                 {
-                    "task": followup,
+                    "task": original,
                     "verdict": "pass",
-                    "evidence": "Shipping checks pass.",
+                    "evidence": "Billing and shipping checks pass.",
                 }
             ],
         )
         self.assertFalse(reply[0], reply[1])
-        tasks = {item["id"]: item for item in store.task_list()}
-        self.assertEqual(set(tasks), {original, followup})
-        self.assertEqual(tasks[followup]["first_query"], "Add shipping fees.")
-        for item in tasks.values():
-            self.assertFalse(item["chat_only"])
-            proposal = item["proposed_verdict"]
-            self.assertIsNotNone(proposal)
-            self.assertEqual(proposal["status"], "pending")
-            self.assertFalse(proposal["stale"])
+        [item] = store.task_list()
+        self.assertEqual(item["id"], original)
+        proposal = item["proposed_verdict"]
+        self.assertEqual((proposal["status"], proposal["stale"]), ("pending", False))
         store.decide_verdict(original, "confirm")
-        store.decide_verdict(followup, "confirm")
-        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+        self.assertEqual(store.report()["outcomes"]["judged"], 1)
 
     def test_followup_after_decision_preserves_the_earlier_outcome(self):
         store = self.review_store()

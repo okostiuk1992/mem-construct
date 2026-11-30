@@ -4,7 +4,6 @@ Each update replaces the entries that install owns where they are, and keeps the
 other entries of the file. A second install with the same Python changes nothing.
 """
 
-import json
 import os
 import shlex
 import shutil
@@ -13,10 +12,8 @@ import subprocess
 import sys
 import tomllib
 from contextlib import closing, nullcontext
-from dataclasses import dataclass
 from pathlib import Path
 
-import tomlkit
 
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
@@ -34,333 +31,35 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.workspace.infrastructure.settings import (
     DEFAULT_CATALOG,
     MACHINE_SETTINGS,
-    PROFILE_SETTINGS,
     PROFILES,
     SETTINGS_FILE,
     read_settings,
     settings_text,
 )
-
-# The MCP process needs the same memory settings as the hook, because follow-up
-# searches and verifications run there.
-FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
-BEGIN, END = "# BEGIN mem-construct\n", "# END mem-construct\n"
-HOOK_MARKER = "Recall verified project memory"
-STOP_MARKER = "Check for project memory to submit"
-PUSH_MARKER = "Check for project memory to review"
-# The hook entries that install owns, by event. Each status message marks its entry.
-HOOK_MARKERS = {
-    "UserPromptSubmit": HOOK_MARKER,
-    "Stop": STOP_MARKER,
-    "PostToolUse": PUSH_MARKER,
-}
-# The tool that each tool event of install watches. Both agents name the shell Bash.
-HOOK_MATCHERS = {"PostToolUse": "Bash"}
-# The name of the MCP server in the agent configuration. Agents show its tools under it.
-SERVER = "mem-construct"
-MCP_ARGS = ["-m", "mem_construct.cli", "mcp"]
-# Claude Code may start the server without the parent environment. The marker names
-# the .mcp.json entry that install owns. An empty MEMORY_STATE selects the default store.
-INSTALL_MARK = "MEM_CONSTRUCT_INSTALL"
-CLAUDE_SERVER_ENV = {"MEMORY_STATE": "${MEMORY_STATE:-}", INSTALL_MARK: "managed"}
-# The command of every hook that install writes contains this text.
-HOOK_COMMAND = "mem_construct.cli hook"
-
-
-def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
-    return (
-        isinstance(entry, dict)
-        and entry.get("statusMessage") == HOOK_MARKERS[event]
-        and isinstance(entry.get("command"), str)
-        and HOOK_COMMAND in entry["command"]
-    )
-
-
-def is_managed_server(entry: object) -> bool:
-    env = entry.get("env") if isinstance(entry, dict) else None
-    return isinstance(env, dict) and env.get(INSTALL_MARK) == "managed"
-
-
-def json_object(path: Path) -> dict:
-    data = json.loads(path.read_text()) if path.exists() else {}
-    if not isinstance(data, dict):
-        raise ValueError(f"{path} is not a JSON object.")
-    return data
-
-
-def current_text(path: Path) -> str | None:
-    """Return the file as it is. Removal that finds no owned entry changes nothing."""
-    return path.read_text() if path.exists() else None
-
-
-def json_text(doc: dict) -> str | None:
-    """Return the file text, or None to remove a file that holds nothing."""
-    return json.dumps(doc, indent=2) + "\n" if doc else None
-
-
-def marked_blocks(path: Path, text: str) -> list[tuple[int, int, str]]:
-    """Return the start, the stop, and the inner text of each block that install wrote.
-
-    The blocks are in the order of the file.
-    """
-    blocks = []
-    start = text.find(BEGIN)
-    while start >= 0:
-        stop = text.find(END, start)
-        if stop < 0:
-            raise ValueError(f"{path} has '{BEGIN.strip()}' without '{END.strip()}'.")
-        blocks.append((start, stop + len(END), text[start + len(BEGIN) : stop]))
-        start = text.find(BEGIN, stop)
-    return blocks
-
-
-def codex_server_text(path: Path, remove: bool) -> str | None:
-    text = path.read_text() if path.exists() else ""
-    blocks = marked_blocks(path, text)
-    if remove and not blocks:
-        return current_text(path)
-
-    rest = text
-    for begin, stop, _ in reversed(blocks):
-        rest = rest[:begin] + rest[stop:]
-    servers = tomllib.loads(rest).get("mcp_servers", {})
-    if not isinstance(servers, dict):
-        raise ValueError(f"{path} has an invalid mcp_servers table.")
-    if not remove and SERVER in servers:
-        raise ValueError(f"{path} has another {SERVER} MCP server.")
-
-    block = ""
-    if not remove:
-        block = (
-            BEGIN
-            + "# This server runs locally over stdio.\n"
-            + f"[mcp_servers.{SERVER}]\ncommand = "
-            + json.dumps(sys.executable)
-            + "\nargs = "
-            + json.dumps(MCP_ARGS)
-            + "\nenv_vars = "
-            + json.dumps(list(FORWARDED))
-            + '\ntools.update_task_summary.approval_mode = "approve"\n'
-            + 'tools.propose_verdict.approval_mode = "approve"\n'
-            + END
-        )
-
-    if blocks:
-        # The first block keeps its place. A second block from a merge goes away.
-        first = blocks[0][0]
-        new = rest[:first] + block + rest[first:]
-    else:
-        new = (text.rstrip("\n") + "\n\n" if text.strip() else "") + block
-
-    tomllib.loads(new)
-    return new if new.strip() else None
-
-
-def claude_server_text(path: Path, remove: bool) -> str | None:
-    """Install owns only the entries with its marker. Another entry with the server name
-    is a conflict on install. An entry without the marker stays on removal."""
-    doc = json_object(path)
-    servers = doc.get("mcpServers", {})
-    if not isinstance(servers, dict):
-        raise ValueError(f"{path} has an invalid mcpServers object.")
-
-    owned = [name for name in (SERVER,) if is_managed_server(servers.get(name))]
-    if remove and not owned:
-        return current_text(path)
-    if SERVER in servers and SERVER not in owned:
-        raise ValueError(f"{path} has another {SERVER} MCP server.")
-
-    entry = {
-        "command": sys.executable,
-        "args": MCP_ARGS,
-        "env": dict(CLAUDE_SERVER_ENV),
-    }
-
-    kept: dict[str, object] = {}
-    for name, value in servers.items():
-        if name not in owned:
-            kept[name] = value
-        elif not remove and SERVER not in kept:
-            # The new entry takes the place of the first entry that install owns.
-            kept[SERVER] = entry
-    if not remove and SERVER not in kept:
-        kept[SERVER] = entry
-
-    if kept:
-        doc["mcpServers"] = kept
-    else:
-        doc.pop("mcpServers", None)
-    return json_text(doc)
-
-
-@dataclass(frozen=True)
-class Agent:
-    hook_file: str
-    server_file: str
-    # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
-    # CLAUDE_PROJECT_DIR, the folder where the session started.
-    hook_args: tuple[str, ...] = ()
-    # The permission rule that limits the PostToolUse hook to a push. Codex has no
-    # such filter, so its hook runs after each shell command and checks the command.
-    push_filter: str | None = None
-
-
-AGENT_FILES = {
-    "codex": Agent(".codex/hooks.json", ".codex/config.toml"),
-    "claude": Agent(
-        ".claude/settings.local.json",
-        ".mcp.json",
-        ("--host", "claude"),
-        "Bash(git push *)",
-    ),
-}
-AGENTS = tuple(AGENT_FILES)
-
-
-def memory_hook(agent: str, event: str) -> dict[str, object]:
-    command = [sys.executable, "-m", "mem_construct.cli", "hook"]
-    entry: dict[str, object] = {
-        "type": "command",
-        "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
-        "statusMessage": HOOK_MARKERS[event],
-        "timeout": 15,
-    }
-    push_filter = AGENT_FILES[agent].push_filter
-    if event == "PostToolUse" and push_filter:
-        entry["if"] = push_filter
-    return entry
-
-
-def owns_event(doc: dict, event: str) -> bool:
-    hooks = doc.get("hooks")
-    groups = hooks.get(event) if isinstance(hooks, dict) else None
-    return isinstance(groups, list) and any(
-        is_memory_hook(h, event)
-        for g in groups
-        if isinstance(g, dict) and isinstance(g.get("hooks"), list)
-        for h in g["hooks"]
-    )
-
-
-def place_hook(path: Path, hooks: dict, event: str, agent: str, remove: bool) -> None:
-    """Replace or remove the memory hook of one event in the hooks object."""
-    if remove and event not in hooks:
-        return
-
-    groups = hooks.setdefault(event, [])
-    if not isinstance(groups, list) or not all(
-        isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
-    ):
-        raise ValueError(f"{path} has an invalid {event} hook list.")
-    replacement = memory_hook(agent, event)
-    matcher = HOOK_MATCHERS.get(event)
-    placed = remove
-    empty_groups = []
-    for group_index, group in enumerate(groups):
-        entries = group.get("hooks", [])
-        obsolete = []
-        for index, entry in enumerate(entries):
-            if not is_memory_hook(entry, event):
-                continue
-            if placed:
-                obsolete.append(index)
-            else:
-                if matcher is not None and group.get("matcher") != matcher:
-                    if not all(is_memory_hook(hook, event) for hook in entries):
-                        raise ValueError(
-                            f"{path} has a shared {event} group with a different matcher. "
-                            f"Move the memc hook to a separate group with matcher {matcher!r}."
-                        )
-                    group["matcher"] = matcher
-                if entry != replacement:
-                    del entries[index]
-                    entries.insert(index, replacement)
-                placed = True
-        for index in reversed(obsolete):
-            del entries[index]
-        if obsolete and not entries:
-            empty_groups.append(group_index)
-    for index in reversed(empty_groups):
-        del groups[index]
-
-    if not placed:
-        new_group: dict[str, object] = {"hooks": [replacement]}
-        if matcher is not None:
-            new_group["matcher"] = matcher
-        groups.append(new_group)
-    if empty_groups and not groups:
-        del hooks[event]
-
-
-def hook_object(path: Path, doc: dict) -> dict:
-    hooks = doc.get("hooks", {})
-    if not isinstance(hooks, dict):
-        raise ValueError(f"{path} has an invalid hooks object.")
-    return hooks
-
-
-def update_hooks(path: Path, doc: dict, agent: str, remove: bool) -> bool:
-    if remove and not any(owns_event(doc, event) for event in HOOK_MARKERS):
-        return False
-    hooks = hook_object(path, doc)
-    if "hooks" not in doc:
-        doc["hooks"] = hooks
-        hooks = doc["hooks"]
-    for event in HOOK_MARKERS:
-        place_hook(path, hooks, event, agent, remove)
-    if not hooks:
-        del doc["hooks"]
-    return True
-
-
-def hook_text(path: Path, agent: str, remove: bool, doc: dict) -> str | None:
-    if update_hooks(path, doc, agent, remove):
-        return json_text(doc)
-    return current_text(path)
-
-
-def codex_integration(
-    server: Path, hooks: Path, remove: bool
-) -> dict[Path, str | None]:
-    config = codex_server_text(server, remove)
-    toml = tomllib.loads(config or "")
-    inline = any(
-        groups
-        for event, groups in hook_object(server, toml).items()
-        if event != "state"
-    )
-    standalone = json_object(hooks)
-    if not remove and inline and any(hook_object(hooks, standalone).values()):
-        raise ValueError(
-            f"{server} and {hooks} both define Codex hooks. "
-            "Keep the hook definitions in one file before installing."
-        )
-
-    if inline:
-        doc = tomlkit.parse(config or "")
-        if update_hooks(server, doc, "codex", remove):
-            updated = doc.as_string()
-            if tomllib.loads(updated) != toml:
-                config = updated if updated.strip() else None
-
-    files = {server: config}
-    if remove or not inline:
-        files[hooks] = hook_text(hooks, "codex", remove, standalone)
-    return files
-
-
-def unchanged(path: Path, text: str | None) -> bool:
-    if not path.exists():
-        return text is None
-    if text is None:
-        return False
-    old = path.read_text()
-    if old == text or path.suffix != ".json":
-        return old == text
-    try:
-        return json.loads(old) == json.loads(text)
-    except ValueError:
-        return False
+from mem_construct.agents.infrastructure.install_common import (
+    BEGIN,
+    END,
+    HOOK_MARKERS,
+    SERVER,
+    json_object,
+    current_text,
+    marked_blocks,
+    AGENT_FILES,
+    AGENTS,
+    owns_event,
+    hook_text,
+    unchanged,
+)
+from mem_construct.agents.infrastructure.install_claude import (
+    is_managed_server,
+    claude_server_text,
+)
+from mem_construct.agents.infrastructure.install_codex import codex_integration
+from mem_construct.agents.infrastructure.install_git_hooks import (
+    GIT_HOOKS,
+    hooks_folder,
+    hook_writes,
+)
 
 
 def integration(
@@ -655,72 +354,6 @@ def command_state(agents: tuple[str, ...]) -> dict[str, object]:
         if hint:
             return {"command_on_path": False, "command_hint": hint}
     return {"command_on_path": True}
-
-
-# The reminder hook prints what waits for the user after a pull, after a branch
-# change, and before a push. It reads the store and the catalog only. It never runs
-# a check. It never blocks the push, because the store does not go with the push.
-HOOK_SIGNATURE = "# mem-construct reminder hook"
-GIT_HOOKS = ("post-merge", "post-checkout", "pre-push")
-
-
-def hooks_folder(project: str | Path) -> tuple[Path, bool]:
-    """Return the hooks folder, and whether it is in the Git folder of the repository.
-
-    Outside it, core.hooksPath points into the worktree, where the hooks are team
-    files, or to a folder that other repositories share. Install never writes there.
-    """
-    folder = Path(
-        git(project, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-    )
-    common = Path(
-        git(project, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    )
-    return folder, folder.resolve().is_relative_to(common.resolve())
-
-
-def hook_script(name: str) -> str:
-    # post-checkout gets 1 as its third argument for a branch change, 0 for files.
-    guard = '[ "$3" = "1" ] || exit 0\n' if name == "post-checkout" else ""
-    command = shlex.join([sys.executable, "-m", "mem_construct.cli"])
-    return (
-        "#!/bin/sh\n"
-        f"{HOOK_SIGNATURE}. `mem-construct uninstall` removes it.\n"
-        + guard
-        + f'{command} --project "$(git rev-parse --show-toplevel)" remind || true\n'
-    )
-
-
-# Install adds the Git hooks by default, so each refusal names the way to skip them.
-SKIP_GIT_HOOKS = "Or use --no-git-hooks to skip the reminder hooks."
-
-
-def hook_writes(project: str | Path, remove: bool) -> list[tuple[Path, str | None]]:
-    """Plan the hook files. Refuse to replace a hook that install did not write."""
-    folder, owned_folder = hooks_folder(project)
-    if not owned_folder:
-        if remove:
-            # Install never writes outside the Git folder, so there is nothing to remove.
-            return []
-        raise ValueError(
-            f"core.hooksPath points to {folder}. Add the reminder there yourself. "
-            + SKIP_GIT_HOOKS
-        )
-    writes: list[tuple[Path, str | None]] = []
-    for name in GIT_HOOKS:
-        path = folder / name
-        current = path.read_text(errors="replace") if path.is_file() else ""
-        owned = HOOK_SIGNATURE in current
-        if path.exists() and not owned:
-            if remove:
-                continue
-            raise ValueError(
-                f"{path} exists. Add the reminder to it yourself. " + SKIP_GIT_HOOKS
-            )
-        text = None if remove else hook_script(name)
-        if not unchanged(path, text):
-            writes.append((path, text))
-    return writes
 
 
 def write_or_restore(writes: list[tuple[Path, str | None]]) -> None:

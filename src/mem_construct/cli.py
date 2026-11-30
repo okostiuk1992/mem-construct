@@ -29,8 +29,8 @@ from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_R
 from mem_construct.embedding.infrastructure.worker import worker
 
 from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
+from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.agents.infrastructure.install import (
-    AGENTS,
     COMMAND_NAMES,
     agent_paths,
     catalog_warnings,

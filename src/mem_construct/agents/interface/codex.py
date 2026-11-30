@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
-from mem_construct.agents.infrastructure.install import FORWARDED, SERVER
+from mem_construct.agents.infrastructure.install_common import FORWARDED, SERVER
 from mem_construct.memory.application.store import Store
 
 MODEL = "gpt-6.2-sol"

@@ -11,7 +11,7 @@ from mem_construct.agents.interface.hooks import (
     compact_json,
     has_rule,
 )
-from mem_construct.agents.infrastructure.install import SERVER
+from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,
     apply_settings,

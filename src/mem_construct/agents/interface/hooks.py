@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TypedDict, TypeGuard
 
 from mem_construct.classification.domain.catalog import classify, issue_key
-from mem_construct.agents.infrastructure.install import SERVER
+from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,

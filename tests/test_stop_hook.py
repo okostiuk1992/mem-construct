@@ -11,7 +11,7 @@ from mcp.client.stdio import stdio_client
 
 from test_repository_install import RepositoryFixture, git, mcp_calls
 
-from mem_construct.agents.infrastructure.install import (
+from mem_construct.agents.infrastructure.install_common import (
     HOOK_MARKER,
     PUSH_MARKER,
     STOP_MARKER,

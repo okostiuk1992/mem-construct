@@ -294,8 +294,8 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     if draft and task is not None and store.has_task(task):
         store.record_summary_push(task)
         lines.append(
-            "Codex drafts a summary of this conversation when the turn ends. "
-            "Apply it on the Task verdicts page."
+            "Codex drafts a summary of this conversation when the turn ends, "
+            "or after a draft that still runs. Apply it on the Task verdicts page."
         )
     return " ".join(line for line in lines if line) or None
 
@@ -372,18 +372,25 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
     task = hook_task(payload["session_id"])
     project = hook_project(host, payload["cwd"])
     apply_settings(project)
-    draft = summary_on_push_setting()
     if not store_exists(project):
         # The prompt hook creates the store. Without it, there is no task.
         return None
 
-    store = Store(project, vectors=False)
-    reason = None if payload["stop_hook_active"] else stop_reason(store, task, payload)
-    # The draft starts after the agent saved its own summary update, so the user
-    # can apply it, and after the stop chose the review of this turn.
-    if reason is None and draft:
+    store = None
+    if not payload["stop_hook_active"]:
+        store = Store(project, vectors=False)
+        reason = stop_reason(store, task, payload)
+        # This stop chose the review of the turn. A push of the turn keeps it.
+        store.pin_summary_push(task, store.latest_review_task(task))
+        if reason is not None:
+            return reason
+
+    # The turn ends. The draft starts after the agent saved its own summary update,
+    # so the user can apply it. A bad setting fails only here, after the requests.
+    if summary_on_push_setting():
+        store = store or Store(project, vectors=False)
         start_pushed_summary_draft(store, project, task)
-    return reason
+    return None
 
 
 def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:

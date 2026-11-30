@@ -122,7 +122,7 @@ def agent_verdicts_setting() -> bool:
 
 
 def summary_on_push_setting() -> bool:
-    """Whether an agent push starts a Codex summary draft of its task.
+    """Whether an agent push starts a Codex summary draft when its turn ends.
 
     Codex receives the task evidence and transcripts. The user applies the draft.
     """

@@ -161,6 +161,31 @@ class TaskSummaryTests(ProjectFixture):
         self.s.save_summary_draft("old", later, summary(), 0, None)
         self.assertEqual(self.s.summary_draft("old")["status"], "ready")
 
+    def test_a_push_keeps_the_review_of_its_turn(self):
+        self.assertIsNone(self.s.pushed_review("old"))
+        self.s.record_summary_push("old")
+        self.s.pin_summary_push("old", "old")
+        # A later turn opens another review. The push still belongs to the first.
+        self.s.db.execute(
+            "INSERT INTO change_reviews(task,source_task,tree,turn_revision) VALUES('new','old','t',0)"
+        )
+        self.assertEqual(self.s.latest_review_task("old"), "new")
+        self.s.pin_summary_push("old", "new")
+        self.assertEqual(self.s.pushed_review("old"), "old")
+        self.s.clear_summary_push("old")
+        # A push without a pinned review goes to the latest review.
+        self.s.record_summary_push("old")
+        self.assertEqual(self.s.pushed_review("old"), "new")
+
+    def test_older_summary_pushes_get_a_review_column(self):
+        self.s.db.executescript(
+            """DROP TABLE summary_pushes;
+            CREATE TABLE summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id));
+            INSERT INTO summary_pushes(task) VALUES('old');"""
+        )
+        with closing(Store(self.root, vectors=False)) as reopened:
+            self.assertEqual(reopened.pushed_review("old"), "old")
+
     def test_judge_context_preserves_snapshot_at_start(self):
         context = self.s.judge_evidence("old")["assessment_context"]
         (self.root / "new.py").write_text("changed = True\n")

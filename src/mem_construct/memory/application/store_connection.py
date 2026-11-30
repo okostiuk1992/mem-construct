@@ -19,6 +19,7 @@ from mem_construct.embedding.infrastructure.embedder import (
 from mem_construct.memory.infrastructure.database import (
     SCHEMA,
     VECTOR_SCHEMA,
+    migrate_summary_pushes,
     migrate_verdict_contexts,
     migrate_review_versions,
     migrate_record_revisions,
@@ -81,6 +82,7 @@ class StoreConnection:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
         migrate_verdict_contexts(self.db)
+        migrate_summary_pushes(self.db)
         migrate_review_versions(self.db)
         migrate_record_revisions(self.db)
         migrate_record_ids(self.db)

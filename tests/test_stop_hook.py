@@ -548,7 +548,13 @@ class AgentVerdictTests(StopHookFixture):
             time.sleep(0.2)
         self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
         self.assertIsNone(store.summary_draft(original))
-        self.assertFalse(store.has_summary_push("s1"))
+        self.assertIsNone(store.pushed_review("s1"))
+
+    def test_a_bad_push_setting_keeps_the_stop_requests(self):
+        self.prompt()
+        self.change()
+        run = self.stop(env={**self.on, "MEMORY_SUMMARY_ON_PUSH": "yes"})
+        self.assertIn("propose_verdict tool once", json.loads(run.stdout)["reason"])
 
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()

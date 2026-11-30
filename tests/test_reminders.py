@@ -345,18 +345,18 @@ class PushHookTests(RepositoryFixture):
             "Codex drafts a summary of this conversation when the turn ends",
             json.loads(run.stdout)["systemMessage"],
         )
-        self.assertTrue(store.has_summary_push("s1"))
+        self.assertEqual(store.pushed_review("s1"), "s1")
         self.assertIsNone(store.summary_draft("s1"))
 
         # A turn end during an active draft keeps the push for a later turn end.
         active = store.claim_summary_draft("s1")
         self.assertEqual(self.turn_end(env).returncode, 0)
-        self.assertTrue(store.has_summary_push("s1"))
+        self.assertEqual(store.pushed_review("s1"), "s1")
         store.discard_summary_draft("s1", active)
 
         run = self.turn_end(env)
         self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
-        self.assertFalse(store.has_summary_push("s1"))
+        self.assertIsNone(store.pushed_review("s1"))
         deadline = time.monotonic() + 30
         while (store.summary_draft("s1") or {}).get("status") != "ready":
             self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))

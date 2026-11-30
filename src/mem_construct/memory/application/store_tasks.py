@@ -274,10 +274,7 @@ class TaskStore(CatalogStore):
             if current != before:
                 return None
             latest = self.db.execute(
-                """SELECT r.*,p.status,o.task IS NOT NULL AS decided
-                FROM change_reviews r LEFT JOIN proposed_outcomes p ON p.task=r.task
-                LEFT JOIN outcomes o ON o.task=r.task
-                WHERE r.source_task=? ORDER BY r.rowid DESC LIMIT 1""",
+                "SELECT * FROM change_reviews WHERE source_task=? ORDER BY rowid DESC LIMIT 1",
                 (task,),
             ).fetchone()
 
@@ -305,28 +302,23 @@ class TaskStore(CatalogStore):
             # A chat keeps one review until the user decides it. Later changes,
             # also after a commit, refine that review instead of opening another.
             if latest:
-                decided = latest["decided"] or latest["status"] not in (None, "pending")
                 review = (
                     self._create_followup_review(task, before["head"])
-                    if decided
+                    if self._review_decided(latest["task"])
                     else latest["task"]
                 )
             else:
                 proposal = self.db.execute(
-                    """SELECT p.status,c.turn_revision FROM proposed_outcomes p
+                    """SELECT c.turn_revision FROM proposed_outcomes p
                     LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
                     (task,),
                 ).fetchone()
                 # An older client can propose before the stop hook asks.
                 if proposal and proposal["turn_revision"] == before["revision"]:
                     return None
-                decided = self.db.execute(
-                    "SELECT 1 FROM outcomes WHERE task=?", (task,)
-                ).fetchone()
-                separate = decided or (proposal and proposal["status"] != "pending")
                 review = (
                     self._create_followup_review(task, before["head"])
-                    if separate
+                    if self._review_decided(task)
                     else task
                 )
 
@@ -390,6 +382,16 @@ class TaskStore(CatalogStore):
         return (
             self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
             is not None
+        )
+
+    def _review_decided(self, review: str) -> bool:
+        """Whether the user decided a review: a verdict, or a proposal not pending."""
+        return bool(
+            self.db.execute(
+                """SELECT EXISTS(SELECT 1 FROM outcomes WHERE task=?)
+                OR EXISTS(SELECT 1 FROM proposed_outcomes WHERE task=? AND status!='pending')""",
+                (review, review),
+            ).fetchone()[0]
         )
 
     def _head_follows(self, start: str, head: str) -> bool:

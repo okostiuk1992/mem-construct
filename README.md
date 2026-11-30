@@ -163,9 +163,9 @@ A submission is a candidate, so it waits for `review` like other candidates. The
 
 A verdict trains the recall policy, so an agent cannot record one directly. With `MEMORY_AGENT_VERDICTS=on`, the MCP server adds the `propose_verdict` tool. An agent proposes pass or fail for a task, with evidence and an optional check command. Prefer an independent subagent as the judge. It reads the diff, the test output, and the requirements.
 
-The stop hook compares the repository contents at the start and end of each prompt. It asks for a verdict when those contents change. Staging, committing, or pushing the same files leaves the review queue unchanged.
+The stop hook asks for a verdict at the end of a prompt that commits changed contents. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no verdict. A change that you commit outside the conversation also requests none. Use `request` or the **Task verdicts** page for it.
 
-Follow-up edits to a pending change request an updated verdict, also after a commit. A conversation keeps one review until you decide its verdict. After that decision, a prompt that changes files opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary and verdict under the task ID in the stop reply.
+A later commit to a pending change requests an updated verdict. A conversation keeps one review until you decide its verdict. After that decision, a prompt that commits new changes opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary and verdict under the task ID in the stop reply.
 
 Verdict requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 

@@ -255,17 +255,27 @@ class TaskStore(CatalogStore):
     def claim_change_review(
         self, task: str, session: str, turn: str | None
     ) -> str | None:
-        """Request one assessment for a changed tree at the end of a turn."""
+        """Request one assessment at the end of a turn that committed a changed tree.
+
+        A turn that adds no commit requests nothing. Its changes wait for the turn
+        that commits them. A commit of the contents that preceded the task, or of
+        the reviewed contents, requests nothing.
+        """
         before = self._latest_review_turn(task, session)
         if before is not None and turn is not None and before["turn"] != turn:
             return None
         if before is None or before["tree"] is None:
+            # An older client records no turn contents. The task commits stand in.
+            if not self.has_task_commits(task):
+                return None
             return task if self.claim_verdict_reminder(task) else None
         if before["requested"]:
             return None
 
         after = worktree_content(self.root)
-        if not self._head_follows(before["head"], after.head):
+        if after.head == before["head"] or not self._head_follows(
+            before["head"], after.head
+        ):
             return None
 
         with self.db:
@@ -294,9 +304,10 @@ class TaskStore(CatalogStore):
                             (committed, latest["task"]),
                         )
 
-            if before["tree"] == after.tree or (
-                latest and latest["tree"] == after.tree
-            ):
+            reviewed_tree = (
+                latest["tree"] if latest else self._first_turn_tree(task, session)
+            )
+            if reviewed_tree == after.tree:
                 return None
 
             # A chat keeps one review until the user decides it. Later changes,
@@ -339,6 +350,16 @@ class TaskStore(CatalogStore):
                 (session, before["turn"]),
             )
         return review
+
+    def _first_turn_tree(self, task: str, session: str) -> str | None:
+        """Return the contents that preceded the first recorded turn of the task."""
+        row = self.db.execute(
+            """SELECT r.tree FROM host_turns h
+            JOIN review_turns r ON r.session=h.session AND r.turn=h.turn
+            WHERE h.task=? AND h.session=? ORDER BY h.rowid LIMIT 1""",
+            (task, session),
+        ).fetchone()
+        return row["tree"] if row else None
 
     def claim_commit_summary(
         self, task: str, session: str, turn: str | None

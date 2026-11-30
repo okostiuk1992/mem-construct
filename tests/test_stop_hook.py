@@ -75,6 +75,10 @@ class StopHookFixture(RepositoryFixture):
     def change(self) -> None:
         (self.main / "billing.py").write_text("ROUND = 2\n")
 
+    def commit(self, message: str = "Billing") -> None:
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-q", "-m", message)
+
 
 class StopHookTests(StopHookFixture):
     def test_reminds_once_after_a_change_without_a_submission(self):
@@ -99,10 +103,6 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(submit.returncode, 0, submit.stderr)
         self.change()
         self.assertEqual(self.stop().stdout, "")
-
-    def commit(self, message: str = "Billing") -> None:
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-q", "-m", message)
 
     def test_reminds_once_after_the_task_committed_its_change(self):
         self.prompt()
@@ -133,6 +133,7 @@ class StopHookTests(StopHookFixture):
     def test_both_requests_are_on_by_default_and_each_can_be_off(self):
         self.prompt(env=self.env)
         self.change()
+        self.commit()
         reason = json.loads(self.stop(env=self.env).stdout)["reason"]
         self.assertIn("submit tool", reason)
         self.assertIn("propose_verdict tool", reason)
@@ -317,9 +318,12 @@ class AgentVerdictTests(StopHookFixture):
 
         return asyncio.run(exercise())
 
-    def test_asks_once_for_a_verdict_after_a_change(self):
+    def test_asks_once_for_a_verdict_after_a_commit(self):
         self.prompt()
         self.change()
+        # A change without a commit requests no verdict.
+        self.assertEqual(self.stop().stdout, "")
+        self.commit()
         reply = json.loads(self.stop().stdout)
         self.assertIn("propose_verdict tool once with task s1", reply["reason"])
         self.assertNotIn("submit tool", reply["reason"])
@@ -329,6 +333,7 @@ class AgentVerdictTests(StopHookFixture):
         both = {**self.on, "MEMORY_SUBMIT_REMINDER": "on"}
         self.prompt(env=both)
         self.change()
+        self.commit()
         reason = json.loads(self.stop(env=both).stdout)["reason"]
         self.assertIn("submit tool", reason)
         self.assertIn("propose_verdict tool", reason)
@@ -367,6 +372,7 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         self.prompt()
         self.change()
+        self.commit()
         review = self.requested_review()
         self.assertEqual(review, "s1")
         store.propose_outcome(review, True, "First checks pass.")
@@ -374,6 +380,7 @@ class AgentVerdictTests(StopHookFixture):
 
         self.prompt(turn="refinement", text="Refine billing rounding.")
         (self.main / "billing.py").write_text("ROUND = 3\n")
+        self.commit("Refine billing")
         self.assertEqual(self.requested_review("refinement"), review)
         self.assertEqual(self.stop(turn_id="refinement").stdout, "")
         self.assertTrue(store.verdict_proposals()[0]["stale"])
@@ -383,9 +390,9 @@ class AgentVerdictTests(StopHookFixture):
                 review, False, "Old checks failed.", assessment_context=original_context
             )
 
-        self.prompt(turn="commit", text="Commit this change.")
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "Billing")
+        # A commit of the reviewed contents asks only for the summary.
+        self.prompt(turn="commit", text="Record the release note.")
+        git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "Note")
         self.assertIn(
             f"update the summary for task {review} with the commits",
             json.loads(self.stop(turn_id="commit").stdout)["reason"],
@@ -405,10 +412,9 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         self.prompt()
         self.change()
+        self.commit()
         review = self.requested_review()
         store.propose_outcome(review, True, "Checks pass.")
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "Billing")
         self.assertFalse(store.verdict_proposals()[0]["stale"])
 
         (self.main / ".memory").mkdir()
@@ -416,9 +422,9 @@ class AgentVerdictTests(StopHookFixture):
             '{"version": 1, "domains": []}\n'
         )
         self.assertFalse(store.verdict_proposals()[0]["stale"])
-        # A new size avoids a racily clean index entry after the commit.
+        # The review covers its commit. A later edit waits for its own commit.
         (self.main / "billing.py").write_text("ROUND = 40\n")
-        self.assertTrue(store.verdict_proposals()[0]["stale"])
+        self.assertFalse(store.verdict_proposals()[0]["stale"])
 
     def test_committing_a_catalog_edit_keeps_proposal_current(self):
         store = self.review_store()
@@ -427,11 +433,9 @@ class AgentVerdictTests(StopHookFixture):
         (self.main / ".memory").mkdir()
         catalog = self.main / ".memory/domains.json"
         catalog.write_text('{"version": 1, "domains": []}\n')
+        self.commit("Billing and catalog")
         review = self.requested_review()
         store.propose_outcome(review, True, "Checks pass.")
-
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "Billing and catalog")
         self.assertFalse(store.verdict_proposals()[0]["stale"])
         catalog.write_text('{"version": 1, "domains": [{"id": "b"}]}\n')
         git("-C", str(self.main), "commit", "-qam", "Catalog only")
@@ -443,6 +447,7 @@ class AgentVerdictTests(StopHookFixture):
         outside.write_text('{"version": 1, "domains": []}\n')
         self.prompt()
         self.change()
+        self.commit()
         review = self.requested_review()
         with patch.dict(os.environ, {"MEMORY_CATALOG": str(outside)}):
             store.propose_outcome(review, True, "Checks pass.")
@@ -454,13 +459,12 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         self.prompt()
         self.change()
+        self.commit()
         original = self.requested_review()
         store.propose_outcome(original, True, "Billing checks pass.")
-        # A user commit can occur outside the conversation.
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "Billing")
         self.prompt(turn="followup", text="Add shipping fees.")
         (self.main / "shipping.py").write_text("FEE = 3\n")
+        self.commit("Shipping")
         self.assertEqual(self.requested_review("followup"), original)
         self.assertTrue(store.verdict_proposals()[0]["stale"])
         _, [reply] = self.tools(
@@ -485,11 +489,13 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         self.prompt()
         self.change()
+        self.commit()
         original = self.requested_review()
         store.propose_outcome(original, True, "Original checks pass.")
         store.decide_verdict(original, "confirm")
         self.prompt(turn="followup", text="Add another rounding mode.")
         (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
+        self.commit("Rounding mode")
         followup = self.requested_review("followup")
         self.assertNotEqual(followup, original)
         store.propose_outcome(followup, False, "The new test fails.")
@@ -503,6 +509,7 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         self.prompt()
         self.change()
+        self.commit()
         original = self.requested_review()
         store.propose_outcome(original, True, "Original checks pass.")
         store.decide_verdict(original, "confirm")
@@ -518,9 +525,10 @@ class AgentVerdictTests(StopHookFixture):
             "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
         }
 
-        # The turn changes files and pushes before the stop opens its review.
+        # The turn commits and pushes before the stop opens its review.
         self.prompt(turn="followup", text="Add another rounding mode.", env=env)
         (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
+        self.commit("Rounding mode")
         push = {
             "cwd": str(self.main),
             "session_id": "s1",
@@ -553,6 +561,7 @@ class AgentVerdictTests(StopHookFixture):
     def test_a_bad_push_setting_keeps_the_stop_requests(self):
         self.prompt()
         self.change()
+        self.commit()
         run = self.stop(env={**self.on, "MEMORY_SUMMARY_ON_PUSH": "yes"})
         self.assertIn("propose_verdict tool once", json.loads(run.stdout)["reason"])
 
@@ -566,6 +575,19 @@ class AgentVerdictTests(StopHookFixture):
         store = self.review_store()
         store.propose_outcome(review, True, "Billing checks pass.")
         self.assertFalse(store.verdict_proposals()[0]["stale"])
+
+    def test_changes_wait_for_the_turn_that_commits_them(self):
+        self.prompt()
+        self.change()
+        self.assertEqual(self.stop().stdout, "")
+        self.prompt(turn="edit", text="Round to three places.")
+        (self.main / "billing.py").write_text("ROUND = 3\n")
+        self.assertEqual(self.stop(turn_id="edit").stdout, "")
+
+        self.prompt(turn="commit", text="Commit this change.")
+        self.commit()
+        self.assertEqual(self.requested_review("commit"), "s1")
+        self.assertEqual(self.stop(turn_id="commit").stdout, "")
 
     def test_commit_of_a_preexisting_worktree_change_opens_no_review(self):
         self.change()

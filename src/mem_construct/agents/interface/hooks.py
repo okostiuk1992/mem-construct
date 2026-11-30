@@ -364,8 +364,8 @@ def has_changes(root: Path) -> bool:
 def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
-    The submit reminder goes once per task. A verdict request follows a changed
-    review snapshot. The hook asks nothing in a continuation that a stop hook
+    The submit reminder goes once per task. A verdict request follows a turn that
+    commits changed contents. The hook asks nothing in a continuation that a stop hook
     started. When the turn ends, a push in it starts the summary draft.
     """
     payload = parse_stop_request(request)

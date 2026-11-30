@@ -9,7 +9,9 @@ from pathlib import Path
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
     def run_frontend(self, assertions: str) -> None:
-        source = Path(__file__).parents[1] / "src/mem_construct/ui-static/app.js"
+        source = (
+            Path(__file__).parents[1] / "src/mem_construct/ui/interface/static/app.js"
+        )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""}});

@@ -1,50 +1,29 @@
-"""Serve a local web UI that manages the stores of the repositories on this machine.
-
-The server binds to 127.0.0.1. Each session has a random token in the URL path, and
-each request must carry it. The server refuses a request whose Host or Origin header
-names another server. A check runs only after the user confirmed its argument list.
-"""
+"""Route the HTTP requests of the web UI and format the responses."""
 
 import hmac
 import json
-import os
-import secrets
 import shlex
 import sqlite3
 import subprocess
-import threading
 import time
-import webbrowser
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from importlib import resources
 from pathlib import Path
-from typing import Any, TypeVar, TypedDict
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from mem_construct.memory.application.checks import accept_check
-from mem_construct.workspace.infrastructure.project import (
-    PROJECT_FILE,
-    STORE_DIGEST,
-    STORE_FILE,
-    read_project,
-    store_digest,
-)
 from mem_construct.memory.domain.records import (
     KINDS,
     STATUSES,
-    RecordImprovement,
     RecordChangedError,
 )
 from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
-    apply_settings,
     judge_codex_setting,
 )
 from mem_construct.agents.application.summarize_task import (
-    PreparedSummary,
     prepare_summary,
 )
 from mem_construct.agents.infrastructure.summary import run_summary_generation
@@ -63,7 +42,6 @@ from mem_construct.agents.application.judge_verdict import (
 )
 from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
-    PreparedRecordReview,
     prepare_record_review,
     prepare_record_improvement,
     save_record_review,
@@ -76,13 +54,33 @@ from mem_construct.agents.infrastructure.judge import (
 from mem_construct.memory.application.store import (
     VERDICT_DECISIONS,
     ProposedReview,
-    Store,
     ProducedMemory,
     TaskListItem,
-    TaskSummary,
-    TaskSummaryContent,
 )
-from mem_construct.memory.infrastructure.database import store_summary
+
+from typing import TYPE_CHECKING
+from mem_construct.ui.infrastructure.check_runs import run_command
+from mem_construct.ui.infrastructure.projects import Project, list_projects
+from mem_construct.ui.interface.requests import (
+    HTTPProblem,
+    choice_value,
+    command_value,
+    find_record,
+    int_value,
+    matches,
+    scopes_value,
+    text_value,
+)
+from mem_construct.ui.interface.pending import (
+    CONFIRMATION_SECONDS,
+    PendingRecordAssistance,
+    PendingSummary,
+    PendingTaskDelete,
+)
+
+if TYPE_CHECKING:
+    # server.py imports this module, so import UIServer only for type checks.
+    from mem_construct.ui.interface.server import UIServer
 
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8",
@@ -100,14 +98,6 @@ BODY_MAX_BYTES = 64_000
 DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
 ALIAS_DECISIONS_MAX = 200
-SCOPES_MAX = 32
-# A check that runs longer than this stops, and the record stays as it was.
-CHECK_TIMEOUT_SECONDS = 900
-# The UI shows the end of the check output, where a test runner puts its summary.
-CHECK_OUTPUT_MAX_CHARS = 20_000
-# A confirmation is good for one run, within this time.
-CONFIRMATION_SECONDS = 600
-CONFIRMATIONS_MAX = 64
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page loads its fonts from Google Fonts, like docs/article.css. Without them,
 # the system fonts apply.
@@ -118,97 +108,6 @@ PAGE_POLICY = (
 )
 # The benchmark report runs in a sandbox with an opaque origin, so it cannot call the API.
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
-
-
-class HTTPProblem(Exception):
-    def __init__(
-        self,
-        status: HTTPStatus,
-        message: str,
-        *,
-        code: str | None = None,
-        recover: str | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.status = status
-        self.message = message
-        self.code = code
-        self.recover = recover
-
-
-class Project(TypedDict):
-    digest: str
-    name: str | None
-    root: str | None
-    available: bool
-    problem: str | None
-    records: dict[str, int]
-    pending_aliases: int
-    pending_verdicts: int
-
-
-class PendingConfirmation(TypedDict):
-    expires: float
-
-
-ConfirmationState = TypeVar("ConfirmationState", bound=PendingConfirmation)
-
-
-class PendingDelete(PendingConfirmation):
-    digest: str
-    memory: int
-    record_version: str
-    effects_version: str
-
-
-class PendingTaskDelete(PendingConfirmation):
-    digest: str
-    task: str
-    effects_version: str
-
-
-class PendingCheck(PendingConfirmation):
-    digest: str
-    memory: int
-    purpose: str
-    command: list[str]
-    record_version: str
-
-
-# A judge run has one subject: a task, or a candidate record.
-class PendingJudge(PendingConfirmation):
-    digest: str
-    task: str | None
-    memory: int | None
-
-
-class PendingProposal(TypedDict):
-    digest: str
-    expires: float
-    busy: bool
-
-
-ProposalState = TypeVar("ProposalState", bound=PendingProposal)
-
-
-class PendingSummary(PendingProposal):
-    task: str
-    prepared: PreparedSummary
-    current_summary: TaskSummary | None
-    codex: str
-    reassess: bool
-    proposal: TaskSummaryContent | None
-    result: dict[str, object] | None
-
-
-class PendingRecordAssistance(PendingProposal):
-    memory: int
-    mode: str
-    prepared: PreparedRecordReview
-    current_record: dict
-    codex: str
-    proposal: RecordImprovement | None
-    result: dict[str, object] | None
 
 
 def judge_preview(codex: str, prompt: str) -> dict[str, object]:
@@ -227,466 +126,8 @@ def judge_preview(codex: str, prompt: str) -> dict[str, object]:
     }
 
 
-def describe_project(folder: Path) -> Project:
-    """Describe one store folder. A store without a project record shows its digest."""
-    project = Project(
-        digest=folder.name,
-        name=None,
-        root=None,
-        available=False,
-        problem=None,
-        records={status: 0 for status in STATUSES},
-        pending_aliases=0,
-        pending_verdicts=0,
-    )
-
-    try:
-        record = read_project(folder)
-    except (OSError, ValueError) as exc:
-        record, project["problem"] = None, str(exc)
-    if record is not None:
-        project["name"], project["root"] = record["name"], record["root"]
-        if store_digest(Path(record["git_common_dir"])) != folder.name:
-            project["problem"] = (
-                "The project file names the Git folder of another store."
-            )
-        elif not Path(record["root"]).is_dir():
-            project["problem"] = "The repository folder does not exist."
-        else:
-            project["available"] = True
-    elif project["problem"] is None:
-        project["problem"] = (
-            "This store has no project record. The next task in its repository, "
-            "or memc install, records it."
-        )
-
-    try:
-        summary = store_summary(folder)
-    except sqlite3.Error as exc:
-        project["available"] = False
-        project["problem"] = f"Cannot read the store: {exc}"
-    else:
-        project["records"] = summary["by_status"]
-        project["pending_aliases"] = summary["pending_aliases"]
-        project["pending_verdicts"] = summary["pending_verdicts"]
-    return project
-
-
-def list_projects(state: Path) -> list[Project]:
-    """List each store folder that holds a store or a project record."""
-    if not state.is_dir():
-        return []
-    projects = [
-        describe_project(folder)
-        for folder in state.iterdir()
-        if folder.is_dir()
-        and STORE_DIGEST.fullmatch(folder.name)
-        and ((folder / STORE_FILE).exists() or (folder / PROJECT_FILE).exists())
-    ]
-    return sorted(
-        projects,
-        key=lambda p: (p["name"] is None, (p["name"] or "").casefold(), p["digest"]),
-    )
-
-
-def tail(output: bytes | str | None) -> str:
-    if output is None:
-        return ""
-    text = output.decode(errors="replace") if isinstance(output, bytes) else output
-    if len(text) <= CHECK_OUTPUT_MAX_CHARS:
-        return text
-    return "[earlier output omitted]\n" + text[-CHECK_OUTPUT_MAX_CHARS:]
-
-
-def run_command(command: list[str], root: Path) -> dict[str, Any]:
-    """Run a confirmed check without a shell. Return its exit code and its output."""
-    try:
-        done = subprocess.run(
-            command,
-            cwd=root,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=CHECK_TIMEOUT_SECONDS,
-        )
-    except subprocess.TimeoutExpired as exc:
-        return {
-            "exit_code": None,
-            "timed_out": True,
-            "output": tail(exc.output)
-            + f"\n[stopped after {CHECK_TIMEOUT_SECONDS} seconds]",
-        }
-    except OSError as exc:
-        return {"exit_code": None, "timed_out": False, "output": str(exc)}
-
-    return {
-        "exit_code": done.returncode,
-        "timed_out": False,
-        "output": tail(done.stdout),
-    }
-
-
-def text_value(body: dict, key: str, limit: int) -> str | None:
-    """Return a text field. An empty or blank value is None."""
-    value = body.get(key)
-    if value is None:
-        return None
-    if not isinstance(value, str) or len(value) > limit:
-        raise HTTPProblem(
-            HTTPStatus.BAD_REQUEST, f"{key} must be text of at most {limit} characters."
-        )
-    return value if value.strip() else None
-
-
-def int_value(body: dict, key: str) -> int | None:
-    value = body.get(key)
-    if value is None:
-        return None
-    # A JSON true is a Python int. It is not a record ID.
-    if type(value) is not int or value < 1:
-        raise HTTPProblem(HTTPStatus.BAD_REQUEST, f"{key} must be a record ID.")
-    return value
-
-
-def choice_value(body: dict, key: str, choices: tuple[str, ...]) -> str | None:
-    value = body.get(key)
-    if value is not None and value not in choices:
-        raise HTTPProblem(
-            HTTPStatus.BAD_REQUEST, f"{key} must be one of {', '.join(choices)}."
-        )
-    return value
-
-
-def scopes_value(body: dict) -> list[str]:
-    value = body.get("scopes")
-    if (
-        not isinstance(value, list)
-        or not 1 <= len(value) <= SCOPES_MAX
-        or not all(isinstance(s, str) and s and len(s) <= 100 for s in value)
-    ):
-        raise HTTPProblem(
-            HTTPStatus.BAD_REQUEST, f"scopes must be 1 to {SCOPES_MAX} domain IDs."
-        )
-    return value
-
-
-def command_value(body: dict) -> list[str]:
-    value = body.get("command")
-    if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
-        raise HTTPProblem(
-            HTTPStatus.BAD_REQUEST,
-            "command must be the argument list that you confirmed.",
-        )
-    return value
-
-
-def find_record(store: Store, memory: int) -> dict:
-    for record in store.records():
-        if record["id"] == memory:
-            return record
-    raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Record {memory} does not exist.")
-
-
-def matches(
-    record: dict,
-    status: str | None,
-    kind: str | None,
-    domain: str | None,
-    text: str | None,
-) -> bool:
-    """Apply the filters of the record table."""
-    if status and record["status"] != status:
-        return False
-    if kind and record["kind"] != kind:
-        return False
-    if domain and domain not in json.loads(record["scopes"]):
-        return False
-    if text:
-        fields = ("text", "evidence", "example", "proposed_example", "proof")
-        haystack = "\n".join(record[f] or "" for f in fields).casefold()
-        return text.casefold() in haystack
-    return True
-
-
-class UIServer(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(
-        self,
-        state: Path,
-        *,
-        port: int = 0,
-        benchmark_report: Path | None = None,
-        quiet: bool = True,
-    ) -> None:
-        super().__init__(("127.0.0.1", port), Handler)
-        self.state = state
-        self.token = secrets.token_urlsafe(32)
-        self.benchmark_report = benchmark_report
-        self.quiet = quiet
-        # Repository settings go into the process environment while a store is open.
-        # One store is open at a time. Checks run outside this lock.
-        self.store_lock = threading.Lock()
-        self.pending: dict[str, PendingCheck] = {}
-        self.pending_judges: dict[str, PendingJudge] = {}
-        self.pending_deletions: dict[str, PendingDelete] = {}
-        self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
-        self.pending_summaries: dict[str, PendingSummary] = {}
-        self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
-        self.pending_lock = threading.Lock()
-        port = self.server_address[1]
-        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-        self.origins = {f"http://{host}" for host in self.hosts}
-
-    def url(self, digest: str | None = None) -> str:
-        page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
-        return page + (f"#/{digest}/review" if digest else "")
-
-    @contextmanager
-    def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:
-        """Open the store of a project with the settings of its repository."""
-        if not STORE_DIGEST.fullmatch(digest) or not (self.state / digest).is_dir():
-            raise HTTPProblem(HTTPStatus.NOT_FOUND, "This project does not exist.")
-
-        project = describe_project(self.state / digest)
-        if not project["available"] or project["root"] is None:
-            raise HTTPProblem(
-                HTTPStatus.CONFLICT, project["problem"] or "Not available."
-            )
-
-        root = Path(project["root"])
-        with self.store_lock:
-            applied = apply_settings(root, self.state)
-            try:
-                store = Store(root, self.state, vectors=vectors)
-                try:
-                    if store.folder.name != digest:
-                        raise HTTPProblem(
-                            HTTPStatus.CONFLICT,
-                            f"The repository at {root} uses another store now.",
-                        )
-                    yield store
-                finally:
-                    store.close()
-            finally:
-                for key in applied:
-                    os.environ.pop(key, None)
-
-    def _keep_confirmation(
-        self, confirmations: dict[str, ConfirmationState], pending: ConfirmationState
-    ) -> str:
-        token = secrets.token_urlsafe(24)
-        with self.pending_lock:
-            now = time.monotonic()
-            for key in [
-                key for key, item in confirmations.items() if item["expires"] < now
-            ]:
-                del confirmations[key]
-            while len(confirmations) >= CONFIRMATIONS_MAX:
-                del confirmations[next(iter(confirmations))]
-            confirmations[token] = pending
-        return token
-
-    def confirm_later(
-        self,
-        digest: str,
-        memory: int,
-        purpose: str,
-        command: list[str],
-        record_version: str,
-    ) -> str:
-        """Return a one-time confirmation for a check that the user sees now."""
-        return self._keep_confirmation(
-            self.pending,
-            PendingCheck(
-                digest=digest,
-                memory=memory,
-                purpose=purpose,
-                command=command,
-                record_version=record_version,
-                expires=time.monotonic() + CONFIRMATION_SECONDS,
-            ),
-        )
-
-    def confirm_judge_later(
-        self, digest: str, task: str | None = None, memory: int | None = None
-    ) -> str:
-        """Return a one-time confirmation for a judge run that the user sees now."""
-        return self._keep_confirmation(
-            self.pending_judges,
-            PendingJudge(
-                digest=digest,
-                task=task,
-                memory=memory,
-                expires=time.monotonic() + CONFIRMATION_SECONDS,
-            ),
-        )
-
-    def confirm_deletion_later(
-        self, digest: str, memory: int, version: str, effects_version: str
-    ) -> str:
-        """Bind a separate deletion confirmation to the displayed record and effects."""
-        return self._keep_confirmation(
-            self.pending_deletions,
-            PendingDelete(
-                digest=digest,
-                memory=memory,
-                record_version=version,
-                effects_version=effects_version,
-                expires=time.monotonic() + CONFIRMATION_SECONDS,
-            ),
-        )
-
-    def take_deletion_confirmation(self, token: object) -> PendingDelete:
-        with self.pending_lock:
-            pending = (
-                self.pending_deletions.pop(token, None)
-                if isinstance(token, str)
-                else None
-            )
-        if pending is None or pending["expires"] < time.monotonic():
-            raise HTTPProblem(
-                HTTPStatus.FORBIDDEN,
-                "Preview the deletion again. A confirmation permits one deletion attempt.",
-            )
-        return pending
-
-    def take_judge_confirmation(
-        self,
-        confirmation: object,
-        digest: str,
-        task: str | None = None,
-        memory: int | None = None,
-    ) -> None:
-        with self.pending_lock:
-            found = (
-                self.pending_judges.pop(confirmation, None)
-                if isinstance(confirmation, str)
-                else None
-            )
-        if (
-            found is None
-            or found["expires"] < time.monotonic()
-            or (found["digest"], found["task"], found["memory"])
-            != (digest, task, memory)
-        ):
-            raise HTTPProblem(
-                HTTPStatus.FORBIDDEN,
-                "Confirm the judge run again. A confirmation is good for one run of one task or record.",
-            )
-
-    def _keep_proposal(
-        self,
-        proposals: dict[str, ProposalState],
-        pending: ProposalState,
-        capacity_message: str,
-    ) -> str:
-        token = secrets.token_urlsafe(24)
-        with self.pending_lock:
-            now = time.monotonic()
-            expired = [
-                key
-                for key, item in proposals.items()
-                if item["expires"] < now and not item["busy"]
-            ]
-            for key in expired:
-                del proposals[key]
-            if len(proposals) >= CONFIRMATIONS_MAX:
-                raise HTTPProblem(HTTPStatus.CONFLICT, capacity_message)
-            proposals[token] = pending
-        return token
-
-    @contextmanager
-    def _claim_proposal(
-        self,
-        proposals: dict[str, ProposalState],
-        token: object,
-        matches: Callable[[ProposalState], bool],
-        invalid_message: str,
-        busy_message: str,
-    ) -> Iterator[ProposalState]:
-        with self.pending_lock:
-            pending = proposals.get(token) if isinstance(token, str) else None
-            if pending is None or not matches(pending):
-                raise HTTPProblem(
-                    HTTPStatus.FORBIDDEN,
-                    invalid_message,
-                    code="proposal_expired",
-                    recover="regenerate",
-                )
-            if pending["busy"]:
-                raise HTTPProblem(HTTPStatus.CONFLICT, busy_message)
-            if pending["expires"] < time.monotonic():
-                raise HTTPProblem(
-                    HTTPStatus.FORBIDDEN,
-                    invalid_message,
-                    code="proposal_expired",
-                    recover="regenerate",
-                )
-            pending["busy"] = True
-        try:
-            yield pending
-        finally:
-            with self.pending_lock:
-                pending["busy"] = False
-
-    def keep_summary_preview(self, pending: PendingSummary) -> str:
-        return self._keep_proposal(
-            self.pending_summaries,
-            pending,
-            "Too many summary proposals are open. Try again later.",
-        )
-
-    @contextmanager
-    def claim_summary(
-        self, token: object, digest: str, task: str
-    ) -> Iterator[PendingSummary]:
-        with self._claim_proposal(
-            self.pending_summaries,
-            token,
-            lambda pending: (pending["digest"], pending["task"]) == (digest, task),
-            "Generate a new summary proposal for this task.",
-            "This summary request is still running.",
-        ) as pending:
-            yield pending
-
-    def keep_record_preview(self, pending: PendingRecordAssistance) -> str:
-        return self._keep_proposal(
-            self.pending_record_assistance,
-            pending,
-            "Too many record proposals are open. Try again later.",
-        )
-
-    @contextmanager
-    def claim_record_assistance(
-        self, token: object, digest: str, memory: int
-    ) -> Iterator[PendingRecordAssistance]:
-        with self._claim_proposal(
-            self.pending_record_assistance,
-            token,
-            lambda pending: (pending["digest"], pending["memory"]) == (digest, memory),
-            "Request a new Codex proposal for this record.",
-            "This record request is still running.",
-        ) as pending:
-            yield pending
-
-    def take_confirmation(self, confirmation: object) -> PendingCheck:
-        with self.pending_lock:
-            found = (
-                self.pending.pop(confirmation, None)
-                if isinstance(confirmation, str)
-                else None
-            )
-        if found is None or found["expires"] < time.monotonic():
-            raise HTTPProblem(
-                HTTPStatus.FORBIDDEN,
-                "Confirm the check again. A confirmation is good for one run.",
-            )
-        return found
-
-
 class Handler(BaseHTTPRequestHandler):
-    server: UIServer
+    server: "UIServer"
     server_version = "mem-construct-ui"
     sys_version = ""
 
@@ -782,9 +223,7 @@ class Handler(BaseHTTPRequestHandler):
             if name == BENCHMARK_REPORT_PATH:
                 return self.send_report()
             if name in STATIC_FILES:
-                content = (
-                    resources.files(__package__) / "ui-static" / name
-                ).read_bytes()
+                content = (resources.files(__package__) / "static" / name).read_bytes()
                 return self.send(HTTPStatus.OK, content, STATIC_FILES[name])
 
         if parts[:2] == ["api", "projects"]:
@@ -1123,7 +562,9 @@ class Handler(BaseHTTPRequestHandler):
                 task for task in tasks if task["dismissed"] == (visibility == "history")
             ]
 
-    def produced_memories(self, digest: str, query: dict[str, str]) -> list[ProducedMemory]:
+    def produced_memories(
+        self, digest: str, query: dict[str, str]
+    ) -> list[ProducedMemory]:
         task = text_value(query, "task", SEARCH_MAX_CHARS)
         if task is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task ID.")
@@ -1760,26 +1201,3 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", location)
         self.end_headers()
         self.wfile.write(content)
-
-
-def serve(
-    state: Path,
-    *,
-    port: int = 0,
-    open_browser: bool = True,
-    benchmark_report: Path | None = None,
-    digest: str | None = None,
-) -> None:
-    """Serve the UI until the user stops it with Ctrl+C."""
-    server = UIServer(state, port=port, benchmark_report=benchmark_report)
-    url = server.url(digest)
-    print(f"MemConstruct UI: {url}", flush=True)
-    print("The address holds the session token. Press Ctrl+C to stop.", flush=True)
-    if open_browser:
-        webbrowser.open(url)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        server.server_close()

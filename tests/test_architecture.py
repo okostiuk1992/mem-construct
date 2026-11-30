@@ -1,17 +1,19 @@
 """Check the bounded-context and layer rules that AGENTS.md states."""
 
 import ast
+import importlib
 import unittest
 from pathlib import Path
 
 import mem_construct
 
 PACKAGE = Path(mem_construct.__file__).parent
-CONTEXTS = {"memory", "classification", "embedding", "workspace", "agents"}
+CONTEXTS = {"memory", "classification", "embedding", "workspace", "agents", "ui"}
 LAYERS = ("domain", "application", "infrastructure", "interface")
-# The composition roots. They can import every context.
-# codex runs one Codex turn with the memory context, for benchmarks.
-APP = {"cli", "ui", "codex"}
+# The composition root. It can import every context.
+APP = {"cli"}
+# Old module paths that memory-harness imports. Each one is the module of its new path.
+MOVED = {"codex": "agents.interface.codex"}
 # The layers and areas that a module of each layer can import.
 ALLOWED = {
     "domain": {"domain"},
@@ -98,7 +100,14 @@ class LayerTests(unittest.TestCase):
             elif len(parts) > 1:
                 self.assertEqual(parts[0], "shared", module)
             else:
-                self.assertIn(module, APP, module)
+                self.assertIn(module, APP | MOVED.keys(), module)
+
+    def test_each_old_path_is_the_module_of_its_new_path(self):
+        for old, new in MOVED.items():
+            self.assertIs(
+                importlib.import_module(f"mem_construct.{old}"),
+                importlib.import_module(f"mem_construct.{new}"),
+            )
 
     def test_package_files_hold_only_a_docstring(self):
         for path in sorted(PACKAGE.rglob("__init__.py")):

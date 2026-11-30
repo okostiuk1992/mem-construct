@@ -18,7 +18,7 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.agents.interface.hooks import context, hook
 from mem_construct.agents.infrastructure.install import install_repository
-from mem_construct.codex import (
+from mem_construct.agents.interface.codex import (
     host_uncached_tokens,
     trace_uncached_tokens,
     uncached_tokens,

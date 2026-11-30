@@ -7,7 +7,9 @@ from http import HTTPStatus
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from mem_construct.ui import Handler, HTTPProblem, UIServer
+from mem_construct.ui.interface.handler import Handler
+from mem_construct.ui.interface.requests import HTTPProblem
+from mem_construct.ui.interface.server import UIServer
 from mem_construct.memory.domain.records import RecordChangedError
 from mem_construct.memory.domain.tasks import SummaryChangedError
 
@@ -46,7 +48,7 @@ class ProposalLifecycleTests(unittest.TestCase):
         for kind in ("summary", "record"):
             with (
                 self.subTest(kind=kind),
-                patch("mem_construct.ui.CONFIRMATIONS_MAX", 2),
+                patch("mem_construct.ui.interface.server.CONFIRMATIONS_MAX", 2),
             ):
                 proposals, keep, _, _ = self.workflow(kind)
                 proposals["expired"] = self.pending(kind, expired=True)
@@ -104,7 +106,7 @@ class ProposalLifecycleTests(unittest.TestCase):
                 token = keep(self.pending(kind))
                 with claim(token, "project", subject) as pending:
                     with patch(
-                        "mem_construct.ui.time.monotonic",
+                        "mem_construct.ui.interface.server.time.monotonic",
                         return_value=pending["expires"] + 1,
                     ):
                         with self.assertRaises(HTTPProblem) as caught:
@@ -121,7 +123,7 @@ class ProposalLifecycleTests(unittest.TestCase):
                             wrong_project.exception.status, HTTPStatus.FORBIDDEN
                         )
                 with patch(
-                    "mem_construct.ui.time.monotonic",
+                    "mem_construct.ui.interface.server.time.monotonic",
                     return_value=pending["expires"] + 1,
                 ):
                     with self.assertRaises(HTTPProblem) as expired:

@@ -1,0 +1,90 @@
+"""Describe the store folders on this machine for the web UI."""
+
+import sqlite3
+from pathlib import Path
+from typing import TypedDict
+
+from mem_construct.workspace.infrastructure.project import (
+    PROJECT_FILE,
+    STORE_DIGEST,
+    STORE_FILE,
+    read_project,
+    store_digest,
+)
+from mem_construct.memory.domain.records import (
+    STATUSES,
+)
+from mem_construct.memory.infrastructure.database import store_summary
+
+
+class Project(TypedDict):
+    digest: str
+    name: str | None
+    root: str | None
+    available: bool
+    problem: str | None
+    records: dict[str, int]
+    pending_aliases: int
+    pending_verdicts: int
+
+
+def describe_project(folder: Path) -> Project:
+    """Describe one store folder. A store without a project record shows its digest."""
+    project = Project(
+        digest=folder.name,
+        name=None,
+        root=None,
+        available=False,
+        problem=None,
+        records={status: 0 for status in STATUSES},
+        pending_aliases=0,
+        pending_verdicts=0,
+    )
+
+    try:
+        record = read_project(folder)
+    except (OSError, ValueError) as exc:
+        record, project["problem"] = None, str(exc)
+    if record is not None:
+        project["name"], project["root"] = record["name"], record["root"]
+        if store_digest(Path(record["git_common_dir"])) != folder.name:
+            project["problem"] = (
+                "The project file names the Git folder of another store."
+            )
+        elif not Path(record["root"]).is_dir():
+            project["problem"] = "The repository folder does not exist."
+        else:
+            project["available"] = True
+    elif project["problem"] is None:
+        project["problem"] = (
+            "This store has no project record. The next task in its repository, "
+            "or memc install, records it."
+        )
+
+    try:
+        summary = store_summary(folder)
+    except sqlite3.Error as exc:
+        project["available"] = False
+        project["problem"] = f"Cannot read the store: {exc}"
+    else:
+        project["records"] = summary["by_status"]
+        project["pending_aliases"] = summary["pending_aliases"]
+        project["pending_verdicts"] = summary["pending_verdicts"]
+    return project
+
+
+def list_projects(state: Path) -> list[Project]:
+    """List each store folder that holds a store or a project record."""
+    if not state.is_dir():
+        return []
+    projects = [
+        describe_project(folder)
+        for folder in state.iterdir()
+        if folder.is_dir()
+        and STORE_DIGEST.fullmatch(folder.name)
+        and ((folder / STORE_FILE).exists() or (folder / PROJECT_FILE).exists())
+    ]
+    return sorted(
+        projects,
+        key=lambda p: (p["name"] is None, (p["name"] or "").casefold(), p["digest"]),
+    )

@@ -1,0 +1,344 @@
+"""Serve a local web UI that manages the stores of the repositories on this machine.
+
+The server binds to 127.0.0.1. Each session has a random token in the URL path, and
+each request must carry it. The server refuses a request whose Host or Origin header
+names another server. A check runs only after the user confirmed its argument list.
+"""
+
+import os
+import secrets
+import threading
+import time
+import webbrowser
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from http import HTTPStatus
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+from mem_construct.workspace.infrastructure.project import (
+    STORE_DIGEST,
+)
+from mem_construct.workspace.infrastructure.settings import (
+    apply_settings,
+)
+from mem_construct.memory.application.store import (
+    Store,
+)
+
+from mem_construct.ui.infrastructure.projects import describe_project
+from mem_construct.ui.interface.handler import Handler
+from mem_construct.ui.interface.requests import HTTPProblem
+from mem_construct.ui.interface.pending import (
+    CONFIRMATION_SECONDS,
+    ConfirmationState,
+    PendingCheck,
+    PendingDelete,
+    PendingJudge,
+    PendingRecordAssistance,
+    PendingSummary,
+    PendingTaskDelete,
+    ProposalState,
+)
+
+CONFIRMATIONS_MAX = 64
+
+
+class UIServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(
+        self,
+        state: Path,
+        *,
+        port: int = 0,
+        benchmark_report: Path | None = None,
+        quiet: bool = True,
+    ) -> None:
+        super().__init__(("127.0.0.1", port), Handler)
+        self.state = state
+        self.token = secrets.token_urlsafe(32)
+        self.benchmark_report = benchmark_report
+        self.quiet = quiet
+        # Repository settings go into the process environment while a store is open.
+        # One store is open at a time. Checks run outside this lock.
+        self.store_lock = threading.Lock()
+        self.pending: dict[str, PendingCheck] = {}
+        self.pending_judges: dict[str, PendingJudge] = {}
+        self.pending_deletions: dict[str, PendingDelete] = {}
+        self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
+        self.pending_summaries: dict[str, PendingSummary] = {}
+        self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
+        self.pending_lock = threading.Lock()
+        port = self.server_address[1]
+        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        self.origins = {f"http://{host}" for host in self.hosts}
+
+    def url(self, digest: str | None = None) -> str:
+        page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
+        return page + (f"#/{digest}/review" if digest else "")
+
+    @contextmanager
+    def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:
+        """Open the store of a project with the settings of its repository."""
+        if not STORE_DIGEST.fullmatch(digest) or not (self.state / digest).is_dir():
+            raise HTTPProblem(HTTPStatus.NOT_FOUND, "This project does not exist.")
+
+        project = describe_project(self.state / digest)
+        if not project["available"] or project["root"] is None:
+            raise HTTPProblem(
+                HTTPStatus.CONFLICT, project["problem"] or "Not available."
+            )
+
+        root = Path(project["root"])
+        with self.store_lock:
+            applied = apply_settings(root, self.state)
+            try:
+                store = Store(root, self.state, vectors=vectors)
+                try:
+                    if store.folder.name != digest:
+                        raise HTTPProblem(
+                            HTTPStatus.CONFLICT,
+                            f"The repository at {root} uses another store now.",
+                        )
+                    yield store
+                finally:
+                    store.close()
+            finally:
+                for key in applied:
+                    os.environ.pop(key, None)
+
+    def _keep_confirmation(
+        self, confirmations: dict[str, ConfirmationState], pending: ConfirmationState
+    ) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.pending_lock:
+            now = time.monotonic()
+            for key in [
+                key for key, item in confirmations.items() if item["expires"] < now
+            ]:
+                del confirmations[key]
+            while len(confirmations) >= CONFIRMATIONS_MAX:
+                del confirmations[next(iter(confirmations))]
+            confirmations[token] = pending
+        return token
+
+    def confirm_later(
+        self,
+        digest: str,
+        memory: int,
+        purpose: str,
+        command: list[str],
+        record_version: str,
+    ) -> str:
+        """Return a one-time confirmation for a check that the user sees now."""
+        return self._keep_confirmation(
+            self.pending,
+            PendingCheck(
+                digest=digest,
+                memory=memory,
+                purpose=purpose,
+                command=command,
+                record_version=record_version,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
+
+    def confirm_judge_later(
+        self, digest: str, task: str | None = None, memory: int | None = None
+    ) -> str:
+        """Return a one-time confirmation for a judge run that the user sees now."""
+        return self._keep_confirmation(
+            self.pending_judges,
+            PendingJudge(
+                digest=digest,
+                task=task,
+                memory=memory,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
+
+    def confirm_deletion_later(
+        self, digest: str, memory: int, version: str, effects_version: str
+    ) -> str:
+        """Bind a separate deletion confirmation to the displayed record and effects."""
+        return self._keep_confirmation(
+            self.pending_deletions,
+            PendingDelete(
+                digest=digest,
+                memory=memory,
+                record_version=version,
+                effects_version=effects_version,
+                expires=time.monotonic() + CONFIRMATION_SECONDS,
+            ),
+        )
+
+    def take_deletion_confirmation(self, token: object) -> PendingDelete:
+        with self.pending_lock:
+            pending = (
+                self.pending_deletions.pop(token, None)
+                if isinstance(token, str)
+                else None
+            )
+        if pending is None or pending["expires"] < time.monotonic():
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Preview the deletion again. A confirmation permits one deletion attempt.",
+            )
+        return pending
+
+    def take_judge_confirmation(
+        self,
+        confirmation: object,
+        digest: str,
+        task: str | None = None,
+        memory: int | None = None,
+    ) -> None:
+        with self.pending_lock:
+            found = (
+                self.pending_judges.pop(confirmation, None)
+                if isinstance(confirmation, str)
+                else None
+            )
+        if (
+            found is None
+            or found["expires"] < time.monotonic()
+            or (found["digest"], found["task"], found["memory"])
+            != (digest, task, memory)
+        ):
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Confirm the judge run again. A confirmation is good for one run of one task or record.",
+            )
+
+    def _keep_proposal(
+        self,
+        proposals: dict[str, ProposalState],
+        pending: ProposalState,
+        capacity_message: str,
+    ) -> str:
+        token = secrets.token_urlsafe(24)
+        with self.pending_lock:
+            now = time.monotonic()
+            expired = [
+                key
+                for key, item in proposals.items()
+                if item["expires"] < now and not item["busy"]
+            ]
+            for key in expired:
+                del proposals[key]
+            if len(proposals) >= CONFIRMATIONS_MAX:
+                raise HTTPProblem(HTTPStatus.CONFLICT, capacity_message)
+            proposals[token] = pending
+        return token
+
+    @contextmanager
+    def _claim_proposal(
+        self,
+        proposals: dict[str, ProposalState],
+        token: object,
+        matches: Callable[[ProposalState], bool],
+        invalid_message: str,
+        busy_message: str,
+    ) -> Iterator[ProposalState]:
+        with self.pending_lock:
+            pending = proposals.get(token) if isinstance(token, str) else None
+            if pending is None or not matches(pending):
+                raise HTTPProblem(
+                    HTTPStatus.FORBIDDEN,
+                    invalid_message,
+                    code="proposal_expired",
+                    recover="regenerate",
+                )
+            if pending["busy"]:
+                raise HTTPProblem(HTTPStatus.CONFLICT, busy_message)
+            if pending["expires"] < time.monotonic():
+                raise HTTPProblem(
+                    HTTPStatus.FORBIDDEN,
+                    invalid_message,
+                    code="proposal_expired",
+                    recover="regenerate",
+                )
+            pending["busy"] = True
+        try:
+            yield pending
+        finally:
+            with self.pending_lock:
+                pending["busy"] = False
+
+    def keep_summary_preview(self, pending: PendingSummary) -> str:
+        return self._keep_proposal(
+            self.pending_summaries,
+            pending,
+            "Too many summary proposals are open. Try again later.",
+        )
+
+    @contextmanager
+    def claim_summary(
+        self, token: object, digest: str, task: str
+    ) -> Iterator[PendingSummary]:
+        with self._claim_proposal(
+            self.pending_summaries,
+            token,
+            lambda pending: (pending["digest"], pending["task"]) == (digest, task),
+            "Generate a new summary proposal for this task.",
+            "This summary request is still running.",
+        ) as pending:
+            yield pending
+
+    def keep_record_preview(self, pending: PendingRecordAssistance) -> str:
+        return self._keep_proposal(
+            self.pending_record_assistance,
+            pending,
+            "Too many record proposals are open. Try again later.",
+        )
+
+    @contextmanager
+    def claim_record_assistance(
+        self, token: object, digest: str, memory: int
+    ) -> Iterator[PendingRecordAssistance]:
+        with self._claim_proposal(
+            self.pending_record_assistance,
+            token,
+            lambda pending: (pending["digest"], pending["memory"]) == (digest, memory),
+            "Request a new Codex proposal for this record.",
+            "This record request is still running.",
+        ) as pending:
+            yield pending
+
+    def take_confirmation(self, confirmation: object) -> PendingCheck:
+        with self.pending_lock:
+            found = (
+                self.pending.pop(confirmation, None)
+                if isinstance(confirmation, str)
+                else None
+            )
+        if found is None or found["expires"] < time.monotonic():
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Confirm the check again. A confirmation is good for one run.",
+            )
+        return found
+
+
+def serve(
+    state: Path,
+    *,
+    port: int = 0,
+    open_browser: bool = True,
+    benchmark_report: Path | None = None,
+    digest: str | None = None,
+) -> None:
+    """Serve the UI until the user stops it with Ctrl+C."""
+    server = UIServer(state, port=port, benchmark_report=benchmark_report)
+    url = server.url(digest)
+    print(f"MemConstruct UI: {url}", flush=True)
+    print("The address holds the session token. Press Ctrl+C to stop.", flush=True)
+    if open_browser:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()

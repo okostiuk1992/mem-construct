@@ -302,8 +302,8 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>MCP server</td><td><code>agents/interface/mcp_server.py</code></td><td>The MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, and <code>propose_aliases</code>.</td></tr>
           <tr><td>Installer</td><td><code>agents/infrastructure/install.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
           <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>
-          <tr><td>Web UI</td><td><code>ui.py</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
-          <tr><td>Headless runner</td><td><code>codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
+          <tr><td>Web UI</td><td><code>ui/</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
+          <tr><td>Headless runner</td><td><code>agents/interface/codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
           <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
         </tbody>
       </table>

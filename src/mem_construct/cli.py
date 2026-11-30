@@ -406,7 +406,7 @@ def run_remind(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
 def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     # The hooks run this module for each prompt. The HTTP server modules add about
     # 25 ms to that start, so only the ui command imports them.
-    from .ui import serve
+    from mem_construct.ui.interface.server import serve
 
     # The UI opens each store with the settings of its own repository.
     if not 0 <= a.port <= 65535:
@@ -672,7 +672,7 @@ def run_milestone(c: StoreCommand) -> object:
 
 def run_outcome(c: StoreCommand) -> object:
     # Only the outcome command reads Codex transcripts. Load that adapter only here.
-    from mem_construct.codex import (
+    from mem_construct.agents.interface.codex import (
         host_uncached_tokens,
         trace_uncached_tokens,
     )

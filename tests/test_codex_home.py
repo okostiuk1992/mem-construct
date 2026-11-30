@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mem_construct import codex
+from mem_construct.agents.interface import codex
 
 
 class IsolatedHomeTests(unittest.TestCase):

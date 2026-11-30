@@ -28,7 +28,8 @@ Bounded contexts in `src/mem_construct`:
 - `classification`: the domain catalog, the labels of a task, and alias rules.
 - `embedding`: the vectors of records and queries, and the embedding worker.
 - `workspace`: the repository of a store, the store folder, and the settings.
-- `agents`: the prompt and stop hooks, the MCP server, and the agent configuration files.
+- `agents`: the prompt and stop hooks, the MCP server, the agent configuration files, and the Codex runner.
+- `ui`: the local web UI that reviews the stores on this machine.
 
 Layers and structure:
 
@@ -37,7 +38,8 @@ Layers and structure:
 - `<context>/infrastructure`: adapters to SQLite, Git, files, settings, and the embedding worker.
 - `<context>/interface`: adapters that parse input from people, agents, and hosts, and format output.
 - `shared`: technical helpers without a project rule. Do not put a feature here.
-- `cli.py`, `ui.py`, and `codex.py`: composition roots. They can import every context.
+- `cli.py`: the composition root. It can import every context.
+- `codex.py`: the old path of `agents/interface/codex.py`. memory-harness imports it. Do not add code to it.
 
 Create a layer folder only when it holds a module.
 A `__init__.py` file holds only a docstring.

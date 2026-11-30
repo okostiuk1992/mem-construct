@@ -214,23 +214,37 @@ class SummaryStore(ReportStore):
             turn = self.db.execute(
                 "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
             ).fetchone()[0]
-        commit = review["commit_hash"] if review else None
+        full, without_catalog = self._assessed_snapshots(
+            root, bool(review), review["commit_hash"] if review else None
+        )
         return AssessmentContext(
             summary_revision=summary["revision"] if summary else 0,
-            code_snapshot=self._code_snapshot(root, bool(review), commit, None),
-            code_snapshot_without_catalog=self._code_snapshot(
-                root, bool(review), commit, self._catalog_in(root)
-            ),
+            code_snapshot=full,
+            code_snapshot_without_catalog=without_catalog,
             turn_revision=turn,
             worktree_root=str(root),
         )
+
+    def _assessed_snapshots(
+        self, root: Path, tree: bool, commit: str | None
+    ) -> tuple[str, str]:
+        """Return the full and the catalog-free snapshot from one read of a worktree."""
+        catalog = self._catalog_in(root)
+        if commit:
+            committed = git(root, "rev-parse", f"{commit}^{{tree}}")
+            return f"tree:{committed}", f"tree:{tree_without(root, committed, catalog)}"
+        if tree:
+            content = worktree_content(root, catalog)
+            return f"tree:{content.tree}", f"tree:{content.tree_without_excluded}"
+        return code_snapshot(root), code_snapshot(root, catalog)
 
     def _current_code(self, task: str | None = None) -> dict[str, bool | None]:
         """Tell for each pending proposal whether its assessed code is current.
 
         The value is None when the worktree is unavailable. A catalog edit does not
-        count. The catalog-free snapshot is read only when the full snapshot differs.
-        Older contexts without it compare the full snapshot.
+        count. Identical code is current, so the catalog-free snapshot is read only
+        when the full snapshot differs. Older contexts without it compare the full
+        snapshot.
         """
         cache: dict[tuple[str, bool, str | None, bool], str | None] = {}
 

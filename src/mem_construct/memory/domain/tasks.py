@@ -1,6 +1,6 @@
 """Define task summaries and assessment snapshots."""
 
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 
 
 TASK_SUMMARY_MAX_CHARS = 24_000
@@ -35,9 +35,13 @@ class AssessmentContext(TypedDict):
     code_snapshot_without_catalog: NotRequired[str]
 
 
+# The summary_drafts status check allows the same values.
+SummaryDraftStatus = Literal["running", "ready", "failed"]
+
+
 class SummaryDraft(TypedDict):
-    # running, ready, or failed. A run that stops without a result shows as failed.
-    status: str
+    # A run that stops without a result shows as failed.
+    status: SummaryDraftStatus
     started: float
     proposal: TaskSummaryContent | None
     error: str | None

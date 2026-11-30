@@ -9,6 +9,7 @@ from typing import cast
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     SummaryDraft,
+    SummaryDraftStatus,
     TASK_SUMMARY_MAX_CHARS,
     TASK_COVERED_TURN_MAX_CHARS,
     Milestone,
@@ -336,7 +337,8 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if row is None:
             return None
-        status, error = row["status"], row["error"]
+        status: SummaryDraftStatus = row["status"]
+        error = row["error"]
         if (
             status == "running"
             and row["started"] <= time.time() - SUMMARY_DRAFT_TIMEOUT_SECONDS

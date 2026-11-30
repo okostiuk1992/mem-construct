@@ -1,0 +1,300 @@
+"""Keep the summaries, the milestones, the assessment context, and the code snapshots of tasks."""
+
+import json
+import subprocess
+from pathlib import Path
+from typing import cast
+
+from mem_construct.memory.domain.tasks import (
+    AssessmentContext,
+    TASK_SUMMARY_MAX_CHARS,
+    TASK_COVERED_TURN_MAX_CHARS,
+    Milestone,
+    TaskSummary,
+    TaskSummaryContent,
+    SummaryChangedError,
+)
+from mem_construct.workspace.infrastructure.project import (
+    code_snapshot,
+    git,
+    git_common_dir,
+    worktree_content,
+)
+from mem_construct.memory.application.store_reports import ReportStore
+
+
+class SummaryStore(ReportStore):
+    def task_summary(self, task: str) -> TaskSummary | None:
+        row = self.db.execute(
+            "SELECT * FROM task_summaries WHERE task=?", (task,)
+        ).fetchone()
+        if row is None:
+            return None
+        return cast(
+            TaskSummary,
+            {
+                **json.loads(row["content"]),
+                "revision": row["revision"],
+                "covered_turn": row["covered_turn"],
+            },
+        )
+
+    def update_task_summary(
+        self,
+        task: str,
+        summary: TaskSummaryContent,
+        covered_turn: str | None = None,
+        *,
+        expected_revision: int | None = None,
+        supersede_pending: bool = False,
+    ) -> TaskSummary:
+        """Replace the task summary without creating a retrieval record."""
+        if expected_revision is not None and (
+            type(expected_revision) is not int or expected_revision < 0
+        ):
+            raise ValueError("Supply a nonnegative expected summary revision.")
+        if type(supersede_pending) is not bool:
+            raise ValueError("Supply a boolean pending-assessment option.")
+        reassessment_root = self._task_worktree(task) if supersede_pending else None
+        if reassessment_root is not None:
+            try:
+                self._validate_worktree(reassessment_root)
+            except (OSError, subprocess.CalledProcessError) as exc:
+                raise ValueError("The assessment worktree is unavailable.") from exc
+        text_fields = ("title", "goal", "current_state")
+        list_fields = ("decisions", "changes", "validation", "remaining")
+        if set(summary) != {*text_fields, *list_fields}:
+            raise ValueError("Supply all task summary fields.")
+        for key in text_fields:
+            value = summary[key]  # type: ignore[literal-required]
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"Supply nonempty text for {key}.")
+        for key in list_fields:
+            value = summary[key]  # type: ignore[literal-required]
+            if not isinstance(value, list) or not all(
+                isinstance(item, str) and item.strip() for item in value
+            ):
+                raise ValueError(f"Supply a list of nonempty strings for {key}.")
+        if covered_turn is not None and (
+            not isinstance(covered_turn, str) or not covered_turn.strip()
+        ):
+            raise ValueError("Supply a nonempty covered turn identifier.")
+        if covered_turn is not None and len(covered_turn) > TASK_COVERED_TURN_MAX_CHARS:
+            raise ValueError(
+                f"Limit the covered turn identifier to {TASK_COVERED_TURN_MAX_CHARS} characters."
+            )
+        content = json.dumps(summary, sort_keys=True)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            previous = self.task_summary(task)
+            revision = previous["revision"] if previous else 0
+            if expected_revision is not None and expected_revision != revision:
+                raise SummaryChangedError(
+                    "The task summary changed. Generate a new summary proposal."
+                )
+            if supersede_pending:
+                if self.db.execute(
+                    "SELECT 1 FROM outcomes WHERE task=?", (task,)
+                ).fetchone():
+                    raise ValueError(f"Task {task} already has a verdict.")
+                if self._task_worktree(task) != reassessment_root:
+                    raise ValueError(
+                        "The assessment worktree changed. Generate a new summary proposal."
+                    )
+            unchanged = (
+                previous is not None
+                and all(previous.get(key) == value for key, value in summary.items())
+                and previous["covered_turn"] == covered_turn
+            )
+            next_revision = previous["revision"] + int(not unchanged) if previous else 1
+            serialized = json.dumps(
+                {**summary, "revision": next_revision, "covered_turn": covered_turn},
+                sort_keys=True,
+                ensure_ascii=False,
+            )
+            if len(serialized) > TASK_SUMMARY_MAX_CHARS:
+                raise ValueError(
+                    f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
+                )
+            self.db.execute(
+                """INSERT INTO task_summaries VALUES(?,1,?,?) ON CONFLICT(task)
+                DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
+                covered_turn=excluded.covered_turn
+                WHERE task_summaries.content!=excluded.content
+                OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
+                (task, content, covered_turn),
+            )
+            if supersede_pending:
+                self._supersede_pending_verdict(task)
+            result = self.task_summary(task)
+            assert result is not None
+        return result
+
+    def _supersede_pending_verdict(self, task: str) -> None:
+        """Archive a pending assessment inside the summary transaction."""
+        pending = self.db.execute(
+            "SELECT 1 FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
+        ).fetchone()
+        if not pending:
+            return
+        self._archive_verdict(
+            task, "Superseded by an applied task summary.", status="superseded"
+        )
+        self.db.execute(
+            "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
+            (task, str(self._task_worktree(task))),
+        )
+        self.db.execute("DELETE FROM verdict_contexts WHERE task=?", (task,))
+        self.db.execute("DELETE FROM proposed_outcomes WHERE task=?", (task,))
+
+    def _task_worktree(self, task: str) -> Path:
+        row = self.db.execute(
+            "SELECT root FROM task_worktrees WHERE task=?", (task,)
+        ).fetchone()
+        if row is None:
+            row = self.db.execute(
+                "SELECT root FROM verdict_contexts WHERE task=? AND root IS NOT NULL",
+                (task,),
+            ).fetchone()
+        return Path(row["root"]) if row else self.root
+
+    def _validate_worktree(self, root: Path) -> None:
+        if not root.is_absolute() or git_common_dir(root) != git_common_dir(self.root):
+            raise ValueError("The assessment worktree belongs to another repository.")
+
+    def assessment_context(self, task: str) -> AssessmentContext:
+        return self._assessment_context(task, self.task_summary(task))
+
+    def _assessment_context(
+        self, task: str, summary: TaskSummary | None
+    ) -> AssessmentContext:
+        root = self._task_worktree(task)
+        self._validate_worktree(root)
+        review = self.db.execute(
+            "SELECT turn_revision,commit_hash FROM change_reviews WHERE task=?", (task,)
+        ).fetchone()
+        if review:
+            turn = review["turn_revision"]
+            tree = (
+                git(root, "rev-parse", f"{review['commit_hash']}^{{tree}}")
+                if review["commit_hash"]
+                else worktree_content(root).tree
+            )
+            snapshot = f"tree:{tree}"
+        else:
+            turn = self.db.execute(
+                "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
+            ).fetchone()[0]
+            snapshot = code_snapshot(root)
+        return AssessmentContext(
+            summary_revision=summary["revision"] if summary else 0,
+            code_snapshot=snapshot,
+            turn_revision=turn,
+            worktree_root=str(root),
+        )
+
+    def _verdict_snapshots(self, task: str | None = None) -> dict[str, str | None]:
+        snapshots: dict[str, str | None] = {}
+        cache: dict[tuple[str, bool, str | None], str | None] = {}
+        rows = self.db.execute(
+            """SELECT c.task,c.code_snapshot,coalesce(c.root,?) AS root,r.commit_hash
+            FROM verdict_contexts c JOIN proposed_outcomes p ON p.task=c.task
+            LEFT JOIN change_reviews r ON r.task=c.task
+            WHERE p.status='pending' AND (? IS NULL OR c.task=?)""",
+            (str(self.root), task, task),
+        )
+        for row in rows:
+            tree = row["code_snapshot"].startswith("tree:")
+            commit = row["commit_hash"] if tree else None
+            key = (row["root"], tree, commit)
+            if key not in cache:
+                try:
+                    root = Path(row["root"])
+                    self._validate_worktree(root)
+                    if commit:
+                        cache[key] = "tree:" + git(
+                            root, "rev-parse", f"{commit}^{{tree}}"
+                        )
+                    elif tree:
+                        cache[key] = "tree:" + worktree_content(root).tree
+                    else:
+                        cache[key] = code_snapshot(root)
+                except (OSError, ValueError, subprocess.CalledProcessError):
+                    cache[key] = None
+            snapshots[row["task"]] = cache[key]
+        return snapshots
+
+    def task_milestones(self, task: str) -> list[Milestone]:
+        return [
+            cast(Milestone, dict(row))
+            for row in self.db.execute(
+                "SELECT * FROM milestone_assessments WHERE task=? ORDER BY id", (task,)
+            )
+        ]
+
+    def record_milestone(
+        self, task: str, title: str, evidence: str, status: str
+    ) -> Milestone:
+        """Record an immutable assessment without training the recall policy."""
+        if (
+            not title.strip()
+            or not evidence.strip()
+            or status not in ("passed", "partial", "blocked")
+        ):
+            raise ValueError(
+                "Supply a title, evidence, and a passed, partial, or blocked status."
+            )
+        context = self.assessment_context(task)
+        values = (
+            task,
+            title,
+            evidence,
+            status,
+            context["summary_revision"],
+            context["code_snapshot"],
+            context["turn_revision"],
+        )
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM tasks WHERE id=?", (task,)
+            ).fetchone():
+                raise ValueError(f"Task {task} does not exist.")
+            self.db.execute(
+                """INSERT OR IGNORE INTO milestone_assessments
+                (task,title,evidence,status,summary_revision,code_snapshot,turn_revision) VALUES(?,?,?,?,?,?,?)""",
+                values,
+            )
+            row = self.db.execute(
+                """SELECT * FROM milestone_assessments WHERE
+                task=? AND title=? AND evidence=? AND status=? AND summary_revision=? AND code_snapshot=? AND turn_revision=?""",
+                values,
+            ).fetchone()
+        return cast(Milestone, dict(row))
+
+    def commits_since(
+        self, start: str, *, worktree_root: str | None = None, end: str = "HEAD"
+    ) -> str:
+        """Return the subjects and changed files of the commits on top of start."""
+        root = Path(worktree_root) if worktree_root else self.root
+        self._validate_worktree(root)
+        try:
+            return git(root, "log", "--stat", "--format=%h %s", f"{start}..{end}")
+        except subprocess.CalledProcessError:
+            return ""
+
+    def _archive_verdict(
+        self, task: str, decision_evidence: str | None, *, status: str | None = None
+    ) -> None:
+        """Preserve an assessment and decision inside the caller transaction."""
+        self.db.execute(
+            """INSERT INTO verdict_history
+            (task,success,evidence,check_command,status,decision_evidence,summary_revision,code_snapshot,turn_revision,root)
+            SELECT p.task,p.success,p.evidence,p.check_command,coalesce(?,p.status),?,c.summary_revision,c.code_snapshot,c.turn_revision,c.root
+            FROM proposed_outcomes p LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
+            (status, decision_evidence, task),
+        )

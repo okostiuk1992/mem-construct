@@ -1,0 +1,212 @@
+"""Open the SQLite store of a repository and keep its vector index current."""
+
+import array
+import hashlib
+import math
+import sqlite3
+from pathlib import Path
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog,
+)
+from mem_construct.embedding.infrastructure.embedder import (
+    EMBED_BATCH,
+    EMBEDDER_ID,
+    embed,
+)
+from mem_construct.memory.infrastructure.database import (
+    SCHEMA,
+    VECTOR_SCHEMA,
+    migrate_verdict_contexts,
+    migrate_review_versions,
+    migrate_record_revisions,
+    migrate_record_ids,
+)
+from mem_construct.workspace.infrastructure.project import (
+    STORE_FILE,
+    git,
+    store_folder,
+)
+from mem_construct.workspace.infrastructure.settings import (
+    catalog_setting,
+    check_fixed_settings,
+)
+
+
+RECORDS = """SELECT m.id,m.text,m.kind,m.scopes,m.revision,x.verified AS example
+ FROM memories m LEFT JOIN examples x ON x.memory=m.id"""
+
+
+def vector_text(record: Mapping[str, Any]) -> str:
+    """Return the text that a record's vector encodes: the claim and its verified example."""
+    return record["text"] + ("\n" + record["example"] if record["example"] else "")
+
+
+def text_digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def pack(vector: list[float]) -> bytes:
+    """Store a unit-length float32 vector. Float16 embedders return norms near 1."""
+    norm = math.sqrt(sum(x * x for x in vector)) or 1.0
+    return array.array("f", (x / norm for x in vector)).tobytes()
+
+
+class StoreConnection:
+    def __init__(
+        self,
+        cwd: str | Path = ".",
+        state: str | Path | None = None,
+        *,
+        vectors: bool = True,
+    ) -> None:
+        """Open the store of the repository at cwd.
+
+        vectors=False skips the vector index. Use it only when no record changes, as the
+        Git reminder hook and the stop hook do.
+        """
+        check_fixed_settings()
+        self.root = Path(git(cwd, "rev-parse", "--show-toplevel"))
+        folder = store_folder(cwd, state)
+        self.folder = folder
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        self.db = sqlite3.connect(
+            folder / STORE_FILE, timeout=15, isolation_level="IMMEDIATE"
+        )
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        migrate_verdict_contexts(self.db)
+        migrate_review_versions(self.db)
+        migrate_record_revisions(self.db)
+        migrate_record_ids(self.db)
+
+        if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:
+                    # Apply the same indexing trigger to verified examples from older stores.
+                    self.db.execute(
+                        "UPDATE examples SET verified=verified WHERE verified IS NOT NULL"
+                    )
+                    self.db.execute("PRAGMA user_version=1")
+
+        self.nodes = catalog(self.root)
+        if vectors:
+            self._open_vectors()
+            self.index_vectors()
+
+    def _load_vector_extension(self) -> None:
+        try:
+            import sqlite_vec
+        except ImportError as exc:
+            raise RuntimeError("Install sqlite-vec. The store needs it.") from exc
+
+        if not hasattr(self.db, "enable_load_extension"):
+            raise RuntimeError(
+                "This Python cannot load SQLite extensions. Use a build that can, such as Homebrew Python."
+            )
+
+        self.db.enable_load_extension(True)
+        try:
+            sqlite_vec.load(self.db)
+        finally:
+            self.db.enable_load_extension(False)
+
+    def _open_vectors(self) -> None:
+        self._load_vector_extension()
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for statement in VECTOR_SCHEMA:
+                self.db.execute(statement)
+            row = self.db.execute("SELECT model FROM vector_model").fetchone()
+            if row is None or row[0] != EMBEDDER_ID:
+                # Vectors from another embedder are not comparable. Index again.
+                for (memory,) in self.db.execute(
+                    "SELECT memory FROM vectors"
+                ).fetchall():
+                    self._drop_vector(memory)
+                self.db.execute(
+                    "INSERT OR REPLACE INTO vector_model(id,model) VALUES(1,?)",
+                    (EMBEDDER_ID,),
+                )
+
+    def _drop_vector(self, memory: int) -> None:
+        self.db.execute("DELETE FROM vectors WHERE memory=?", (memory,))
+        self.db.execute("DELETE FROM vector_sources WHERE memory=?", (memory,))
+
+    def _put_vector(self, memory: int, text: str, vector: list[float]) -> bool:
+        """Write the vector inside the caller's transaction if the record still has this text."""
+        row = self.db.execute(
+            RECORDS + " WHERE m.id=? AND m.status='active'", (memory,)
+        ).fetchone()
+        if row is None or vector_text(row) != text:
+            return False
+        self._drop_vector(memory)
+        self.db.execute(
+            "INSERT INTO vectors(memory,embedding) VALUES(?,?)", (memory, pack(vector))
+        )
+        self.db.execute(
+            "INSERT INTO vector_sources(memory,digest) VALUES(?,?)",
+            (memory, text_digest(text)),
+        )
+        return True
+
+    def index_vectors(self) -> None:
+        """Index active records that lack a current vector. Drop vectors of other records.
+
+        Embedding runs outside the write transactions. A missing worker leaves the remaining
+        records for the next open, and a repeated call writes nothing new.
+        """
+        sources = dict(
+            self.db.execute("SELECT memory,digest FROM vector_sources").fetchall()
+        )
+        active = {
+            r["id"]: vector_text(r)
+            for r in self.db.execute(RECORDS + " WHERE m.status='active'")
+        }
+
+        stale = [m for m in sources if m not in active]
+        stale += [
+            m
+            for (m,) in self.db.execute("SELECT memory FROM vectors").fetchall()
+            if m not in sources and m not in stale
+        ]
+        if stale:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                for memory in stale:
+                    self._drop_vector(memory)
+
+        missing = [
+            (memory, text)
+            for memory, text in sorted(active.items())
+            if sources.get(memory) != text_digest(text)
+        ]
+
+        for start in range(0, len(missing), EMBED_BATCH):
+            batch = missing[start : start + EMBED_BATCH]
+            vectors = embed([text for _, text in batch])
+            if vectors is None:
+                return
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                for (memory, text), vector in zip(batch, vectors):
+                    self._put_vector(memory, text, vector)
+
+    def one(self, sql: str, args: Sequence[object] = ()) -> dict[str, Any]:
+        row = self.db.execute(sql, args).fetchone()
+        if row is None:
+            raise ValueError("Record does not exist.")
+        return dict(row)
+
+    def catalog_path(self) -> Path:
+        return self.root / catalog_setting()
+
+    def close(self) -> None:
+        self.db.close()

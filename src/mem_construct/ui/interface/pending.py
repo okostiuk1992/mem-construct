@@ -11,10 +11,7 @@ from mem_construct.agents.application.summarize_task import (
 from mem_construct.agents.application.judge_record import (
     PreparedRecordReview,
 )
-from mem_construct.memory.application.store import (
-    TaskSummary,
-    TaskSummaryContent,
-)
+from mem_construct.memory.domain.tasks import TaskSummary, TaskSummaryContent
 
 
 # A confirmation is good for one run, within this time.

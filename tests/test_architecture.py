@@ -33,7 +33,20 @@ PURE_IMPORTS = {
     "typing",
 }
 CLASS_SUFFIXES = ("Service", "Manager", "Helper")
-STORE_MODULE = "memory.application.store"
+# Store is the last class of a chain of part classes, one module for each purpose.
+STORE_MODULES = {
+    f"memory.application.{name}"
+    for name in (
+        "store",
+        "store_connection",
+        "store_catalog",
+        "store_tasks",
+        "store_records",
+        "store_reports",
+        "store_summaries",
+        "store_verdicts",
+    )
+}
 WORKER_MODULE = "embedding.infrastructure.worker"
 
 
@@ -164,7 +177,7 @@ class LayerTests(unittest.TestCase):
 
     def test_only_the_store_uses_its_database_connection(self):
         for module in modules():
-            if module == STORE_MODULE:
+            if module in STORE_MODULES:
                 continue
             for node in ast.walk(tree_of(module)):
                 # Store.one runs SQL that the caller supplies.

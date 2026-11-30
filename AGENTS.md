@@ -51,7 +51,7 @@ Dependency rules:
 - Infrastructure code does not import application or interface code.
 - Context and shared code do not import a composition root.
 - Domain and application code do not read the process environment. They get `MEMORY_*` settings from `workspace/infrastructure/settings.py`.
-- Run SQL on a store only in `memory/application/store.py` and `memory/infrastructure/database.py`. Add a `Store` method when another module needs stored data.
+- Run SQL on a store only in the `Store` modules and `memory/infrastructure/database.py`. Add a `Store` method when another module needs stored data.
 - Only the `worker` function in `embedding/infrastructure/worker.py` imports `torch` and `transformers`.
 - Application code can call an infrastructure function directly. Add a port only when a second adapter or a test double needs it.
 - A dependency across contexts follows the same layer direction. Prefer a change in one context. Explain a change across contexts before you make it.
@@ -60,6 +60,9 @@ Use cases and boundaries:
 
 - Keep verification and persistence rules in `Store`. Put record rules that need no store in `memory/domain/records.py`.
 - `Store` is the application service and the SQLite repository of the memory context. Keep its schema in `memory/infrastructure/database.py`.
+- `Store` in `memory/application/store.py` holds retrieval. It extends a chain of part classes in `memory/application/store_*.py`, one module for each purpose.
+  `store_connection` < `store_catalog` < `store_tasks` < `store_records` < `store_reports` < `store_summaries` < `store_verdicts` < `store`.
+  A part calls only methods of its own part and of the parts below it. Put a new method in the part of its purpose.
 - Give each `Store` method one application goal. A query does not change state. A command changes state and can return its result.
 - Name a new operation with a verb and its subject. Do not add generic `*Service`, `*Manager`, or `*Helper` classes.
 - Keep interface handlers thin. A handler validates input, calls the application, and formats the result. It holds no SQL or business rule.

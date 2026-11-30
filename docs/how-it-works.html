@@ -286,7 +286,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
       <table>
         <thead><tr><th>Part</th><th>Module</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>Store</td><td><code>memory/application/store.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, and the policy table. Only the store uses the database.</td></tr>
+          <tr><td>Store</td><td><code>memory/application/store*.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, and the policy table. Only the store uses the database.</td></tr>
           <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
           <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
           <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The UCB rule that selects the action of a follow-up search.</td></tr>

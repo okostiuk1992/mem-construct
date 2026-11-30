@@ -51,9 +51,9 @@ from mem_construct.agents.infrastructure.judge import (
     run_judge,
     run_record_judge,
 )
-from mem_construct.memory.application.store import (
+from mem_construct.memory.application.store_records import ProposedReview
+from mem_construct.memory.application.store_verdicts import (
     VERDICT_DECISIONS,
-    ProposedReview,
     ProducedMemory,
     TaskListItem,
 )

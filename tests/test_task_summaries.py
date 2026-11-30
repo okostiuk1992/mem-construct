@@ -137,7 +137,7 @@ class TaskSummaryTests(ProjectFixture):
 
     def test_list_without_proposals_does_not_hash_repository(self):
         with patch(
-            "mem_construct.memory.application.store.code_snapshot",
+            "mem_construct.memory.application.store_summaries.code_snapshot",
             side_effect=AssertionError,
         ):
             self.s.task_list()
@@ -158,7 +158,8 @@ class TaskSummaryTests(ProjectFixture):
     def test_reject_does_not_require_repository_snapshot(self):
         self.s.propose_outcome("old", True, "Checks pass.")
         with patch(
-            "mem_construct.memory.application.store.code_snapshot", side_effect=OSError
+            "mem_construct.memory.application.store_summaries.code_snapshot",
+            side_effect=OSError,
         ):
             self.s.decide_verdict("old", "reject")
 
@@ -238,7 +239,7 @@ class TaskSummaryTests(ProjectFixture):
             self.s.decide_verdict("linked-task", "confirm")
         self.s.decide_verdict("linked-task", "reject")
         with patch(
-            "mem_construct.memory.application.store.code_snapshot",
+            "mem_construct.memory.application.store_summaries.code_snapshot",
             side_effect=AssertionError,
         ):
             rejected = self.s.verdict_proposals("rejected")[0]
@@ -308,7 +309,7 @@ class TaskSummaryTests(ProjectFixture):
         self.s.decide_verdict("old", "reject")
         self.s.update_task_summary("old", summary())
         with patch(
-            "mem_construct.memory.application.store.code_snapshot",
+            "mem_construct.memory.application.store_summaries.code_snapshot",
             side_effect=AssertionError,
         ):
             self.assertFalse(self.s.verdict_proposals("rejected")[0]["stale"])

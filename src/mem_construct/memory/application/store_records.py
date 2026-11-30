@@ -1,0 +1,976 @@
+"""Submit, verify, revise, and delete records, and keep their checks and reviews."""
+
+import hashlib
+import json
+import sqlite3
+from collections.abc import Iterable, Mapping
+from typing import Any, NotRequired, TypedDict, cast
+
+from mem_construct.classification.domain.catalog import (
+    scope_ids,
+)
+from mem_construct.embedding.infrastructure.embedder import (
+    embed,
+)
+from mem_construct.memory.domain.records import (
+    RecordImprovement,
+    RecordSnapshot,
+    RecordChangedError,
+    VERIFIABLE_STATUSES,
+    check_submission,
+    checked_command,
+    usable_example,
+)
+from mem_construct.memory.domain.sources import (
+    check_source,
+)
+from mem_construct.memory.application.store_connection import vector_text
+from mem_construct.memory.application.store_tasks import TaskStore
+
+
+RECORD_SNAPSHOT_FIELDS = frozenset(
+    (
+        "status",
+        "text",
+        "evidence",
+        "proposed_example",
+        "example",
+        "proposed_check",
+        "kind",
+        "scopes",
+    )
+)
+
+
+def _record_snapshot(record: Mapping[str, Any]) -> RecordSnapshot:
+    """Copy the assessed fields without sharing mutable command arguments."""
+    snapshot = {field: record[field] for field in RECORD_SNAPSHOT_FIELDS}
+    if snapshot["proposed_check"] is not None:
+        snapshot["proposed_check"] = list(snapshot["proposed_check"])
+    if record.get("proof") is not None:
+        snapshot["proof"] = record["proof"]
+    return cast(RecordSnapshot, snapshot)
+
+
+def _record_version(record: Mapping[str, Any]) -> str:
+    """Identify the exact mutable fields and status assessed by a review."""
+    return hashlib.sha256(
+        json.dumps(
+            _record_snapshot(record), sort_keys=True, ensure_ascii=False
+        ).encode()
+    ).hexdigest()
+
+
+def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
+    """Validate a supplied snapshot and bind it to the assessed record version."""
+    if not RECORD_SNAPSHOT_FIELDS <= set(snapshot) or set(
+        snapshot
+    ) - RECORD_SNAPSHOT_FIELDS - {"proof"}:
+        raise ValueError("Supply every assessed record field and no extra fields.")
+    text_fields = ("status", "text", "evidence", "kind", "scopes")
+    if not all(isinstance(snapshot.get(field), str) for field in text_fields):
+        raise ValueError("Supply text for the assessed record fields.")
+    if not all(
+        snapshot.get(field) is None or isinstance(snapshot.get(field), str)
+        for field in ("example", "proposed_example")
+    ):
+        raise ValueError("Supply text or null for the assessed examples.")
+    if "proof" in snapshot and not isinstance(snapshot["proof"], str):
+        raise ValueError("Supply text for the assessed verification proof.")
+    if snapshot["proposed_check"] is not None:
+        checked_command(snapshot["proposed_check"])
+    if _record_version(snapshot) != version:
+        raise ValueError("The assessed record snapshot does not match its version.")
+    return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
+
+
+class ProposedReview(TypedDict):
+    retained_current: NotRequired[bool]
+    record_version: str | None
+    stale: bool
+    accept: bool
+    evidence: str
+
+
+def record_list(ids: list[int]) -> str:
+    """Name the records of a deletion effect, for example "records #5 and #7"."""
+    names = [f"#{memory}" for memory in ids]
+    if len(names) == 1:
+        return f"record {names[0]}"
+    return f"records {', '.join(names[:-1])} and {names[-1]}"
+
+
+class RecordStore(TaskStore):
+    def inspect(self, memory: int) -> dict[str, Any]:
+        record = self.one(
+            """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            c.command AS proposed_check FROM memories m
+            LEFT JOIN examples x ON x.memory=m.id
+            LEFT JOIN proposed_checks c ON c.memory=m.id WHERE m.id=?""",
+            (memory,),
+        )
+        if record and record["proposed_check"]:
+            record["proposed_check"] = json.loads(record["proposed_check"])
+        record["record_version"] = _record_version(record)
+        return record
+
+    def records(self) -> list[dict]:
+        """Return each record like inspect, oldest first.
+
+        Each record also has the check that verified it, and the number of lookups that
+        delivered it.
+        """
+        records = []
+        for row in self.db.execute(
+            # One pass on the events counts the deliveries of all records.
+            """WITH delivered AS (SELECT j.value AS memory, count(*) AS n
+            FROM events e, json_each(e.records) j GROUP BY j.value)
+            SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            c.command AS proposed_check, k.command AS saved_check,
+            k.revision AS saved_check_revision,
+            coalesce(d.n, 0) AS deliveries FROM memories m
+            LEFT JOIN examples x ON x.memory=m.id
+            LEFT JOIN proposed_checks c ON c.memory=m.id
+            LEFT JOIN checks k ON k.memory=m.id
+            LEFT JOIN delivered d ON d.memory=m.id ORDER BY m.id"""
+        ):
+            record = dict(row)
+            for key in ("proposed_check", "saved_check"):
+                if record[key]:
+                    record[key] = json.loads(record[key])
+            record["record_version"] = _record_version(record)
+            record["review_history"] = self.record_review_history(record["id"])
+            records.append(record)
+
+        return records
+
+    def candidates(self) -> list[dict]:
+        """Return the records that wait for review, oldest first.
+
+        Each record also has the review that a judge proposed for it, or None.
+        """
+        ids = [
+            row[0]
+            for row in self.db.execute(
+                "SELECT id FROM memories WHERE status='candidate' ORDER BY id"
+            )
+        ]
+        candidates = []
+        for memory in ids:
+            record = self.inspect(memory)
+            proposal = self.db.execute(
+                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+            ).fetchone()
+            candidates.append(
+                {
+                    **record,
+                    "proposed_review": self._proposed_review(proposal, record)
+                    if proposal
+                    else None,
+                    "review_history": self.record_review_history(memory),
+                }
+            )
+        return candidates
+
+    def _proposed_review(
+        self, proposal: sqlite3.Row, record: dict[str, Any]
+    ) -> ProposedReview:
+        version = proposal["record_version"]
+        return ProposedReview(
+            accept=bool(proposal["accept"]),
+            evidence=proposal["evidence"],
+            record_version=version,
+            stale=version is not None and version != record["record_version"],
+        )
+
+    def record_review_history(self, memory: int) -> list[dict[str, Any]]:
+        return [
+            {
+                **dict(row),
+                "accept": bool(row["accept"]) if row["accept"] is not None else None,
+                "record_snapshot": json.loads(row["record_snapshot"])
+                if row["record_snapshot"]
+                else None,
+            }
+            for row in self.db.execute(
+                "SELECT * FROM record_review_history WHERE memory=? ORDER BY seq",
+                (memory,),
+            )
+        ]
+
+    def _archive_legacy_review(self, memory: int) -> None:
+        self.db.execute(
+            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot FROM proposed_reviews
+            WHERE memory=? AND NOT EXISTS(SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation')""",
+            (memory, memory),
+        )
+
+    def candidate_count(self) -> int:
+        """Count the records that wait for review."""
+        return self.one("SELECT count(*) AS n FROM memories WHERE status='candidate'")[
+            "n"
+        ]
+
+    def record_summaries(self) -> list[dict]:
+        """Return the ID, task, claim, status, and domains of each record, oldest first."""
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT id,task,text,status,scopes FROM memories ORDER BY id"
+            )
+        ]
+
+    def _allocate_record_id(self) -> int:
+        """Reserve a never-reused ID inside the caller's write transaction."""
+        memory = self.db.execute(
+            "SELECT max(value,(SELECT coalesce(max(id),0) FROM memories))+1 FROM record_id_sequence WHERE singleton=1"
+        ).fetchone()[0]
+        self.db.execute(
+            "UPDATE record_id_sequence SET value=? WHERE singleton=1", (memory,)
+        )
+        return int(memory)
+
+    def submit(
+        self,
+        task: str,
+        text: str,
+        evidence: str,
+        scopes: list[str] | None = None,
+        kind: str = "fact",
+        example: str | None = None,
+        check: list[str] | None = None,
+        source: str | None = None,
+        part: int | None = None,
+    ) -> dict[str, Any]:
+        """Record a candidate. A proposed check is stored, and only the user runs it.
+
+        A record with a source is one part of a longer document, for example a past
+        conversation. A lookup that delivers one part then delivers the other parts too.
+        """
+        check_submission(text, evidence, kind, example)
+        check_source(source, part)
+
+        command = checked_command(check) if check is not None else None
+        if scopes is None:
+            # A record without scopes takes the domains of the task, so label it first.
+            self.label_from_changes(task)
+        labels = json.loads(
+            self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
+        )
+        ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
+        revision = self.head()
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            allocated = self._allocate_record_id()
+            cur = self.db.execute(
+                """INSERT OR IGNORE INTO memories(id,task,text,evidence,revision,scopes,kind)
+               VALUES(?,?,?,?,?,?,?)""",
+                (
+                    allocated,
+                    task,
+                    text.strip(),
+                    evidence,
+                    revision,
+                    json.dumps(ids),
+                    kind,
+                ),
+            )
+            if cur.rowcount:
+                self.db.execute(
+                    "INSERT INTO search(rowid,text) VALUES(?,?)",
+                    (cur.lastrowid, text.strip()),
+                )
+                if example is not None:
+                    self.db.execute(
+                        "INSERT INTO examples(memory,proposed) VALUES(?,?)",
+                        (cur.lastrowid, example.strip()),
+                    )
+
+            row = self.one(
+                "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
+                (task, text.strip()),
+            )
+            if source is not None:
+                # A retry keeps the source that the first call stored.
+                self.db.execute(
+                    "INSERT OR IGNORE INTO record_sources(memory,source,part) VALUES(?,?,?)",
+                    (row["id"], source.strip(), part),
+                )
+            if command is not None and row["status"] == "candidate":
+                # A retry can add a check that the first call left out. It keeps an
+                # existing check, and the reply shows the check that the store holds.
+                self.db.execute(
+                    "INSERT OR IGNORE INTO proposed_checks(memory,command) VALUES(?,?)",
+                    (row["id"], json.dumps(command)),
+                )
+
+            if command is not None:
+                stored = self.db.execute(
+                    "SELECT command FROM proposed_checks WHERE memory=?", (row["id"],)
+                ).fetchone()
+                row["proposed_check"] = json.loads(stored[0]) if stored else None
+            return row
+
+    def create_record_revision(
+        self, memory: int, improvement: RecordImprovement, *, expected_version: str
+    ) -> dict[str, Any]:
+        """Create a linked candidate while leaving its verified source unchanged."""
+        if not isinstance(expected_version, str) or not expected_version:
+            raise ValueError("Supply the assessed record version.")
+        if set(improvement) != {"text", "evidence", "example", "check"}:
+            raise ValueError("Supply all record improvement fields.")
+        text, evidence, example = (
+            improvement["text"],
+            improvement["evidence"],
+            improvement["example"],
+        )
+        if (
+            not isinstance(text, str)
+            or not isinstance(evidence, str)
+            or (example is not None and not isinstance(example, str))
+        ):
+            raise ValueError(
+                "Supply text for the claim, evidence, and optional example."
+            )
+        command = (
+            checked_command(improvement["check"])
+            if improvement["check"] is not None
+            else None
+        )
+        revision = self.head()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            original = self.inspect(memory)
+            if original["status"] != "active":
+                raise ValueError(f"Record {memory} is not active.")
+            if original["record_version"] != expected_version:
+                raise RecordChangedError(
+                    "The original record changed. Generate a new revision proposal."
+                )
+            check_submission(text, evidence, original["kind"], example)
+            for row in self.db.execute(
+                """SELECT id FROM memories WHERE revision_of=? AND revision_source_version=?
+                AND status='candidate' AND text=? AND evidence=? AND kind=? AND scopes=?""",
+                (
+                    memory,
+                    expected_version,
+                    text.strip(),
+                    evidence,
+                    original["kind"],
+                    original["scopes"],
+                ),
+            ):
+                draft = self.inspect(row["id"])
+                if (
+                    draft["proposed_example"]
+                    == (example.strip() if example is not None else None)
+                    and draft["proposed_check"] == command
+                ):
+                    return draft
+            inserted = self.db.execute(
+                """INSERT INTO memories(id,task,text,evidence,revision,scopes,kind,pinned,revision_of,revision_source_version,is_revision)
+                VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
+                (
+                    self._allocate_record_id(),
+                    original["task"],
+                    text.strip(),
+                    evidence,
+                    revision,
+                    original["scopes"],
+                    original["kind"],
+                    original["pinned"],
+                    memory,
+                    expected_version,
+                ),
+            )
+            candidate = inserted.lastrowid
+            assert candidate is not None
+            self.db.execute(
+                "INSERT INTO search(rowid,text) VALUES(?,?)", (candidate, text.strip())
+            )
+            if example is not None:
+                self.db.execute(
+                    "INSERT INTO examples(memory,proposed) VALUES(?,?)",
+                    (candidate, example.strip()),
+                )
+            if command is not None:
+                self.db.execute(
+                    "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
+                    (candidate, json.dumps(command)),
+                )
+            self.db.execute(
+                "INSERT INTO record_sources(memory,source,part) SELECT ?,source,part FROM record_sources WHERE memory=?",
+                (candidate, memory),
+            )
+            return self.inspect(candidate)
+
+    def apply_record_improvement(
+        self, memory: int, improvement: RecordImprovement, *, expected_version: str
+    ) -> dict[str, Any]:
+        """Apply reviewed edits to a candidate without verifying or activating it."""
+        if not isinstance(expected_version, str) or not expected_version:
+            raise ValueError("Supply the assessed record version.")
+        if set(improvement) != {"text", "evidence", "example", "check"}:
+            raise ValueError("Supply all record improvement fields.")
+        text, evidence, example = (
+            improvement["text"],
+            improvement["evidence"],
+            improvement["example"],
+        )
+        if (
+            not isinstance(text, str)
+            or not isinstance(evidence, str)
+            or (example is not None and not isinstance(example, str))
+        ):
+            raise ValueError(
+                "Supply text for the claim, evidence, and optional example."
+            )
+        command = (
+            checked_command(improvement["check"])
+            if improvement["check"] is not None
+            else None
+        )
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if record["status"] != "candidate":
+                raise ValueError(f"Record {memory} is not a candidate.")
+            if record["record_version"] != expected_version:
+                raise RecordChangedError(
+                    "The record changed. Generate a new improvement proposal."
+                )
+            check_submission(text, evidence, record["kind"], example)
+            try:
+                self.db.execute(
+                    "UPDATE memories SET text=?,evidence=?,proof=NULL WHERE id=?",
+                    (text.strip(), evidence, memory),
+                )
+            except sqlite3.IntegrityError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+                    raise
+                raise ValueError(
+                    "Another record from this task already has this claim."
+                ) from exc
+            if example is None:
+                self.db.execute("DELETE FROM examples WHERE memory=?", (memory,))
+            else:
+                self.db.execute(
+                    """INSERT INTO examples(memory,proposed) VALUES(?,?)
+                    ON CONFLICT(memory) DO UPDATE SET proposed=excluded.proposed,verified=NULL""",
+                    (memory, example.strip()),
+                )
+            if command is None:
+                self.db.execute("DELETE FROM proposed_checks WHERE memory=?", (memory,))
+            else:
+                self.db.execute(
+                    """INSERT INTO proposed_checks(memory,command) VALUES(?,?)
+                    ON CONFLICT(memory) DO UPDATE SET command=excluded.command""",
+                    (memory, json.dumps(command)),
+                )
+            self.db.execute("DELETE FROM checks WHERE memory=?", (memory,))
+            self.db.execute(
+                "UPDATE search SET text=? WHERE rowid=?", (text.strip(), memory)
+            )
+            return self.inspect(memory)
+
+    def edit(
+        self,
+        memory: int,
+        operation: str,
+        proof: str = "",
+        replaces: int | None = None,
+        scopes: list[str] | None = None,
+        example: str | None = None,
+        expect: str | None = None,
+        expected_version: str | None = None,
+    ) -> dict[str, Any]:
+        """Change a record. With expect, refuse when another process changed its status."""
+        if expected_version is not None and (
+            not isinstance(expected_version, str) or not expected_version
+        ):
+            raise ValueError("Supply the assessed record version.")
+        indexed = None
+        if operation in ("verify", "restore"):
+            # Embed outside the write transaction. The record can only become active here.
+            before = self.inspect(memory)
+            if example is not None and example.strip():
+                before = {**before, "example": example.strip()}
+            text = vector_text(before)
+            vectors = embed([text])
+            indexed = (text, vectors[0]) if vectors else None
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.inspect(memory)
+            if expect is not None and (row is None or row["status"] != expect):
+                raise ValueError(f"The record is no longer {expect}.")
+            if (
+                expected_version is not None
+                and row["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The record changed. Review its current content before deciding."
+                )
+
+            if operation == "verify":
+                if row["status"] == "candidate" and row["revision_of"] is not None:
+                    if replaces is not None and replaces != row["revision_of"]:
+                        raise ValueError(
+                            "A revision can replace only its linked original record."
+                        )
+                    original = self.inspect(row["revision_of"])
+                    if (
+                        original["status"] != "active"
+                        or original["record_version"] != row["revision_source_version"]
+                    ):
+                        raise RecordChangedError(
+                            "The original record changed. Generate a new revision before verification."
+                        )
+                    replaces = row["revision_of"]
+                if example is not None:
+                    if not usable_example(example):
+                        raise ValueError(
+                            "Use a verified example of at most 320 characters."
+                        )
+                    self.db.execute(
+                        """INSERT INTO examples(memory,verified) VALUES(?,?)
+                        ON CONFLICT(memory) DO UPDATE SET verified=excluded.verified""",
+                        (memory, example.strip()),
+                    )
+                elif row["kind"] == "rule" and row["example"] is None:
+                    raise ValueError(
+                        "Confirm a concrete example when verifying a business rule."
+                    )
+
+                if not proof.strip() or row["status"] not in VERIFIABLE_STATUSES:
+                    raise ValueError(
+                        "Verification needs evidence and an eligible record."
+                    )
+                if replaces is not None:
+                    old = self.inspect(replaces)
+                    if replaces == memory or old["status"] != "active":
+                        raise ValueError(
+                            "Select a different active record to supersede."
+                        )
+                    self.db.execute(
+                        "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
+                        (memory, replaces),
+                    )
+
+                self.db.execute(
+                    "UPDATE memories SET status='active',proof=? WHERE id=?",
+                    (proof, memory),
+                )
+            elif operation == "scope":
+                self.db.execute(
+                    "UPDATE memories SET scopes=? WHERE id=?",
+                    (json.dumps(scope_ids(self.nodes, scopes)), memory),
+                )
+            elif operation in ("pin", "unpin"):
+                self.db.execute(
+                    "UPDATE memories SET pinned=? WHERE id=?",
+                    (operation == "pin", memory),
+                )
+            elif operation == "forget" and row["status"] in ("active", "candidate"):
+                self.db.execute(
+                    "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
+                    (memory,),
+                )
+            elif operation == "restore" and row["status"] in (
+                "forgotten",
+                "superseded",
+            ):
+                restored = self._restored_record_status(row)
+                self.db.execute(
+                    "UPDATE memories SET status=?,previous=NULL WHERE id=?",
+                    (restored, memory),
+                )
+                if restored == "candidate" and row["previous"] != "candidate":
+                    self.db.execute(
+                        "UPDATE memories SET revision_of=NULL,revision_source_version=NULL WHERE id=?",
+                        (memory,),
+                    )
+            else:
+                raise ValueError("Invalid operation for this record.")
+
+            if row["status"] == "candidate" and operation in ("verify", "forget"):
+                self._archive_legacy_review(memory)
+                self.db.execute(
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+                    VALUES(?,?,?,?,?,?)""",
+                    (
+                        memory,
+                        "accepted" if operation == "verify" else "rejected",
+                        operation == "verify",
+                        proof,
+                        row["record_version"],
+                        json.dumps(
+                            _record_snapshot(row), sort_keys=True, ensure_ascii=False
+                        ),
+                    ),
+                )
+            if replaces is not None and operation == "verify":
+                self._drop_vector(replaces)
+            if operation == "forget":
+                self._drop_vector(memory)
+            elif indexed is not None:
+                self._put_vector(memory, *indexed)
+
+            return self.inspect(memory)
+
+    def _restored_record_status(self, record: dict[str, Any]) -> str:
+        if (
+            record["status"] == "superseded"
+            or record["previous"] != "active"
+            or record["replaced_by"] is not None
+        ):
+            return "candidate"
+        related = self.db.execute(
+            """WITH RECURSIVE chain(id) AS (
+            SELECT ? UNION SELECT m.replaced_by FROM memories m JOIN chain c ON m.id=c.id WHERE m.replaced_by IS NOT NULL
+            UNION SELECT m.id FROM memories m JOIN chain c ON m.replaced_by=c.id
+            UNION SELECT m.revision_of FROM memories m JOIN chain c ON m.id=c.id WHERE m.revision_of IS NOT NULL
+            UNION SELECT m.id FROM memories m JOIN chain c ON m.revision_of=c.id)
+            SELECT 1 FROM memories m JOIN chain c ON c.id=m.id WHERE m.status='active' AND m.id!=? LIMIT 1""",
+            (record["id"], record["id"]),
+        ).fetchone()
+        return "candidate" if related else "active"
+
+    def _replacement_reaches(self, start: int, wanted: int) -> bool:
+        visited: set[int] = set()
+        current: int | None = start
+        while current is not None:
+            if current == wanted or current in visited:
+                return True
+            visited.add(current)
+            row = self.db.execute(
+                "SELECT replaced_by FROM memories WHERE id=?", (current,)
+            ).fetchone()
+            if row is None:
+                return True
+            current = row["replaced_by"]
+        return False
+
+    def deletion_preview(self, memory: int) -> dict[str, Any]:
+        """Describe exact owned data and relationship effects without changing them."""
+        record = self.inspect(memory)
+        dependencies = [
+            dict(row)
+            for row in self.db.execute(
+                """SELECT id,status,previous,revision_of,revision_source_version,replaced_by
+            FROM memories WHERE revision_of=? OR replaced_by=? ORDER BY id""",
+                (memory, memory),
+            )
+        ]
+        revisions = [row for row in dependencies if row["revision_of"] == memory]
+        blockers = [
+            row["id"]
+            for row in revisions
+            if row["status"] == "candidate"
+            or (
+                row["status"] == "forgotten"
+                and row["previous"] not in ("active", "superseded")
+            )
+        ]
+        detached = [row["id"] for row in revisions if row["id"] not in blockers]
+        target = record["replaced_by"]
+        if target is not None and self._replacement_reaches(target, memory):
+            target = None
+        redirected, cleared = [], []
+        for row in dependencies:
+            if row["replaced_by"] != memory:
+                continue
+            if target is not None and not self._replacement_reaches(target, row["id"]):
+                redirected.append(row["id"])
+            else:
+                cleared.append(row["id"])
+        tables = {
+            row[0]
+            for row in self.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        owned = {
+            table: self.db.execute(
+                f"SELECT count(*) FROM {table} WHERE memory=?", (memory,)
+            ).fetchone()[0]
+            if table in tables
+            else 0
+            for table in (
+                "examples",
+                "checks",
+                "proposed_checks",
+                "proposed_reviews",
+                "record_review_history",
+                "record_sources",
+                "vector_sources",
+            )
+        }
+        events = [
+            row[0]
+            for row in self.db.execute(
+                """SELECT DISTINCT e.seq FROM events e,json_each(e.result,'$.records') r
+            WHERE json_extract(r.value,'$.id')=? ORDER BY e.seq""",
+                (memory,),
+            )
+        ]
+        eligible = record["status"] in ("forgotten", "superseded")
+        effects = [
+            "Permanently remove this record, its examples, checks, reviews, source links, and search/vector entries.",
+            f"Remove its cached content from {len(events)} delivery {'event' if len(events) == 1 else 'events'}; keep the historical delivery IDs.",
+        ]
+        if detached:
+            effects.append(
+                f"Detach completed revision links from {record_list(detached)}; keep their content and status."
+            )
+        if redirected:
+            effects.append(
+                f"Redirect replacement links from {record_list(redirected)} to record #{target}."
+            )
+        if cleared:
+            effects.append(f"Clear replacement links from {record_list(cleared)}.")
+        if blockers:
+            effects.append(
+                f"Deletion is blocked by revision candidates {', '.join(map(str, blockers))}."
+            )
+        if not eligible:
+            effects.append("Archive this record before permanent deletion.")
+        plan = {
+            "record_version": record["record_version"],
+            "target_links": [
+                record["previous"],
+                record["replaced_by"],
+                record["revision_of"],
+                record["revision_source_version"],
+            ],
+            "dependencies": dependencies,
+            "replacement_target": target,
+            "redirected": redirected,
+            "cleared": cleared,
+            "owned": owned,
+            "events": events,
+        }
+        return {
+            "memory": memory,
+            "text": record["text"],
+            "status": record["status"],
+            "record_version": record["record_version"],
+            "effects_version": hashlib.sha256(
+                json.dumps(plan, sort_keys=True).encode()
+            ).hexdigest(),
+            "allowed": eligible and not blockers,
+            "blockers": blockers,
+            "effects": effects,
+            "detached_revision_ids": detached,
+            "redirected_replacement_ids": redirected,
+            "cleared_replacement_ids": cleared,
+            "replacement_target": target,
+            "owned_counts": owned,
+            "cached_event_ids": events,
+        }
+
+    def delete_record(
+        self, memory: int, *, expected_version: str, expected_effects_version: str
+    ) -> dict[str, Any]:
+        """Purge one archived record and its approved effects in one transaction."""
+        if not expected_version or not expected_effects_version:
+            raise ValueError(
+                "Supply the confirmed record and deletion effect versions."
+            )
+        if self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='vectors' AND type='table'"
+        ).fetchone():
+            self._load_vector_extension()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            plan = self.deletion_preview(memory)
+            if (
+                plan["record_version"] != expected_version
+                or plan["effects_version"] != expected_effects_version
+            ):
+                raise RecordChangedError(
+                    "The record or deletion effects changed. Review a new deletion preview."
+                )
+            if not plan["allowed"]:
+                raise ValueError(
+                    "Only archived records without dependent revision candidates can be permanently deleted."
+                )
+            self.db.execute(
+                "UPDATE record_id_sequence SET value=max(value,?) WHERE singleton=1",
+                (memory,),
+            )
+            for child in plan["detached_revision_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET revision_of=NULL,revision_source_version=NULL WHERE id=?",
+                    (child,),
+                )
+            for parent in plan["redirected_replacement_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET replaced_by=? WHERE id=?",
+                    (plan["replacement_target"], parent),
+                )
+            for parent in plan["cleared_replacement_ids"]:
+                self.db.execute(
+                    "UPDATE memories SET replaced_by=NULL WHERE id=?", (parent,)
+                )
+            for seq in plan["cached_event_ids"]:
+                row = self.db.execute(
+                    "SELECT result FROM events WHERE seq=?", (seq,)
+                ).fetchone()
+                payload = json.loads(row["result"])
+                payload["records"] = [
+                    item for item in payload["records"] if item["id"] != memory
+                ]
+                payload.get("vector_scores", {}).pop(str(memory), None)
+                self.db.execute(
+                    "UPDATE events SET result=? WHERE seq=?", (json.dumps(payload), seq)
+                )
+            tables = {
+                row[0]
+                for row in self.db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            for table in (
+                "examples",
+                "checks",
+                "proposed_checks",
+                "proposed_reviews",
+                "record_review_history",
+                "record_sources",
+                "vectors",
+                "vector_sources",
+            ):
+                if table in tables:
+                    self.db.execute(f"DELETE FROM {table} WHERE memory=?", (memory,))
+            self.db.execute("DELETE FROM search WHERE rowid=?", (memory,))
+            self.db.execute("DELETE FROM memories WHERE id=?", (memory,))
+        return {"memory": memory, "deleted": True}
+
+    def save_active_check(
+        self, memory: int, command: list[str], *, expected_version: str
+    ) -> dict[str, Any]:
+        """Save a successful check without replacing an active record's proof."""
+        checked = checked_command(command)
+        revision = self.head()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if (
+                record["status"] != "active"
+                or record["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The record changed while the check ran. Its result was not saved."
+                )
+            self.db.execute(
+                """INSERT INTO checks(memory,command,revision) VALUES(?,?,?)
+                ON CONFLICT(memory) DO UPDATE SET command=excluded.command,revision=excluded.revision""",
+                (memory, json.dumps(checked), revision),
+            )
+            return self.inspect(memory)
+
+    def save_check(self, memory: int, command: list[str]) -> None:
+        """Keep the command that verified a record, so a later recheck can detect drift."""
+        if not command or not all(isinstance(part, str) for part in command):
+            raise ValueError("Supply the verification command as a list of strings.")
+        with self.db:
+            self.db.execute(
+                """INSERT INTO checks(memory,command,revision) VALUES(?,?,?)
+                ON CONFLICT(memory) DO UPDATE SET command=excluded.command,revision=excluded.revision""",
+                (memory, json.dumps(command), self.head()),
+            )
+
+    def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
+        rows = self.db.execute(
+            """SELECT c.memory,c.command,c.revision FROM checks c
+            JOIN memories m ON m.id=c.memory WHERE m.status='active' ORDER BY c.memory"""
+        ).fetchall()
+
+        wanted = set(memories)
+        if wanted - {r["memory"] for r in rows}:
+            raise ValueError(
+                "Each selected record must be active and have a stored check."
+            )
+
+        return [
+            {
+                "memory": r["memory"],
+                "command": json.loads(r["command"]),
+                "revision": r["revision"],
+            }
+            for r in rows
+            if not wanted or r["memory"] in wanted
+        ]
+
+    def propose_review(
+        self,
+        memory: int,
+        accept: bool,
+        evidence: str,
+        *,
+        expected_version: str | None = None,
+        record_snapshot: RecordSnapshot | None = None,
+    ) -> ProposedReview:
+        """Archive recommendations without letting late results replace current advice."""
+        if type(accept) is not bool or not evidence.strip():
+            raise ValueError("Supply a decision and the evidence for it.")
+        if expected_version is not None and (
+            not isinstance(expected_version, str) or not expected_version
+        ):
+            raise ValueError("Supply the assessed record version.")
+        if record_snapshot is not None and expected_version is None:
+            raise ValueError("Supply the version captured with the assessed snapshot.")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if record["status"] != "candidate":
+                raise ValueError(f"Record {memory} is not a candidate.")
+            version = (
+                expected_version
+                if expected_version is not None
+                else record["record_version"]
+            )
+            snapshot = record_snapshot
+            if snapshot is None and version == record["record_version"]:
+                snapshot = _record_snapshot(record)
+            serialized = (
+                _checked_record_snapshot(snapshot, version)
+                if snapshot is not None
+                else None
+            )
+            self._archive_legacy_review(memory)
+            archived = self.db.execute(
+                """SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation'
+                AND accept=? AND evidence=? AND record_version IS ? AND record_snapshot IS ? LIMIT 1""",
+                (memory, accept, evidence, version, serialized),
+            ).fetchone()
+            if not archived:
+                self.db.execute(
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
+                    VALUES(?,'recommendation',?,?,?,?)""",
+                    (memory, accept, evidence, version, serialized),
+                )
+            previous = self.db.execute(
+                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+            ).fetchone()
+            late = version != record["record_version"]
+            if (
+                late
+                and previous is not None
+                and previous["record_version"] == record["record_version"]
+            ):
+                retained = self._proposed_review(previous, record)
+                retained["retained_current"] = True
+                return retained
+            self.db.execute(
+                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot) VALUES(?,?,?,?,?)
+                ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,evidence=excluded.evidence,
+                record_version=excluded.record_version,record_snapshot=excluded.record_snapshot""",
+                (memory, accept, evidence, version, serialized),
+            )
+            return ProposedReview(
+                accept=accept, evidence=evidence, record_version=version, stale=late
+            )

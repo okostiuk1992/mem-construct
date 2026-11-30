@@ -19,7 +19,8 @@ from mem_construct.agents.infrastructure.judge import (
 from mem_construct.agents.infrastructure.record_improvement import (
     IMPROVEMENT_INSTRUCTIONS,
 )
-from mem_construct.memory.application.store import ProposedReview, Store
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.domain.records import RecordSnapshot
 
 RECORD_CONTEXT_MAX_CHARS = 8000

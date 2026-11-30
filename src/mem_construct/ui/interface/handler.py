@@ -284,6 +284,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.apply_summary(digest, self.body())
             )
+        if parts == ["tasks", "summary", "draft"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.decide_summary_draft(digest, self.body())
+            )
         if parts == ["tasks", "outcome"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.record_outcome(digest, self.body())
@@ -654,6 +658,28 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             store.dismiss_task(task, dismissed)
+            return next(item for item in store.task_list() if item["id"] == task)
+
+    def decide_summary_draft(self, digest: str, body: dict) -> TaskListItem:
+        """Apply or discard the summary draft that a push started."""
+        task = text_value(body, "task", 200)
+        action, run = body.get("action"), body.get("started")
+        if (
+            task is None
+            or action not in ("apply", "discard")
+            or isinstance(run, bool)
+            or not isinstance(run, (int, float))
+        ):
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                "Give a task, the action apply or discard, and the draft start time.",
+            )
+
+        with self.server.open_store(digest, vectors=False) as store:
+            if action == "apply":
+                store.apply_summary_draft(task, run)
+            else:
+                store.discard_summary_draft(task, run)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def preview_summary(self, digest: str, body: dict) -> dict[str, object]:

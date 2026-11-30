@@ -35,6 +35,14 @@ class AssessmentContext(TypedDict):
     code_snapshot_without_catalog: NotRequired[str]
 
 
+class SummaryDraft(TypedDict):
+    # running, ready, or failed. A run that stops without a result shows as failed.
+    status: str
+    started: float
+    proposal: TaskSummaryContent | None
+    error: str | None
+
+
 class CodeSnapshots(TypedDict):
     full: str
     without_catalog: str

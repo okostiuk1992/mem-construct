@@ -1,6 +1,8 @@
 """Generate a task summary through an isolated, read-only Codex invocation."""
 
 import json
+import subprocess
+import sys
 from typing import cast
 
 from mem_construct.agents.infrastructure.judge import run_codex
@@ -70,3 +72,27 @@ def parse_summary(text: str) -> TaskSummaryContent:
 def run_summary_generation(codex: str, prompt: str) -> TaskSummaryContent:
     """Return a validated proposal without writing task state or final outcomes."""
     return parse_summary(run_codex(codex, prompt, SUMMARY_SCHEMA))
+
+
+def start_summary_draft(project: str, task: str, run: float) -> None:
+    """Start the summary-draft command of a claimed run in a detached process.
+
+    The command runs Codex for minutes, so a hook does not wait for it.
+    """
+    subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "mem_construct.cli",
+            "--project",
+            project,
+            "summary-draft",
+            task,
+            "--run",
+            repr(run),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )

@@ -8,6 +8,7 @@ from typing import Any, TypedDict, cast
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     CodeSnapshots,
+    SummaryDraft,
     VerdictHistoryItem,
     Milestone,
     TaskSummary,
@@ -57,6 +58,8 @@ class TaskListItem(TypedDict):
     verdict: TaskVerdict | None
     proposed_verdict: ProposedVerdict | None
     summary: TaskSummary | None
+    # A Codex summary that a push started. It waits for the user to apply it.
+    summary_draft: SummaryDraft | None
     milestones: list[Milestone]
     verdict_history: list[VerdictHistoryItem]
     # The task needs no verdict, so the Tasks page hides it. The data stays.
@@ -197,6 +200,7 @@ class VerdictStore(SummaryStore):
                     verdict=verdict,
                     proposed_verdict=proposals.get(row["id"]),
                     summary=self.task_summary(row["id"]),
+                    summary_draft=self.summary_draft(row["id"]),
                     milestones=self.task_milestones(row["id"]),
                     verdict_history=self.task_verdict_history(row["id"]),
                     dismissed=row["id"] in dismissed,

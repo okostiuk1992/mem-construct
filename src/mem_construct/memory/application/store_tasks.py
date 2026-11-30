@@ -488,6 +488,7 @@ class TaskStore(CatalogStore):
             "task_domains",
             "milestone_assessments",
             "task_heads",
+            "summary_drafts",
         ):
             owned[table] = sorted(
                 (

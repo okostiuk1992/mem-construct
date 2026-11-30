@@ -322,3 +322,29 @@ assert.match(text(context.dialog),/This task is no longer dismissed/);
 assert.doesNotMatch(text(context.dialog),/Delete permanently/);
 assert.equal(nodes(context.dialog).some(n=>n.tag==="input"),false);
 """)
+
+    def test_summary_draft_shows_changes_and_sends_apply(self) -> None:
+        self.run_frontend(r"""
+const requests=[];context.requests=requests;
+vm.runInContext(`projectApi=async(path,options)=>{requests.push([path,options?.body]);return [];};
+refreshChrome=()=>{};`,context);
+const summary={title:"Fix",goal:"Export once.",current_state:"Uncommitted.",
+  decisions:[],changes:[],validation:[],remaining:[]};
+context.task={id:"task",summary,
+  summary_draft:{status:"ready",started:1,error:null,proposal:{...summary,current_state:"Pushed."}}};
+let reloaded=false;context.reload=()=>{reloaded=true;};
+const draft=vm.runInContext("summaryDraft(task,reload)",context);
+assert.match(text(draft),/Summary draft from a push/);
+assert.match(text(draft),/Current state\s+changed\s+Current\s+Uncommitted\.\s+Proposed\s+Pushed\./);
+const apply=nodes(draft).find(n=>n.tag==="button"&&text(n).trim()==="Apply draft");
+await apply.attrs.onclick({currentTarget:apply});
+assert.deepEqual(requests,[["tasks/summary/draft",{task:"task",action:"apply",started:1}]]);
+assert.equal(reloaded,true);
+
+context.task.summary_draft={status:"failed",started:1,error:"Codex failed.",proposal:null};
+const failed=vm.runInContext("summaryDraft(task,reload)",context);
+assert.match(text(failed),/The summary draft failed\s+failed\s+Codex failed\./);
+assert.equal(nodes(failed).some(n=>text(n).trim()==="Apply draft"),false);
+context.task.summary_draft=null;
+assert.equal(vm.runInContext("summaryDraft(task,reload)",context),null);
+""")

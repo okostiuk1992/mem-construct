@@ -203,6 +203,39 @@ class HandlerTests(ProjectFixture):
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
 
+    def test_summary_draft_apply_and_discard(self) -> None:
+        summary = {
+            "title": "Fix the refund export",
+            "goal": "Export each refund once.",
+            "current_state": "Committed and pushed.",
+            "decisions": [],
+            "changes": ["Deduplicate refund rows."],
+            "validation": [],
+            "remaining": [],
+        }
+
+        def decide(action: str, started: object) -> Response:
+            body = {"task": "old", "action": action, "started": started}
+            return self.api("POST", "tasks/summary/draft", body)
+
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, summary, 0, None)
+        listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
+        self.assertEqual(listed["summary_draft"]["proposal"], summary)
+
+        applied = decide("apply", listed["summary_draft"]["started"])
+        self.assertEqual(applied.status, 200)
+        self.assertEqual(
+            applied.json()["summary"]["current_state"], "Committed and pushed."
+        )
+        self.assertIsNone(applied.json()["summary_draft"])
+
+        run = self.s.claim_summary_draft("old")
+        self.assertIsNone(decide("discard", run).json()["summary_draft"])
+        self.assertEqual(decide("keep", run).status, 400)
+        self.assertEqual(decide("apply", None).status, 400)
+        self.assertEqual(decide("apply", run).status, 400)
+
     def test_task_domain_editing_preserves_lookup_and_verdict(self) -> None:
         self.s.start("later-label", "Fix APS-504.")
         lookup = self.s.recall("later-label", "Fix APS-504.", "initial")

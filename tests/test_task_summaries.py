@@ -6,7 +6,8 @@ from unittest.mock import patch
 from test_store import ProjectFixture
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.infrastructure.database import migrate_verdict_contexts
-from mem_construct.memory.domain.tasks import TaskSummaryContent
+from mem_construct.memory.domain.tasks import SummaryChangedError, TaskSummaryContent
+from mem_construct.memory.application import store_summaries
 from mem_construct.workspace.infrastructure.project import code_snapshot
 
 
@@ -80,6 +81,69 @@ class TaskSummaryTests(ProjectFixture):
             '{"version": 1, "domains": []}\n'
         )
         self.assertTrue(self.s.verdict_proposals()[0]["stale"])
+
+    def test_summary_draft_waits_for_apply_and_one_run_at_a_time(self):
+        run = self.s.claim_summary_draft("old")
+        self.assertIsNotNone(run)
+        self.assertIsNone(self.s.claim_summary_draft("old"))
+        self.assertEqual(self.s.summary_draft("old")["status"], "running")
+        self.s.save_summary_draft("old", run, summary(), 0, "turn-3")
+        draft = self.s.summary_draft("old")
+        self.assertEqual(
+            (draft["status"], draft["proposal"], draft["started"]),
+            ("ready", summary(), run),
+        )
+        self.assertIsNone(self.s.task_summary("old"))
+
+        applied = self.s.apply_summary_draft("old", run)
+        self.assertEqual((applied["revision"], applied["covered_turn"]), (1, "turn-3"))
+        self.assertIsNone(self.s.summary_draft("old"))
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            self.s.apply_summary_draft("old", run)
+        with self.assertRaisesRegex(ValueError, "does not exist"):
+            self.s.claim_summary_draft("missing")
+
+    def test_summary_draft_refuses_a_changed_summary_and_reports_stops(self):
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, summary(), 0, None)
+        self.s.update_task_summary("old", summary(), "turn-1")
+        with self.assertRaises(SummaryChangedError):
+            self.s.apply_summary_draft("old", run)
+        self.assertEqual(self.s.summary_draft("old")["status"], "ready")
+        self.s.discard_summary_draft("old", run)
+        self.assertIsNone(self.s.summary_draft("old"))
+
+        run = self.s.claim_summary_draft("old")
+        self.s.fail_summary_draft("old", run, "Codex failed.")
+        self.assertEqual(self.s.summary_draft("old")["error"], "Codex failed.")
+        self.assertIsNotNone(self.s.claim_summary_draft("old"))
+        later = (
+            store_summaries.time.time() + store_summaries.SUMMARY_DRAFT_TIMEOUT_SECONDS
+        )
+        with patch.object(store_summaries.time, "time", return_value=later):
+            self.assertEqual(self.s.summary_draft("old")["status"], "failed")
+            self.assertEqual(self.s.claim_summary_draft("old"), later)
+        self.assertIn(
+            "summary_drafts", self.s.task_deletion_preview("old")["owned_counts"]
+        )
+
+    def test_a_later_run_replaces_an_older_run_and_its_draft(self):
+        reviewed = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", reviewed, summary(), 0, None)
+        later = reviewed + 1
+        with patch.object(store_summaries.time, "time", return_value=later):
+            self.assertEqual(self.s.claim_summary_draft("old"), later)
+        with self.assertRaisesRegex(ValueError, "no longer current"):
+            self.s.apply_summary_draft("old", reviewed)
+        self.s.discard_summary_draft("old", reviewed)
+        self.assertEqual(self.s.summary_draft("old")["status"], "running")
+
+        self.s.save_summary_draft("old", reviewed, summary(), 0, None)
+        self.s.fail_summary_draft("old", reviewed, "Old run failed.")
+        draft = self.s.summary_draft("old")
+        self.assertEqual((draft["status"], draft["error"]), ("running", None))
+        self.s.save_summary_draft("old", later, summary(), 0, None)
+        self.assertEqual(self.s.summary_draft("old")["status"], "ready")
 
     def test_judge_context_preserves_snapshot_at_start(self):
         context = self.s.judge_evidence("old")["assessment_context"]

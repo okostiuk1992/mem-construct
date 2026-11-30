@@ -243,6 +243,16 @@ An identical summary has no Apply action. Review the existing pending verdict or
 Optional reassessment runs after the summary is applied. It produces a pending verdict and never confirms success automatically.
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
+
+With `MEMORY_SUMMARY_ON_PUSH=on`, a `git push` of an agent starts a summary draft of its task.
+Codex receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
+It receives no additional context. The setting is `off` by default.
+The draft runs in the background for some minutes. It does not change the saved summary.
+A push while a draft of the task runs starts no new draft. The push hook tells you so.
+The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
+If the summary changes after the draft starts, Apply fails. Discard the draft, and push again or use **Update summary**.
+A push that you run yourself, outside the agent, starts no draft.
+Run `memc summary-draft TASK` to start a draft yourself.
 The judge prompt contains at most 120,000 characters.
 It includes up to 20 recent milestones within a 12,000-character budget and reports the number of omitted entries.
 It marks omitted text in long queries, commit evidence, and transcripts. It never truncates structured JSON.

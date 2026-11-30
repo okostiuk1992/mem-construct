@@ -67,6 +67,9 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
 CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES proposed_outcomes(task),
  summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL, root TEXT,
  code_snapshot_without_catalog TEXT);
+CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
+ base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT);
 CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
  decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);

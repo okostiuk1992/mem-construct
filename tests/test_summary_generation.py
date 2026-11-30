@@ -11,7 +11,10 @@ from test_store import ProjectFixture
 from test_task_tools import SUMMARY
 
 from mem_construct.agents.application.judge_verdict import JUDGE_PROMPT_MAX_CHARS
-from mem_construct.agents.application.summarize_task import prepare_summary
+from mem_construct.agents.application.summarize_task import (
+    draft_summary,
+    prepare_summary,
+)
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_CONTENT_MAX_CHARS,
     parse_summary,
@@ -56,6 +59,18 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertIn("Preserve supported decisions", call["prompt"])
         self.assertEqual(call["args"][call["args"].index("--sandbox") + 1], "read-only")
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
+
+    def test_draft_saves_a_proposal_or_the_failure(self):
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
+            self.assertIsNotNone(draft_summary(self.s, "new", str(self.codex)))
+        draft = self.s.summary_draft("new")
+        self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
+        self.assertIsNone(self.s.task_summary("new"))
+
+        with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
+            with self.assertRaises(RuntimeError):
+                draft_summary(self.s, "new", str(self.codex))
+        self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
     def test_preparation_captures_revision_and_latest_turn(self):
         self.s.update_task_summary("new", SUMMARY, "turn-1")

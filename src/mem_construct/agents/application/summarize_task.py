@@ -5,7 +5,10 @@ import subprocess
 from dataclasses import dataclass
 
 from mem_construct.agents.application.judge_verdict import judge_prompt
-from mem_construct.agents.infrastructure.summary import SUMMARY_INSTRUCTIONS
+from mem_construct.agents.infrastructure.summary import (
+    SUMMARY_INSTRUCTIONS,
+    run_summary_generation,
+)
 from mem_construct.memory.application.store import Store
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
@@ -49,3 +52,28 @@ def prepare_summary(
         base_revision=summary["revision"] if summary else 0,
         covered_turn=evidence.get("covered_turn"),
     )
+
+
+def draft_summary(
+    store: Store, task: str, codex: str, run: float | None = None
+) -> float | None:
+    """Generate a summary draft that the user applies later, and return its run.
+
+    Without a run that a caller claimed, claim one. Return None when another run of
+    the task is active. Codex runs outside the store lock. A failure is saved with
+    the draft and raised again.
+    """
+    if run is None:
+        run = store.claim_summary_draft(task)
+        if run is None:
+            return None
+    try:
+        prepared = prepare_summary(store, task)
+        proposal = run_summary_generation(codex, prepared.prompt)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        store.fail_summary_draft(task, run, str(exc))
+        raise
+    store.save_summary_draft(
+        task, run, proposal, prepared.base_revision, prepared.covered_turn
+    )
+    return run

@@ -1683,6 +1683,7 @@ function taskDetail(task, reload) {
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
     taskSummary(task),
+    summaryDraft(task, reload),
     h("div", { class: "actions" },
       h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary")),
     producedMemories(task.id),
@@ -1754,6 +1755,40 @@ function taskSummary(task) {
     ]));
 }
 
+const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
+  ["decisions", "Decisions"], ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"]];
+
+// A push can start a Codex summary draft. It changes nothing until you apply it.
+function summaryDraft(task, reload) {
+  const draft = task.summary_draft;
+  if (!draft) { return null; }
+  const decide = (action) => (event) => act(event.currentTarget, async () => {
+    await projectApi("tasks/summary/draft", { body: { task: task.id, action, started: draft.started } });
+    say(action === "apply" ? "The summary draft was applied." : "The summary draft was discarded.");
+    reload();
+    refreshChrome();
+  });
+  const discard = h("button", { type: "button", onclick: decide("discard") }, "Discard draft");
+  const started = new Date(draft.started * 1000).toLocaleString();
+  if (draft.status === "running") {
+    return h("div", { class: "card inset" },
+      h("div", { class: "card-head" }, h("h3", {}, "Codex is drafting a summary"), tag("running", "candidate")),
+      h("p", { class: "muted" }, `A push started this draft at ${started}. Reload the page in a few minutes.`));
+  }
+  if (draft.status === "failed") {
+    return h("div", { class: "card inset" },
+      h("div", { class: "card-head" }, h("h3", {}, "The summary draft failed"), tag("failed", "forgotten")),
+      h("p", {}, draft.error),
+      h("div", { class: "actions" }, discard));
+  }
+  return h("div", { class: "card inset current" },
+    h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
+    h("p", { class: "muted" }, `Codex drafted this summary from the task evidence at ${started}. Apply saves it.`),
+    proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
+    h("div", { class: "actions" },
+      h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
+}
+
 function updateSummaryDialog(task, reload) {
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
   context.input.maxLength = 8000;
@@ -1811,8 +1846,7 @@ function updateSummaryDialog(task, reload) {
         status.textContent = "Codex is generating a proposal. This can take a few minutes.";
         const result = await projectApi("tasks/summary/generate", { body: { task: task.id, token } });
         const difference = proposalComparison(result.current_summary, { ...result.proposal, covered_turn: result.covered_turn },
-          [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"], ["decisions", "Decisions"],
-            ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"], ["covered_turn", "Covered turn"]]);
+          [...SUMMARY_FIELDS, ["covered_turn", "Covered turn"]]);
         comparison.replaceChildren(difference.node);
         if (difference.changed) {
           generated = true;

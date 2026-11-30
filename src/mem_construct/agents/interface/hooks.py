@@ -13,12 +13,14 @@ from typing import TypedDict, TypeGuard
 
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
+from mem_construct.agents.infrastructure.summary import start_summary_draft
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
     agent_verdicts_setting,
     apply_settings,
     domain_proposals_setting,
     submit_reminder_setting,
+    summary_on_push_setting,
 )
 from mem_construct.memory.application.store import RecallResult, Store
 from mem_construct.memory.interface.review import reminder
@@ -143,6 +145,7 @@ class ToolRequest(TypedDict):
     cwd: str
     tool_name: str
     command: str | None
+    session_id: str | None
 
 
 def nonblank(value: object) -> TypeGuard[str]:
@@ -213,7 +216,12 @@ def parse_tool_request(value: object) -> ToolRequest:
     command = tool_input.get("command") if tool_name == "Bash" else None
     if command is not None and not isinstance(command, str):
         raise ValueError("The hook shell command must be a string.")
-    return ToolRequest(cwd=cwd, tool_name=tool_name, command=command)
+    session_id = value.get("session_id")
+    if session_id is not None and not nonblank(session_id):
+        raise ValueError("Supply a nonempty session ID.")
+    return ToolRequest(
+        cwd=cwd, tool_name=tool_name, command=command, session_id=session_id
+    )
 
 
 # These words end one command in a shell line. Options before them belong to it.
@@ -250,7 +258,8 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the line about the work that waits for review after a push, or None.
 
     The agent sees the output of the pre-push Git hook, but the user does not. The
-    agent shows this reply to the user. The hook creates no store.
+    agent shows this reply to the user. The hook creates no store. With
+    MEMORY_SUMMARY_ON_PUSH=on, it also starts a Codex summary draft of the task.
     """
     payload = parse_tool_request(request)
     command = payload["command"]
@@ -261,7 +270,28 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     if not store_exists(project):
         return None
     apply_settings(project)
-    return reminder(Store(project, vectors=False)) or None
+    # Check the setting before any write, so a bad value changes nothing.
+    draft = summary_on_push_setting()
+    store = Store(project, vectors=False)
+    lines = [reminder(store)]
+    if draft and payload["session_id"]:
+        lines.append(start_push_draft(store, project, hook_task(payload["session_id"])))
+    return " ".join(line for line in lines if line) or None
+
+
+def start_push_draft(store: Store, project: str, task: str) -> str:
+    """Claim a summary draft run of the task, start it, and return the line for the user."""
+    run = store.claim_summary_draft(task)
+    if run is None:
+        return (
+            f"A summary draft of task {task} is already running. "
+            "It does not include this push."
+        )
+    start_summary_draft(project, task, run)
+    return (
+        f"Codex is drafting a summary of task {task}. "
+        "Apply it on the Task verdicts page."
+    )
 
 
 def hook_task(session_id: str) -> str:

@@ -8,13 +8,17 @@ from pathlib import Path
 
 
 from mem_construct.workspace.infrastructure.settings import (
+    HOOK_SETTINGS,
     PROFILE_SETTINGS,
 )
 
 
 # The MCP process needs the same memory settings as the hook, because follow-up
-# searches and verifications run there.
-FORWARDED = ("MEMORY_STATE", *PROFILE_SETTINGS)
+# searches and verifications run there. It needs no setting that only hooks read.
+FORWARDED = (
+    "MEMORY_STATE",
+    *(key for key in PROFILE_SETTINGS if key not in HOOK_SETTINGS),
+)
 
 
 BEGIN, END = "# BEGIN mem-construct\n", "# END mem-construct\n"

@@ -50,9 +50,12 @@ PROFILE_SETTINGS = (
     "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_SUBMIT_REMINDER",
     "MEMORY_AGENT_VERDICTS",
+    "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_SOCKET",
 )
+# Only hooks read these settings. Agents do not forward them to the MCP server.
+HOOK_SETTINGS = ("MEMORY_SUMMARY_ON_PUSH",)
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
 # Machine paths, not profile values. A new profile keeps them from the current file.
@@ -116,6 +119,15 @@ def agent_verdicts_setting() -> bool:
     """
     # On by default. A proposal changes nothing until the user decides.
     return switch_setting("MEMORY_AGENT_VERDICTS", "on")
+
+
+def summary_on_push_setting() -> bool:
+    """Whether an agent push starts a Codex summary draft of its task.
+
+    Codex receives the task evidence and transcripts. The user applies the draft.
+    """
+    # Off by default. The user opts in to send this evidence without a prompt.
+    return switch_setting("MEMORY_SUMMARY_ON_PUSH", "off")
 
 
 def judge_codex_setting() -> str:

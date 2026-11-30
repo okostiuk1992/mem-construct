@@ -3,11 +3,15 @@
 import json
 import os
 import subprocess
+import stat
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
+from test_judge import FAKE_CODEX
 from test_repository_install import RepositoryFixture, git
+from test_task_tools import SUMMARY
 
 from mem_construct.memory.interface.review import reminder
 from mem_construct.workspace.infrastructure.settings import apply_settings
@@ -265,7 +269,7 @@ class PushHookTests(RepositoryFixture):
         super().setUp()
         self.cli(self.main, "install", "--agent", "all")
 
-    def tool(self, command, host="codex", tool="Bash", cwd=None):
+    def tool(self, command, host="codex", tool="Bash", cwd=None, env=None):
         # The fields that both agents send to a PostToolUse hook.
         request = {
             "session_id": "s1",
@@ -279,7 +283,7 @@ class PushHookTests(RepositoryFixture):
             "tool_response": {"stdout": "", "stderr": ""},
         }
         args = ("--host", "claude") if host == "claude" else ()
-        env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.main)}
+        env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.main), **(env or {})}
         return self.cli(
             cwd or self.main, "hook", *args, stdin=json.dumps(request), env=env
         )
@@ -305,6 +309,45 @@ class PushHookTests(RepositoryFixture):
                 reply = json.loads(run.stdout)
                 self.assertEqual(list(reply), ["systemMessage"])
                 self.assertIn("1 candidates to review", reply["systemMessage"])
+
+    def test_a_push_starts_a_summary_draft_only_when_on(self):
+        with patch.dict(os.environ, {"MEMORY_STATE": self.env["MEMORY_STATE"]}):
+            apply_settings(self.main)
+            store = Store(self.main, vectors=False)
+        self.addCleanup(store.close)
+        store.start("s1", "Fix the refund export.")
+        codex = self.base / "codex"
+        codex.write_text(
+            FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
+        )
+        codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
+        env = {
+            "MEMORY_JUDGE_CODEX": str(codex),
+            "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
+        }
+
+        run = self.tool("git push", env=env)
+        self.assertEqual((run.returncode, run.stdout), (0, ""))
+        self.assertIsNone(store.summary_draft("s1"))
+
+        on = {"MEMORY_SUMMARY_ON_PUSH": "on"}
+        active = store.claim_summary_draft("s1")
+        run = self.tool("git push", env=env | on)
+        self.assertIn("already running", json.loads(run.stdout)["systemMessage"])
+        store.discard_summary_draft("s1", active)
+
+        run = self.tool("git push", env=env | on)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(
+            "Codex is drafting a summary of task s1",
+            json.loads(run.stdout)["systemMessage"],
+        )
+        deadline = time.monotonic() + 30
+        while (store.summary_draft("s1") or {}).get("status") != "ready":
+            self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))
+            time.sleep(0.2)
+        self.assertEqual(store.summary_draft("s1")["proposal"], SUMMARY)
+        self.assertIsNone(store.task_summary("s1"))
 
     def test_other_commands_and_tools_get_no_reply(self):
         self.wait_for_review()

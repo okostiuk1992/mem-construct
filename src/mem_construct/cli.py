@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mem_construct.agents.application.judge_verdict import request_verdict_proposal
+from mem_construct.agents.application.summarize_task import draft_summary
 from mem_construct.classification.domain.catalog import catalog_overlaps, classify
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
@@ -314,6 +315,14 @@ def build_parser() -> argparse.ArgumentParser:
     for field in ("decision", "change", "validation", "remaining"):
         p.add_argument("--" + field, action="append", default=[])
     p.add_argument("--covered-turn")
+
+    p = sub.add_parser(
+        "summary-draft",
+        description="Generate a task summary draft with Codex. Codex receives the task "
+        "evidence and transcripts. Apply or discard the draft on the Task verdicts page.",
+    )
+    p.add_argument("task")
+    p.add_argument("--run", type=float, help=argparse.SUPPRESS)
 
     p = sub.add_parser(
         "milestone",
@@ -633,6 +642,17 @@ def run_verdicts(c: StoreCommand) -> object:
         raise SystemExit(1) from exc
 
 
+def run_summary_draft(c: StoreCommand) -> object:
+    try:
+        run = draft_summary(c.store, c.args.task, judge_codex_setting(), c.args.run)
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        print(f"mem-construct summary-draft: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    if run is None:
+        return {"task": c.args.task, "status": "running elsewhere"}
+    return c.store.summary_draft(c.args.task)
+
+
 def run_task_summary(c: StoreCommand) -> object:
     a = c.args
     if a.title is None and a.goal is None:
@@ -783,6 +803,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "outcome": run_outcome,
     "verdicts": run_verdicts,
     "task-summary": run_task_summary,
+    "summary-draft": run_summary_draft,
     "milestone": run_milestone,
     "inspect": run_inspect,
     "trace": run_trace,

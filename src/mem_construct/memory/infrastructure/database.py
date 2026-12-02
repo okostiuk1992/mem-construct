@@ -130,9 +130,9 @@ class StoreSummary(TypedDict):
 
 
 def store_summary(folder: Path) -> StoreSummary:
-    """Count the records of each status, the pending alias proposals, and pending verdicts.
+    """Count the records of each status, the pending alias proposals, and the tasks that need a verdict.
 
-    A pending verdict proposal of a dismissed task does not count.
+    A task needs a verdict when it is not dismissed and it has no verdict or a pending proposal.
 
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
@@ -162,17 +162,20 @@ def store_summary(folder: Path) -> StoreSummary:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
             ).fetchone()[0]
-        if "proposed_outcomes" in tables:
-            # A dismissed task needs no verdict, so its proposal waits for no one.
-            # An older store has no dismissal tables and no dismissed task.
+        if {"tasks", "outcomes"} <= tables:
+            # The rule matches the "Needs a verdict" view of the Tasks page.
+            # An older store has no proposals, no dismissal tables, and no dismissed task.
+            waiting = "NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.task=t.id)"
+            if "proposed_outcomes" in tables:
+                waiting += """ OR EXISTS (SELECT 1 FROM proposed_outcomes p
+                 WHERE p.task=t.id AND p.status='pending')"""
             dismissal = (
-                f" AND task NOT IN ({DISMISSED_TASKS})"
+                f" AND t.id NOT IN ({DISMISSED_TASKS})"
                 if DISMISSAL_TABLES <= tables
                 else ""
             )
             summary["pending_verdicts"] = db.execute(
-                "SELECT count(*) FROM proposed_outcomes WHERE status='pending'"
-                + dismissal
+                f"SELECT count(*) FROM tasks t WHERE ({waiting}){dismissal}"
             ).fetchone()[0]
     finally:
         db.close()

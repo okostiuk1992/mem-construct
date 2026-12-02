@@ -2191,10 +2191,13 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertTrue(reply.json()["dismissed"])
         self.s.record_stop("nope", False)  # An unknown task is ignored.
 
-    def test_the_badge_skips_proposals_of_dismissed_tasks(self):
+    def test_the_badge_counts_the_tasks_that_need_a_verdict(self):
         def pending() -> int:
             return self.request("GET", "api/projects").json()[0]["pending_verdicts"]
 
+        self.assertEqual(pending(), 2)  # Two tasks without a verdict.
+        self.s.outcome("new", True, "Checks passed.")
+        self.assertEqual(pending(), 1)
         self.s.propose_outcome("new", True, "Tests pass.")
         self.s.propose_outcome("old", True, "Tests pass.")
         self.assertEqual(pending(), 2)
@@ -2216,7 +2219,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()
-        self.assertEqual(projects[0]["pending_verdicts"], 1)
+        self.assertEqual(projects[0]["pending_verdicts"], 2)  # "old" has no verdict.
 
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
         self.assertEqual(

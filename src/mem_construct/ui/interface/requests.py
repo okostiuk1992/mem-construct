@@ -9,6 +9,8 @@ from mem_construct.memory.application.store import (
 
 
 SCOPES_MAX = 32
+# One bulk deletion holds at most this many tasks.
+TASKS_MAX = 500
 
 
 class HTTPProblem(Exception):
@@ -67,6 +69,19 @@ def scopes_value(body: dict) -> list[str]:
     ):
         raise HTTPProblem(
             HTTPStatus.BAD_REQUEST, f"scopes must be 1 to {SCOPES_MAX} domain IDs."
+        )
+    return value
+
+
+def tasks_value(body: dict) -> list[str]:
+    value = body.get("tasks")
+    if (
+        not isinstance(value, list)
+        or not 1 <= len(value) <= TASKS_MAX
+        or not all(isinstance(t, str) and t and len(t) <= 200 for t in value)
+    ):
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST, f"tasks must be 1 to {TASKS_MAX} task IDs."
         )
     return value
 

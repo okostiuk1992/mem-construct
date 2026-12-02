@@ -1421,6 +1421,44 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
         self.assertFalse(any(t["id"] == "old" for t in self.api("GET", "tasks").json()))
 
+    def test_bulk_task_deletion_deletes_only_dismissed_tasks(self):
+        tasks = ["new", "old"]
+        blocked = self.api("POST", "tasks/delete-many-preview", {"tasks": tasks})
+        self.assertEqual(blocked.status, 200, blocked.body)
+        self.assertEqual(blocked.json()["blocked"], tasks)
+        self.assertIsNone(blocked.json()["confirmation"])
+        self.assertEqual(
+            self.api("POST", "tasks/delete-many-preview", {"tasks": []}).status, 400
+        )
+
+        for task in tasks:
+            self.s.dismiss_task(task, True)
+        preview = self.api("POST", "tasks/delete-many-preview", {"tasks": tasks}).json()
+        self.assertEqual(preview["confirmation_text"], "DELETE 2 TASKS")
+        body = {
+            "tasks": tasks,
+            "confirmation": preview["confirmation"],
+            "confirmation_text": "DELETE 2 TASKS",
+            "effects_version": preview["effects_version"],
+        }
+        wrong = self.api("POST", "tasks/delete-many", {**body, "tasks": ["old"]})
+        self.assertEqual(wrong.status, 403, wrong.body)
+
+        preview = self.api("POST", "tasks/delete-many-preview", {"tasks": tasks}).json()
+        body["confirmation"] = preview["confirmation"]
+        self.s.dismiss_task("new", False)  # The store rechecks dismissal.
+        self.assertEqual(self.api("POST", "tasks/delete-many", body).status, 400)
+        self.assertEqual(len(self.api("GET", "tasks").json()), 2)
+
+        self.s.dismiss_task("new", True)
+        preview = self.api("POST", "tasks/delete-many-preview", {"tasks": tasks}).json()
+        body["confirmation"] = preview["confirmation"]
+        deleted = self.api("POST", "tasks/delete-many", body)
+        self.assertEqual(deleted.status, 200, deleted.body)
+        self.assertEqual(deleted.json(), {"tasks": tasks, "deleted": True})
+        self.assertEqual(self.api("GET", "tasks").json(), [])
+        self.assertEqual(self.api("POST", "tasks/delete-many", body).status, 403)
+
     def test_task_deletion_binds_scope_expiry_and_purpose(self):
         for field, wrong in (("task", "new"), ("effects_version", "wrong")):
             body = self.task_deletion_body()

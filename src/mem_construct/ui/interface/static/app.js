@@ -1326,6 +1326,83 @@ async function deleteTaskDialog(task, reload, trigger) {
   dialog.showModal();
 }
 
+async function deleteTasksDialog(ids, reload, trigger) {
+  const digest = state.digest;
+  const endpoint = `projects/${digest}/tasks`;
+  const preview = await api(`${endpoint}/delete-many-preview`, { body: { tasks: ids } });
+  const dialog = h("dialog", {
+    class: "delete-task-dialog", "aria-labelledby": "delete-tasks-title", "aria-describedby": "delete-tasks-message",
+  });
+  const close = () => dialog.close();
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    trigger?.focus();
+  });
+  const count = counted(preview.tasks.length, "task", "tasks");
+  const body = h("div", { class: "dialog-body" },
+    h("h2", { id: "delete-tasks-title" }, preview.allowed ? `Delete ${count} permanently?` : "Task deletion blocked"));
+  if (!preview.allowed) {
+    body.append(h("p", { id: "delete-tasks-message" },
+      `These tasks are no longer dismissed: ${preview.blocked.join(", ")}. Refresh the tasks and select again.`));
+    dialog.append(body, h("div", { class: "task-delete-footer" },
+      h("div", { class: "actions" }, h("button", { type: "button", autofocus: true, onclick: close }, "Close"))));
+    document.body.append(dialog);
+    dialog.showModal();
+    return;
+  }
+  const phrase = textField(`Type ${preview.confirmation_text} to confirm`, "");
+  phrase.input.autocomplete = "off";
+  phrase.input.spellcheck = false;
+  const error = h("p", { role: "alert" });
+  let busy = false;
+  let failed = false;
+  const cancel = h("button", { type: "button", autofocus: true, onclick: close }, "Cancel");
+  const remove = h("button", { type: "button", class: "danger", disabled: true, onclick: async () => {
+    if (busy || failed || phrase.input.value !== preview.confirmation_text) { return; }
+    busy = true;
+    remove.disabled = true;
+    cancel.disabled = true;
+    phrase.input.disabled = true;
+    try {
+      await api(`${endpoint}/delete-many`, { body: {
+        tasks: preview.tasks,
+        effects_version: preview.effects_version,
+        confirmation: preview.confirmation,
+        confirmation_text: phrase.input.value,
+      } });
+      busy = false;
+      close();
+      if (state.digest === digest) {
+        state.openTask = null;
+        say(`Deleted ${count} permanently.`);
+        refreshChrome();
+        await reload();
+      }
+    } catch (failure) {
+      failed = true;
+      error.textContent = `${failure.message} Close this dialog and refresh the tasks before trying again.`;
+    } finally {
+      busy = false;
+      cancel.disabled = false;
+    }
+  } }, "Delete permanently");
+  phrase.input.addEventListener("input", () => {
+    remove.disabled = busy || failed || phrase.input.value !== preview.confirmation_text;
+  });
+  dialog.addEventListener("cancel", event => { if (busy) { event.preventDefault(); } });
+  body.append(h("div", { class: "disclosure-body" },
+    h("p", { id: "delete-tasks-message" }, "This deletes the selected tasks and their stored history. You cannot undo this action."),
+    preview.preserved_records.length ? h("div", { class: "task-delete-records" },
+      h("h3", {}, "Memory records to keep"),
+      h("p", {}, "Each record loses its task link."),
+      h("div", { class: "tags" }, preview.preserved_records.map(id => tag(`#${id}`)))) : null,
+    phrase.label));
+  dialog.append(body, h("div", { class: "task-delete-footer" }, error,
+    h("div", { class: "actions" }, cancel, remove)));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function recordDetail(record, reload, onDomainsSaved) {
   const results = h("div", { class: "results" });
   const changed = (message) => { say(message); refreshChrome(); reload(); };
@@ -1529,9 +1606,12 @@ async function tasksView(linkedTask) {
   ];
   let tasks = [];
   let loadNumber = 0;
+  // The dismissed tasks that you selected for permanent deletion.
+  const selected = new Set();
   const buttons = filters.map(([key, label]) => h("button", { type: "button", onclick: () => {
     state.taskFilter = key;
     state.openTask = null;
+    selected.clear();
     paint();
   } }, label));
   views.append(...buttons);
@@ -1539,11 +1619,27 @@ async function tasksView(linkedTask) {
   function paint() {
     filters.forEach(([key, label, matches, message], index) => {
       const shown = tasks.filter(matches);
-      const selected = key === state.taskFilter;
+      const isSelected = key === state.taskFilter;
       buttons[index].textContent = `${label} (${shown.length})`;
-      buttons[index].setAttribute("aria-pressed", String(selected));
-      if (selected) { list.replaceChildren(shown.length ? taskTable(shown, load, paint) : empty(message)); }
+      buttons[index].setAttribute("aria-pressed", String(isSelected));
+      if (!isSelected) { return; }
+      if (!shown.length) { list.replaceChildren(empty(message)); return; }
+      if (key !== "dismissed") { list.replaceChildren(taskTable(shown, load, paint)); return; }
+      list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected));
     });
+  }
+
+  function dismissedToolbar(shown) {
+    const all = shown.every((task) => selected.has(task.id));
+    const toggleAll = h("button", { type: "button", onclick: () => {
+      if (all) { selected.clear(); } else { shown.forEach((task) => selected.add(task.id)); }
+      paint();
+    } }, all ? "Clear selection" : `Select all (${shown.length})`);
+    const remove = h("button", { type: "button", class: "danger", disabled: !selected.size, onclick: (event) => {
+      const trigger = event.currentTarget;
+      return act(trigger, () => deleteTasksDialog([...selected], async () => { selected.clear(); await load(); }, trigger));
+    } }, `Delete selected (${selected.size})…`);
+    return h("div", { class: "actions task-bulk-actions" }, toggleAll, remove);
   }
 
   async function load(taskId) {
@@ -1551,6 +1647,8 @@ async function tasksView(linkedTask) {
     const [fetched] = await Promise.all([projectApi("tasks?visibility=all"), loadCatalog()]);
     if (run !== state.renderCount || request !== loadNumber) { return; }
     tasks = fetched;
+    const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
+    for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
     if (taskId) {
       const task = tasks.find(item => item.id === taskId);
       state.openTask = task?.id ?? null;
@@ -1582,7 +1680,8 @@ function needsVerdict(task) {
   return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
 }
 
-function taskTable(tasks, reload, paint) {
+// With a selection, each row has a checkbox that adds the task to it.
+function taskTable(tasks, reload, paint, selection = null) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
@@ -1592,7 +1691,15 @@ function taskTable(tasks, reload, paint) {
       paint();
     };
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
+    const box = selection ? h("input", { type: "checkbox", "aria-label": `Select task ${task.id.slice(0, 8)}`,
+      checked: selection.has(task.id),
+      onclick: (event) => event.stopPropagation(),
+      onchange: (event) => {
+        if (event.currentTarget.checked) { selection.add(task.id); } else { selection.delete(task.id); }
+        paint();
+      } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
+    box ? h("td", { class: "task-select" }, box) : null,
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
       h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
         detailButton("task", task.id, isOpen, toggle))),
@@ -1614,11 +1721,13 @@ function taskTable(tasks, reload, paint) {
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
-      isOpen ? h("td", { colspan: "3" }, taskDetail(task, reload)) : null));
+      isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
-    h("thead", {}, h("tr", {}, ["Task", "Domains", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
+    h("thead", {}, h("tr", {},
+      selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
+      ["Task", "Domains", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }
 

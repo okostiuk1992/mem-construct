@@ -183,6 +183,24 @@ assert.equal(calls[1].body.effects_version,"effects");
 assert.equal(calls[1].body.confirmation,"task-token");
 """)
 
+    def test_bulk_task_delete_sends_the_previewed_tasks(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`api=async(path,options)=>{calls.push({path,body:options.body});return {tasks:["a","b"],blocked:[],allowed:true,preserved_records:[3],effects_version:"effects",confirmation:"token",confirmation_text:"DELETE 2 TASKS"};};`,context);
+await vm.runInContext('deleteTasksDialog(["b","a"],async()=>{})',context);
+assert.match(text(context.dialog),/Delete 2 tasks permanently/);
+assert.match(text(context.dialog),/#3/);
+const input=nodes(context.dialog).find(n=>n.tag==="input");
+const remove=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).includes("Delete permanently"));
+assert.equal(remove.disabled,true);
+input.value="DELETE 2 TASKS";input.listeners.input();await remove.attrs.onclick();
+assert.equal(calls[0].path,"projects/project/tasks/delete-many-preview");
+assert.deepEqual([...calls[0].body.tasks],["b","a"]);
+assert.equal(calls[1].path,"projects/project/tasks/delete-many");
+assert.deepEqual([...calls[1].body.tasks],["a","b"]);
+assert.equal(calls[1].body.confirmation,"token");
+""")
+
     def test_review_history_restore_returns_to_current(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

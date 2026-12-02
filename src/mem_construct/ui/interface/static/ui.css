@@ -312,6 +312,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .record-claim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .record-views { display: flex; flex-wrap: wrap; gap: 6px; }
 .record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
+.task-bulk-actions { margin: 12px 0; }
+.task-select { width: 2.5rem; }
 .permanent-removal { border-top: 1px solid var(--rule); padding-top: 16px; }
 .permanent-removal > p { margin-block: 12px; }
 @media (pointer: coarse) {

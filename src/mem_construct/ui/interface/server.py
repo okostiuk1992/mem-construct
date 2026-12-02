@@ -38,6 +38,7 @@ from mem_construct.ui.interface.pending import (
     PendingRecordAssistance,
     PendingSummary,
     PendingTaskDelete,
+    PendingTasksDelete,
     ProposalState,
 )
 
@@ -67,6 +68,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_judges: dict[str, PendingJudge] = {}
         self.pending_deletions: dict[str, PendingDelete] = {}
         self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
+        self.pending_tasks_deletions: dict[str, PendingTasksDelete] = {}
         self.pending_summaries: dict[str, PendingSummary] = {}
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()

@@ -52,6 +52,14 @@ class TaskDeletionPreview(TypedDict):
     effects_version: str
 
 
+class TasksDeletionPreview(TypedDict):
+    tasks: list[str]
+    blocked: list[str]
+    allowed: bool
+    preserved_records: list[int]
+    effects_version: str
+
+
 # The task list shows the start of the first query. The full text stays in the store.
 FIRST_QUERY_PREVIEW = 300
 
@@ -605,8 +613,50 @@ class TaskStore(CatalogStore):
                 )
             if not preview["allowed"]:
                 raise ValueError("Dismiss this task before permanent deletion.")
-            self.db.execute("UPDATE memories SET task=NULL WHERE task=?", (task,))
-            for table in preview["owned_counts"]:
-                self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
-            self.db.execute("DELETE FROM tasks WHERE id=?", (task,))
+            self._remove_task(preview)
         return {"task": task, "deleted": True}
+
+    def tasks_deletion_preview(self, tasks: list[str]) -> TasksDeletionPreview:
+        """Describe the permanent deletion of several tasks without a change."""
+        previews = [self.task_deletion_preview(task) for task in sorted(set(tasks))]
+        blocked = [p["task"] for p in previews if not p["allowed"]]
+        versions = {p["task"]: p["effects_version"] for p in previews}
+        version = hashlib.sha256(
+            json.dumps(versions, sort_keys=True).encode()
+        ).hexdigest()
+        return {
+            "tasks": [p["task"] for p in previews],
+            "blocked": blocked,
+            "allowed": bool(previews) and not blocked,
+            "preserved_records": sorted(
+                record for p in previews for record in p["preserved_records"]
+            ),
+            "effects_version": version,
+        }
+
+    def delete_tasks(
+        self, tasks: list[str], *, expected_effects_version: str
+    ) -> dict[str, Any]:
+        """Delete several dismissed tasks in one transaction and keep their records."""
+        if not expected_effects_version:
+            raise ValueError("Supply the confirmed task deletion effect version.")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            preview = self.tasks_deletion_preview(tasks)
+            if preview["effects_version"] != expected_effects_version:
+                raise ValueError(
+                    "The tasks or deletion effects changed. Review a new deletion preview."
+                )
+            if not preview["allowed"]:
+                raise ValueError("Dismiss each task before permanent deletion.")
+            for task in preview["tasks"]:
+                self._remove_task(self.task_deletion_preview(task))
+        return {"tasks": preview["tasks"], "deleted": True}
+
+    def _remove_task(self, preview: TaskDeletionPreview) -> None:
+        """Delete the rows of a task inside the open transaction of the caller."""
+        task = preview["task"]
+        self.db.execute("UPDATE memories SET task=NULL WHERE task=?", (task,))
+        for table in preview["owned_counts"]:
+            self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
+        self.db.execute("DELETE FROM tasks WHERE id=?", (task,))

@@ -69,6 +69,7 @@ from mem_construct.ui.interface.requests import (
     int_value,
     matches,
     scopes_value,
+    tasks_value,
     text_value,
 )
 from mem_construct.ui.interface.pending import (
@@ -76,6 +77,7 @@ from mem_construct.ui.interface.pending import (
     PendingRecordAssistance,
     PendingSummary,
     PendingTaskDelete,
+    PendingTasksDelete,
 )
 
 if TYPE_CHECKING:
@@ -298,6 +300,14 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["tasks", "delete"] and not get:
             return self.send_json(HTTPStatus.OK, self.delete_task(digest, self.body()))
+        if parts == ["tasks", "delete-many-preview"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.preview_tasks_deletion(digest, self.body())
+            )
+        if parts == ["tasks", "delete-many"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.delete_tasks(digest, self.body())
+            )
         if parts == ["tasks", "dismiss"] and not get:
             return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
         if parts == ["tasks", "judge"] and get:
@@ -627,6 +637,60 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             return store.delete_task(
                 pending["task"], expected_effects_version=pending["effects_version"]
+            )
+
+    def preview_tasks_deletion(self, digest: str, body: dict) -> dict[str, object]:
+        tasks = tasks_value(body)
+        with self.server.open_store(digest, vectors=False) as store:
+            preview = store.tasks_deletion_preview(tasks)
+        token = None
+        if preview["allowed"]:
+            token = self.server._keep_confirmation(
+                self.server.pending_tasks_deletions,
+                PendingTasksDelete(
+                    digest=digest,
+                    tasks=preview["tasks"],
+                    effects_version=preview["effects_version"],
+                    expires=time.monotonic() + CONFIRMATION_SECONDS,
+                ),
+            )
+        text = f"DELETE {len(preview['tasks'])} TASKS"
+        return {**preview, "confirmation": token, "confirmation_text": text}
+
+    def delete_tasks(self, digest: str, body: dict) -> dict[str, object]:
+        tasks = tasks_value(body)
+        version = text_value(body, "effects_version", 128)
+        literal = text_value(body, "confirmation_text", 40)
+        token = body.get("confirmation")
+        with self.server.pending_lock:
+            pending = (
+                self.server.pending_tasks_deletions.pop(token, None)
+                if isinstance(token, str)
+                else None
+            )
+        if pending is None or pending["expires"] < time.monotonic():
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "Preview the task deletion again. A confirmation permits one deletion attempt.",
+            )
+        if (pending["digest"], pending["tasks"], pending["effects_version"]) != (
+            digest,
+            sorted(set(tasks)),
+            version,
+        ):
+            raise HTTPProblem(
+                HTTPStatus.FORBIDDEN,
+                "This confirmation belongs to other tasks, another project, or another preview.",
+            )
+        expected = f"DELETE {len(pending['tasks'])} TASKS"
+        if literal != expected:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                f"Type {expected} exactly, then preview the deletion again.",
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            return store.delete_tasks(
+                pending["tasks"], expected_effects_version=pending["effects_version"]
             )
 
     def record_outcome(self, digest: str, body: dict) -> TaskListItem:

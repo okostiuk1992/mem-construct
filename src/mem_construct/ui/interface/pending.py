@@ -38,6 +38,12 @@ class PendingTaskDelete(PendingConfirmation):
     effects_version: str
 
 
+class PendingTasksDelete(PendingConfirmation):
+    digest: str
+    tasks: list[str]
+    effects_version: str
+
+
 class PendingCheck(PendingConfirmation):
     digest: str
     memory: int

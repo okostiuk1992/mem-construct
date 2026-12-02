@@ -77,7 +77,7 @@ CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NO
  decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);
 CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
  session TEXT NOT NULL, turn TEXT NOT NULL, head TEXT NOT NULL, committed_tree TEXT, tree TEXT NOT NULL,
- requested INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(session,turn));
+ requested INTEGER NOT NULL DEFAULT 0, tree_without_catalog TEXT, PRIMARY KEY(session,turn));
 CREATE TABLE IF NOT EXISTS change_reviews(task TEXT PRIMARY KEY REFERENCES tasks(id),
  source_task TEXT REFERENCES tasks(id) ON DELETE SET NULL, tree TEXT NOT NULL,
  turn_revision INTEGER NOT NULL, commit_hash TEXT);
@@ -223,6 +223,15 @@ def migrate_summary_pushes(db: sqlite3.Connection) -> None:
             db.execute(
                 "ALTER TABLE summary_pushes ADD COLUMN review TEXT REFERENCES tasks(id)"
             )
+
+
+def migrate_review_turns(db: sqlite3.Connection) -> None:
+    """Add the contents without the domain catalog. An older turn has none."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(review_turns)")}
+        if "tree_without_catalog" not in columns:
+            db.execute("ALTER TABLE review_turns ADD COLUMN tree_without_catalog TEXT")
 
 
 def migrate_review_versions(db: sqlite3.Connection) -> None:

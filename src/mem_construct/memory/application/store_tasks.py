@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import uuid
+from pathlib import Path
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
@@ -28,6 +29,7 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
+    catalog_setting,
 )
 from mem_construct.memory.application.store_catalog import CatalogStore
 
@@ -270,11 +272,12 @@ class TaskStore(CatalogStore):
             "SELECT 1 FROM review_turns WHERE session=? AND turn=?", (session, turn)
         ).fetchone():
             return
-        content = worktree_content(self.root)
+        content = self.read_worktree()
         with self.db:
             self.db.execute(
-                """INSERT OR IGNORE INTO review_turns(task,session,turn,head,committed_tree,tree)
-                VALUES(?,?,?,?,?,?)""",
+                """INSERT OR IGNORE INTO review_turns
+                (task,session,turn,head,committed_tree,tree,tree_without_catalog)
+                VALUES(?,?,?,?,?,?,?)""",
                 (
                     task,
                     session,
@@ -282,6 +285,7 @@ class TaskStore(CatalogStore):
                     content.head,
                     content.committed_tree,
                     content.tree,
+                    content.tree_without_excluded,
                 ),
             )
 
@@ -294,8 +298,19 @@ class TaskStore(CatalogStore):
         ).fetchone()
 
     def read_worktree(self) -> WorktreeContent:
-        """Read the contents of the worktree. A caller passes them to the claims."""
-        return worktree_content(self.root)
+        """Read the contents of the worktree. A caller passes them to the claims.
+
+        The contents also hold the tree without the domain catalog.
+        """
+        return worktree_content(self.root, self._catalog_in(self.root))
+
+    def _catalog_in(self, root: Path) -> str | None:
+        """Return the catalog path relative to a worktree, or None outside it."""
+        catalog = (root / catalog_setting()).resolve()
+        try:
+            return catalog.relative_to(root.resolve()).as_posix()
+        except ValueError:
+            return None
 
     def claim_change_review(
         self, task: str, session: str, turn: str | None, after: WorktreeContent
@@ -348,9 +363,8 @@ class TaskStore(CatalogStore):
                             (committed, latest["task"]),
                         )
 
-            reviewed_tree = (
-                latest["tree"] if latest else self._first_turn_tree(task, session)
-            )
+            first = None if latest else self._first_turn_tree(task, session)
+            reviewed_tree = latest["tree"] if latest else first and first["tree"]
             if reviewed_tree == after.tree:
                 return None
 
@@ -395,15 +409,14 @@ class TaskStore(CatalogStore):
             )
         return review
 
-    def _first_turn_tree(self, task: str, session: str) -> str | None:
+    def _first_turn_tree(self, task: str, session: str) -> sqlite3.Row | None:
         """Return the contents that preceded the first recorded turn of the task."""
-        row = self.db.execute(
-            """SELECT r.tree FROM host_turns h
+        return self.db.execute(
+            """SELECT r.tree,r.tree_without_catalog FROM host_turns h
             JOIN review_turns r ON r.session=h.session AND r.turn=h.turn
             WHERE h.task=? AND h.session=? ORDER BY h.rowid LIMIT 1""",
             (task, session),
         ).fetchone()
-        return row["tree"] if row else None
 
     def has_task_changes(
         self, task: str, session: str, content: WorktreeContent | None
@@ -412,13 +425,23 @@ class TaskStore(CatalogStore):
 
         Edits that existed before the first turn are not work of the task. A task
         without recorded contents, or a caller without current contents, counts any
-        change of the worktree.
+        change of the worktree. An edit of the domain catalog is not work of the
+        task: MemConstruct writes it when an alias is accepted.
         """
+        catalog = self._catalog_in(self.root)
         first = self._first_turn_tree(task, session)
         if first is None or content is None:
-            status = git(self.root, "status", "--porcelain", "--untracked-files=normal")
+            outside = ["--", ".", f":(exclude,literal){catalog}"] if catalog else []
+            status = git(
+                self.root, "status", "--porcelain", "--untracked-files=normal", *outside
+            )
             return bool(status)
-        return content.tree != first
+        if content.tree == first["tree"]:
+            return False
+        # A turn from an older store has no contents without the catalog.
+        if first["tree_without_catalog"] is None:
+            return True
+        return content.tree_without_excluded != first["tree_without_catalog"]
 
     def claim_commit_summary(
         self, task: str, session: str, turn: str | None

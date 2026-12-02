@@ -153,7 +153,7 @@ The hook sends the request at most once for each task. It sends it only when all
 
 - The prompt hook started the task in the store.
 - The task submitted no record.
-- The task changed the worktree, or the task committed. Edits that existed before its first prompt do not count when the store recorded that prompt's contents. The agent files of the installer do not count, because Git ignores them.
+- The task changed the worktree, or the task committed. Edits that existed before its first prompt do not count when the store recorded that prompt's contents. The agent files of the installer do not count, because Git ignores them. An edit of the domain catalog does not count, because MemConstruct writes it when an alias is accepted.
   A task committed when HEAD has new commits on top of the HEAD where the task started. A pull or a checkout that moves HEAD forward from the start also counts. A checkout of a branch without the start HEAD does not count.
 - The agent did not continue because of an earlier stop hook.
 

@@ -24,7 +24,6 @@ from mem_construct.workspace.infrastructure.project import (
     tree_without,
     worktree_content,
 )
-from mem_construct.workspace.infrastructure.settings import catalog_setting
 from mem_construct.memory.application.store_reports import ReportStore
 
 
@@ -180,14 +179,6 @@ class SummaryStore(ReportStore):
 
     def assessment_context(self, task: str) -> AssessmentContext:
         return self._assessment_context(task, self.task_summary(task))
-
-    def _catalog_in(self, root: Path) -> str | None:
-        """Return the catalog path relative to a worktree, or None outside it."""
-        catalog = (root / catalog_setting()).resolve()
-        try:
-            return catalog.relative_to(root.resolve()).as_posix()
-        except ValueError:
-            return None
 
     def _code_snapshot(
         self, root: Path, tree: bool, commit: str | None, catalog: str | None

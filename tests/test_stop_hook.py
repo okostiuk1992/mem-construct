@@ -113,6 +113,24 @@ class StopHookTests(StopHookFixture):
         (self.main / "billing.py").write_text("ROUND = 3\n")
         self.assertEqual(json.loads(self.stop(env=env).stdout)["decision"], "block")
 
+    def test_no_reminder_for_a_chat_that_only_accepted_an_alias(self):
+        # MemConstruct writes the domain catalog when an alias is accepted.
+        for verdicts in ("off", "on"):
+            with self.subTest(verdicts=verdicts):
+                env = {**self.on, "MEMORY_AGENT_VERDICTS": verdicts}
+                session = f"alias-{verdicts}"
+                self.prompt(session, env=env)
+                catalog = self.main / ".memory" / "domains.json"
+                catalog.parent.mkdir(exist_ok=True)
+                # A valid catalog with new content, as an accepted alias leaves it.
+                catalog.write_text(self.catalog.read_text() + "\n" * (2 + len(verdicts)))
+                self.assertEqual(self.stop(session, env=env).stdout, "")
+                # An edit of the task still asks.
+                (self.main / "billing.py").write_text(f"ROUND = {verdicts!r}\n")
+                stopped = self.stop(session, env=env).stdout
+                self.assertEqual(json.loads(stopped)["decision"], "block")
+                (self.main / "billing.py").unlink()
+
     def test_reminds_once_after_the_task_committed_its_change(self):
         self.prompt()
         self.change()

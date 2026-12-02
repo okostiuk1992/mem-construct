@@ -132,6 +132,27 @@ def tree_without(root: Path, tree: str, excluded: str | None) -> str:
         return write_tree_without(command, env, excluded)
 
 
+# Git refuses to add a nested repository that has no commit. The tree has no entry for it.
+EMPTY_REPOSITORY_ERROR = "does not have a commit checked out"
+
+
+def add_worktree(command: list[str], env: dict[str, str]) -> None:
+    """Add the worktree to the scratch index. Skip a nested repository without a commit."""
+    added = subprocess.run(
+        command + ["add", "-A", "--ignore-errors", "--"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    errors = [line for line in added.stderr.splitlines() if line.strip()]
+    # With --ignore-errors, exit code 1 means that Git skipped a path. Skip only this one.
+    skipped = added.returncode == 1 and all(EMPTY_REPOSITORY_ERROR in e for e in errors)
+    if added.returncode != 0 and not skipped:
+        raise subprocess.CalledProcessError(
+            added.returncode, added.args, added.stdout, added.stderr
+        )
+
+
 def worktree_content(root: Path, excluded: str | None = None) -> WorktreeContent:
     """Read the effective Git tree without changing the index or object store."""
     try:
@@ -153,7 +174,7 @@ def worktree_content(root: Path, excluded: str | None = None) -> WorktreeContent
     with scratch_git(root, index) as (command, env):
         if not index.exists() and committed_tree:
             subprocess.run(command + ["read-tree", head], env=env, check=True)
-        subprocess.run(command + ["add", "-A", "--"], env=env, check=True)
+        add_worktree(command, env)
         tree = subprocess.check_output(
             command + ["write-tree"], env=env, text=True
         ).strip()

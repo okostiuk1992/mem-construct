@@ -8,7 +8,10 @@ from mem_construct.memory.application.store import Store
 from mem_construct.memory.infrastructure.database import migrate_verdict_contexts
 from mem_construct.memory.domain.tasks import SummaryChangedError, TaskSummaryContent
 from mem_construct.memory.application import store_summaries
-from mem_construct.workspace.infrastructure.project import code_snapshot
+from mem_construct.workspace.infrastructure.project import (
+    code_snapshot,
+    worktree_content,
+)
 
 
 def summary():
@@ -86,6 +89,15 @@ class TaskSummaryTests(ProjectFixture):
                 [c.args[1] for c in snapshots.call_args_list],
                 [None, None, ".memory/domains.json"],
             )
+
+    def test_a_nested_repository_without_a_commit_is_not_in_the_tree(self):
+        (self.root / "a.txt").write_text("1\n")
+        before = worktree_content(self.root).tree
+        subprocess.run(["git", "init", "-q", str(self.root / "vendor")], check=True)
+        # Git cannot add this repository, so the tree stays as it was.
+        self.assertEqual(worktree_content(self.root).tree, before)
+        (self.root / "b.txt").write_text("2\n")
+        self.assertNotEqual(worktree_content(self.root).tree, before)
 
     def test_older_context_without_catalog_snapshot_compares_full_snapshot(self):
         self.s.propose_outcome("old", True, "Checks pass.")

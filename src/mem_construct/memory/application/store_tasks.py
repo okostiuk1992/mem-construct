@@ -23,6 +23,7 @@ from mem_construct.workspace.infrastructure.project import (
     git,
     is_ancestor,
     record_project,
+    WorktreeContent,
     worktree_content,
 )
 from mem_construct.workspace.infrastructure.settings import (
@@ -252,8 +253,12 @@ class TaskStore(CatalogStore):
             (task, session),
         ).fetchone()
 
+    def read_worktree(self) -> WorktreeContent:
+        """Read the contents of the worktree. A caller passes them to the claims."""
+        return worktree_content(self.root)
+
     def claim_change_review(
-        self, task: str, session: str, turn: str | None
+        self, task: str, session: str, turn: str | None, after: WorktreeContent
     ) -> str | None:
         """Request one assessment at the end of a turn that committed a changed tree.
 
@@ -272,7 +277,6 @@ class TaskStore(CatalogStore):
         if before["requested"]:
             return None
 
-        after = worktree_content(self.root)
         if after.head == before["head"] or not self._head_follows(
             before["head"], after.head
         ):
@@ -360,6 +364,21 @@ class TaskStore(CatalogStore):
             (task, session),
         ).fetchone()
         return row["tree"] if row else None
+
+    def has_task_changes(
+        self, task: str, session: str, content: WorktreeContent | None
+    ) -> bool:
+        """Return whether the contents differ from those that preceded the task.
+
+        Edits that existed before the first turn are not work of the task. A task
+        without recorded contents, or a caller without current contents, counts any
+        change of the worktree.
+        """
+        first = self._first_turn_tree(task, session)
+        if first is None or content is None:
+            status = git(self.root, "status", "--porcelain", "--untracked-files=normal")
+            return bool(status)
+        return content.tree != first
 
     def claim_commit_summary(
         self, task: str, session: str, turn: str | None

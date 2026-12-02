@@ -7,7 +7,6 @@ returns the reply for the agent.
 import json
 import os
 import shlex
-import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
 
@@ -350,17 +349,6 @@ def hook(request: object, *, host: str = "codex") -> str:
     return text
 
 
-def has_changes(root: Path) -> bool:
-    """Whether the worktree has changes. A task without changes has little to submit."""
-    status = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=normal"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-    )
-    return status.returncode == 0 and bool(status.stdout.strip())
-
-
 def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
@@ -397,9 +385,13 @@ def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
     """Return the requests for the agent at the end of a turn, or None."""
     ask_submit = submit_reminder_setting()
     ask_verdict = agent_verdicts_setting()
-    # The stop and the label are recorded with both requests off.
-    # A task that committed its work leaves a clean worktree.
-    worked = has_changes(store.root) or store.has_task_commits(task)
+    # One read of the contents serves the change check and the review claim.
+    # Without verdict requests, the status of the worktree is enough.
+    content = store.read_worktree() if ask_verdict else None
+    # A task that committed its work leaves a clean worktree, so check commits too.
+    worked = store.has_task_commits(task) or store.has_task_changes(
+        task, payload["session_id"], content
+    )
     # A task that never changes or commits files is a chat. It needs no verdict.
     store.record_stop(task, worked)
     if not worked:
@@ -409,9 +401,9 @@ def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
     reasons = []
     if ask_submit and store.claim_submit_reminder(task):
         reasons.append(submit_reminder(task))
-    if ask_verdict:
+    if content is not None:
         review = store.claim_change_review(
-            task, payload["session_id"], payload["turn_id"]
+            task, payload["session_id"], payload["turn_id"], content
         )
         if review is not None:
             reasons.append(verdict_request(review))

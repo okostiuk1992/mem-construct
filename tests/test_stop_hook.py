@@ -104,6 +104,15 @@ class StopHookTests(StopHookFixture):
         self.change()
         self.assertEqual(self.stop().stdout, "")
 
+    def test_no_reminder_for_a_chat_in_a_worktree_that_was_already_dirty(self):
+        env = {**self.on, "MEMORY_AGENT_VERDICTS": "on"}
+        self.change()
+        self.prompt(env=env)
+        self.assertEqual(self.stop(env=env).stdout, "")
+        # An edit of the task still asks.
+        (self.main / "billing.py").write_text("ROUND = 3\n")
+        self.assertEqual(json.loads(self.stop(env=env).stdout)["decision"], "block")
+
     def test_reminds_once_after_the_task_committed_its_change(self):
         self.prompt()
         self.change()

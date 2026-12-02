@@ -225,7 +225,9 @@ assert.equal(vm.runInContext("state.reviewVisibility",context),"current");
 assert.equal(vm.runInContext("state.skipped.has(9)",context),false);
 """)
 
-    def test_review_history_updates_without_advancing_to_the_next_candidate(self) -> None:
+    def test_review_history_updates_without_advancing_to_the_next_candidate(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({});

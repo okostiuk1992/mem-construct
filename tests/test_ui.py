@@ -1344,7 +1344,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
 
     def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
         verified = self.record("Refunds round down.", "r")
-        pending = self.s.submit("old", "Refund totals exclude fees.", "Test output.", ["r"])
+        pending = self.s.submit(
+            "old", "Refund totals exclude fees.", "Test output.", ["r"]
+        )
         self.s.recall("new", "refund rounding")
 
         tasks = {task["id"]: task for task in self.api("GET", "tasks").json()}
@@ -1602,7 +1604,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 403)
 
     def test_slow_generation_keeps_a_full_review_window(self):
-        with patch("mem_construct.ui.interface.server.time.monotonic", return_value=100.0) as clock:
+        with patch(
+            "mem_construct.ui.interface.server.time.monotonic", return_value=100.0
+        ) as clock:
             preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
             body = {"task": "new", "token": preview["token"]}
 
@@ -1611,7 +1615,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 return self.summary_proposal()
 
             with patch(
-                "mem_construct.ui.interface.handler.run_summary_generation", side_effect=slow_generation
+                "mem_construct.ui.interface.handler.run_summary_generation",
+                side_effect=slow_generation,
             ):
                 generated = self.api("POST", "tasks/summary/generate", body)
             self.assertEqual(generated.status, 200, generated.body)
@@ -1661,7 +1666,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             }
 
         with patch(
-            "mem_construct.ui.interface.handler.run_judge", side_effect=judge_after_apply
+            "mem_construct.ui.interface.handler.run_judge",
+            side_effect=judge_after_apply,
         ) as judge:
             applied = self.api("POST", "tasks/summary/apply", body)
             self.assertEqual(applied.status, 200, applied.body)
@@ -1675,7 +1681,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
     def test_summary_save_survives_failed_reassessment_without_duplicate_apply(self):
         body = self.generate_summary_proposal(reassess=True)
         with patch(
-            "mem_construct.ui.interface.handler.run_judge", side_effect=RuntimeError("Judge failed.")
+            "mem_construct.ui.interface.handler.run_judge",
+            side_effect=RuntimeError("Judge failed."),
         ) as judge:
             applied = self.api("POST", "tasks/summary/apply", body)
             self.assertEqual(applied.status, 200, applied.body)
@@ -1730,7 +1737,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             }
 
         with patch(
-            "mem_construct.ui.interface.handler.run_judge", side_effect=judge_with_concurrent_edit
+            "mem_construct.ui.interface.handler.run_judge",
+            side_effect=judge_with_concurrent_edit,
         ):
             reply = self.api(
                 "POST",
@@ -2028,7 +2036,10 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 store.edit(memory, "scope", scopes=["s"])
             return {"accept": True, "evidence": "Earlier evidence supported the claim."}
 
-        with patch("mem_construct.ui.interface.handler.run_record_judge", side_effect=concurrent_edit):
+        with patch(
+            "mem_construct.ui.interface.handler.run_record_judge",
+            side_effect=concurrent_edit,
+        ):
             result = self.api("POST", f"records/{memory}/assistance/generate", body)
         self.assertEqual(result.status, 200, result.body)
         self.assertTrue(result.json()["review"]["stale"])
@@ -2036,7 +2047,9 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
 
     def test_record_generation_retry_and_full_review_window(self):
         memory = self.candidate()
-        with patch("mem_construct.ui.interface.server.time.monotonic", return_value=100.0) as clock:
+        with patch(
+            "mem_construct.ui.interface.server.time.monotonic", return_value=100.0
+        ) as clock:
             body = self.record_assistance_preview(memory)
             with patch(
                 "mem_construct.ui.interface.handler.run_record_improvement",
@@ -2054,7 +2067,8 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 return self.record_improvement()
 
             with patch(
-                "mem_construct.ui.interface.handler.run_record_improvement", side_effect=slow_generation
+                "mem_construct.ui.interface.handler.run_record_improvement",
+                side_effect=slow_generation,
             ) as generate:
                 self.assertEqual(
                     self.api(
@@ -2108,7 +2122,10 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 store.edit(memory, "scope", scopes=["s"])
             return {"exit_code": 0, "output": "Passed.", "truncated": False}
 
-        with patch("mem_construct.ui.interface.handler.run_command", side_effect=concurrent_edit):
+        with patch(
+            "mem_construct.ui.interface.handler.run_command",
+            side_effect=concurrent_edit,
+        ):
             checked = self.api(
                 "POST",
                 f"records/{memory}/check",

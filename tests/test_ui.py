@@ -1459,6 +1459,24 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(self.api("GET", "tasks").json(), [])
         self.assertEqual(self.api("POST", "tasks/delete-many", body).status, 403)
 
+    def test_bulk_task_deletion_handles_a_summary_push_review(self):
+        # "old" pushed, and "new" holds the review. "new" sorts first.
+        self.s.record_summary_push("old")
+        self.s.pin_summary_push("old", "new")
+        for task in ("new", "old"):
+            self.s.dismiss_task(task, True)
+
+        alone = self.api("POST", "tasks/delete-many-preview", {"tasks": ["new"]})
+        self.assertEqual(alone.json()["referenced"], ["new"])
+        self.assertFalse(alone.json()["allowed"])
+
+        preview = self.s.tasks_deletion_preview(["new", "old"])
+        self.assertTrue(preview["allowed"])
+        self.s.delete_tasks(
+            ["new", "old"], expected_effects_version=preview["effects_version"]
+        )
+        self.assertEqual(self.s.task_list(), [])
+
     def test_task_deletion_binds_scope_expiry_and_purpose(self):
         for field, wrong in (("task", "new"), ("effects_version", "wrong")):
             body = self.task_deletion_body()

@@ -1342,8 +1342,9 @@ async function deleteTasksDialog(ids, reload, trigger) {
   const body = h("div", { class: "dialog-body" },
     h("h2", { id: "delete-tasks-title" }, preview.allowed ? `Delete ${count} permanently?` : "Task deletion blocked"));
   if (!preview.allowed) {
-    body.append(h("p", { id: "delete-tasks-message" },
-      `These tasks are no longer dismissed: ${preview.blocked.join(", ")}. Refresh the tasks and select again.`));
+    body.append(h("p", { id: "delete-tasks-message" }, preview.blocked.length
+      ? `These tasks are no longer dismissed: ${preview.blocked.join(", ")}. Refresh the tasks and select again.`
+      : `Other tasks name these tasks as the review of a summary push: ${preview.referenced.join(", ")}. Select those tasks too.`));
     dialog.append(body, h("div", { class: "task-delete-footer" },
       h("div", { class: "actions" }, h("button", { type: "button", autofocus: true, onclick: close }, "Close"))));
     document.body.append(dialog);
@@ -1586,6 +1587,15 @@ async function aliasesView() {
 
 // Tasks and their verdicts.
 
+// One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
+const BULK_DELETE_MAX = 500;
+
+// Repaint, then move focus back to the control that the repaint replaced.
+function paintKeepingFocus(paint, id) {
+  paint();
+  document.getElementById(id)?.focus();
+}
+
 function verdictTag(verdict) {
   if (!verdict) return tag("no verdict");
   return verdict.success ? tag("pass", "active") : tag("fail", "forgotten");
@@ -1630,11 +1640,13 @@ async function tasksView(linkedTask) {
   }
 
   function dismissedToolbar(shown) {
-    const all = shown.every((task) => selected.has(task.id));
-    const toggleAll = h("button", { type: "button", onclick: () => {
-      if (all) { selected.clear(); } else { shown.forEach((task) => selected.add(task.id)); }
-      paint();
-    } }, all ? "Clear selection" : `Select all (${shown.length})`);
+    const limit = Math.min(shown.length, BULK_DELETE_MAX);
+    const all = selected.size >= limit;
+    const toggleAll = h("button", { type: "button", id: "task-select-all", onclick: () => {
+      selected.clear();
+      if (!all) { shown.slice(0, limit).forEach((task) => selected.add(task.id)); }
+      paintKeepingFocus(paint, "task-select-all");
+    } }, all ? "Clear selection" : limit < shown.length ? `Select first ${limit}` : `Select all (${limit})`);
     const remove = h("button", { type: "button", class: "danger", disabled: !selected.size, onclick: (event) => {
       const trigger = event.currentTarget;
       return act(trigger, () => deleteTasksDialog([...selected], async () => { selected.clear(); await load(); }, trigger));
@@ -1691,12 +1703,14 @@ function taskTable(tasks, reload, paint, selection = null) {
       paint();
     };
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
-    const box = selection ? h("input", { type: "checkbox", "aria-label": `Select task ${task.id.slice(0, 8)}`,
+    const boxId = `task-select-${task.id}`;
+    const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select task ${task.id.slice(0, 8)}`,
       checked: selection.has(task.id),
+      disabled: !selection.has(task.id) && selection.size >= BULK_DELETE_MAX,
       onclick: (event) => event.stopPropagation(),
       onchange: (event) => {
         if (event.currentTarget.checked) { selection.add(task.id); } else { selection.delete(task.id); }
-        paint();
+        paintKeepingFocus(paint, boxId);
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     box ? h("td", { class: "task-select" }, box) : null,

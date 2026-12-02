@@ -41,6 +41,34 @@ MAX_CHANGED_FILES = 50
 MODE = FIXED_SETTINGS["MEMORY_MODE"]
 
 
+# Tables whose rows belong to one task. Deletion clears them in this order.
+TASK_OWNED_TABLES = (
+    "verdict_contexts",
+    "change_reviews",
+    "review_turns",
+    "verdict_history",
+    "proposed_outcomes",
+    "outcomes",
+    "events",
+    "lookup_coverage",
+    "costs",
+    "host_turns",
+    "alias_proposals",
+    "submit_reminders",
+    "verdict_reminders",
+    "dismissed_tasks",
+    "restored_tasks",
+    "task_stops",
+    "task_worktrees",
+    "task_summaries",
+    "task_domains",
+    "milestone_assessments",
+    "task_heads",
+    "summary_drafts",
+    "summary_pushes",
+)
+
+
 class TaskDeletionPreview(TypedDict):
     task: str
     title: str
@@ -55,6 +83,8 @@ class TaskDeletionPreview(TypedDict):
 class TasksDeletionPreview(TypedDict):
     tasks: list[str]
     blocked: list[str]
+    # Tasks that a summary push of an unselected task names as its review.
+    referenced: list[str]
     allowed: bool
     preserved_records: list[int]
     effects_version: str
@@ -525,31 +555,7 @@ class TaskStore(CatalogStore):
         if row is None:
             raise ValueError(f"Task {task} does not exist.")
         owned = {}
-        for table in (
-            "verdict_contexts",
-            "change_reviews",
-            "review_turns",
-            "verdict_history",
-            "proposed_outcomes",
-            "outcomes",
-            "events",
-            "lookup_coverage",
-            "costs",
-            "host_turns",
-            "alias_proposals",
-            "submit_reminders",
-            "verdict_reminders",
-            "dismissed_tasks",
-            "restored_tasks",
-            "task_stops",
-            "task_worktrees",
-            "task_summaries",
-            "task_domains",
-            "milestone_assessments",
-            "task_heads",
-            "summary_drafts",
-            "summary_pushes",
-        ):
+        for table in TASK_OWNED_TABLES:
             owned[table] = sorted(
                 (
                     dict(item)
@@ -613,21 +619,33 @@ class TaskStore(CatalogStore):
                 )
             if not preview["allowed"]:
                 raise ValueError("Dismiss this task before permanent deletion.")
-            self._remove_task(preview)
+            self._remove_task_data(task)
+            self.db.execute("DELETE FROM tasks WHERE id=?", (task,))
         return {"task": task, "deleted": True}
 
     def tasks_deletion_preview(self, tasks: list[str]) -> TasksDeletionPreview:
         """Describe the permanent deletion of several tasks without a change."""
         previews = [self.task_deletion_preview(task) for task in sorted(set(tasks))]
         blocked = [p["task"] for p in previews if not p["allowed"]]
+        selected = [p["task"] for p in previews]
+        marks = ",".join("?" * len(selected))
+        referenced = sorted(
+            row[0]
+            for row in self.db.execute(
+                f"SELECT DISTINCT review FROM summary_pushes"
+                f" WHERE review IN ({marks}) AND task NOT IN ({marks})",
+                (*selected, *selected),
+            )
+        )
         versions = {p["task"]: p["effects_version"] for p in previews}
         version = hashlib.sha256(
             json.dumps(versions, sort_keys=True).encode()
         ).hexdigest()
         return {
-            "tasks": [p["task"] for p in previews],
+            "tasks": selected,
             "blocked": blocked,
-            "allowed": bool(previews) and not blocked,
+            "referenced": referenced,
+            "allowed": bool(previews) and not blocked and not referenced,
             "preserved_records": sorted(
                 record for p in previews for record in p["preserved_records"]
             ),
@@ -647,16 +665,23 @@ class TaskStore(CatalogStore):
                 raise ValueError(
                     "The tasks or deletion effects changed. Review a new deletion preview."
                 )
-            if not preview["allowed"]:
+            if preview["blocked"]:
                 raise ValueError("Dismiss each task before permanent deletion.")
+            if preview["referenced"]:
+                raise ValueError(
+                    "Another task reviews its summary push in a selected task."
+                    " Select that task too."
+                )
+            # A summary push of one selected task can name another as its review.
+            # Remove all owned rows before any task row.
             for task in preview["tasks"]:
-                self._remove_task(self.task_deletion_preview(task))
+                self._remove_task_data(task)
+            for task in preview["tasks"]:
+                self.db.execute("DELETE FROM tasks WHERE id=?", (task,))
         return {"tasks": preview["tasks"], "deleted": True}
 
-    def _remove_task(self, preview: TaskDeletionPreview) -> None:
-        """Delete the rows of a task inside the open transaction of the caller."""
-        task = preview["task"]
+    def _remove_task_data(self, task: str) -> None:
+        """Delete the owned rows of a task inside the open transaction of the caller."""
         self.db.execute("UPDATE memories SET task=NULL WHERE task=?", (task,))
-        for table in preview["owned_counts"]:
+        for table in TASK_OWNED_TABLES:
             self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
-        self.db.execute("DELETE FROM tasks WHERE id=?", (task,))

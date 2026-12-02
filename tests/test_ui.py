@@ -1469,6 +1469,13 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         alone = self.api("POST", "tasks/delete-many-preview", {"tasks": ["new"]})
         self.assertEqual(alone.json()["referenced"], ["new"])
         self.assertFalse(alone.json()["allowed"])
+        single = self.api("POST", "tasks/delete-preview", {"task": "new"}).json()
+        self.assertEqual(single["referenced_by"], ["old"])
+        self.assertFalse(single["allowed"])
+        self.assertIsNone(single["confirmation"])
+        version = self.s.task_deletion_preview("new")["effects_version"]
+        with self.assertRaises(ValueError):
+            self.s.delete_task("new", expected_effects_version=version)
 
         preview = self.s.tasks_deletion_preview(["new", "old"])
         self.assertTrue(preview["allowed"])

@@ -1262,7 +1262,9 @@ async function deleteTaskDialog(task, reload, trigger) {
     trigger?.focus();
   });
   if (!preview.allowed) {
-    body.append(h("p", { id: "delete-task-message" }, "This task is no longer dismissed. Dismiss it before permanent deletion."));
+    body.append(h("p", { id: "delete-task-message" }, !preview.dismissed
+      ? "This task is no longer dismissed. Dismiss it before permanent deletion."
+      : `Other tasks name this task as the review of a summary push: ${preview.referenced_by.join(", ")}. Delete those tasks first, or select them all in the Dismissed view.`));
     dialog.append(body, h("div", { class: "task-delete-footer" },
       h("div", { class: "actions" }, h("button", { type: "button", autofocus: true, onclick: close }, "Close"))));
     document.body.append(dialog);

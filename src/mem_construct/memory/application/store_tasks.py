@@ -73,6 +73,8 @@ class TaskDeletionPreview(TypedDict):
     task: str
     title: str
     dismissed: bool
+    # Other tasks whose summary push names this task as its review.
+    referenced_by: list[str]
     allowed: bool
     preserved_records: list[int]
     effects: list[str]
@@ -580,13 +582,29 @@ class TaskStore(CatalogStore):
                 json.loads(owned["task_summaries"][0]["content"]).get("title") or title
             )
         dismissed = task in self._dismissed_tasks()
+        referenced_by = [
+            row[0]
+            for row in self.db.execute(
+                "SELECT task FROM summary_pushes WHERE review=? AND task!=? ORDER BY task",
+                (task, task),
+            )
+        ]
         preserved_records = [item["id"] for item in memories]
         counts = {table: len(rows) for table, rows in owned.items()}
-        bound = {"task": dict(row), "owned": owned, "memories": memories}
+        bound = {
+            "task": dict(row),
+            "owned": owned,
+            "memories": memories,
+            "referenced_by": referenced_by,
+        }
         version = hashlib.sha256(json.dumps(bound, sort_keys=True).encode()).hexdigest()
         effects = ["Permanently delete this task and its stored task data."]
         if not dismissed:
             effects.append("Dismiss this task before permanent deletion.")
+        if referenced_by:
+            effects.append(
+                "Delete the tasks whose summary push this task reviews first."
+            )
         if preserved_records:
             effects.append(
                 "Keep the memory records and remove their links to this task."
@@ -597,7 +615,8 @@ class TaskStore(CatalogStore):
             "task": task,
             "title": title,
             "dismissed": dismissed,
-            "allowed": dismissed,
+            "referenced_by": referenced_by,
+            "allowed": dismissed and not referenced_by,
             "preserved_records": preserved_records,
             "effects": effects,
             "owned_counts": counts,
@@ -617,8 +636,12 @@ class TaskStore(CatalogStore):
                 raise ValueError(
                     "The task or deletion effects changed. Review a new deletion preview."
                 )
-            if not preview["allowed"]:
+            if not preview["dismissed"]:
                 raise ValueError("Dismiss this task before permanent deletion.")
+            if preview["referenced_by"]:
+                raise ValueError(
+                    "Delete the tasks whose summary push this task reviews first."
+                )
             self._remove_task_data(task)
             self.db.execute("DELETE FROM tasks WHERE id=?", (task,))
         return {"task": task, "deleted": True}
@@ -626,17 +649,13 @@ class TaskStore(CatalogStore):
     def tasks_deletion_preview(self, tasks: list[str]) -> TasksDeletionPreview:
         """Describe the permanent deletion of several tasks without a change."""
         previews = [self.task_deletion_preview(task) for task in sorted(set(tasks))]
-        blocked = [p["task"] for p in previews if not p["allowed"]]
+        blocked = [p["task"] for p in previews if not p["dismissed"]]
         selected = [p["task"] for p in previews]
-        marks = ",".join("?" * len(selected))
-        referenced = sorted(
-            row[0]
-            for row in self.db.execute(
-                f"SELECT DISTINCT review FROM summary_pushes"
-                f" WHERE review IN ({marks}) AND task NOT IN ({marks})",
-                (*selected, *selected),
-            )
-        )
+        referenced = [
+            p["task"]
+            for p in previews
+            if not set(p["referenced_by"]) <= set(selected)
+        ]
         versions = {p["task"]: p["effects_version"] for p in previews}
         version = hashlib.sha256(
             json.dumps(versions, sort_keys=True).encode()

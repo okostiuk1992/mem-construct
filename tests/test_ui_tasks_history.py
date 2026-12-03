@@ -157,52 +157,86 @@ assert.equal(context.limit,20);
 const select=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them");
 select.attrs.onclick();
 assert.deepEqual([...context.selection],["changed"]);
-const run=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate domains (1)…");
+const run=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate domains (1)");
 assert.equal(Boolean(run.attrs.disabled),false);
+vm.runInContext(`state.revalidation={digest:state.digest,total:3,done:1,finished:false,reviews:new Map()};
+state.repaintTasks();`,context);
+assert.match(text(view),/Codex is reading task 2 of 3/);
+const busy=nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Revalidate domains"));
+assert.equal(Boolean(busy.attrs.disabled),true);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Stop").attrs.onclick();
+assert.equal(vm.runInContext("state.revalidation.stopped",context),true);
 """)
 
-    def test_revalidation_saves_checked_suggestions_and_keeps_the_rest(self) -> None:
+    def test_revalidation_runs_in_the_background_and_marks_each_row(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
+state.digest="d";
 state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
 globalThis.tasks=[
-  {id:"differs",scopes:[],confirmed_domains:["food"],summary:{title:"Differs"}},
-  {id:"matches",scopes:[],confirmed_domains:["training"],summary:{title:"Matches"}},
-  {id:"unconfirmed",scopes:["food"],confirmed_domains:null,summary:{title:"Unconfirmed"}},
+  {id:"differs",scopes:[],confirmed_domains:["food"],domains_catalog_changed:true,summary:{title:"Differs"}},
+  {id:"matches",scopes:[],confirmed_domains:["training"],domains_catalog_changed:true,summary:{title:"Matches"}},
   {id:"broken",scopes:[],confirmed_domains:null,summary:{title:"Broken"}},
   {id:"unlabeled",scopes:["unknown"],confirmed_domains:null,summary:{title:"Unlabeled"}},
 ];
+globalThis.repaints=0;state.repaintTasks=()=>{repaints++;};
+globalThis.reloads=0;
 api=async(path,options)=>{
   calls.push([path.split("/").slice(2).join("/"),options.body]);
   const task=options.body.task;
   if(path.endsWith("/suggest")){
     if(task==="broken")throw Error("Codex failed.");
     if(task==="unlabeled")return {suggestions:[]};
-    return {suggestions:task==="matches"?[{id:"training",reason:"Workouts."}]:[{id:"training",reason:"Training plan."}]};
+    return {suggestions:[{id:"training",reason:"Training plan."}]};
   }
   return {confirmed_domains:options.body.scopes};
 };
-globalThis.saved=false;
 `,context);
-await vm.runInContext("revalidateDomainsDialog(tasks,async()=>{saved=true;})",context);
+await vm.runInContext("startRevalidation(tasks,async()=>{reloads++;})",context);
+const reviews=vm.runInContext("state.revalidation.reviews",context);
+assert.deepEqual([...reviews].map(([id,r])=>[id,r.status]),
+  [["differs","differs"],["matches","agrees"],["broken","failed"],["unlabeled","agrees"]]);
+assert.equal(vm.runInContext("state.revalidation.finished",context),true);
+assert.ok(context.repaints>=8);
+// Only the task where Codex agrees with confirmed domains of an older catalog is confirmed again.
+assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(([p])=>p==="tasks/domains"))),
+  [["tasks/domains",{task:"matches",scopes:["training"]}]]);
+assert.equal(context.reloads,1);
+
+const row=(id)=>vm.runInContext(`revalidationResult(tasks.find(t=>t.id==="${id}"),async()=>{reloads++;})`,context);
+assert.match(text(row("matches")),/Codex agrees/);
+assert.match(text(row("broken")),/Codex failed\s+Codex failed\./);
+const differs=row("differs");
+assert.match(text(differs),/Codex suggests other domains/);
+nodes(differs).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
 const dialog=context.dialog;
-assert.match(text(dialog),/Matches\s+matches\s+Codex agrees with the current domains:\s+Training/);
-assert.match(text(dialog),/Unlabeled\s+unlabele\s+Codex agrees with the current domains:\s+Unclassified/);
-assert.match(text(dialog),/Broken\s+broken\s+Codex failed: Codex failed\./);
-assert.match(text(dialog),/Differs[\s\S]*Current:\s+Food\s+Suggested:\s+Training[\s\S]*Replace the current domains with the suggested domains/);
-assert.match(text(dialog),/Codex reviewed 4 tasks\. 2 tasks have different suggestions\./);
-const boxes=nodes(dialog).filter(n=>n.tag==="input"&&n.attrs.type==="checkbox");
-assert.equal(boxes.length,2);
-boxes[0].checked=true;
-const save=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save review");
-await save.onclick();
-assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(([path])=>path==="tasks/domains"))),[
-  ["tasks/domains",{task:"differs",scopes:["training"]}],
-  ["tasks/domains",{task:"matches",scopes:["training"]}],
-]);
-assert.equal(context.saved,true);
+assert.match(text(dialog),/Differs[\s\S]*Current:\s+Food\s+Suggested:\s+Training[\s\S]*Training plan\./);
+const apply=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains");
+await apply.onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
+assert.equal(reviews.has("differs"),false);
 assert.equal(dialog.closed,true);
+assert.equal(context.reloads,2);
+""")
+
+    def test_keeping_lookup_labels_only_drops_the_suggestion(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.digest="d";
+state.catalog={domains:[{id:"food",name:"Food"}]};
+globalThis.task={id:"lookup",scopes:["food"],confirmed_domains:null};
+state.revalidation={digest:"d",total:1,done:1,finished:true,
+  reviews:new Map([["lookup",{status:"differs",current:["food"],suggestions:[]}]])};
+api=async(path,options)=>{calls.push(path);return {};};
+`,context);
+const result=vm.runInContext("revalidationResult(task,async()=>{})",context);
+nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
+assert.match(text(context.dialog),/Codex found no catalog domain for this task\./);
+await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
+assert.equal(calls.length,0);
+assert.equal(vm.runInContext("state.revalidation.reviews.size",context),0);
 """)
 
     def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:

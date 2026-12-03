@@ -203,7 +203,9 @@ ul.plain-list { margin: 0; padding: 10px 14px 10px 32px; }
 .domain-picker label[hidden] { display: none; }
 label.check-option { display: flex; gap: 8px; align-items: start; color: inherit; cursor: pointer; }
 label.check-option input { accent-color: var(--ours); margin: 0.2em 0 0; flex: none; }
-.revalidate-results { display: grid; gap: 10px; }
+.spinner { display: inline-block; width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -0.1em; animation: spin 0.8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
 .domain-picker label { display: flex; gap: 8px; align-items: start; line-height: 1.35; font-size: 0.9rem; padding: 4px 0; cursor: pointer; }
 .domain-picker input { accent-color: var(--ours); margin: 0.2em 0 0; flex: none; }
 .domain-picker code { color: var(--muted); font-size: 0.78em; font-weight: 400; }

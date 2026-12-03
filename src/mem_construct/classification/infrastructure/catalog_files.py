@@ -5,6 +5,7 @@ programming language.
 """
 
 import fcntl
+import hashlib
 import json
 import re
 import shlex
@@ -27,6 +28,12 @@ from mem_construct.workspace.infrastructure.settings import catalog_setting
 def catalog(root: Path) -> dict[str, dict[str, Any]]:
     """Read the catalog that MEMORY_CATALOG names, relative to the root, or the default file."""
     return read_catalog(root / catalog_setting())
+
+
+def catalog_version(nodes: dict[str, dict[str, Any]]) -> str:
+    """Return a short fingerprint of the domains. Any catalog edit changes it."""
+    text = json.dumps(nodes, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
 def read_catalog(path: Path) -> dict[str, dict[str, Any]]:

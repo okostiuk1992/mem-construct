@@ -56,7 +56,7 @@ CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory
  event TEXT NOT NULL, accept INTEGER, evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS task_worktrees(task TEXT PRIMARY KEY REFERENCES tasks(id), root TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_domains(task TEXT PRIMARY KEY REFERENCES tasks(id),
- domains TEXT NOT NULL);
+ domains TEXT NOT NULL, catalog_version TEXT);
 CREATE TABLE IF NOT EXISTS task_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id),
  revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT);
 CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
@@ -223,6 +223,15 @@ def migrate_summary_pushes(db: sqlite3.Connection) -> None:
             db.execute(
                 "ALTER TABLE summary_pushes ADD COLUMN review TEXT REFERENCES tasks(id)"
             )
+
+
+def migrate_task_domains(db: sqlite3.Connection) -> None:
+    """Add the catalog version of confirmed domains. An older row has none."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(task_domains)")}
+        if "catalog_version" not in columns:
+            db.execute("ALTER TABLE task_domains ADD COLUMN catalog_version TEXT")
 
 
 def migrate_summary_drafts(db: sqlite3.Connection) -> None:

@@ -1591,6 +1591,8 @@ async function aliasesView() {
 
 // One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
 const BULK_DELETE_MAX = 500;
+// One domain revalidation runs Codex once for each task, so it holds fewer tasks.
+const REVALIDATE_MAX = 20;
 
 // Repaint, then move focus back to the control that the repaint replaced.
 function paintKeepingFocus(paint, id) {
@@ -1620,10 +1622,13 @@ async function tasksView(linkedTask) {
   let loadNumber = 0;
   // The dismissed tasks that you selected for permanent deletion.
   const selected = new Set();
+  // The current tasks that you selected for a domain revalidation.
+  const revalidate = new Set();
   const buttons = filters.map(([key, label]) => h("button", { type: "button", onclick: () => {
     state.taskFilter = key;
     state.openTask = null;
     selected.clear();
+    revalidate.clear();
     paint();
   } }, label));
   views.append(...buttons);
@@ -1636,19 +1641,49 @@ async function tasksView(linkedTask) {
       buttons[index].setAttribute("aria-pressed", String(isSelected));
       if (!isSelected) { return; }
       if (!shown.length) { list.replaceChildren(empty(message)); return; }
-      if (key !== "dismissed") { list.replaceChildren(taskTable(shown, load, paint)); return; }
+      if (key === "needs") { list.replaceChildren(taskTable(shown, load, paint)); return; }
+      if (key === "all") {
+        list.replaceChildren(...[catalogChangePrompt(shown), revalidateToolbar(shown),
+          taskTable(shown, load, paint, revalidate, REVALIDATE_MAX)].filter(Boolean));
+        return;
+      }
       list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected));
     });
   }
 
-  function dismissedToolbar(shown) {
-    const limit = Math.min(shown.length, BULK_DELETE_MAX);
-    const all = selected.size >= limit;
-    const toggleAll = h("button", { type: "button", id: "task-select-all", onclick: () => {
-      selected.clear();
-      if (!all) { shown.slice(0, limit).forEach((task) => selected.add(task.id)); }
+  function selectAllButton(shown, selection, limit) {
+    const count = Math.min(shown.length, limit);
+    const all = selection.size >= count;
+    return h("button", { type: "button", id: "task-select-all", onclick: () => {
+      selection.clear();
+      if (!all) { shown.slice(0, count).forEach((task) => selection.add(task.id)); }
       paintKeepingFocus(paint, "task-select-all");
-    } }, all ? "Clear selection" : limit < shown.length ? `Select first ${limit}` : `Select all (${limit})`);
+    } }, all ? "Clear selection" : count < shown.length ? `Select first ${count}` : `Select all (${count})`);
+  }
+
+  // Confirmed domains name the catalog of their confirmation. A catalog edit can make them wrong.
+  function catalogChangePrompt(shown) {
+    const changed = shown.filter((task) => task.domains_catalog_changed);
+    if (!changed.length) { return null; }
+    return h("div", { class: "card inset" },
+      h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
+      h("div", { class: "actions" }, h("button", { type: "button", id: "task-select-changed", onclick: () => {
+        revalidate.clear();
+        changed.slice(0, REVALIDATE_MAX).forEach((task) => revalidate.add(task.id));
+        paintKeepingFocus(paint, "task-select-changed");
+      } }, changed.length > REVALIDATE_MAX ? `Select first ${REVALIDATE_MAX}` : "Select them")));
+  }
+
+  function revalidateToolbar(shown) {
+    const run = h("button", { type: "button", disabled: !revalidate.size, onclick: (event) => {
+      const chosen = tasks.filter((task) => revalidate.has(task.id));
+      revalidateDomainsDialog(chosen, async () => { revalidate.clear(); await load(); }, event.currentTarget);
+    } }, `Revalidate domains (${revalidate.size})…`);
+    return h("div", { class: "actions task-bulk-actions" }, selectAllButton(shown, revalidate, REVALIDATE_MAX), run);
+  }
+
+  function dismissedToolbar(shown) {
+    const toggleAll = selectAllButton(shown, selected, BULK_DELETE_MAX);
     const remove = h("button", { type: "button", class: "danger", disabled: !selected.size, onclick: (event) => {
       const trigger = event.currentTarget;
       return act(trigger, () => deleteTasksDialog([...selected], async () => { selected.clear(); await load(); }, trigger));
@@ -1663,6 +1698,8 @@ async function tasksView(linkedTask) {
     tasks = fetched;
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
     for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
+    const current = new Set(tasks.filter((task) => !task.dismissed).map((task) => task.id));
+    for (const id of revalidate) { if (!current.has(id)) { revalidate.delete(id); } }
     if (taskId) {
       const task = tasks.find(item => item.id === taskId);
       state.openTask = task?.id ?? null;
@@ -1694,8 +1731,8 @@ function needsVerdict(task) {
   return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
 }
 
-// With a selection, each row has a checkbox that adds the task to it.
-function taskTable(tasks, reload, paint, selection = null) {
+// With a selection, each row has a checkbox that adds the task to it, up to the limit.
+function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
@@ -1708,7 +1745,7 @@ function taskTable(tasks, reload, paint, selection = null) {
     const boxId = `task-select-${task.id}`;
     const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select task ${task.id.slice(0, 8)}`,
       checked: selection.has(task.id),
-      disabled: !selection.has(task.id) && selection.size >= BULK_DELETE_MAX,
+      disabled: !selection.has(task.id) && selection.size >= limit,
       onclick: (event) => event.stopPropagation(),
       onchange: (event) => {
         if (event.currentTarget.checked) { selection.add(task.id); } else { selection.delete(task.id); }
@@ -1807,6 +1844,95 @@ function editTaskDomains(task, onSave) {
   dialog.addEventListener("close", () => dialog.remove());
   document.body.append(dialog);
   dialog.showModal();
+}
+
+// Codex suggests the domains of each task in turn. You choose the suggestions to keep.
+// Save also confirms the current domains of each reviewed task, for the current catalog.
+function revalidateDomainsDialog(tasks, onSaved, trigger) {
+  const digest = state.digest;
+  const request = (path, body) => api(`projects/${digest}/${path}`, { body });
+  const status = h("p", { role: "status", "aria-live": "polite" });
+  const results = h("ul", { class: "plain-list" });
+  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const save = h("button", { type: "button", class: "primary", disabled: true }, "Save review");
+  const dialog = h("dialog", { "aria-labelledby": "revalidate-domains-title" },
+    h("div", { class: "dialog-body" },
+      h("h2", { id: "revalidate-domains-title" }, `Revalidate the domains of ${counted(tasks.length, "task", "tasks")}`),
+      h("p", { class: "muted" }, "Codex receives the evidence of each task, one task at a time. Check a task to use its suggested domains. Save keeps the current domains of the other tasks."),
+      status, results, h("div", { class: "actions" }, cancel, save)));
+  // Each reviewed task, its current domains, and its suggested domains.
+  const reviewed = [];
+  let stopped = false;
+  let saving = false;
+
+  const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+  async function run() {
+    for (const [index, task] of tasks.entries()) {
+      if (stopped) { return; }
+      status.textContent = `Codex is reading task ${index + 1} of ${tasks.length}…`;
+      const title = task.summary?.title || task.first_query || task.id.slice(0, 8);
+      const current = task.confirmed_domains ?? task.scopes;
+      let suggestions;
+      try {
+        ({ suggestions } = await request("tasks/domains/suggest", { task: task.id }));
+      } catch (error) {
+        results.append(h("li", {}, h("strong", {}, title), ` failed: ${error.message}`));
+        continue;
+      }
+      if (stopped) { return; }
+      const suggested = suggestions.map(({ id }) => id);
+      const entry = { task, current, suggested, use: null };
+      reviewed.push(entry);
+      if (same(current, suggested)) {
+        results.append(h("li", {}, h("strong", {}, title), " matches: ", h("span", { class: "tags" }, taskDomainTags(current))));
+        continue;
+      }
+      entry.use = h("input", { type: "checkbox", "aria-label": `Use the suggested domains of ${title}` });
+      results.append(h("li", {},
+        h("label", {}, entry.use, " ", h("strong", {}, title), " Use the suggested domains"),
+        h("div", { class: "row-meta" }, "Current ", h("span", { class: "tags" }, taskDomainTags(current))),
+        h("div", { class: "row-meta" }, "Suggested ", h("span", { class: "tags" }, taskDomainTags(suggested))),
+        h("ul", { class: "plain-list" }, suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))));
+    }
+    const differ = reviewed.filter((entry) => entry.use).length;
+    status.textContent = `Codex reviewed ${counted(reviewed.length, "task", "tasks")}. ${counted(differ, "task has", "tasks have")} different suggestions.`;
+    save.disabled = !reviewed.length;
+  }
+
+  save.onclick = async () => {
+    saving = true;
+    save.disabled = true;
+    cancel.disabled = true;
+    let saved = 0;
+    try {
+      for (const { task, suggested, use } of reviewed) {
+        const scopes = use?.checked ? suggested : task.confirmed_domains;
+        // A task without confirmed domains keeps its lookup labels unless you check it.
+        if (!scopes) { continue; }
+        await request("tasks/domains", { task: task.id, scopes });
+        saved++;
+      }
+    } catch (error) {
+      status.textContent = `Saved ${counted(saved, "task", "tasks")}. ${error.message}`;
+      saving = false;
+      cancel.disabled = false;
+      return;
+    }
+    saving = false;
+    dialog.close();
+    say(`Saved the domains of ${counted(saved, "task", "tasks")}.`);
+    await onSaved();
+  };
+  cancel.onclick = () => dialog.close();
+  dialog.addEventListener("cancel", (event) => { if (saving) { event.preventDefault(); } });
+  dialog.addEventListener("close", () => {
+    stopped = true;
+    dialog.remove();
+    trigger?.focus();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return run();
 }
 
 function taskDetail(task, reload) {

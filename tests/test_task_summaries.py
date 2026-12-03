@@ -225,6 +225,21 @@ class TaskSummaryTests(ProjectFixture):
                 [{"id": "b", "reason": "Billing."}],
             )
 
+    def test_older_task_domains_get_a_catalog_version_column(self):
+        self.s.db.executescript(
+            """DROP TABLE task_domains;
+            CREATE TABLE task_domains(task TEXT PRIMARY KEY REFERENCES tasks(id),
+             domains TEXT NOT NULL);
+            INSERT INTO task_domains VALUES('old','["b"]');"""
+        )
+        with closing(Store(self.root, vectors=False)) as reopened:
+            old = next(t for t in reopened.task_list() if t["id"] == "old")
+            self.assertEqual(old["confirmed_domains"], ["b"])
+            self.assertTrue(old["domains_catalog_changed"])
+            reopened.confirm_task_domains("old", ["b"])
+            old = next(t for t in reopened.task_list() if t["id"] == "old")
+            self.assertFalse(old["domains_catalog_changed"])
+
     def test_judge_context_preserves_snapshot_at_start(self):
         context = self.s.judge_evidence("old")["assessment_context"]
         (self.root / "new.py").write_text("changed = True\n")

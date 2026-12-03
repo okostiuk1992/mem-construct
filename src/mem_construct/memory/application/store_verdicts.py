@@ -5,6 +5,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
+from mem_construct.classification.infrastructure.catalog_files import catalog_version
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     SummaryDraft,
@@ -50,6 +51,8 @@ class TaskListItem(TypedDict):
     scopes: list[str]
     scope_source: str | None
     confirmed_domains: list[str] | None
+    # The catalog changed after the user confirmed the domains, or the version is unknown.
+    domains_catalog_changed: bool
     original_lookup_domains: list[str] | None
     first_query: str | None
     lookups: int
@@ -149,10 +152,12 @@ class VerdictStore(SummaryStore):
 
         dismissed = self._dismissed_tasks()
         chat_only = self._chat_only_tasks()
+        current_catalog = catalog_version(self.nodes)
 
         items = []
         for row in self.db.execute(
             """SELECT t.id,t.labels,o.success,o.evidence,d.domains AS confirmed_domains,
+            d.catalog_version,
             (SELECT json_object('query',json_extract(result,'$.query'),
                                 'scopes',json_extract(result,'$.scopes')) FROM events
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
@@ -185,6 +190,8 @@ class VerdictStore(SummaryStore):
                     confirmed_domains=json.loads(row["confirmed_domains"])
                     if row["confirmed_domains"] is not None
                     else None,
+                    domains_catalog_changed=row["confirmed_domains"] is not None
+                    and row["catalog_version"] != current_catalog,
                     original_lookup_domains=first_lookup.get("scopes"),
                     first_query=query_preview(first_query) if first_query else None,
                     lookups=row["lookups"],

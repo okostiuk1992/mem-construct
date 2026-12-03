@@ -20,6 +20,7 @@ from mem_construct.memory.infrastructure.database import (
     SCHEMA,
     VECTOR_SCHEMA,
     migrate_summary_drafts,
+    migrate_task_domains,
     migrate_summary_pushes,
     migrate_review_turns,
     migrate_verdict_contexts,
@@ -86,6 +87,7 @@ class StoreConnection:
         migrate_verdict_contexts(self.db)
         migrate_summary_pushes(self.db)
         migrate_summary_drafts(self.db)
+        migrate_task_domains(self.db)
         migrate_review_turns(self.db)
         migrate_review_versions(self.db)
         migrate_record_revisions(self.db)

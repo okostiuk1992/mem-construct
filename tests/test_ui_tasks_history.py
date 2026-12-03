@@ -139,6 +139,68 @@ assert.match(text(context.dialog),/Training\s+Workout evidence\./);
 assert.match(text(context.dialog),/suggested these domains with the summary draft/);
 """)
 
+    def test_catalog_change_prompt_selects_the_changed_tasks(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+loadCatalog=async()=>({});
+projectApi=async()=>[
+  {id:"changed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
+  {id:"kept",dismissed:false,confirmed_domains:null,domains_catalog_changed:false,scopes:[]},
+];
+document.getElementById=()=>null;
+taskTable=(rows,reload,paint,selection,limit)=>{globalThis.selection=selection;globalThis.limit=limit;return h("div");};
+`,context);
+const view=await vm.runInContext("tasksView()",context);
+nodes(view).find(n=>n.tag==="button"&&n.textContent.startsWith("Current")).attrs.onclick();
+assert.match(text(view),/The domain catalog changed after you confirmed the domains of 1 task\./);
+assert.equal(context.limit,20);
+const select=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them");
+select.attrs.onclick();
+assert.deepEqual([...context.selection],["changed"]);
+const run=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate domains (1)…");
+assert.equal(Boolean(run.attrs.disabled),false);
+""")
+
+    def test_revalidation_saves_checked_suggestions_and_keeps_the_rest(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
+globalThis.tasks=[
+  {id:"differs",scopes:[],confirmed_domains:["food"],summary:{title:"Differs"}},
+  {id:"matches",scopes:[],confirmed_domains:["training"],summary:{title:"Matches"}},
+  {id:"unconfirmed",scopes:["food"],confirmed_domains:null,summary:{title:"Unconfirmed"}},
+  {id:"broken",scopes:[],confirmed_domains:null,summary:{title:"Broken"}},
+];
+api=async(path,options)=>{
+  calls.push([path.split("/").slice(2).join("/"),options.body]);
+  const task=options.body.task;
+  if(path.endsWith("/suggest")){
+    if(task==="broken")throw Error("Codex failed.");
+    return {suggestions:task==="matches"?[{id:"training",reason:"Workouts."}]:[{id:"training",reason:"Training plan."}]};
+  }
+  return {confirmed_domains:options.body.scopes};
+};
+globalThis.saved=false;
+`,context);
+await vm.runInContext("revalidateDomainsDialog(tasks,async()=>{saved=true;})",context);
+const dialog=context.dialog;
+assert.match(text(dialog),/Matches\s+matches:/);
+assert.match(text(dialog),/Broken\s+failed: Codex failed\./);
+assert.match(text(dialog),/Codex reviewed 3 tasks\. 2 tasks have different suggestions\./);
+const boxes=nodes(dialog).filter(n=>n.tag==="input"&&n.attrs.type==="checkbox");
+assert.equal(boxes.length,2);
+boxes[0].checked=true;
+const save=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save review");
+await save.onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(([path])=>path==="tasks/domains"))),[
+  ["tasks/domains",{task:"differs",scopes:["training"]}],
+  ["tasks/domains",{task:"matches",scopes:["training"]}],
+]);
+assert.equal(context.saved,true);
+assert.equal(dialog.closed,true);
+""")
+
     def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:
         self.run_frontend(r"""
 let releaseCreate;

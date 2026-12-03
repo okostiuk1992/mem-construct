@@ -313,6 +313,25 @@ class HandlerTests(ProjectFixture):
         cleared = self.api("POST", "tasks/domains", {"task": "old", "scopes": []})
         self.assertEqual(cleared.json(), {"confirmed_domains": []})
 
+    def test_a_catalog_edit_marks_confirmed_domains_as_changed(self) -> None:
+        def changed() -> dict[str, bool]:
+            return {
+                task["id"]: task["domains_catalog_changed"]
+                for task in self.api("GET", "tasks?visibility=all").json()
+            }
+
+        self.assertEqual(changed(), {"old": False, "new": False})
+        self.api("POST", "tasks/domains", {"task": "old", "scopes": ["r"]})
+        self.assertEqual(changed(), {"old": False, "new": False})
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.assertEqual(changed(), {"old": True, "new": False})
+        self.api("POST", "tasks/domains", {"task": "old", "scopes": ["r"]})
+        self.assertEqual(changed(), {"old": False, "new": False})
+        # An older store has no catalog version for its confirmed domains.
+        with self.s.db:
+            self.s.db.execute("UPDATE task_domains SET catalog_version=NULL")
+        self.assertEqual(changed(), {"old": True, "new": False})
+
     def test_task_domain_suggestions_omit_other_turns_of_the_source_chat(self) -> None:
         self.s.recall("old", "Refund export", "reviewed-turn")
         transcript = self.base / "source.jsonl"

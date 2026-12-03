@@ -14,6 +14,7 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
+    catalog_version,
     catalog_write_lock,
     format_catalog,
     read_catalog,
@@ -78,7 +79,10 @@ class CatalogStore(StoreConnection):
                 return entry
 
     def confirm_task_domains(self, task: str, domains: list[str]) -> list[str]:
-        """Save the user's classification independently of lookup labels."""
+        """Save the user's classification independently of lookup labels.
+
+        Keep the catalog version, so a later catalog edit asks for a new review.
+        """
         selected = list(dict.fromkeys(domains))
         with catalog_write_lock(self.folder), self.db:
             nodes = read_catalog(self.catalog_path())
@@ -92,9 +96,10 @@ class CatalogStore(StoreConnection):
             ):
                 raise ValueError(f"Task {task} does not exist.")
             self.db.execute(
-                """INSERT INTO task_domains VALUES (?, ?)
-                ON CONFLICT(task) DO UPDATE SET domains=excluded.domains""",
-                (task, json.dumps(selected)),
+                """INSERT INTO task_domains(task,domains,catalog_version) VALUES (?,?,?)
+                ON CONFLICT(task) DO UPDATE SET domains=excluded.domains,
+                catalog_version=excluded.catalog_version""",
+                (task, json.dumps(selected), catalog_version(nodes)),
             )
         return selected
 

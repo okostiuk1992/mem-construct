@@ -233,6 +233,18 @@ Use **Create domain** to add the entry to the project catalog.
 Select **Save domains** to store the confirmed selection for this task.
 The dialog shows the original lookup domains. Task verdicts are recorded independently.
 
+To revalidate the domains of many tasks, open the **Current** view and select up to 20 tasks.
+Select **Revalidate domains**. Codex suggests the domains of each task, one task at a time.
+The dialog shows the tasks whose suggestions differ from their current domains.
+Check a task to use its suggested domains, then select **Save review**.
+Save also confirms the current domains of each reviewed task that has confirmed domains.
+A task without confirmed domains changes only when you check it.
+
+Confirmed domains keep the version of the catalog at their confirmation.
+After a catalog edit, the **Current** view tells you how many tasks have confirmed domains from an older catalog.
+Domains confirmed before this version have no catalog version, so they also count.
+Select **Select them** to select those tasks for a revalidation. Nothing runs until you select **Revalidate domains**.
+
 Select **Update summary** to ask Codex for a proposed replacement.
 Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.

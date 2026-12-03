@@ -146,7 +146,9 @@ loadCatalog=async()=>({});
 projectApi=async()=>[
   {id:"changed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
   {id:"kept",dismissed:false,confirmed_domains:null,domains_catalog_changed:false,scopes:[]},
+  {id:"failed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
 ];
+localStorage.setItem("memc-revalidation-failed-"+state.digest,JSON.stringify({failed:"No transcript."}));
 document.getElementById=()=>null;
 taskTable=(rows,reload,paint,selection,limit)=>{globalThis.selection=selection;globalThis.limit=limit;return h("div");};
 `,context);

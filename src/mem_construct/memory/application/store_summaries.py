@@ -8,6 +8,7 @@ from typing import cast
 
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
+    DomainSuggestion,
     SummaryDraft,
     SummaryDraftStatus,
     TASK_SUMMARY_MAX_CHARS,
@@ -27,8 +28,9 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.memory.application.store_reports import ReportStore
 
 
-# A draft run that takes longer than this stopped. The Codex timeout is 600 seconds.
-SUMMARY_DRAFT_TIMEOUT_SECONDS = 900
+# A draft run that takes longer than this stopped. A run calls Codex twice,
+# for the summary and for the domains. The Codex timeout is 600 seconds.
+SUMMARY_DRAFT_TIMEOUT_SECONDS = 1500
 SUMMARY_DRAFT_STOPPED = (
     "The draft run stopped without a result. Push again or use Update summary."
 )
@@ -310,6 +312,7 @@ class SummaryStore(ReportStore):
         proposal: TaskSummaryContent,
         base_revision: int,
         covered_turn: str | None,
+        domain_suggestions: list[DomainSuggestion],
     ) -> None:
         """Keep the result of a run until the user applies or discards it.
 
@@ -318,11 +321,13 @@ class SummaryStore(ReportStore):
         with self.db:
             self.db.execute(
                 """UPDATE summary_drafts SET status='ready',proposal=?,base_revision=?,
-                covered_turn=? WHERE task=? AND started=? AND status='running'""",
+                covered_turn=?,domain_suggestions=?
+                WHERE task=? AND started=? AND status='running'""",
                 (
                     json.dumps(proposal, ensure_ascii=False),
                     base_revision,
                     covered_turn,
+                    json.dumps(domain_suggestions, ensure_ascii=False),
                     task,
                     run,
                 ),
@@ -353,6 +358,9 @@ class SummaryStore(ReportStore):
             status=status,
             started=row["started"],
             proposal=json.loads(row["proposal"]) if row["proposal"] else None,
+            domain_suggestions=json.loads(row["domain_suggestions"])
+            if row["domain_suggestions"]
+            else None,
             error=error,
         )
 

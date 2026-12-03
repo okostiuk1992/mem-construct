@@ -39,11 +39,18 @@ class AssessmentContext(TypedDict):
 SummaryDraftStatus = Literal["running", "ready", "failed"]
 
 
+class DomainSuggestion(TypedDict):
+    id: str
+    reason: str
+
+
 class SummaryDraft(TypedDict):
     # A run that stops without a result shows as failed.
     status: SummaryDraftStatus
     started: float
     proposal: TaskSummaryContent | None
+    # Catalog domains that Codex suggests for the task. The user confirms them.
+    domain_suggestions: list[DomainSuggestion] | None
     error: str | None
 
 

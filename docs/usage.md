@@ -253,6 +253,10 @@ It receives no additional context. A session without a task starts no draft.
 The draft runs in the background for some minutes. It does not change the saved summary.
 If a draft of the review still runs when the turn ends, the push waits. The next turn end starts a new draft.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
+The same run asks Codex for the catalog domains of the task, as **Suggest with Codex** does.
+The draft lists the suggested domains and their reasons. **Apply draft** does not save them.
+**Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
+If one of the two Codex calls fails, the draft fails.
 If the summary changes after the draft starts, Apply fails. Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.
 Run `memc summary-draft TASK` to start a draft yourself.

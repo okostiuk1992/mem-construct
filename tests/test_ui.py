@@ -219,7 +219,7 @@ class HandlerTests(ProjectFixture):
             return self.api("POST", "tasks/summary/draft", body)
 
         run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary, 0, None)
+        self.s.save_summary_draft("old", run, summary, 0, None, [])
         listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
         self.assertEqual(listed["summary_draft"]["proposal"], summary)
 

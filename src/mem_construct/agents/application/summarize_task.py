@@ -5,6 +5,7 @@ import subprocess
 from dataclasses import dataclass
 
 from mem_construct.agents.application.judge_verdict import judge_prompt
+from mem_construct.agents.application.suggest_task_domains import suggest_task_domains
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_INSTRUCTIONS,
     run_summary_generation,
@@ -83,17 +84,20 @@ def start_pushed_summary_draft(store: Store, project: str, task: str) -> float |
 
 
 def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
-    """Generate the summary draft of a claimed run. The user applies it later.
+    """Generate the summary draft and domain suggestions of a claimed run.
 
-    Codex runs outside the store lock. A failure is saved with the draft and
-    raised again.
+    The user applies the summary and confirms the domains later. Codex runs
+    outside the store lock. A failure is saved with the draft and raised again.
     """
     try:
         prepared = prepare_summary(store, task)
         proposal = run_summary_generation(codex, prepared.prompt)
+        domains = suggest_task_domains(
+            codex, store.summary_evidence(task), store.nodes
+        )
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         store.fail_summary_draft(task, run, str(exc))
         raise
     store.save_summary_draft(
-        task, run, proposal, prepared.base_revision, prepared.covered_turn
+        task, run, proposal, prepared.base_revision, prepared.covered_turn, domains
     )

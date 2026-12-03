@@ -342,7 +342,7 @@ class PushHookTests(RepositoryFixture):
         run = self.tool("git push", env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(
-            "Codex drafts a summary of this conversation when the turn ends",
+            "Codex drafts a summary of this conversation and suggests its domains",
             json.loads(run.stdout)["systemMessage"],
         )
         self.assertEqual(store.pushed_review("s1"), "s1")

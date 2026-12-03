@@ -121,6 +121,24 @@ assert.deepEqual(Array.from(context.task.confirmed_domains),["training","food"])
 assert.equal(context.dialog.closed,true);
 """)
 
+    def test_task_domains_select_the_suggestions_of_a_summary_draft(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.view="tasks";
+state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
+globalThis.task={id:"example",scopes:[],confirmed_domains:null,
+  summary_draft:{status:"ready",started:1,error:null,proposal:null,
+    domain_suggestions:[{id:"training",reason:"Workout evidence."}]}};
+api=async()=>{throw Error("Unexpected request");};
+`,context);
+vm.runInContext("editTaskDomains(task,()=>{})",context);
+const box=(id)=>nodes(context.dialog).find(n=>n.tag==="input"&&n.value===id);
+assert.equal(box("training").checked,true);
+assert.equal(Boolean(box("food").checked),false);
+assert.match(text(context.dialog),/Training\s+Workout evidence\./);
+assert.match(text(context.dialog),/suggested these domains with the summary draft/);
+""")
+
     def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:
         self.run_frontend(r"""
 let releaseCreate;
@@ -360,6 +378,11 @@ const apply=nodes(draft).find(n=>n.tag==="button"&&text(n).trim()==="Apply draft
 await apply.attrs.onclick({currentTarget:apply});
 assert.deepEqual(requests,[["tasks/summary/draft",{task:"task",action:"apply",started:1}]]);
 assert.equal(reloaded,true);
+
+assert.doesNotMatch(text(draft),/Suggested domains/);
+context.task.summary_draft.domain_suggestions=[{id:"refunds",reason:"The task fixes refunds."}];
+const suggested=vm.runInContext("summaryDraft(task,reload)",context);
+assert.match(text(suggested),/Suggested domains[\s\S]*Apply does not save them[\s\S]*The task fixes refunds\./);
 
 context.task.summary_draft={status:"failed",started:1,error:"Codex failed.",proposal:null};
 const failed=vm.runInContext("summaryDraft(task,reload)",context);

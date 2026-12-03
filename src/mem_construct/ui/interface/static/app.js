@@ -1777,11 +1777,19 @@ function editTaskDomains(task, onSave) {
       status, h("div", { class: "actions" }, cancel, save)));
 
   search.input.addEventListener("input", () => picker.filter(search.input.value));
+  const showSuggestions = (found) => {
+    suggestions.replaceChildren(...found.map(({ id, reason }) =>
+      h("li", {}, h("strong", {}, domainName(id)), " ", reason)));
+    picker.check(found.map(({ id }) => id));
+  };
+  const drafted = task.summary_draft?.domain_suggestions;
+  if (drafted?.length) {
+    showSuggestions(drafted);
+    status.textContent = "Codex suggested these domains with the summary draft. Review them before saving.";
+  }
   suggest.onclick = () => newDomain.run(status, "Codex is reading the task evidence…", async () => {
     const result = await request("tasks/domains/suggest", { task: task.id });
-    suggestions.replaceChildren(...result.suggestions.map(({ id, reason }) =>
-      h("li", {}, h("strong", {}, domainName(id)), " ", reason)));
-    picker.check(result.suggestions.map(({ id }) => id));
+    showSuggestions(result.suggestions);
     status.textContent = result.suggestions.length
       ? "Review the selected domains before saving."
       : "Codex found no supported domains.";
@@ -1910,6 +1918,11 @@ function summaryDraft(task, reload) {
     h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
     h("p", { class: "muted" }, `Codex drafted this summary from the task evidence at ${started}. Apply saves it.`),
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
+    draft.domain_suggestions?.length ? h("div", {},
+      h("h4", {}, "Suggested domains"),
+      h("p", { class: "muted" }, "Apply does not save them. Use Edit domains to confirm them."),
+      h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
+        h("li", {}, h("strong", {}, domainName(id)), " ", reason)))) : null,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }

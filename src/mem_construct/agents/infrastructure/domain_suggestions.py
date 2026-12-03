@@ -8,6 +8,7 @@ from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
     usable_domain_id,
 )
+from mem_construct.memory.domain.tasks import DomainSuggestion
 
 INSTRUCTIONS = (
     "Classify this task using only the supplied project catalog. "
@@ -35,11 +36,6 @@ SCHEMA = {
     "required": ["suggestions"],
     "additionalProperties": False,
 }
-
-
-class DomainSuggestion(TypedDict):
-    id: str
-    reason: str
 
 
 def suggest_domains(

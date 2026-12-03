@@ -69,7 +69,7 @@ CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES pro
  code_snapshot_without_catalog TEXT);
 CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
- base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT);
+ base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT);
 CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  review TEXT REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
@@ -223,6 +223,15 @@ def migrate_summary_pushes(db: sqlite3.Connection) -> None:
             db.execute(
                 "ALTER TABLE summary_pushes ADD COLUMN review TEXT REFERENCES tasks(id)"
             )
+
+
+def migrate_summary_drafts(db: sqlite3.Connection) -> None:
+    """Add the domain suggestions of a draft. An older draft has none."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(summary_drafts)")}
+        if "domain_suggestions" not in columns:
+            db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
 
 
 def migrate_review_turns(db: sqlite3.Connection) -> None:

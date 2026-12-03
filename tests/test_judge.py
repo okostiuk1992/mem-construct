@@ -36,7 +36,12 @@ if os.environ.get("FAKE_CODEX_FAIL"):
     print("model refused", file=sys.stderr)
     sys.exit(3)
 answer = args[args.index("--output-last-message") + 1]
+with open(args[args.index("--output-schema") + 1]) as schema:
+    asks_domains = "suggestions" in json.load(schema)["properties"]
 with open(answer, "w") as out:
+    if asks_domains and os.environ.get("FAKE_CODEX_DOMAINS"):
+        out.write(os.environ["FAKE_CODEX_DOMAINS"])
+        sys.exit(0)
     out.write(os.environ.get("FAKE_CODEX_ANSWER") or json.dumps(
         {{"verdict": "pass", "evidence": "make test passed.", "check": ["make", "test"]}}))
 """

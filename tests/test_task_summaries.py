@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sqlite3
 from contextlib import closing
@@ -115,7 +116,7 @@ class TaskSummaryTests(ProjectFixture):
         self.assertIsNotNone(run)
         self.assertIsNone(self.s.claim_summary_draft("old"))
         self.assertEqual(self.s.summary_draft("old")["status"], "running")
-        self.s.save_summary_draft("old", run, summary(), 0, "turn-3")
+        self.s.save_summary_draft("old", run, summary(), 0, "turn-3", [])
         draft = self.s.summary_draft("old")
         self.assertEqual(
             (draft["status"], draft["proposal"], draft["started"]),
@@ -133,7 +134,7 @@ class TaskSummaryTests(ProjectFixture):
 
     def test_summary_draft_refuses_a_changed_summary_and_reports_stops(self):
         run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary(), 0, None)
+        self.s.save_summary_draft("old", run, summary(), 0, None, [])
         self.s.update_task_summary("old", summary(), "turn-1")
         with self.assertRaises(SummaryChangedError):
             self.s.apply_summary_draft("old", run)
@@ -157,7 +158,7 @@ class TaskSummaryTests(ProjectFixture):
 
     def test_a_later_run_replaces_an_older_run_and_its_draft(self):
         reviewed = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", reviewed, summary(), 0, None)
+        self.s.save_summary_draft("old", reviewed, summary(), 0, None, [])
         later = reviewed + 1
         with patch.object(store_summaries.time, "time", return_value=later):
             self.assertEqual(self.s.claim_summary_draft("old"), later)
@@ -166,11 +167,11 @@ class TaskSummaryTests(ProjectFixture):
         self.s.discard_summary_draft("old", reviewed)
         self.assertEqual(self.s.summary_draft("old")["status"], "running")
 
-        self.s.save_summary_draft("old", reviewed, summary(), 0, None)
+        self.s.save_summary_draft("old", reviewed, summary(), 0, None, [])
         self.s.fail_summary_draft("old", reviewed, "Old run failed.")
         draft = self.s.summary_draft("old")
         self.assertEqual((draft["status"], draft["error"]), ("running", None))
-        self.s.save_summary_draft("old", later, summary(), 0, None)
+        self.s.save_summary_draft("old", later, summary(), 0, None, [])
         self.assertEqual(self.s.summary_draft("old")["status"], "ready")
 
     def test_a_push_keeps_the_review_of_its_turn(self):
@@ -197,6 +198,32 @@ class TaskSummaryTests(ProjectFixture):
         )
         with closing(Store(self.root, vectors=False)) as reopened:
             self.assertEqual(reopened.pushed_review("old"), "old")
+
+    def test_older_summary_drafts_get_a_domain_suggestions_column(self):
+        self.s.db.executescript(
+            """DROP TABLE summary_drafts;
+            CREATE TABLE summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
+             status TEXT NOT NULL CHECK(status IN ('running','ready','failed')),
+             started REAL NOT NULL, base_revision INTEGER, covered_turn TEXT,
+             proposal TEXT, error TEXT);"""
+        )
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO summary_drafts VALUES('old','ready',1,0,NULL,?,NULL)",
+                (json.dumps(summary()),),
+            )
+        with closing(Store(self.root, vectors=False)) as reopened:
+            draft = reopened.summary_draft("old")
+            self.assertEqual(draft["proposal"], summary())
+            self.assertIsNone(draft["domain_suggestions"])
+            run = reopened.claim_summary_draft("old")
+            reopened.save_summary_draft(
+                "old", run, summary(), 0, None, [{"id": "b", "reason": "Billing."}]
+            )
+            self.assertEqual(
+                reopened.summary_draft("old")["domain_suggestions"],
+                [{"id": "b", "reason": "Billing."}],
+            )
 
     def test_judge_context_preserves_snapshot_at_start(self):
         context = self.s.judge_evidence("old")["assessment_context"]

@@ -293,8 +293,9 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     if draft and task is not None and store.has_task(task):
         store.record_summary_push(task)
         lines.append(
-            "Codex drafts a summary of this conversation when the turn ends, "
-            "or after a draft that still runs. Apply it on the Task verdicts page."
+            "Codex drafts a summary of this conversation and suggests its domains "
+            "when the turn ends, or after a draft that still runs. "
+            "Apply it on the Task verdicts page."
         )
     return " ".join(line for line in lines if line) or None
 

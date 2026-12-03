@@ -62,11 +62,33 @@ class SummaryGenerationTests(ProjectFixture):
 
     def test_draft_saves_a_proposal_or_the_failure(self):
         run = self.s.claim_summary_draft("new")
-        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
+        domains = {
+            "suggestions": [
+                {"id": "r", "reason": "The task fixes the refund export."},
+                {"id": "unknown", "reason": "Not in the catalog."},
+            ]
+        }
+        answers = {
+            "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
+            "FAKE_CODEX_DOMAINS": json.dumps(domains),
+        }
+        with patch.dict(os.environ, answers):
             draft_summary(self.s, "new", str(self.codex), run)
         draft = self.s.summary_draft("new")
         self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
+        self.assertEqual(
+            draft["domain_suggestions"],
+            [{"id": "r", "reason": "The task fixes the refund export."}],
+        )
+        self.assertIn("Project catalog", json.loads(self.log.read_text())["prompt"])
         self.assertIsNone(self.s.task_summary("new"))
+
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
+            with self.assertRaisesRegex(RuntimeError, "list of domain suggestions"):
+                draft_summary(
+                    self.s, "new", str(self.codex), self.s.claim_summary_draft("new")
+                )
+        self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaises(RuntimeError):

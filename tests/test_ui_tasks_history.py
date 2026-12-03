@@ -171,12 +171,14 @@ globalThis.tasks=[
   {id:"matches",scopes:[],confirmed_domains:["training"],summary:{title:"Matches"}},
   {id:"unconfirmed",scopes:["food"],confirmed_domains:null,summary:{title:"Unconfirmed"}},
   {id:"broken",scopes:[],confirmed_domains:null,summary:{title:"Broken"}},
+  {id:"unlabeled",scopes:["unknown"],confirmed_domains:null,summary:{title:"Unlabeled"}},
 ];
 api=async(path,options)=>{
   calls.push([path.split("/").slice(2).join("/"),options.body]);
   const task=options.body.task;
   if(path.endsWith("/suggest")){
     if(task==="broken")throw Error("Codex failed.");
+    if(task==="unlabeled")return {suggestions:[]};
     return {suggestions:task==="matches"?[{id:"training",reason:"Workouts."}]:[{id:"training",reason:"Training plan."}]};
   }
   return {confirmed_domains:options.body.scopes};
@@ -185,9 +187,11 @@ globalThis.saved=false;
 `,context);
 await vm.runInContext("revalidateDomainsDialog(tasks,async()=>{saved=true;})",context);
 const dialog=context.dialog;
-assert.match(text(dialog),/Matches\s+matches:/);
-assert.match(text(dialog),/Broken\s+failed: Codex failed\./);
-assert.match(text(dialog),/Codex reviewed 3 tasks\. 2 tasks have different suggestions\./);
+assert.match(text(dialog),/Matches\s+matches\s+Codex agrees with the current domains:\s+Training/);
+assert.match(text(dialog),/Unlabeled\s+unlabele\s+Codex agrees with the current domains:\s+Unclassified/);
+assert.match(text(dialog),/Broken\s+broken\s+Codex failed: Codex failed\./);
+assert.match(text(dialog),/Differs[\s\S]*Current:\s+Food\s+Suggested:\s+Training[\s\S]*Replace the current domains with the suggested domains/);
+assert.match(text(dialog),/Codex reviewed 4 tasks\. 2 tasks have different suggestions\./);
 const boxes=nodes(dialog).filter(n=>n.tag==="input"&&n.attrs.type==="checkbox");
 assert.equal(boxes.length,2);
 boxes[0].checked=true;

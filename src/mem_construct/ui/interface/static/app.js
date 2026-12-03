@@ -1852,31 +1852,35 @@ function revalidateDomainsDialog(tasks, onSaved, trigger) {
   const digest = state.digest;
   const request = (path, body) => api(`projects/${digest}/${path}`, { body });
   const status = h("p", { role: "status", "aria-live": "polite" });
-  const results = h("ul", { class: "plain-list" });
+  const results = h("div", { class: "revalidate-results" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const save = h("button", { type: "button", class: "primary", disabled: true }, "Save review");
   const dialog = h("dialog", { "aria-labelledby": "revalidate-domains-title" },
     h("div", { class: "dialog-body" },
       h("h2", { id: "revalidate-domains-title" }, `Revalidate the domains of ${counted(tasks.length, "task", "tasks")}`),
-      h("p", { class: "muted" }, "Codex receives the evidence of each task, one task at a time. Check a task to use its suggested domains. Save keeps the current domains of the other tasks."),
+      h("p", { class: "muted" }, "Codex reads the evidence of each task, one task at a time, and suggests catalog domains. "
+        + "When a suggestion differs, check Replace to use it. Save review keeps the current domains of the tasks that you do not check."),
       status, results, h("div", { class: "actions" }, cancel, save)));
   // Each reviewed task, its current domains, and its suggested domains.
   const reviewed = [];
   let stopped = false;
   let saving = false;
 
+  // The lookup label "unknown" means that the task has no domain.
+  const known = (ids) => ids.filter((id) => id !== "unknown");
   const same = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
   async function run() {
     for (const [index, task] of tasks.entries()) {
       if (stopped) { return; }
       status.textContent = `Codex is reading task ${index + 1} of ${tasks.length}…`;
-      const title = task.summary?.title || task.first_query || task.id.slice(0, 8);
-      const current = task.confirmed_domains ?? task.scopes;
+      const title = task.summary?.title || task.first_query || "Untitled task";
+      const heading = h("p", {}, h("strong", {}, title), " ", h("code", { class: "muted" }, task.id.slice(0, 8)));
+      const current = known(task.confirmed_domains ?? task.scopes);
       let suggestions;
       try {
         ({ suggestions } = await request("tasks/domains/suggest", { task: task.id }));
       } catch (error) {
-        results.append(h("li", {}, h("strong", {}, title), ` failed: ${error.message}`));
+        results.append(h("div", { class: "card inset" }, heading, h("p", {}, `Codex failed: ${error.message}`)));
         continue;
       }
       if (stopped) { return; }
@@ -1884,15 +1888,18 @@ function revalidateDomainsDialog(tasks, onSaved, trigger) {
       const entry = { task, current, suggested, use: null };
       reviewed.push(entry);
       if (same(current, suggested)) {
-        results.append(h("li", {}, h("strong", {}, title), " matches: ", h("span", { class: "tags" }, taskDomainTags(current))));
+        results.append(h("div", { class: "card inset" }, heading,
+          h("div", { class: "row-meta" }, "Codex agrees with the current domains: ", h("span", { class: "tags" }, taskDomainTags(current)))));
         continue;
       }
-      entry.use = h("input", { type: "checkbox", "aria-label": `Use the suggested domains of ${title}` });
-      results.append(h("li", {},
-        h("label", {}, entry.use, " ", h("strong", {}, title), " Use the suggested domains"),
-        h("div", { class: "row-meta" }, "Current ", h("span", { class: "tags" }, taskDomainTags(current))),
-        h("div", { class: "row-meta" }, "Suggested ", h("span", { class: "tags" }, taskDomainTags(suggested))),
-        h("ul", { class: "plain-list" }, suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))));
+      entry.use = h("input", { type: "checkbox" });
+      results.append(h("div", { class: "card inset" }, heading,
+        h("div", { class: "row-meta" }, "Current: ", h("span", { class: "tags" }, taskDomainTags(current))),
+        h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
+        suggestions.length
+          ? h("ul", { class: "plain-list" }, suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
+          : h("p", { class: "muted" }, "Codex found no catalog domain for this task."),
+        h("label", { class: "check-option" }, entry.use, h("span", {}, "Replace the current domains with the suggested domains"))));
     }
     const differ = reviewed.filter((entry) => entry.use).length;
     status.textContent = `Codex reviewed ${counted(reviewed.length, "task", "tasks")}. ${counted(differ, "task has", "tasks have")} different suggestions.`;

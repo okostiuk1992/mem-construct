@@ -313,6 +313,62 @@ class HandlerTests(ProjectFixture):
         cleared = self.api("POST", "tasks/domains", {"task": "old", "scopes": []})
         self.assertEqual(cleared.json(), {"confirmed_domains": []})
 
+    def test_revalidation_keeps_differences_and_failures_until_a_decision(self) -> None:
+        def review(task: str) -> dict | None:
+            tasks = self.api("GET", "tasks?visibility=all").json()
+            return next(item for item in tasks if item["id"] == task)["domain_review"]
+
+        def revalidate(task: str, answer: object) -> dict:
+            target = "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+            with patch(target) as codex:
+                if isinstance(answer, Exception):
+                    codex.side_effect = answer
+                else:
+                    codex.return_value = json.dumps({"suggestions": answer})
+                reply = self.api("POST", "tasks/domains/revalidate", {"task": task})
+            self.assertEqual(reply.status, 200)
+            return reply.json()["review"]
+
+        billing = [{"id": "b", "reason": "The task concerns billing."}]
+        self.api("POST", "tasks/domains", {"task": "old", "scopes": ["r"]})
+        self.assertEqual(revalidate("old", billing)["status"], "differs")
+        self.assertEqual(
+            (review("old")["status"], review("old")["suggestions"]),
+            ("differs", billing),
+        )
+        # Saving domains is the decision, so the review goes.
+        self.api("POST", "tasks/domains", {"task": "old", "scopes": ["r"]})
+        self.assertIsNone(review("old"))
+
+        failed = revalidate("new", RuntimeError("Codex exited with status 3."))
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(review("new")["error"], "Codex exited with status 3.")
+        self.api("POST", "tasks/domains/review/dismiss", {"task": "new"})
+        self.assertIsNone(review("new"))
+
+        # Codex agrees with confirmed domains of an older catalog: they are confirmed again.
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        changed = self.api("GET", "tasks?visibility=all").json()
+        self.assertTrue(
+            next(t for t in changed if t["id"] == "old")["domains_catalog_changed"]
+        )
+        refunds = [{"id": "r", "reason": "Refunds."}]
+        self.assertEqual(revalidate("old", refunds)["status"], "agrees")
+        tasks = self.api("GET", "tasks?visibility=all").json()
+        old = next(t for t in tasks if t["id"] == "old")
+        self.assertIsNone(old["domain_review"])
+        self.assertFalse(old["domains_catalog_changed"])
+
+        # A review of an older catalog is left out.
+        revalidate("old", billing)
+        self.assertEqual(review("old")["status"], "differs")
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        self.assertIsNone(review("old"))
+        self.assertEqual(
+            self.api("POST", "tasks/domains/revalidate", {"task": "missing"}).status,
+            400,
+        )
+
     def test_a_catalog_edit_marks_confirmed_domains_as_changed(self) -> None:
         def changed() -> dict[str, bool]:
             return {

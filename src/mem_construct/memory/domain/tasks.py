@@ -44,6 +44,29 @@ class DomainSuggestion(TypedDict):
     reason: str
 
 
+DomainReviewStatus = Literal["agrees", "differs", "failed"]
+
+# The lookup label of a task that matched no domain. It names no domain.
+UNKNOWN_DOMAIN = "unknown"
+
+
+class DomainReview(TypedDict):
+    """The result of a Codex domain check of a task. The user decides on a difference."""
+
+    status: DomainReviewStatus
+    suggestions: list[DomainSuggestion]
+    error: str | None
+    checked: float
+
+
+def domain_review_status(
+    current: list[str], suggested: list[str]
+) -> DomainReviewStatus:
+    """Compare the domains of a task with the suggestion. Order does not count."""
+    known = {domain for domain in current if domain != UNKNOWN_DOMAIN}
+    return "agrees" if known == set(suggested) else "differs"
+
+
 class SummaryDraft(TypedDict):
     # A run that stops without a result shows as failed.
     status: SummaryDraftStatus

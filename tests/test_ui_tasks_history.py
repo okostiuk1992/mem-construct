@@ -146,9 +146,9 @@ loadCatalog=async()=>({});
 projectApi=async()=>[
   {id:"changed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
   {id:"kept",dismissed:false,confirmed_domains:null,domains_catalog_changed:false,scopes:[]},
-  {id:"failed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
+  {id:"failed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[],
+   domain_review:{status:"failed",suggestions:[],error:"No transcript."}},
 ];
-localStorage.setItem("memc-revalidation-failed-"+state.digest,JSON.stringify({failed:"No transcript."}));
 document.getElementById=()=>null;
 taskTable=(rows,reload,paint,selection,limit)=>{globalThis.selection=selection;globalThis.limit=limit;return h("div");};
 `,context);
@@ -177,105 +177,74 @@ vm.runInContext(`
 state.digest="d";
 state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
 globalThis.tasks=[
-  {id:"differs",scopes:[],confirmed_domains:["food"],domains_catalog_changed:true,summary:{title:"Differs"}},
-  {id:"matches",scopes:[],confirmed_domains:["training"],domains_catalog_changed:true,summary:{title:"Matches"}},
-  {id:"broken",scopes:[],confirmed_domains:null,summary:{title:"Broken"}},
-  {id:"unlabeled",scopes:["unknown"],confirmed_domains:null,summary:{title:"Unlabeled"}},
+  {id:"differs",scopes:[],confirmed_domains:["food"],summary:{title:"Differs"}},
+  {id:"matches",scopes:[],confirmed_domains:["training"]},
+  {id:"broken",scopes:[],confirmed_domains:null},
+  {id:"refused",scopes:[],confirmed_domains:null},
+  {id:"skipped",scopes:[],confirmed_domains:null,domain_review:{status:"failed",suggestions:[],error:"Old."}},
 ];
 globalThis.repaints=0;state.repaintTasks=()=>{repaints++;};
 globalThis.reloads=0;
 api=async(path,options)=>{
   calls.push([path.split("/").slice(2).join("/"),options.body]);
   const task=options.body.task;
-  if(path.endsWith("/suggest")){
-    if(task==="broken")throw Error("Codex failed.");
-    if(task==="unlabeled")return {suggestions:[]};
-    return {suggestions:[{id:"training",reason:"Training plan."}]};
+  if(path.endsWith("/revalidate")){
+    if(task==="refused")throw Error("Task refused does not exist.");
+    if(task==="broken")return {review:{status:"failed",suggestions:[],error:"Codex failed."}};
+    if(task==="matches")return {review:{status:"agrees",suggestions:[{id:"training",reason:"Workouts."}]}};
+    return {review:{status:"differs",suggestions:[{id:"training",reason:"Training plan."}]}};
   }
-  return {confirmed_domains:options.body.scopes};
+  return {};
 };
 `,context);
 await vm.runInContext("startRevalidation(tasks,async()=>{reloads++;})",context);
-const reviews=vm.runInContext("state.revalidation.reviews",context);
-assert.deepEqual([...reviews].map(([id,r])=>[id,r.status]),
-  [["differs","differs"],["matches","agrees"],["broken","failed"],["unlabeled","agrees"]]);
+assert.deepEqual(calls.map(([p,b])=>b.task),["differs","matches","broken","refused"]);
+assert.equal(vm.runInContext("state.revalidation.skipped",context),1);
 assert.equal(vm.runInContext("state.revalidation.finished",context),true);
-assert.ok(context.repaints>=8);
-// Only the task where Codex agrees with confirmed domains of an older catalog is confirmed again.
-assert.deepEqual(JSON.parse(JSON.stringify(calls.filter(([p])=>p==="tasks/domains"))),
-  [["tasks/domains",{task:"matches",scopes:["training"]}]]);
+assert.ok(context.repaints>=9);
 assert.equal(context.reloads,1);
 
 const row=(id)=>vm.runInContext(`revalidationResult(tasks.find(t=>t.id==="${id}"),async()=>{reloads++;})`,context);
 assert.match(text(row("matches")),/Codex agrees/);
-assert.match(text(row("broken")),/Codex failed\s+Codex failed\./);
+assert.match(text(row("broken")),/Codex failed\s+Codex failed\.\s*Check again/);
+assert.match(text(row("refused")),/Codex failed\s+Task refused does not exist\./);
 const differs=row("differs");
 assert.match(text(differs),/Codex suggests other domains/);
 nodes(differs).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
 const dialog=context.dialog;
 assert.match(text(dialog),/Differs[\s\S]*Current:\s+Food\s+Suggested:\s+Training[\s\S]*Training plan\./);
-const apply=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains");
-await apply.onclick();
+await nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
-assert.equal(reviews.has("differs"),false);
 assert.equal(dialog.closed,true);
 assert.equal(context.reloads,2);
-""")
-
-    def test_a_later_run_skips_tasks_where_codex_failed(self) -> None:
-        self.run_frontend(r"""
-const calls=[];context.calls=calls;
-vm.runInContext(`
-state.digest="d";
-state.catalog={domains:[{id:"food",name:"Food"}]};
-globalThis.tasks=[
-  {id:"broken",scopes:[],confirmed_domains:null},
-  {id:"fine",scopes:["food"],confirmed_domains:null},
-];
-globalThis.fail=true;
-api=async(path,options)=>{
-  calls.push(options.body.task);
-  if(options.body.task==="broken"&&fail)throw Error("No transcript.");
-  return {suggestions:[{id:"food",reason:"Food."}]};
-};
-`,context);
-await vm.runInContext("startRevalidation(tasks,async()=>{})",context);
-assert.deepEqual(calls,["broken","fine"]);
-assert.deepEqual(JSON.parse(context.localStorage.items["memc-revalidation-failed-d"]),{broken:"No transcript."});
 
 calls.length=0;
-await vm.runInContext("startRevalidation(tasks,async()=>{})",context);
-assert.deepEqual(calls,["fine"]);
-assert.equal(vm.runInContext("state.revalidation.skipped",context),1);
-
-// The new run has no result for the skipped task, so its row shows the earlier failure.
-const row=vm.runInContext('revalidationResult(tasks[0],async()=>{})',context);
-assert.match(text(row),/Codex failed before\s+No transcript\./);
-vm.runInContext("fail=false",context);
-calls.length=0;
-await nodes(row).find(n=>n.tag==="button"&&text(n).trim()==="Check again").attrs.onclick({stopPropagation(){}});
+await nodes(row("broken")).find(n=>n.tag==="button"&&text(n).trim()==="Check again").attrs.onclick({stopPropagation(){}});
 await vm.runInContext("new Promise(r=>setTimeout(r,0))",context);
-assert.deepEqual(calls,["broken"]);
-assert.deepEqual(JSON.parse(context.localStorage.items["memc-revalidation-failed-d"]),{});
+assert.deepEqual(calls.map(([p,b])=>[p,b.task]),[["tasks/domains/revalidate","broken"]]);
 """)
 
-    def test_keeping_lookup_labels_only_drops_the_suggestion(self) -> None:
+    def test_keep_confirms_domains_or_dismisses_the_review(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
 state.digest="d";
 state.catalog={domains:[{id:"food",name:"Food"}]};
-globalThis.task={id:"lookup",scopes:["food"],confirmed_domains:null};
-state.revalidation={digest:"d",total:1,done:1,finished:true,
-  reviews:new Map([["lookup",{status:"differs",current:["food"],suggestions:[]}]])};
-api=async(path,options)=>{calls.push(path);return {};};
+globalThis.review={status:"differs",suggestions:[]};
+globalThis.lookup={id:"lookup",scopes:["food"],confirmed_domains:null,domain_review:review};
+globalThis.confirmed={id:"confirmed",scopes:[],confirmed_domains:["food"],domain_review:review};
+api=async(path,options)=>{calls.push([path.split("/").slice(2).join("/"),options.body]);return {};};
 `,context);
-const result=vm.runInContext("revalidationResult(task,async()=>{})",context);
-nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-assert.match(text(context.dialog),/Codex found no catalog domain for this task\./);
-await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
-assert.equal(calls.length,0);
-assert.equal(vm.runInContext("state.revalidation.reviews.size",context),0);
+for(const id of ["lookup","confirmed"]){
+  const result=vm.runInContext(`revalidationResult(${id},async()=>{})`,context);
+  nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
+  assert.match(text(context.dialog),/Codex found no catalog domain for this task\./);
+  await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
+}
+assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
+  ["tasks/domains/review/dismiss",{task:"lookup"}],
+  ["tasks/domains",{task:"confirmed",scopes:["food"]}],
+]);
 """)
 
     def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:

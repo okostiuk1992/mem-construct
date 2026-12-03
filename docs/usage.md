@@ -236,11 +236,12 @@ The dialog shows the original lookup domains. Task verdicts are recorded indepen
 To revalidate the domains of many tasks, open the **Current** view and select up to 20 tasks.
 Select **Revalidate domains**. Codex suggests the domains of each task in the background, one task at a time.
 The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
-Each task row shows the result. When Codex agrees with confirmed domains from an older catalog, the UI confirms them for the current catalog.
+Each task row shows the result. When Codex agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
+The store keeps each difference and each Codex failure until you decide, so a reload keeps them.
 When Codex suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
 Select **Apply suggested domains** or **Keep current domains**. Keep confirms confirmed domains for the current catalog. It does not change lookup labels.
-The results stay until you reload the page or select **Clear results**.
-The browser remembers each task where Codex failed, for each project. A later run skips it, and **Select all** and **Select them** leave it out.
+Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
+A later run skips each task where Codex failed, and **Select all** and **Select them** leave it out.
 Its row shows the error. Select **Check again** on the row to run Codex for that task again.
 
 Confirmed domains keep the version of the catalog at their confirmation.

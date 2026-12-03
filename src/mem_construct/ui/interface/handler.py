@@ -257,6 +257,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.suggest_task_domains(digest, self.body())
             )
+        if parts == ["tasks", "domains", "revalidate"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.revalidate_task_domains(digest, self.body())
+            )
+        if parts == ["tasks", "domains", "review", "dismiss"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.dismiss_domain_review(digest, self.body())
+            )
         if parts == ["candidates"] and get:
             return self.send_json(HTTPStatus.OK, self.candidates(digest, query))
         if parts == ["records"] and get:
@@ -478,6 +486,38 @@ class Handler(BaseHTTPRequestHandler):
             nodes = store.nodes
             codex = judge_codex_setting()
         return {"suggestions": suggest_task_domains(codex, evidence, nodes)}
+
+    def revalidate_task_domains(self, digest: str, body: dict) -> dict[str, object]:
+        """Ask Codex for the domains of a task, and keep the result for review.
+
+        Codex runs outside the store lock. A Codex failure is kept as the result,
+        so a later revalidation can skip the task.
+        """
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise ValueError("Give a task.")
+        with self.server.open_store(digest, vectors=False) as store:
+            evidence = store.summary_evidence(task)
+            nodes = store.nodes
+            version = store.current_catalog_version()
+            codex = judge_codex_setting()
+        suggestions, error = None, None
+        try:
+            suggestions = suggest_task_domains(codex, evidence, nodes)
+        except RuntimeError as exc:
+            error = str(exc)
+        with self.server.open_store(digest, vectors=False) as store:
+            return {
+                "review": store.record_domain_review(task, version, suggestions, error)
+            }
+
+    def dismiss_domain_review(self, digest: str, body: dict) -> dict[str, object]:
+        task = text_value(body, "task", 200)
+        if task is None:
+            raise ValueError("Give a task.")
+        with self.server.open_store(digest, vectors=False) as store:
+            store.dismiss_domain_review(task)
+        return {"task": task}
 
     def candidates(self, digest: str, query: dict[str, str]) -> list[dict]:
         visibility = (

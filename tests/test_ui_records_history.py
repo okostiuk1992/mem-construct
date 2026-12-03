@@ -14,8 +14,7 @@ class RecordsHistoryFrontendTests(unittest.TestCase):
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
-  localStorage:{items:{},getItem(k){return this.items[k]??null;},setItem(k,v){this.items[k]=v;}}});
+const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
 h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,listeners:{},classList:{toggle(){}},querySelector(){return null;},

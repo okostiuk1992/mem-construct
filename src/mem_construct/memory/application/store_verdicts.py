@@ -7,6 +7,7 @@ from typing import Any, TypedDict, cast
 
 from mem_construct.classification.infrastructure.catalog_files import catalog_version
 from mem_construct.memory.domain.tasks import (
+    DomainReview,
     AssessmentContext,
     SummaryDraft,
     VerdictHistoryItem,
@@ -53,6 +54,8 @@ class TaskListItem(TypedDict):
     confirmed_domains: list[str] | None
     # The catalog changed after the user confirmed the domains, or the version is unknown.
     domains_catalog_changed: bool
+    # A Codex domain check that waits for the user. A check of an older catalog is left out.
+    domain_review: DomainReview | None
     original_lookup_domains: list[str] | None
     first_query: str | None
     lookups: int
@@ -158,6 +161,9 @@ class VerdictStore(SummaryStore):
         for row in self.db.execute(
             """SELECT t.id,t.labels,o.success,o.evidence,d.domains AS confirmed_domains,
             d.catalog_version,
+            dr.status AS review_status,dr.suggestions AS review_suggestions,
+            dr.error AS review_error,dr.checked AS review_checked,
+            dr.catalog_version AS review_catalog,
             (SELECT json_object('query',json_extract(result,'$.query'),
                                 'scopes',json_extract(result,'$.scopes')) FROM events
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
@@ -167,6 +173,7 @@ class VerdictStore(SummaryStore):
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)) AS last_seq
             FROM tasks t LEFT JOIN outcomes o ON o.task=t.id
             LEFT JOIN task_domains d ON d.task=t.id
+            LEFT JOIN domain_reviews dr ON dr.task=t.id
             LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
             LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
             ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
@@ -192,6 +199,14 @@ class VerdictStore(SummaryStore):
                     else None,
                     domains_catalog_changed=row["confirmed_domains"] is not None
                     and row["catalog_version"] != current_catalog,
+                    domain_review=DomainReview(
+                        status=row["review_status"],
+                        suggestions=json.loads(row["review_suggestions"]),
+                        error=row["review_error"],
+                        checked=row["review_checked"],
+                    )
+                    if row["review_catalog"] == current_catalog
+                    else None,
                     original_lookup_domains=first_lookup.get("scopes"),
                     first_query=query_preview(first_query) if first_query else None,
                     lookups=row["lookups"],

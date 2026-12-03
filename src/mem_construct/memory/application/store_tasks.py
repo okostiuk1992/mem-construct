@@ -64,6 +64,7 @@ TASK_OWNED_TABLES = (
     "task_worktrees",
     "task_summaries",
     "task_domains",
+    "domain_reviews",
     "milestone_assessments",
     "task_heads",
     "summary_drafts",

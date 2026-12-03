@@ -1,6 +1,7 @@
 """Change the domain catalog of a store, decide its alias proposals, and group its domains."""
 
 import json
+import time
 from pathlib import Path
 from collections.abc import Iterable
 from typing import Any
@@ -18,6 +19,11 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_write_lock,
     format_catalog,
     read_catalog,
+)
+from mem_construct.memory.domain.tasks import (
+    DomainReview,
+    DomainSuggestion,
+    domain_review_status,
 )
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.settings import (
@@ -101,7 +107,84 @@ class CatalogStore(StoreConnection):
                 catalog_version=excluded.catalog_version""",
                 (task, json.dumps(selected), catalog_version(nodes)),
             )
+            # The user decided the domains, so a Codex suggestion has no purpose.
+            self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
         return selected
+
+    def current_catalog_version(self) -> str:
+        return catalog_version(self.nodes)
+
+    def record_domain_review(
+        self,
+        task: str,
+        checked_version: str,
+        suggestions: list[DomainSuggestion] | None,
+        error: str | None = None,
+    ) -> DomainReview:
+        """Keep a Codex domain check of a task until the user decides on it.
+
+        A failure or a difference stays. When Codex agrees, nothing waits for
+        the user. Confirmed domains of an older catalog are then confirmed for
+        the catalog that Codex read, if that catalog is still current.
+        """
+        if (suggestions is None) == (error is None):
+            raise ValueError("Supply domain suggestions or the Codex error.")
+        now = time.time()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                """SELECT t.labels,d.domains,d.catalog_version FROM tasks t
+                LEFT JOIN task_domains d ON d.task=t.id WHERE t.id=?""",
+                (task,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Task {task} does not exist.")
+            review = DomainReview(
+                status="failed",
+                suggestions=suggestions or [],
+                error=error,
+                checked=now,
+            )
+            confirmed = json.loads(row["domains"]) if row["domains"] else None
+            if suggestions is not None:
+                current = (
+                    confirmed
+                    if confirmed is not None
+                    else json.loads(row["labels"])["scopes"]
+                )
+                review["status"] = domain_review_status(
+                    current, [suggestion["id"] for suggestion in suggestions]
+                )
+            if review["status"] != "agrees":
+                self.db.execute(
+                    """INSERT OR REPLACE INTO domain_reviews
+                    (task,status,suggestions,error,catalog_version,checked)
+                    VALUES (?,?,?,?,?,?)""",
+                    (
+                        task,
+                        review["status"],
+                        json.dumps(review["suggestions"], ensure_ascii=False),
+                        error,
+                        checked_version,
+                        now,
+                    ),
+                )
+                return review
+            self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
+            if (
+                confirmed is not None
+                and checked_version == self.current_catalog_version()
+            ):
+                self.db.execute(
+                    "UPDATE task_domains SET catalog_version=? WHERE task=?",
+                    (checked_version, task),
+                )
+        return review
+
+    def dismiss_domain_review(self, task: str) -> None:
+        """Drop the Codex domain check of a task. The domains stay as they are."""
+        with self.db:
+            self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
 
     @staticmethod
     def alias_conflict(

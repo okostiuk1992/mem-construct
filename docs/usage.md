@@ -240,6 +240,8 @@ Each task row shows the result. When Codex agrees with confirmed domains from an
 When Codex suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
 Select **Apply suggested domains** or **Keep current domains**. Keep confirms confirmed domains for the current catalog. It does not change lookup labels.
 The results stay until you reload the page or select **Clear results**.
+The browser remembers each task where Codex failed, for each project. A later run skips it, and **Select all** and **Select them** leave it out.
+Its row shows the error. Select **Check again** on the row to run Codex for that task again.
 
 Confirmed domains keep the version of the catalog at their confirmation.
 After a catalog edit, the **Current** view tells you how many tasks have confirmed domains from an older catalog.

@@ -220,6 +220,43 @@ assert.equal(dialog.closed,true);
 assert.equal(context.reloads,2);
 """)
 
+    def test_a_later_run_skips_tasks_where_codex_failed(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.digest="d";
+state.catalog={domains:[{id:"food",name:"Food"}]};
+globalThis.tasks=[
+  {id:"broken",scopes:[],confirmed_domains:null},
+  {id:"fine",scopes:["food"],confirmed_domains:null},
+];
+globalThis.fail=true;
+api=async(path,options)=>{
+  calls.push(options.body.task);
+  if(options.body.task==="broken"&&fail)throw Error("No transcript.");
+  return {suggestions:[{id:"food",reason:"Food."}]};
+};
+`,context);
+await vm.runInContext("startRevalidation(tasks,async()=>{})",context);
+assert.deepEqual(calls,["broken","fine"]);
+assert.deepEqual(JSON.parse(context.localStorage.items["memc-revalidation-failed-d"]),{broken:"No transcript."});
+
+calls.length=0;
+await vm.runInContext("startRevalidation(tasks,async()=>{})",context);
+assert.deepEqual(calls,["fine"]);
+assert.equal(vm.runInContext("state.revalidation.skipped",context),1);
+
+// The new run has no result for the skipped task, so its row shows the earlier failure.
+const row=vm.runInContext('revalidationResult(tasks[0],async()=>{})',context);
+assert.match(text(row),/Codex failed before\s+No transcript\./);
+vm.runInContext("fail=false",context);
+calls.length=0;
+await nodes(row).find(n=>n.tag==="button"&&text(n).trim()==="Check again").attrs.onclick({stopPropagation(){}});
+await vm.runInContext("new Promise(r=>setTimeout(r,0))",context);
+assert.deepEqual(calls,["broken"]);
+assert.deepEqual(JSON.parse(context.localStorage.items["memc-revalidation-failed-d"]),{});
+""")
+
     def test_keeping_lookup_labels_only_drops_the_suggestion(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

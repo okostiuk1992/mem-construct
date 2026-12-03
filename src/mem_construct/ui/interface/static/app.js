@@ -1667,7 +1667,8 @@ async function tasksView(linkedTask) {
 
   // Confirmed domains name the catalog of their confirmation. A catalog edit can make them wrong.
   function catalogChangePrompt(shown) {
-    const changed = shown.filter((task) => task.domains_catalog_changed);
+    const failures = revalidationFailures(state.digest);
+    const changed = shown.filter((task) => task.domains_catalog_changed && !failures.has(task.id));
     if (!changed.length) { return null; }
     return h("div", { class: "card inset" },
       h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
@@ -1686,16 +1687,19 @@ async function tasksView(linkedTask) {
       revalidate.clear();
       startRevalidation(chosen, load);
     } }, `Revalidate domains (${revalidate.size})`);
-    const parts = [selectAllButton(shown, revalidate, REVALIDATE_MAX), run];
+    const failures = revalidationFailures(state.digest);
+    const checkable = shown.filter((task) => !failures.has(task.id));
+    const parts = [selectAllButton(checkable, revalidate, REVALIDATE_MAX), run];
     if (running) {
       parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
         ` Codex is reading task ${Math.min(job.done + 1, job.total)} of ${job.total}`),
       h("button", { type: "button", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
     } else if (job) {
       const differ = [...job.reviews.values()].filter((review) => review.status === "differs").length;
-      parts.push(h("span", { class: "row-meta", role: "status" }, differ
+      const skipped = job.skipped ? ` Skipped ${counted(job.skipped, "task", "tasks")} where Codex failed before.` : "";
+      parts.push(h("span", { class: "row-meta", role: "status" }, (differ
         ? `Codex suggests other domains for ${counted(differ, "task", "tasks")}. Select Review on a task.`
-        : "Codex has no other domains to suggest."),
+        : "Codex has no other domains to suggest.") + skipped),
       h("button", { type: "button", class: "quiet", onclick: () => { state.revalidation = null; paint(); } }, "Clear results"));
     }
     return h("div", { class: "actions task-bulk-actions" }, ...parts);
@@ -1867,12 +1871,24 @@ function editTaskDomains(task, onSave) {
   dialog.showModal();
 }
 
+// The tasks where Codex failed, with the error, for each project. A later run skips them.
+function revalidationFailures(digest) {
+  return new Map(Object.entries(JSON.parse(localStorage.getItem(`memc-revalidation-failed-${digest}`) || "{}")));
+}
+
+function saveRevalidationFailures(digest, failures) {
+  localStorage.setItem(`memc-revalidation-failed-${digest}`, JSON.stringify(Object.fromEntries(failures)));
+}
+
 // The domain revalidation runs Codex for one task at a time in the background.
 // Each row shows its result. You review a different suggestion in its own dialog.
-async function startRevalidation(tasks, reload) {
+// A task where Codex failed before is skipped. Check again on its row runs it again.
+async function startRevalidation(chosen, reload) {
   const digest = state.digest;
+  const failures = revalidationFailures(digest);
+  const tasks = chosen.filter((task) => !failures.has(task.id));
   const reviews = new Map(tasks.map((task) => [task.id, { status: "waiting" }]));
-  const job = { digest, total: tasks.length, done: 0, stopped: false, reviews };
+  const job = { digest, total: tasks.length, done: 0, stopped: false, reviews, skipped: chosen.length - tasks.length };
   state.revalidation = job;
   const repaint = () => { if (state.revalidation === job && state.digest === digest) { state.repaintTasks?.(); } };
   repaint();
@@ -1884,6 +1900,8 @@ async function startRevalidation(tasks, reload) {
     const review = await reviewTaskDomains(digest, task);
     reviews.set(task.id, review);
     job.done++;
+    if (review.status === "failed") { failures.set(task.id, review.error); } else { failures.delete(task.id); }
+    saveRevalidationFailures(digest, failures);
     // Codex agrees, so confirm the same domains for the current catalog.
     if (review.status === "agrees" && task.confirmed_domains && task.domains_catalog_changed) {
       try {
@@ -1923,7 +1941,7 @@ function spinner() {
 function revalidationResult(task, reload) {
   const job = state.revalidation;
   const review = job?.digest === state.digest ? job.reviews.get(task.id) : null;
-  if (!review) { return null; }
+  if (!review) { return earlierFailure(task, reload); }
   if (review.status === "waiting") { return h("div", { class: "row-meta muted" }, "Waiting for Codex"); }
   if (review.status === "running") { return h("div", { class: "row-meta muted" }, spinner(), " Codex is reading this task"); }
   if (review.status === "agrees") { return h("div", { class: "row-meta muted" }, "Codex agrees"); }
@@ -1933,6 +1951,21 @@ function revalidationResult(task, reload) {
       event.stopPropagation();
       domainSuggestionDialog(task, review, reload, event.currentTarget);
     } }, "Review"));
+}
+
+// A task where Codex failed in an earlier run. Check again forgets the failure and runs it.
+function earlierFailure(task, reload) {
+  const digest = state.digest;
+  const failures = revalidationFailures(digest);
+  if (!failures.has(task.id)) { return null; }
+  const running = state.revalidation?.digest === digest && !state.revalidation.finished;
+  return h("div", { class: "row-meta" }, tag("Codex failed before", "forgotten"), " ", failures.get(task.id),
+    h("button", { type: "button", disabled: running, onclick: (event) => {
+      event.stopPropagation();
+      failures.delete(task.id);
+      saveRevalidationFailures(digest, failures);
+      startRevalidation([task], reload);
+    } }, "Check again"));
 }
 
 // Show the current and the suggested domains of one task. Apply or keep, then the result goes.

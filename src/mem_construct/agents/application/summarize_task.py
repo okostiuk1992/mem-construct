@@ -92,9 +92,7 @@ def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
     try:
         prepared = prepare_summary(store, task)
         proposal = run_summary_generation(codex, prepared.prompt)
-        domains = suggest_task_domains(
-            codex, store.summary_evidence(task), store.nodes
-        )
+        domains = suggest_task_domains(codex, store.summary_evidence(task), store.nodes)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         store.fail_summary_draft(task, run, str(exc))
         raise

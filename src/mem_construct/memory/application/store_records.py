@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time
 import sqlite3
 from collections.abc import Iterable, Mapping
 from typing import Any, NotRequired, TypedDict, cast
@@ -12,6 +13,11 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.embedding.infrastructure.embedder import (
     embed,
+)
+from mem_construct.memory.domain.tasks import (
+    DomainReview,
+    DomainSuggestion,
+    domain_review_status,
 )
 from mem_construct.memory.domain.records import (
     RecordImprovement,
@@ -41,6 +47,10 @@ RECORD_SNAPSHOT_FIELDS = frozenset(
         "scopes",
     )
 )
+
+
+# The columns of a record domain check in the records query, without the review_ prefix.
+REVIEW_COLUMNS = ("status", "suggestions", "error", "checked", "catalog")
 
 
 def _record_snapshot(record: Mapping[str, Any]) -> RecordSnapshot:
@@ -123,6 +133,72 @@ class RecordStore(TaskStore):
             (memory, self.current_catalog_version()),
         )
 
+    def save_record_domain_review(
+        self,
+        memory: int,
+        checked_version: str,
+        suggestions: list[DomainSuggestion] | None,
+        error: str | None = None,
+    ) -> DomainReview:
+        """Keep a Codex domain check of a record until the user decides on it.
+
+        A failure or a difference stays. When Codex agrees, nothing waits for
+        the user, and the scopes count as set for the catalog that Codex read,
+        if that catalog is still current.
+        """
+        if (suggestions is None) == (error is None):
+            raise ValueError("Supply domain suggestions or the Codex error.")
+        now = time.time()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT scopes FROM memories WHERE id=?", (memory,)
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Record {memory} does not exist.")
+            review = DomainReview(
+                status="failed", suggestions=suggestions or [], error=error, checked=now
+            )
+            if suggestions is not None:
+                review["status"] = domain_review_status(
+                    json.loads(row["scopes"]),
+                    [suggestion["id"] for suggestion in suggestions],
+                )
+            if review["status"] != "agrees":
+                self.db.execute(
+                    """INSERT OR REPLACE INTO record_domain_reviews
+                    (memory,status,suggestions,error,catalog_version,checked)
+                    VALUES (?,?,?,?,?,?)""",
+                    (
+                        memory,
+                        review["status"],
+                        json.dumps(review["suggestions"], ensure_ascii=False),
+                        error,
+                        checked_version,
+                        now,
+                    ),
+                )
+                return review
+            self.db.execute(
+                "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
+            )
+            if checked_version == self.current_catalog_version():
+                self._stamp_record_scopes(memory)
+        return review
+
+    def keep_record_scopes(self, memory: int) -> None:
+        """Keep the scopes of a record for the current catalog, and drop its Codex check."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM memories WHERE id=?", (memory,)
+            ).fetchone():
+                raise ValueError(f"Record {memory} does not exist.")
+            self._stamp_record_scopes(memory)
+            self.db.execute(
+                "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
+            )
+
     def records(self) -> list[dict]:
         """Return each record like inspect, oldest first.
 
@@ -138,8 +214,12 @@ class RecordStore(TaskStore):
             SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
             k.revision AS saved_check_revision, s.catalog_version AS scope_catalog,
+            dr.status AS review_status, dr.suggestions AS review_suggestions,
+            dr.error AS review_error, dr.checked AS review_checked,
+            dr.catalog_version AS review_catalog,
             coalesce(d.n, 0) AS deliveries FROM memories m
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
+            LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
             LEFT JOIN checks k ON k.memory=m.id
@@ -151,6 +231,18 @@ class RecordStore(TaskStore):
                     record[key] = json.loads(record[key])
             # A record whose scopes have no catalog version counts as changed.
             record["scopes_catalog_changed"] = record.pop("scope_catalog") != current
+            # A Codex domain check that waits for the user. A check of an older catalog is left out.
+            review = {key: record.pop(f"review_{key}") for key in REVIEW_COLUMNS}
+            record["domain_review"] = (
+                DomainReview(
+                    status=review["status"],
+                    suggestions=json.loads(review["suggestions"]),
+                    error=review["error"],
+                    checked=review["checked"],
+                )
+                if review["catalog"] == current
+                else None
+            )
             record["missing_domains"] = missing_domains(
                 self.nodes, json.loads(record["scopes"])
             )
@@ -587,6 +679,9 @@ class RecordStore(TaskStore):
                     (json.dumps(scope_ids(self.nodes, scopes)), memory),
                 )
                 self._stamp_record_scopes(memory)
+                self.db.execute(
+                    "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
+                )
             elif operation in ("pin", "unpin"):
                 self.db.execute(
                     "UPDATE memories SET pinned=? WHERE id=?",
@@ -860,6 +955,7 @@ class RecordStore(TaskStore):
                 "record_review_history",
                 "record_sources",
                 "record_scope_catalogs",
+                "record_domain_reviews",
                 "vectors",
                 "vector_sources",
             ):

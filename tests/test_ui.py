@@ -916,6 +916,70 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnav
         path.write_text(json.dumps(data))
         self.assertEqual(record()["missing_domains"], ["s"])
 
+    def test_record_revalidation_keeps_results_until_a_decision(self):
+        memory = self.candidate()
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
+        )
+
+        def record() -> dict:
+            records = self.api("GET", "records?visibility=all").json()
+            return next(r for r in records if r["id"] == memory)
+
+        def revalidate(answer: object) -> dict:
+            target = "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+            with patch(target) as codex:
+                if isinstance(answer, Exception):
+                    codex.side_effect = answer
+                else:
+                    codex.return_value = json.dumps({"suggestions": answer})
+                reply = self.api("POST", f"records/{memory}/domains/revalidate", {})
+            self.assertEqual(reply.status, 200)
+            if not isinstance(answer, Exception):
+                prompt = codex.call_args.args[1]
+                self.assertIn("Classify this memory record", prompt)
+                self.assertIn("Record evidence:", prompt)
+            return reply.json()["review"]
+
+        billing = [{"id": "b", "reason": "The claim is about billing."}]
+        self.assertEqual(revalidate(billing)["status"], "differs")
+        self.assertEqual(record()["domain_review"]["suggestions"], billing)
+        # A new scope is the decision, so the review goes.
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["b"], "expect": "candidate"}
+        )
+        self.assertIsNone(record()["domain_review"])
+
+        self.assertEqual(
+            revalidate(RuntimeError("Codex timed out."))["status"], "failed"
+        )
+        self.assertEqual(record()["domain_review"]["error"], "Codex timed out.")
+
+        # Keep counts the scopes as set for the current catalog.
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.assertTrue(record()["scopes_catalog_changed"])
+        kept = self.api("POST", f"records/{memory}/domains/keep", {})
+        self.assertEqual(kept.status, 200)
+        self.assertIsNone(record()["domain_review"])
+        self.assertFalse(record()["scopes_catalog_changed"])
+
+        # When Codex agrees, the scopes count as set for the catalog that it read.
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        self.assertEqual(
+            revalidate([{"id": "b", "reason": "Billing."}])["status"], "agrees"
+        )
+        self.assertIsNone(record()["domain_review"])
+        self.assertFalse(record()["scopes_catalog_changed"])
+
+        # A review of an older catalog is left out.
+        revalidate(billing + [{"id": "s", "reason": "Shipping."}])
+        self.assertEqual(record()["domain_review"]["status"], "differs")
+        self.api("POST", "catalog/domains", {"id": "loyalty", "name": "Loyalty"})
+        self.assertIsNone(record()["domain_review"])
+        self.assertEqual(
+            self.api("POST", "records/999999/domains/revalidate", {}).status, 404
+        )
+
     def test_older_stores_start_record_scopes_at_the_current_catalog(self):
         memory = self.candidate()
         with self.s.db:

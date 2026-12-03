@@ -6,6 +6,7 @@ from typing import Any
 from mem_construct.agents.application.judge_verdict import bounded_text, judge_prompt
 from mem_construct.agents.infrastructure.domain_suggestions import (
     INSTRUCTIONS,
+    RECORD_INSTRUCTIONS,
     DomainSuggestion,
     DomainDraft,
     draft_domain,
@@ -15,6 +16,7 @@ from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
 COMPACT_DESCRIPTION_MAX_CHARS = 120
+RECORD_FIELD_MAX_CHARS = 4000
 
 
 def suggest_task_domains(
@@ -24,6 +26,26 @@ def suggest_task_domains(
         return []
     prompt = task_prompt(evidence, catalog_prompt(INSTRUCTIONS, nodes))
     return suggest_domains(codex, prompt, set(nodes))
+
+
+def suggest_record_domains(
+    codex: str, record: dict[str, Any], nodes: dict[str, dict[str, Any]]
+) -> list[DomainSuggestion]:
+    if not nodes:
+        return []
+    prompt = record_prompt(record, catalog_prompt(RECORD_INSTRUCTIONS, nodes))
+    return suggest_domains(codex, prompt, set(nodes))
+
+
+def record_prompt(record: dict[str, Any], instructions: str) -> str:
+    fields = {
+        key: bounded_text(record[key], RECORD_FIELD_MAX_CHARS)
+        for key in ("text", "evidence", "example")
+        if isinstance(record.get(key), str)
+    }
+    return (
+        instructions + "\n\nRecord evidence:\n" + json.dumps(fields, ensure_ascii=False)
+    )
 
 
 def catalog_prompt(instructions: str, nodes: dict[str, dict[str, Any]]) -> str:
@@ -81,16 +103,7 @@ def propose_new_domain(
 ) -> DomainDraft | None:
     instructions = catalog_prompt(DRAFT_INSTRUCTIONS, nodes)
     if from_record:
-        fields = {
-            key: bounded_text(evidence[key], 4000)
-            for key in ("text", "evidence", "example")
-            if isinstance(evidence.get(key), str)
-        }
-        prompt = (
-            instructions
-            + "\n\nRecord evidence:\n"
-            + json.dumps(fields, ensure_ascii=False)
-        )
+        prompt = record_prompt(evidence, instructions)
     else:
         prompt = task_prompt(evidence, instructions)
     return draft_domain(codex, prompt, set(nodes))

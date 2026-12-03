@@ -29,6 +29,7 @@ from mem_construct.agents.application.summarize_task import (
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
     propose_new_domain,
+    suggest_record_domains,
     suggest_task_domains,
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
@@ -374,6 +375,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.run_check(digest, memory, self.body())
                 )
+            if action == ["domains", "revalidate"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.revalidate_record_domains(digest, memory)
+                )
+            if action == ["domains", "keep"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.keep_record_scopes(digest, memory)
+                )
             if action == ["judge"] and get:
                 return self.send_json(
                     HTTPStatus.OK, self.preview_record_judge(digest, memory)
@@ -510,6 +519,30 @@ class Handler(BaseHTTPRequestHandler):
             return {
                 "review": store.record_domain_review(task, version, suggestions, error)
             }
+
+    def revalidate_record_domains(self, digest: str, memory: int) -> dict[str, object]:
+        """Ask Codex for the domains of a record, and keep the result for review."""
+        with self.server.open_store(digest, vectors=False) as store:
+            record = find_record(store, memory)
+            nodes = store.nodes
+            version = store.current_catalog_version()
+            codex = judge_codex_setting()
+        suggestions, error = None, None
+        try:
+            suggestions = suggest_record_domains(codex, record, nodes)
+        except RuntimeError as exc:
+            error = str(exc)
+        with self.server.open_store(digest, vectors=False) as store:
+            return {
+                "review": store.save_record_domain_review(
+                    memory, version, suggestions, error
+                )
+            }
+
+    def keep_record_scopes(self, digest: str, memory: int) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            store.keep_record_scopes(memory)
+            return find_record(store, memory)
 
     def dismiss_domain_review(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

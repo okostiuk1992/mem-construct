@@ -57,6 +57,9 @@ CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory
 CREATE TABLE IF NOT EXISTS task_worktrees(task TEXT PRIMARY KEY REFERENCES tasks(id), root TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_domains(task TEXT PRIMARY KEY REFERENCES tasks(id),
  domains TEXT NOT NULL, catalog_version TEXT);
+CREATE TABLE IF NOT EXISTS record_domain_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
+ status TEXT NOT NULL CHECK(status IN ('differs','failed')), suggestions TEXT NOT NULL,
+ error TEXT, catalog_version TEXT NOT NULL, checked REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS domain_reviews(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('differs','failed')), suggestions TEXT NOT NULL,
  error TEXT, catalog_version TEXT NOT NULL, checked REAL NOT NULL);

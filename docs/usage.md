@@ -121,6 +121,10 @@ On **Records**, **Current** shows active records and candidates. **History** sho
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
 Select **Show removed domains** or **Show older catalog** to show only those records. Changing the domains of a record clears its issue.
+Select **Select them** to select those records, or select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
+Codex reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
+Select **Review** on a row to compare the current and the suggested domains. **Apply suggested domains** changes the domains of the record, so lookups recall it for those domains.
+**Keep current domains** keeps the domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
 **All records** shows both groups. View counts follow the search, kind, and domain filters.
 Select **Archive** to remove a record from Current without deleting it. The API operation remains `forget`.
 **Restore** returns an archived record to its previous state. **Restore as candidate** returns a superseded record for independent verification.

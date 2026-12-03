@@ -141,6 +141,59 @@ nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show all records").attrs
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 """)
 
+    def test_records_page_selects_issues_and_revalidates_records(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+document.getElementById=()=>null;
+state.digest="d";
+loadCatalog=async()=>({domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}],kinds:[]});
+state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
+globalThis.served=[
+  {id:1,text:"Gone",status:"active",record_version:"v1",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
+  {id:2,text:"Older",status:"candidate",record_version:"v2",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true},
+  {id:3,text:"Fine",status:"active",record_version:"v3",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:false},
+  {id:4,text:"Failed",status:"active",record_version:"v4",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true,
+   domain_review:{status:"failed",suggestions:[],error:"Codex timed out."}},
+];
+api=async(path,options)=>{
+  calls.push([path.split("/").slice(2).join("/"),options?.body]);
+  if(path.includes("/domains/revalidate"))return {review:{status:"differs",suggestions:[{id:"training",reason:"Workouts."}]}};
+  if(path.startsWith("projects/d/records?"))return served;
+  return {};
+};
+projectApi=(path,options)=>api("projects/d/"+path,options);
+recordTable=(rows,reload,paint,onSaved,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+assert.match(text(view),/Revalidate domains \(0\)/);
+assert.match(text(view),/Codex failed for 1 record\. A revalidation skips them\./);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them").attrs.onclick();
+assert.deepEqual([...context.selection],[1,2]);
+calls.length=0;
+await vm.runInContext("startRevalidation(RECORD_DOMAINS,served.filter(r=>selection.has(r.id)),async()=>{})",context);
+assert.deepEqual(calls.map(([p])=>p),["records/1/domains/revalidate","records/2/domains/revalidate"]);
+
+calls.length=0;
+const record=vm.runInContext("served[1]",context);
+const result=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[1],async()=>{})",context);
+nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
+assert.match(text(context.dialog),/Older\s+#2[\s\S]*Current:\s+Food\s+Suggested:\s+Training/);
+await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains").onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),
+  ["records/2/scope",{scopes:["training"],expect:"candidate",record_version:"v2"}]);
+
+calls.length=0;
+const failed=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[3],async()=>{})",context);
+assert.match(text(failed),/Codex failed\s+Codex timed out\./);
+record.domain_review={status:"differs",suggestions:[]};
+const keepRow=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[1],async()=>{})",context);
+nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
+assert.match(text(context.dialog),/Codex found no catalog domain for this record\./);
+await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["records/2/domains/keep",{}]);
+""")
+
     def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
         self.run_frontend(r"""
 const card=vm.runInContext(`

@@ -161,13 +161,13 @@ select.attrs.onclick();
 assert.deepEqual([...context.selection],["changed"]);
 const run=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate domains (1)");
 assert.equal(Boolean(run.attrs.disabled),false);
-vm.runInContext(`state.revalidation={digest:state.digest,total:3,done:1,finished:false,reviews:new Map()};
-state.repaintTasks();`,context);
+vm.runInContext(`state.revalidations.task={digest:state.digest,total:3,done:1,finished:false,steps:new Map(),agrees:new Set()};
+state.repaintDomains.task();`,context);
 assert.match(text(view),/Codex is reading task 2 of 3/);
 const busy=nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Revalidate domains"));
 assert.equal(Boolean(busy.attrs.disabled),true);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Stop").attrs.onclick();
-assert.equal(vm.runInContext("state.revalidation.stopped",context),true);
+assert.equal(vm.runInContext("state.revalidations.task.stopped",context),true);
 """)
 
     def test_revalidation_runs_in_the_background_and_marks_each_row(self) -> None:
@@ -183,7 +183,7 @@ globalThis.tasks=[
   {id:"refused",scopes:[],confirmed_domains:null},
   {id:"skipped",scopes:[],confirmed_domains:null,domain_review:{status:"failed",suggestions:[],error:"Old."}},
 ];
-globalThis.repaints=0;state.repaintTasks=()=>{repaints++;};
+globalThis.repaints=0;state.repaintDomains.task=()=>{repaints++;};
 globalThis.reloads=0;
 api=async(path,options)=>{
   calls.push([path.split("/").slice(2).join("/"),options.body]);
@@ -197,14 +197,14 @@ api=async(path,options)=>{
   return {};
 };
 `,context);
-await vm.runInContext("startRevalidation(tasks,async()=>{reloads++;})",context);
+await vm.runInContext("startRevalidation(TASK_DOMAINS,tasks,async()=>{reloads++;})",context);
 assert.deepEqual(calls.map(([p,b])=>b.task),["differs","matches","broken","refused"]);
-assert.equal(vm.runInContext("state.revalidation.skipped",context),1);
-assert.equal(vm.runInContext("state.revalidation.finished",context),true);
+assert.equal(vm.runInContext("state.revalidations.task.skipped",context),1);
+assert.equal(vm.runInContext("state.revalidations.task.finished",context),true);
 assert.ok(context.repaints>=9);
 assert.equal(context.reloads,1);
 
-const row=(id)=>vm.runInContext(`revalidationResult(tasks.find(t=>t.id==="${id}"),async()=>{reloads++;})`,context);
+const row=(id)=>vm.runInContext(`revalidationResult(TASK_DOMAINS,tasks.find(t=>t.id==="${id}"),async()=>{reloads++;})`,context);
 assert.match(text(row("matches")),/Codex agrees/);
 assert.match(text(row("broken")),/Codex failed\s+Codex failed\.\s*Check again/);
 assert.match(text(row("refused")),/Codex failed\s+Task refused does not exist\./);
@@ -236,7 +236,7 @@ globalThis.confirmed={id:"confirmed",scopes:[],confirmed_domains:["food"],domain
 api=async(path,options)=>{calls.push([path.split("/").slice(2).join("/"),options.body]);return {};};
 `,context);
 for(const id of ["lookup","confirmed"]){
-  const result=vm.runInContext(`revalidationResult(${id},async()=>{})`,context);
+  const result=vm.runInContext(`revalidationResult(TASK_DOMAINS,${id},async()=>{})`,context);
   nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
   assert.match(text(context.dialog),/Codex found no catalog domain for this task\./);
   await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();

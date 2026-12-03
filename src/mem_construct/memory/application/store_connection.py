@@ -10,6 +10,7 @@ from typing import Any
 
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog,
+    catalog_version,
 )
 from mem_construct.embedding.infrastructure.embedder import (
     EMBED_BATCH,
@@ -19,6 +20,7 @@ from mem_construct.embedding.infrastructure.embedder import (
 from mem_construct.memory.infrastructure.database import (
     SCHEMA,
     VECTOR_SCHEMA,
+    migrate_record_scope_catalogs,
     migrate_summary_drafts,
     migrate_task_domains,
     migrate_summary_pushes,
@@ -104,6 +106,7 @@ class StoreConnection:
                     self.db.execute("PRAGMA user_version=1")
 
         self.nodes = catalog(self.root)
+        migrate_record_scope_catalogs(self.db, catalog_version(self.nodes))
         if vectors:
             self._open_vectors()
             self.index_vectors()

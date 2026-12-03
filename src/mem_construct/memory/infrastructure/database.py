@@ -228,6 +228,27 @@ def migrate_summary_pushes(db: sqlite3.Connection) -> None:
             )
 
 
+def migrate_record_scope_catalogs(db: sqlite3.Connection, version: str) -> None:
+    """Keep the catalog version of the scopes of each record.
+
+    The table starts with every existing record at the current catalog, because
+    an older store has no history of its catalog.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='record_scope_catalogs'"
+        ).fetchone():
+            return
+        db.execute(
+            """CREATE TABLE record_scope_catalogs(memory INTEGER PRIMARY KEY
+            REFERENCES memories(id), catalog_version TEXT NOT NULL)"""
+        )
+        db.execute(
+            "INSERT INTO record_scope_catalogs SELECT id,? FROM memories", (version,)
+        )
+
+
 def migrate_task_domains(db: sqlite3.Connection) -> None:
     """Add the catalog version of confirmed domains. An older row has none."""
     with db:

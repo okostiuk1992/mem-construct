@@ -159,15 +159,28 @@ def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     return rows
 
 
+# Scopes that name no catalog domain: the whole project, or no known domain.
+FALLBACK_SCOPES = frozenset({"project", "unknown"})
+
+
 def scope_ids(
     nodes: dict[str, dict[str, Any]], values: Iterable[str] | None
 ) -> list[str]:
     ids = sorted(set(values or ["unknown"]))
-    if set(ids) - nodes.keys() - {"project", "unknown"}:
+    if set(ids) - nodes.keys() - FALLBACK_SCOPES:
         raise ValueError("Unknown domain ID.")
-    if len(ids) > 1 and {"project", "unknown"}.intersection(ids):
+    if len(ids) > 1 and FALLBACK_SCOPES.intersection(ids):
         raise ValueError("Use project or unknown as a single scope.")
     return ids
+
+
+def missing_domains(
+    nodes: dict[str, dict[str, Any]], scopes: Iterable[str]
+) -> list[str]:
+    """Return the scopes that name no domain of the catalog, for example after a removal."""
+    return [
+        scope for scope in scopes if scope not in nodes and scope not in FALLBACK_SCOPES
+    ]
 
 
 def scope_text(prompt: str) -> str:

@@ -117,6 +117,30 @@ assert.ok(nodes(view).some(n=>n.tag==="button"&&n.textContent==="Current (1)"));
 assert.equal(reads,1);
 """)
 
+    def test_records_page_shows_domain_issues_and_filters_them(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async()=>[
+  {id:1,status:"active",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
+  {id:2,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true},
+  {id:3,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:false},
+  {id:4,status:"forgotten",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
+];
+recordTable=(rows)=>{globalThis.rows=rows;return h("div");};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+assert.match(text(view),/1 record names a domain that the catalog no longer has\./);
+assert.match(text(view),/The domain catalog changed after the domains of 1 record were set\./);
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show removed domains (1)").attrs.onclick();
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show older catalog (1)").attrs.onclick();
+assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show all records").attrs.onclick();
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
+""")
+
     def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
         self.run_frontend(r"""
 const card=vm.runInContext(`

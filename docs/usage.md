@@ -117,6 +117,10 @@ Expand **Assessed content** to see the exact saved fields. Older entries explici
 Accept the candidate only with your independent proof or a passing check that you explicitly run.
 
 On **Records**, **Current** shows active records and candidates. **History** shows archived and superseded records.
+**Current** also reports two domain issues. The domains of a record decide which lookups recall it.
+A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
+A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
+Select **Show removed domains** or **Show older catalog** to show only those records. Changing the domains of a record clears its issue.
 **All records** shows both groups. View counts follow the search, kind, and domain filters.
 Select **Archive** to remove a record from Current without deleting it. The API operation remains `forget`.
 **Restore** returns an archived record to its previous state. **Restore as candidate** returns a superseded record for independent verification.

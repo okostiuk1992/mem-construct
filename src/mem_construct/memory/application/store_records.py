@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    missing_domains,
     scope_ids,
 )
 from mem_construct.embedding.infrastructure.embedder import (
@@ -114,6 +115,14 @@ class RecordStore(TaskStore):
         record["record_version"] = _record_version(record)
         return record
 
+    def _stamp_record_scopes(self, memory: int) -> None:
+        """Note the catalog version of new record scopes. Run it in the write transaction."""
+        self.db.execute(
+            """INSERT OR REPLACE INTO record_scope_catalogs(memory,catalog_version)
+            VALUES(?,?)""",
+            (memory, self.current_catalog_version()),
+        )
+
     def records(self) -> list[dict]:
         """Return each record like inspect, oldest first.
 
@@ -121,14 +130,16 @@ class RecordStore(TaskStore):
         delivered it.
         """
         records = []
+        current = self.current_catalog_version()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
             """WITH delivered AS (SELECT j.value AS memory, count(*) AS n
             FROM events e, json_each(e.records) j GROUP BY j.value)
             SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
-            k.revision AS saved_check_revision,
+            k.revision AS saved_check_revision, s.catalog_version AS scope_catalog,
             coalesce(d.n, 0) AS deliveries FROM memories m
+            LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
             LEFT JOIN checks k ON k.memory=m.id
@@ -138,6 +149,11 @@ class RecordStore(TaskStore):
             for key in ("proposed_check", "saved_check"):
                 if record[key]:
                     record[key] = json.loads(record[key])
+            # A record whose scopes have no catalog version counts as changed.
+            record["scopes_catalog_changed"] = record.pop("scope_catalog") != current
+            record["missing_domains"] = missing_domains(
+                self.nodes, json.loads(record["scopes"])
+            )
             record["record_version"] = _record_version(record)
             record["review_history"] = self.record_review_history(record["id"])
             records.append(record)
@@ -282,6 +298,7 @@ class RecordStore(TaskStore):
                     "INSERT INTO search(rowid,text) VALUES(?,?)",
                     (cur.lastrowid, text.strip()),
                 )
+                self._stamp_record_scopes(allocated)
                 if example is not None:
                     self.db.execute(
                         "INSERT INTO examples(memory,proposed) VALUES(?,?)",
@@ -390,6 +407,7 @@ class RecordStore(TaskStore):
             self.db.execute(
                 "INSERT INTO search(rowid,text) VALUES(?,?)", (candidate, text.strip())
             )
+            self._stamp_record_scopes(candidate)
             if example is not None:
                 self.db.execute(
                     "INSERT INTO examples(memory,proposed) VALUES(?,?)",
@@ -568,6 +586,7 @@ class RecordStore(TaskStore):
                     "UPDATE memories SET scopes=? WHERE id=?",
                     (json.dumps(scope_ids(self.nodes, scopes)), memory),
                 )
+                self._stamp_record_scopes(memory)
             elif operation in ("pin", "unpin"):
                 self.db.execute(
                     "UPDATE memories SET pinned=? WHERE id=?",
@@ -840,6 +859,7 @@ class RecordStore(TaskStore):
                 "proposed_reviews",
                 "record_review_history",
                 "record_sources",
+                "record_scope_catalogs",
                 "vectors",
                 "vector_sources",
             ):

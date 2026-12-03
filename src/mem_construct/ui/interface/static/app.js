@@ -1003,6 +1003,7 @@ async function recordsView(linkedRecord) {
       state.recordVisibility = visibility;
       state.filters.status = "";
       state.openRecord = null;
+      domainIssue = null;
       paint();
     } }, label);
     visibilityButtons.set(visibility, { button, label });
@@ -1034,6 +1035,8 @@ async function recordsView(linkedRecord) {
     table);
 
   let records = null;
+  // Show only the records with this domain issue: "missing" or "changed".
+  let domainIssue = null;
   let loadedDomain = "";
   let loadNumber = 0;
   let settledLoad = 0;
@@ -1087,9 +1090,28 @@ async function recordsView(linkedRecord) {
 
   function paintRows() {
     if (!records) { return; }
-    const shown = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
+    const visible = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
       && (!state.filters.status || record.status === state.filters.status));
-    table.replaceChildren(recordTable(shown, loadTable, paintRows, onDomainsSaved));
+    const shown = domainIssue ? visible.filter((record) => recordDomainIssue(record) === domainIssue) : visible;
+    table.replaceChildren(...[domainIssuePrompt(visible), recordTable(shown, loadTable, paintRows, onDomainsSaved)].filter(Boolean));
+  }
+
+  // Record domains decide recall. A removed domain or a catalog edit can make them wrong.
+  function domainIssuePrompt(visible) {
+    if (state.recordVisibility !== "current") { return null; }
+    const missing = visible.filter((record) => recordDomainIssue(record) === "missing").length;
+    const changed = visible.filter((record) => recordDomainIssue(record) === "changed").length;
+    if (!missing && !changed && !domainIssue) { return null; }
+    const show = (issue, label) => h("button", { type: "button", "aria-pressed": String(domainIssue === issue),
+      onclick: () => { domainIssue = domainIssue === issue ? null : issue; paintRows(); } }, label);
+    return h("div", { class: "card inset" },
+      missing ? h("p", {}, `${counted(missing, "record names", "records name")} a domain that the catalog no longer has. `
+        + "A lookup of the new domains does not recall them.") : null,
+      changed ? h("p", {}, `The domain catalog changed after the domains of ${counted(changed, "record were", "records were")} set.`) : null,
+      h("div", { class: "actions" },
+        missing ? show("missing", `Show removed domains (${missing})`) : null,
+        changed ? show("changed", `Show older catalog (${changed})`) : null,
+        domainIssue ? h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Show all records") : null));
   }
   await loadTable();
   if (linkedRecord && records && !records.some(record => record.id === linkedRecord)) {
@@ -1157,6 +1179,13 @@ function detailButton(kind, id, isOpen, toggle) {
   }, label);
 }
 
+// The domain issue of a record: "missing" when it names a removed domain,
+// "changed" when the catalog changed after its domains were set, or null.
+function recordDomainIssue(record) {
+  if (record.missing_domains?.length) { return "missing"; }
+  return record.scopes_catalog_changed ? "changed" : null;
+}
+
 function recordTable(records, reload, paint = reload, onDomainsSaved = reload) {
   if (!records.length) { return empty("No record matches the filters."); }
   const body = h("tbody", {});
@@ -1171,7 +1200,8 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload) {
         h("div", { class: "row-meta" }, h("code", { class: "muted" }, `#${record.id} · ${record.kind}`),
           detailButton("record", record.id, isOpen, toggle))),
       h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
-      h("td", { "data-label": "Domains" }, domainTags(record)),
+      h("td", { "data-label": "Domains" }, domainTags(record),
+        record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null),
       h("td", { "data-label": "Check" }, automatedCheckLabel(record)));
     row.addEventListener("click", toggle);
     body.append(row);

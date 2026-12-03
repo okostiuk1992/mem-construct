@@ -8,6 +8,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -887,6 +888,46 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnav
         )
         self.assertEqual(again.status, 400)
         self.assertIn("no longer candidate", again.json()["error"])
+
+    def test_records_flag_removed_domains_and_an_older_catalog(self):
+        memory = self.candidate()
+
+        def record() -> dict:
+            records = self.api("GET", "records?visibility=all").json()
+            return next(r for r in records if r["id"] == memory)
+
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
+        )
+        self.assertEqual(
+            (record()["scopes_catalog_changed"], record()["missing_domains"]),
+            (False, []),
+        )
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.assertTrue(record()["scopes_catalog_changed"])
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
+        )
+        self.assertFalse(record()["scopes_catalog_changed"])
+
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["domains"] = [d for d in data["domains"] if d["id"] != "s"]
+        path.write_text(json.dumps(data))
+        self.assertEqual(record()["missing_domains"], ["s"])
+
+    def test_older_stores_start_record_scopes_at_the_current_catalog(self):
+        memory = self.candidate()
+        with self.s.db:
+            self.s.db.execute("DROP TABLE record_scope_catalogs")
+        with closing(Store(self.root, vectors=False)) as reopened:
+            record = next(r for r in reopened.records() if r["id"] == memory)
+            self.assertFalse(record["scopes_catalog_changed"])
+        # A record that the table does not name counts as changed.
+        with self.s.db:
+            self.s.db.execute("DELETE FROM record_scope_catalogs")
+        record = next(r for r in self.s.records() if r["id"] == memory)
+        self.assertTrue(record["scopes_catalog_changed"])
 
     def test_review_changes_domains_and_rejects(self):
         memory = self.candidate()

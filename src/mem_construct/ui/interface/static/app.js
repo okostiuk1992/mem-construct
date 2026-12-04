@@ -2435,7 +2435,8 @@ function judgeAction(task, reload) {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
     const effect = `Codex reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
       + "Your Codex provider receives that text, and the transcript can hold sensitive data. "
-      + "Codex runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide.";
+      + "Codex runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide. "
+      + "If the evidence shows neither the result nor a defect, Codex proposes nothing.";
     if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
       say("Codex did not run.");
       return;

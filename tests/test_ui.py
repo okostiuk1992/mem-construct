@@ -1967,6 +1967,24 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(task["milestones"][0]["title"], "Summary storage")
         self.assertIsNone(task["verdict"])
 
+    def test_unproven_judge_answer_leaves_the_task_without_a_proposal(self):
+        self.s.recall("new", "Fix the refund export.")
+        preview = self.api("GET", "tasks/judge?task=new").json()
+        with patch(
+            "mem_construct.ui.interface.handler.run_judge",
+            return_value={"success": None, "evidence": "No output.", "check": None},
+        ):
+            reply = self.api(
+                "POST",
+                "tasks/judge",
+                {"task": "new", "confirmation": preview["confirmation"]},
+            )
+        self.assertEqual(reply.status, 400, reply.body)
+        self.assertIn("no proof", reply.json()["error"])
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertIsNone(task["proposed_verdict"])
+        self.assertIsNone(task["verdict"])
+
     def test_judge_preserves_the_snapshot_before_execution(self):
         self.s.recall("new", "Fix the refund export.")
         preview = self.api("GET", "tasks/judge?task=new").json()

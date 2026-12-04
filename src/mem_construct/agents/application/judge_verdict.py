@@ -133,7 +133,16 @@ def save_judge_verdict(
     verdict: JudgeVerdict,
     assessment_context: AssessmentContext | None = None,
 ) -> dict[str, object]:
-    """Keep the verdict of the judge as a pending proposal. It trains nothing yet."""
+    """Keep the verdict of the judge as a pending proposal. It trains nothing yet.
+
+    An unproven verdict is not a proposal. The task keeps its current state.
+    """
+    if verdict["success"] is None:
+        raise ValueError(
+            "Codex found no proof of the result and proposed no verdict. "
+            f"{verdict['evidence']} Record the verdict yourself, "
+            "or ask again after the checks run."
+        )
     store.propose_outcome(
         task,
         verdict["success"],

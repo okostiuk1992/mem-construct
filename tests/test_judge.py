@@ -213,6 +213,18 @@ class JudgeTests(ProjectFixture):
             request_verdict_proposal(self.s, "new", str(self.base / "no-codex"))
         self.assertEqual(self.s.verdict_proposals(), [])
 
+    def test_unproven_verdict_proposes_nothing(self):
+        answer = json.dumps(
+            {"verdict": "unproven", "evidence": "No check output.", "check": None}
+        )
+        self.assertIsNone(parse_verdict(answer)["success"])
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": answer}):
+            with self.assertRaisesRegex(ValueError, "no proof.*No check output"):
+                request_verdict_proposal(self.s, "new", str(self.codex))
+        self.assertEqual(self.s.verdict_proposals(), [])
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.assertIn("Answer unproven when", json.loads(self.log.read_text())["prompt"])
+
     def submit_candidate(self) -> int:
         return self.s.submit(
             "new",

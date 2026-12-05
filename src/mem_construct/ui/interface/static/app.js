@@ -1117,7 +1117,7 @@ async function recordsView(linkedRecord) {
   function domainIssuePrompt(visible) {
     if (state.recordVisibility !== "current") { return null; }
     const missing = visible.filter((record) => recordDomainIssue(record) === "missing").length;
-    // A removed domain stays counted, because it breaks recall. A Codex failure leaves the older catalog uncounted, as on Tasks.
+    // A removed domain stays counted, because it breaks recall. A judge failure leaves the older catalog uncounted, as on Tasks.
     const changed = visible.filter((record) => recordDomainIssue(record) === "changed" && !codexFailed(record)).length;
     if (!missing && !changed && !domainIssue) { return null; }
     const show = (issue, label) => h("button", { type: "button", "aria-pressed": String(domainIssue === issue),
@@ -1665,7 +1665,7 @@ async function aliasesView() {
 
 // One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
 const BULK_DELETE_MAX = 500;
-// One domain revalidation runs Codex once for each task, so it holds fewer tasks.
+// One domain revalidation runs the judge once for each task, so it holds fewer tasks.
 const REVALIDATE_MAX = 20;
 
 // Repaint, then move focus back to the control that the repaint replaced.
@@ -1948,7 +1948,7 @@ function revalidationToolbar(subject, items, shown, selection, reload, paint) {
   return h("div", { class: "actions task-bulk-actions" }, ...parts);
 }
 
-// A task or record where a Codex domain check failed. A revalidation skips it until you select Check again.
+// A task or record where a judge domain check failed. A revalidation skips it until you select Check again.
 function codexFailed(item) {
   return item.domain_review?.status === "failed";
 }
@@ -1989,14 +1989,14 @@ function revalidationJob(subject) {
   return job?.digest === state.digest ? job : null;
 }
 
-// The domain revalidation runs Codex for one item at a time in the background.
+// The domain revalidation runs the judge for one item at a time in the background.
 // The store keeps each failure and each difference, so they stay after a reload.
 async function startRevalidation(subject, chosen, reload) {
   const digest = state.digest;
   const items = chosen.filter((item) => !codexFailed(item));
   const job = {
     digest, total: items.length, done: 0, stopped: false, skipped: chosen.length - items.length,
-    // The items that wait or run, and the items where Codex agrees in this run.
+    // The items that wait or run, and the items where the judge agrees in this run.
     steps: new Map(items.map((item) => [item.id, "waiting"])), agrees: new Set(),
   };
   state.revalidations[subject.kind] = job;
@@ -2179,7 +2179,7 @@ function taskSummary(task) {
 const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
   ["decisions", "Decisions"], ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"]];
 
-// A push can start a Codex summary draft. It changes nothing until you apply it.
+// A push can start a judge summary draft. It changes nothing until you apply it.
 function summaryDraft(task, reload) {
   const draft = task.summary_draft;
   if (!draft) { return null; }
@@ -2432,7 +2432,7 @@ function verdictForm(task, reload) {
     h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss));
 }
 
-// Codex judges a task on request. Its verdict waits as a proposal for your decision.
+// The judge agent rates a task on request. Its verdict waits as a proposal for your decision.
 function judgeAction(task, reload) {
   const proposal = pendingProposal(task);
   if (task.verdict || (proposal && !proposal.stale)) {

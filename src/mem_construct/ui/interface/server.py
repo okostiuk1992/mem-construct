@@ -303,7 +303,7 @@ class UIServer(ThreadingHTTPServer):
             self.pending_record_assistance,
             token,
             lambda pending: (pending["digest"], pending["memory"]) == (digest, memory),
-            "Request a new Codex proposal for this record.",
+            "Request a new judge proposal for this record.",
             "This record request is still running.",
         ) as pending:
             yield pending

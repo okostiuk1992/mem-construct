@@ -140,14 +140,14 @@ class RecordStore(TaskStore):
         suggestions: list[DomainSuggestion] | None,
         error: str | None = None,
     ) -> DomainReview:
-        """Keep a Codex domain check of a record until the user decides on it.
+        """Keep a judge domain check of a record until the user decides on it.
 
-        A failure or a difference stays. When Codex agrees, nothing waits for
-        the user, and the scopes count as set for the catalog that Codex read,
+        A failure or a difference stays. When the judge agrees, nothing waits for
+        the user, and the scopes count as set for the catalog that the judge read,
         if that catalog is still current.
         """
         if (suggestions is None) == (error is None):
-            raise ValueError("Supply domain suggestions or the Codex error.")
+            raise ValueError("Supply domain suggestions or the judge error.")
         now = time.time()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -187,7 +187,7 @@ class RecordStore(TaskStore):
         return review
 
     def keep_record_scopes(self, memory: int) -> None:
-        """Keep the scopes of a record for the current catalog, and drop its Codex check."""
+        """Keep the scopes of a record for the current catalog, and drop its judge check."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute(
@@ -231,7 +231,7 @@ class RecordStore(TaskStore):
                     record[key] = json.loads(record[key])
             # A record whose scopes have no catalog version counts as changed.
             record["scopes_catalog_changed"] = record.pop("scope_catalog") != current
-            # A Codex domain check that waits for the user. A check of an older catalog is left out.
+            # A judge domain check that waits for the user. A check of an older catalog is left out.
             review = {key: record.pop(f"review_{key}") for key in REVIEW_COLUMNS}
             record["domain_review"] = (
                 DomainReview(

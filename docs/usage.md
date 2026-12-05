@@ -100,7 +100,7 @@ memc ui
 4. On **Aliases**, select one or more proposals. Then accept or reject them.
 5. On **Metrics**, read the counts of the store and the pass rate of each record.
 
-On **Memory review**, select **Ask Codex** to add optional context and choose **Review again** or **Propose improvements**.
+On **Memory review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
 A recommendation never replaces independent verification. You can request another review after any recommendation.
 
 For improvements, compare the highlighted changes to the claim, evidence, example, and check.
@@ -122,7 +122,7 @@ A record that names a domain that the catalog no longer has is not recalled for 
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
 Select **Show removed domains** or **Show older catalog** to show only those records. Changing the domains of a record clears its issue.
 Select **Select them** to select those records, or select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
-Codex reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
+The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
 Select **Review** on a row to compare the current and the suggested domains. **Apply suggested domains** changes the domains of the record, so lookups recall it for those domains.
 **Keep current domains** keeps the domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
 **All records** shows both groups. View counts follow the search, kind, and domain filters.
@@ -234,7 +234,7 @@ A turn that only pushes does not get this request.
 The Task verdicts page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
-Select **Suggest with Codex** to review suggestions and their reasons from the available task evidence.
+Select **Suggest with Codex** or **Suggest with Claude** to review suggestions and their reasons from the available task evidence.
 Use **Propose new domain** in a task or record editor to draft a catalog entry from its evidence.
 You can edit the domain name, ID, and description.
 Use **Create domain** to add the entry to the project catalog.
@@ -242,22 +242,22 @@ Select **Save domains** to store the confirmed selection for this task.
 The dialog shows the original lookup domains. Task verdicts are recorded independently.
 
 To revalidate the domains of many tasks, open the **Current** view and select up to 20 tasks.
-Select **Revalidate domains**. Codex suggests the domains of each task in the background, one task at a time.
+Select **Revalidate domains**. The judge suggests the domains of each task in the background, one task at a time.
 The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
-Each task row shows the result. When Codex agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
-The store keeps each difference and each Codex failure until you decide, so a reload keeps them.
-When Codex suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
+Each task row shows the result. When the judge agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
+The store keeps each difference and each judge failure until you decide, so a reload keeps them.
+When the judge suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
 Select **Apply suggested domains** or **Keep current domains**. Keep confirms confirmed domains for the current catalog. It does not change lookup labels.
 Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
-A later run skips each task where Codex failed, and **Select all** and **Select them** leave it out.
-Its row shows the error. Select **Check again** on the row to run Codex for that task again.
+A later run skips each task where the judge failed, and **Select all** and **Select them** leave it out.
+Its row shows the error. Select **Check again** on the row to run the judge for that task again.
 
 Confirmed domains keep the version of the catalog at their confirmation.
 After a catalog edit, the **Current** view tells you how many tasks have confirmed domains from an older catalog.
 Domains confirmed before this version have no catalog version, so they also count.
 Select **Select them** to select those tasks for a revalidation. Nothing runs until you select **Revalidate domains**.
 
-Select **Update summary** to ask Codex for a proposed replacement.
+Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
 The proposal distinguishes user-reported validation from tool results.
@@ -271,16 +271,16 @@ The complete summary must fit within 24,000 serialized characters. The covered t
 A `git push` of an agent starts a summary draft when the turn ends.
 The draft goes to the latest review of the conversation, where you decide the verdict.
 It starts after the agent saved its own summary update, so you can apply it.
-Codex receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
+The judge agent receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
 It receives no additional context. A session without a task starts no draft.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
 If a draft of the review still runs when the turn ends, the push waits. The next turn end starts a new draft.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
-The same run asks Codex for the catalog domains of the task, as **Suggest with Codex** does.
+The same run asks the judge for the catalog domains of the task, as **Suggest with Codex** or **Suggest with Claude** does.
 The draft lists the suggested domains and their reasons. **Apply draft** does not save them.
 **Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
-If one of the two Codex calls fails, the draft fails.
+If one of the two judge calls fails, the draft fails.
 If the summary changes after the draft starts, Apply fails. Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.
 Run `memc summary-draft TASK` to start a draft yourself.

@@ -296,8 +296,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "verdicts",
-        description="Review the verdicts that agents proposed. Request runs Codex as a "
-        "judge of a task and saves its verdict as a proposal. Confirm or change records "
+        description="Review the verdicts that agents proposed. Request runs the judge "
+        "agent on a task and saves its verdict as a proposal. Confirm or change records "
         "a verdict, which trains the recall policy. Reject records none.",
     )
     p.add_argument("action", choices=("list", "request", "confirm", "change", "reject"))
@@ -318,7 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "summary-draft",
-        description="Generate a task summary draft with Codex. Codex receives the task "
+        description="Generate a task summary draft with the judge agent. It receives the task "
         "evidence and transcripts. Apply or discard the draft on the Task verdicts page.",
     )
     p.add_argument("task")

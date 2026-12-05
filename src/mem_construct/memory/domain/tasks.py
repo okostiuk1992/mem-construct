@@ -51,7 +51,7 @@ UNKNOWN_DOMAIN = "unknown"
 
 
 class DomainReview(TypedDict):
-    """The result of a Codex domain check of a task. The user decides on a difference."""
+    """The result of a judge domain check of a task. The user decides on a difference."""
 
     status: DomainReviewStatus
     suggestions: list[DomainSuggestion]
@@ -72,7 +72,7 @@ class SummaryDraft(TypedDict):
     status: SummaryDraftStatus
     started: float
     proposal: TaskSummaryContent | None
-    # Catalog domains that Codex suggests for the task. The user confirms them.
+    # Catalog domains that the judge suggests for the task. The user confirms them.
     domain_suggestions: list[DomainSuggestion] | None
     error: str | None
 

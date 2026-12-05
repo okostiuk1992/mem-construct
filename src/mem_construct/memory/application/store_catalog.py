@@ -107,7 +107,7 @@ class CatalogStore(StoreConnection):
                 catalog_version=excluded.catalog_version""",
                 (task, json.dumps(selected), catalog_version(nodes)),
             )
-            # The user decided the domains, so a Codex suggestion has no purpose.
+            # The user decided the domains, so a judge suggestion has no purpose.
             self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
         return selected
 
@@ -121,14 +121,14 @@ class CatalogStore(StoreConnection):
         suggestions: list[DomainSuggestion] | None,
         error: str | None = None,
     ) -> DomainReview:
-        """Keep a Codex domain check of a task until the user decides on it.
+        """Keep a judge domain check of a task until the user decides on it.
 
-        A failure or a difference stays. When Codex agrees, nothing waits for
+        A failure or a difference stays. When the judge agrees, nothing waits for
         the user. Confirmed domains of an older catalog are then confirmed for
-        the catalog that Codex read, if that catalog is still current.
+        the catalog that the judge read, if that catalog is still current.
         """
         if (suggestions is None) == (error is None):
-            raise ValueError("Supply domain suggestions or the Codex error.")
+            raise ValueError("Supply domain suggestions or the judge error.")
         now = time.time()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -182,7 +182,7 @@ class CatalogStore(StoreConnection):
         return review
 
     def dismiss_domain_review(self, task: str) -> None:
-        """Drop the Codex domain check of a task. The domains stay as they are."""
+        """Drop the judge domain check of a task. The domains stay as they are."""
         with self.db:
             self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
 

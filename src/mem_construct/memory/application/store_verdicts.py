@@ -54,7 +54,7 @@ class TaskListItem(TypedDict):
     confirmed_domains: list[str] | None
     # The catalog changed after the user confirmed the domains, or the version is unknown.
     domains_catalog_changed: bool
-    # A Codex domain check that waits for the user. A check of an older catalog is left out.
+    # A judge domain check that waits for the user. A check of an older catalog is left out.
     domain_review: DomainReview | None
     original_lookup_domains: list[str] | None
     first_query: str | None
@@ -63,7 +63,7 @@ class TaskListItem(TypedDict):
     verdict: TaskVerdict | None
     proposed_verdict: ProposedVerdict | None
     summary: TaskSummary | None
-    # A Codex summary that a push started. It waits for the user to apply it.
+    # A judge summary that a push started. It waits for the user to apply it.
     summary_draft: SummaryDraft | None
     milestones: list[Milestone]
     verdict_history: list[VerdictHistoryItem]

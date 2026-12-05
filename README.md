@@ -185,13 +185,13 @@ To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default
 
 The **Task verdicts** page has the same action. It shows the command first, and it runs only after you confirm.
 
-The **Memory review** page has a similar action for a candidate record. Codex reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with its evidence. Codex does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
+The **Memory review** page has a similar action for a candidate record. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with its evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
 `confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 
 The setting is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
 
-After an agent push, Codex drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. Codex then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
+After an agent push, the judge agent drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. The judge then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code
 

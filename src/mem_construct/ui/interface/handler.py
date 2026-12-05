@@ -495,9 +495,9 @@ class Handler(BaseHTTPRequestHandler):
         return {"suggestions": suggest_task_domains(judge, evidence, nodes)}
 
     def revalidate_task_domains(self, digest: str, body: dict) -> dict[str, object]:
-        """Ask Codex for the domains of a task, and keep the result for review.
+        """Ask the judge agent for the domains of a task, and keep the result for review.
 
-        Codex runs outside the store lock. A Codex failure is kept as the result,
+        The judge runs outside the store lock. A judge failure is kept as the result,
         so a later revalidation can skip the task.
         """
         task = text_value(body, "task", 200)
@@ -519,7 +519,7 @@ class Handler(BaseHTTPRequestHandler):
             }
 
     def revalidate_record_domains(self, digest: str, memory: int) -> dict[str, object]:
-        """Ask Codex for the domains of a record, and keep the result for review."""
+        """Ask the judge agent for the domains of a record, and keep the result for review."""
         with self.server.open_store(digest, vectors=False) as store:
             record = find_record(store, memory)
             nodes = store.nodes

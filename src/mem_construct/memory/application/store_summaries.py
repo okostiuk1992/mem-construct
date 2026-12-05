@@ -28,8 +28,8 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.memory.application.store_reports import ReportStore
 
 
-# A draft run that takes longer than this stopped. A run calls Codex twice,
-# for the summary and for the domains. The Codex timeout is 600 seconds.
+# A draft run that takes longer than this stopped. A run calls the judge twice,
+# for the summary and for the domains. The judge timeout is 600 seconds.
 SUMMARY_DRAFT_TIMEOUT_SECONDS = 1500
 SUMMARY_DRAFT_STOPPED = (
     "The draft run stopped without a result. Push again or use Update summary."

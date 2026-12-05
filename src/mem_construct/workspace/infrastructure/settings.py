@@ -127,11 +127,11 @@ def agent_verdicts_setting() -> bool:
 
 
 def summary_on_push_setting() -> bool:
-    """Whether an agent push starts a Codex summary draft when its turn ends.
+    """Whether an agent push starts a judge summary draft when its turn ends.
 
-    Codex receives the task evidence and transcripts. The user applies the draft.
+    The judge agent receives the task evidence and transcripts. The user applies the draft.
     """
-    # On by default. Set it off to send no task evidence to Codex after a push.
+    # On by default. Set it off to send no task evidence to the judge agent after a push.
     return switch_setting("MEMORY_SUMMARY_ON_PUSH", "on")
 
 

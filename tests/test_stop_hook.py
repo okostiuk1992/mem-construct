@@ -123,7 +123,9 @@ class StopHookTests(StopHookFixture):
                 catalog = self.main / ".memory" / "domains.json"
                 catalog.parent.mkdir(exist_ok=True)
                 # A valid catalog with new content, as an accepted alias leaves it.
-                catalog.write_text(self.catalog.read_text() + "\n" * (2 + len(verdicts)))
+                catalog.write_text(
+                    self.catalog.read_text() + "\n" * (2 + len(verdicts))
+                )
                 self.assertEqual(self.stop(session, env=env).stdout, "")
                 # An edit of the task still asks.
                 (self.main / "billing.py").write_text(f"ROUND = {verdicts!r}\n")

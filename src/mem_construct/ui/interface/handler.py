@@ -312,9 +312,7 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, self.preview_tasks_deletion(digest, self.body())
             )
         if parts == ["tasks", "delete-many"] and not get:
-            return self.send_json(
-                HTTPStatus.OK, self.delete_tasks(digest, self.body())
-            )
+            return self.send_json(HTTPStatus.OK, self.delete_tasks(digest, self.body()))
         if parts == ["tasks", "dismiss"] and not get:
             return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
         if parts == ["tasks", "judge"] and get:

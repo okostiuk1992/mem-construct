@@ -676,9 +676,7 @@ class TaskStore(CatalogStore):
         blocked = [p["task"] for p in previews if not p["dismissed"]]
         selected = [p["task"] for p in previews]
         referenced = [
-            p["task"]
-            for p in previews
-            if not set(p["referenced_by"]) <= set(selected)
+            p["task"] for p in previews if not set(p["referenced_by"]) <= set(selected)
         ]
         versions = {p["task"]: p["effects_version"] for p in previews}
         version = hashlib.sha256(

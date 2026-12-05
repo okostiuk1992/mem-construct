@@ -266,12 +266,25 @@ def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[s
     ]
 
 
-def parse_verdict(text: str) -> JudgeVerdict:
-    """Validate the final message of the judge."""
+def load_reply(text: str) -> Any:
+    """Return the parsed final message of the judge."""
     try:
-        reply = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError:
         raise RuntimeError("The judge did not answer with JSON.") from None
+
+
+def reply_evidence(reply: dict) -> str:
+    """Return the stripped evidence of a judge reply. It must not be empty."""
+    evidence = reply.get("evidence")
+    if not isinstance(evidence, str) or not evidence.strip():
+        raise RuntimeError("The judge answer has no evidence.")
+    return evidence.strip()
+
+
+def parse_verdict(text: str) -> JudgeVerdict:
+    """Validate the final message of the judge."""
+    reply = load_reply(text)
     if not isinstance(reply, dict) or reply.get("verdict") not in (
         "pass",
         "fail",
@@ -279,9 +292,7 @@ def parse_verdict(text: str) -> JudgeVerdict:
     ):
         raise RuntimeError("The judge answer has no pass, fail, or unproven verdict.")
 
-    evidence = reply.get("evidence")
-    if not isinstance(evidence, str) or not evidence.strip():
-        raise RuntimeError("The judge answer has no evidence.")
+    evidence = reply_evidence(reply)
     check = reply.get("check")
     if check is not None and (
         not isinstance(check, list)
@@ -292,17 +303,14 @@ def parse_verdict(text: str) -> JudgeVerdict:
 
     return JudgeVerdict(
         success=None if reply["verdict"] == "unproven" else reply["verdict"] == "pass",
-        evidence=clip(evidence.strip(), EVIDENCE_MAX_CHARS),
+        evidence=clip(evidence, EVIDENCE_MAX_CHARS),
         check=check,
     )
 
 
 def parse_review(text: str) -> JudgeReview:
     """Validate the final message of the judge of a record."""
-    try:
-        reply = json.loads(text)
-    except json.JSONDecodeError:
-        raise RuntimeError("The judge did not answer with JSON.") from None
+    reply = load_reply(text)
     if (
         not isinstance(reply, dict)
         or set(reply) != {"decision", "evidence"}
@@ -310,13 +318,10 @@ def parse_review(text: str) -> JudgeReview:
     ):
         raise RuntimeError("The judge answer has no accept or reject decision.")
 
-    evidence = reply.get("evidence")
-    if not isinstance(evidence, str) or not evidence.strip():
-        raise RuntimeError("The judge answer has no evidence.")
-
-    if len(evidence.strip()) > EVIDENCE_MAX_CHARS:
+    evidence = reply_evidence(reply)
+    if len(evidence) > EVIDENCE_MAX_CHARS:
         raise RuntimeError("The record review evidence exceeds the supported size.")
-    return JudgeReview(accept=reply["decision"] == "accept", evidence=evidence.strip())
+    return JudgeReview(accept=reply["decision"] == "accept", evidence=evidence)
 
 
 def run_judge(judge: JudgeAgent, prompt: str) -> JudgeVerdict:

@@ -24,6 +24,7 @@ from mem_construct.agents.infrastructure.record_improvement import (
     parse_record_improvement,
     run_record_improvement,
 )
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 IMPROVEMENT = {
     "text": "The export rounds each refund amount to cents.",
@@ -45,6 +46,7 @@ class RecordGenerationTests(ProjectFixture):
             FAKE_CODEX.format(python=sys.executable, log=str(self.log))
         )
         self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
+        self.judge = JudgeAgent("codex", str(self.codex))
 
     def test_improvement_generation_reads_latest_summary_and_changes_nothing(self):
         self.s.update_task_summary("new", SUMMARY)
@@ -53,7 +55,7 @@ class RecordGenerationTests(ProjectFixture):
             self.s, self.memory, "I checked the exported format."
         )
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(IMPROVEMENT)}):
-            proposal = run_record_improvement(str(self.codex), prepared.prompt)
+            proposal = run_record_improvement(self.judge, prepared.prompt)
         self.assertEqual(proposal, IMPROVEMENT)
         self.assertEqual(self.s.inspect(self.memory), before)
         call = json.loads(self.log.read_text())
@@ -71,7 +73,7 @@ class RecordGenerationTests(ProjectFixture):
         )
         answer = {"decision": "accept", "evidence": "The user confirmed the example."}
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(answer)}):
-            review = run_record_judge(str(self.codex), prepared.prompt)
+            review = run_record_judge(self.judge, prepared.prompt)
         saved = save_record_review(
             self.s, self.memory, review, expected_version=prepared.record_version
         )
@@ -191,7 +193,7 @@ class RecordGenerationTests(ProjectFixture):
             self.s, self.memory, "Clarify the rounding boundary."
         )
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(IMPROVEMENT)}):
-            proposal = run_record_improvement(str(self.codex), prepared.prompt)
+            proposal = run_record_improvement(self.judge, prepared.prompt)
         self.assertEqual(proposal, IMPROVEMENT)
         self.assertEqual(self.s.inspect(self.memory), before)
         self.assertEqual(self.s.candidates(), [])

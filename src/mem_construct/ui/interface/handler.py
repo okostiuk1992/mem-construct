@@ -21,7 +21,8 @@ from mem_construct.memory.domain.records import (
 )
 from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
-    judge_codex_setting,
+    JudgeAgent,
+    judge_agent_setting,
 )
 from mem_construct.agents.application.summarize_task import (
     prepare_summary,
@@ -113,16 +114,11 @@ PAGE_POLICY = (
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
 
 
-def judge_preview(codex: str, prompt: str) -> dict[str, object]:
-    """Return the Codex command of a judge run as the user sees it, and the prompt size."""
-    placeholder = Path("<temporary folder>")
-    command = judge_command(
-        codex,
-        placeholder / "work",
-        placeholder / "schema.json",
-        placeholder / "answer.json",
-    )
+def judge_preview(judge: JudgeAgent, prompt: str) -> dict[str, object]:
+    """Return the command of a judge run as the user sees it, and the prompt size."""
+    command = judge_command(judge, Path("<temporary folder>"), "<answer schema>")
     return {
+        "agent": judge.name,
         "command": command,
         "shell": shlex.join(command),
         "prompt_chars": len(prompt),
@@ -240,6 +236,8 @@ class Handler(BaseHTTPRequestHandler):
         self, method: str, digest: str, parts: list[str], query: dict[str, str]
     ) -> None:
         get = method == "GET"
+        if parts == ["judge"] and get:
+            return self.send_json(HTTPStatus.OK, self.judge_agent(digest))
         if parts == ["catalog"] and get:
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["catalog", "domains"] and method == "POST":
@@ -471,10 +469,10 @@ class Handler(BaseHTTPRequestHandler):
                 else store.summary_evidence(task or "")
             )
             nodes = store.nodes
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         return {
             "draft": propose_new_domain(
-                codex, evidence, nodes, from_record=record is not None
+                judge, evidence, nodes, from_record=record is not None
             )
         }
 
@@ -493,8 +491,8 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             evidence = store.summary_evidence(task)
             nodes = store.nodes
-            codex = judge_codex_setting()
-        return {"suggestions": suggest_task_domains(codex, evidence, nodes)}
+            judge = judge_agent_setting()
+        return {"suggestions": suggest_task_domains(judge, evidence, nodes)}
 
     def revalidate_task_domains(self, digest: str, body: dict) -> dict[str, object]:
         """Ask Codex for the domains of a task, and keep the result for review.
@@ -509,10 +507,10 @@ class Handler(BaseHTTPRequestHandler):
             evidence = store.summary_evidence(task)
             nodes = store.nodes
             version = store.current_catalog_version()
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         suggestions, error = None, None
         try:
-            suggestions = suggest_task_domains(codex, evidence, nodes)
+            suggestions = suggest_task_domains(judge, evidence, nodes)
         except RuntimeError as exc:
             error = str(exc)
         with self.server.open_store(digest, vectors=False) as store:
@@ -526,10 +524,10 @@ class Handler(BaseHTTPRequestHandler):
             record = find_record(store, memory)
             nodes = store.nodes
             version = store.current_catalog_version()
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         suggestions, error = None, None
         try:
-            suggestions = suggest_record_domains(codex, record, nodes)
+            suggestions = suggest_record_domains(judge, record, nodes)
         except RuntimeError as exc:
             error = str(exc)
         with self.server.open_store(digest, vectors=False) as store:
@@ -819,6 +817,11 @@ class Handler(BaseHTTPRequestHandler):
                 store.discard_summary_draft(task, run)
             return next(item for item in store.task_list() if item["id"] == task)
 
+    def judge_agent(self, digest: str) -> dict[str, str]:
+        """Name the judge agent that the settings of this project select."""
+        with self.server.open_store(digest, vectors=False):
+            return {"agent": judge_agent_setting().name}
+
     def preview_summary(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)
         context = text_value(body, "additional_context", 8000) or ""
@@ -842,14 +845,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError(
                     "Restore the assessment worktree before requesting reassessment."
                 )
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         token = self.server.keep_summary_preview(
             PendingSummary(
                 digest=digest,
                 task=task,
                 prepared=prepared,
                 current_summary=current["summary"],
-                codex=codex,
+                judge=judge,
                 reassess=reassess,
                 expires=time.monotonic() + CONFIRMATION_SECONDS,
                 busy=False,
@@ -861,7 +864,7 @@ class Handler(BaseHTTPRequestHandler):
             "task": task,
             "token": token,
             "reassess": reassess,
-            **judge_preview(codex, prepared.prompt),
+            **judge_preview(judge, prepared.prompt),
         }
 
     def generate_summary(self, digest: str, body: dict) -> dict[str, object]:
@@ -871,7 +874,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.claim_summary(body.get("token"), digest, task) as pending:
             if pending["proposal"] is None:
                 pending["proposal"] = run_summary_generation(
-                    pending["codex"], pending["prepared"].prompt
+                    pending["judge"], pending["prepared"].prompt
                 )
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return {
@@ -910,7 +913,7 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     with self.server.open_store(digest, vectors=False) as store:
                         prepared = prepare_judge(store, task)
-                    verdict = run_judge(pending["codex"], prepared.prompt)
+                    verdict = run_judge(pending["judge"], prepared.prompt)
                     with self.server.open_store(digest, vectors=False) as store:
                         save_judge_verdict(
                             store,
@@ -934,15 +937,15 @@ class Handler(BaseHTTPRequestHandler):
             return result
 
     def preview_judge(self, digest: str, task: str | None) -> dict:
-        """Show the Codex command and the evidence size, and issue a one-time confirmation."""
+        """Show the judge command and the evidence size, and issue a one-time confirmation."""
         if not task:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
         with self.server.open_store(digest, vectors=False) as store:
             prompt = build_judge_prompt(store, task)
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         return {
             "task": task,
-            **judge_preview(codex, prompt),
+            **judge_preview(judge, prompt),
             "confirmation": self.server.confirm_judge_later(digest, task),
         }
 
@@ -1009,7 +1012,7 @@ class Handler(BaseHTTPRequestHandler):
                 else prepare_record_improvement(store, memory, context)
             )
             current = find_record(store, memory)
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         token = self.server.keep_record_preview(
             PendingRecordAssistance(
                 digest=digest,
@@ -1017,7 +1020,7 @@ class Handler(BaseHTTPRequestHandler):
                 mode=mode,
                 prepared=prepared,
                 current_record=current,
-                codex=codex,
+                judge=judge,
                 expires=time.monotonic() + CONFIRMATION_SECONDS,
                 busy=False,
                 proposal=None,
@@ -1028,7 +1031,7 @@ class Handler(BaseHTTPRequestHandler):
             "memory": memory,
             "token": token,
             "mode": mode,
-            **judge_preview(codex, prepared.prompt),
+            **judge_preview(judge, prepared.prompt),
         }
 
     def generate_record_assistance(
@@ -1040,7 +1043,7 @@ class Handler(BaseHTTPRequestHandler):
             if pending["result"] is not None:
                 return pending["result"]
             if pending["mode"] == "review":
-                review = run_record_judge(pending["codex"], pending["prepared"].prompt)
+                review = run_record_judge(pending["judge"], pending["prepared"].prompt)
                 with self.server.open_store(digest, vectors=False) as store:
                     saved = save_record_review(
                         store,
@@ -1056,7 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
                 return response
             if pending["proposal"] is None:
                 pending["proposal"] = run_record_improvement(
-                    pending["codex"], pending["prepared"].prompt
+                    pending["judge"], pending["prepared"].prompt
                 )
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return {
@@ -1102,13 +1105,13 @@ class Handler(BaseHTTPRequestHandler):
             return response
 
     def preview_record_judge(self, digest: str, memory: int) -> dict:
-        """Show the Codex command and the evidence size, and issue a one-time confirmation."""
+        """Show the judge command and the evidence size, and issue a one-time confirmation."""
         with self.server.open_store(digest, vectors=False) as store:
             prompt = build_record_judge_prompt(store, memory)
-            codex = judge_codex_setting()
+            judge = judge_agent_setting()
         return {
             "memory": memory,
-            **judge_preview(codex, prompt),
+            **judge_preview(judge, prompt),
             "confirmation": self.server.confirm_judge_later(digest, memory=memory),
         }
 
@@ -1120,8 +1123,8 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             prepared = prepare_record_review(store, memory)
-            codex = judge_codex_setting()
-        review = run_record_judge(codex, prepared.prompt)
+            judge = judge_agent_setting()
+        review = run_record_judge(judge, prepared.prompt)
         with self.server.open_store(digest, vectors=False) as store:
             return save_record_review(
                 store,
@@ -1140,8 +1143,8 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             prepared = prepare_judge(store, task)
-            codex = judge_codex_setting()
-        verdict = run_judge(codex, prepared.prompt)
+            judge = judge_agent_setting()
+        verdict = run_judge(judge, prepared.prompt)
         with self.server.open_store(digest, vectors=False) as store:
             save_judge_verdict(
                 store, task, verdict, assessment_context=prepared.assessment_context

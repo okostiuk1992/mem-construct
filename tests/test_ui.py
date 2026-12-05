@@ -252,7 +252,7 @@ class HandlerTests(ProjectFixture):
         before = next(task for task in self.s.task_list() if task["id"] == "old")
         self.assertIsNone(before["confirmed_domains"])
         with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
         ) as codex:
             codex.return_value = json.dumps(
                 {
@@ -320,7 +320,7 @@ class HandlerTests(ProjectFixture):
             return next(item for item in tasks if item["id"] == task)["domain_review"]
 
         def revalidate(task: str, answer: object) -> dict:
-            target = "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+            target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
             with patch(target) as codex:
                 if isinstance(answer, Exception):
                     codex.side_effect = answer
@@ -402,7 +402,7 @@ class HandlerTests(ProjectFixture):
                 "INSERT INTO change_reviews VALUES ('new','old','tree',?,NULL)", (turn,)
             )
         with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
             return_value='{"suggestions":[]}',
         ) as codex:
             source = self.api("POST", "tasks/domains/suggest", {"task": "old"})
@@ -428,7 +428,7 @@ class HandlerTests(ProjectFixture):
         }
         original = self.s.catalog_path().read_bytes()
         with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
             return_value=json.dumps({"draft": draft}),
         ) as codex:
             for item, evidence in (
@@ -470,7 +470,7 @@ class HandlerTests(ProjectFixture):
         ]
         self.s.catalog_path().write_text(json.dumps({"version": 1, "domains": catalog}))
         with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_codex",
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
             return_value='{"draft":null}',
         ) as codex:
 
@@ -594,6 +594,7 @@ const vm = require("node:vm");
 const source = require("node:fs").readFileSync(0, "utf8");
 const context = vm.createContext({document: {addEventListener() {}}});
 vm.runInContext(source, context);
+vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children});", context);
 const proposal = {status: "pending", success: true, stale: true, snapshot_unavailable: true};
 const task = {id: "task", verdict: null, proposed_verdict: proposal};
@@ -927,7 +928,7 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnav
             return next(r for r in records if r["id"] == memory)
 
         def revalidate(answer: object) -> dict:
-            target = "mem_construct.agents.infrastructure.domain_suggestions.run_codex"
+            target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
             with patch(target) as codex:
                 if isinstance(answer, Exception):
                     codex.side_effect = answer
@@ -1345,6 +1346,7 @@ const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(0, "utf8");
 const context = vm.createContext({document: {addEventListener() {}}});
 vm.runInContext(source, context);
+vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext(`h = (tag, attrs, ...children) => ({tag, attrs: attrs || {}, children: children.flat(Infinity).filter(x => x != null && x !== false), addEventListener() {}, append(...next) {this.children.push(...next);}}); state.catalog = {domains: [{id: "r", name: "Refunds"}]};`, context);
 const walk = node => [node, ...(node.children || []).flatMap(child => typeof child === "object" ? walk(child) : [])];
 const text = node => (node.children || []).map(child => typeof child === "object" ? text(child) : child).join(" ");
@@ -1782,6 +1784,30 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
             self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
 
+    def test_judge_preview_names_the_configured_agent(self):
+        self.s.recall("new", "Fix the refund export.")
+        self.assertEqual(self.api("GET", "judge").json(), {"agent": "Codex"})
+        env = {"MEMORY_JUDGE_PROVIDER": "claude", "MEMORY_JUDGE_CLAUDE": "/bin/claude"}
+        with patch.dict(os.environ, env):
+            self.assertEqual(self.api("GET", "judge").json(), {"agent": "Claude"})
+            preview = self.api("GET", "tasks/judge?task=new").json()
+            self.assertEqual(preview["agent"], "Claude")
+            self.assertEqual(preview["command"][:2], ["/bin/claude", "--print"])
+            self.assertIn("<answer schema>", preview["command"])
+        with patch.dict(os.environ, {"MEMORY_JUDGE_PROVIDER": "gemini"}):
+            reply = self.api("GET", "judge")
+            self.assertEqual(reply.status, 400)
+            self.assertIn("codex or claude", reply.json()["error"])
+        # The settings file of the project selects the agent that its page names.
+        settings = {
+            "version": 1,
+            "profile": "default",
+            "settings": {"MEMORY_JUDGE_PROVIDER": "claude"},
+        }
+        (self.s.folder / "settings.json").write_text(json.dumps(settings))
+        self.assertEqual(self.api("GET", "judge").json(), {"agent": "Claude"})
+        self.assertNotIn("MEMORY_JUDGE_PROVIDER", os.environ)
+
     def summary_proposal(self):
         return {
             "title": "Continue the task",
@@ -2025,6 +2051,7 @@ const vm = require("node:vm");
 const source = require("node:fs").readFileSync(0, "utf8");
 const context = vm.createContext({document: {addEventListener() {}, body: {append(node) {context.dialog = node;}}}});
 vm.runInContext(source, context);
+vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext(`
 h = (tag, attrs, ...children) => {
   const node = {tag, attrs: attrs || {}, children: children.flat(Infinity).filter(x => x != null && x !== false),
@@ -2146,6 +2173,7 @@ const vm = require("node:vm");
 const source = require("node:fs").readFileSync(0, "utf8");
 const context = vm.createContext({document: {addEventListener() {}}});
 vm.runInContext(source, context);
+vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children}); let reloads = 0; render = () => {reloads++;}; say = () => {};", context);
 const record = {record_version: "old", text: "Visible claim"};
 let replacements = 0;

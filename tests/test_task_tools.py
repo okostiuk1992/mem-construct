@@ -16,6 +16,7 @@ from mem_construct.agents.application.judge_verdict import (
     request_verdict_proposal,
 )
 from mem_construct.memory.domain.tasks import TASK_SUMMARY_MAX_CHARS
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
 SUMMARY = {
@@ -142,7 +143,7 @@ class TaskToolTests(ProjectFixture):
             "mem_construct.agents.application.judge_verdict.run_judge",
             side_effect=judge,
         ):
-            request_verdict_proposal(self.s, "new", "codex")
+            request_verdict_proposal(self.s, "new", JudgeAgent("codex", "codex"))
         proposal = self.s.verdict_proposals()[0]
         self.assertTrue(proposal["stale"])
         with self.assertRaisesRegex(ValueError, "stale"):

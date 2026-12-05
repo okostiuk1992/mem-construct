@@ -2,7 +2,7 @@
 
 import json
 
-from mem_construct.agents.infrastructure.judge import run_codex
+from mem_construct.agents.infrastructure.judge import run_agent
 from mem_construct.memory.domain.records import (
     CHECK_MAX_CHARS,
     CHECK_MAX_PARTS,
@@ -13,6 +13,7 @@ from mem_construct.memory.domain.records import (
     check_submission,
     checked_command,
 )
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 IMPROVEMENT_SCHEMA = {
     "type": "object",
@@ -99,6 +100,6 @@ def parse_record_improvement(text: str) -> RecordImprovement:
     )
 
 
-def run_record_improvement(codex: str, prompt: str) -> RecordImprovement:
+def run_record_improvement(judge: JudgeAgent, prompt: str) -> RecordImprovement:
     """Generate one proposal without applying it or executing its proposed check."""
-    return parse_record_improvement(run_codex(codex, prompt, IMPROVEMENT_SCHEMA))
+    return parse_record_improvement(run_agent(judge, prompt, IMPROVEMENT_SCHEMA))

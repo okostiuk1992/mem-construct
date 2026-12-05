@@ -12,6 +12,7 @@ from mem_construct.agents.infrastructure.summary import (
     start_summary_draft,
 )
 from mem_construct.memory.application.store import Store
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
 
@@ -83,7 +84,7 @@ def start_pushed_summary_draft(store: Store, project: str, task: str) -> float |
     return run
 
 
-def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
+def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> None:
     """Generate the summary draft and domain suggestions of a claimed run.
 
     The user applies the summary and confirms the domains later. Codex runs
@@ -91,8 +92,8 @@ def draft_summary(store: Store, task: str, codex: str, run: float) -> None:
     """
     try:
         prepared = prepare_summary(store, task)
-        proposal = run_summary_generation(codex, prepared.prompt)
-        domains = suggest_task_domains(codex, store.summary_evidence(task), store.nodes)
+        proposal = run_summary_generation(judge, prepared.prompt)
+        domains = suggest_task_domains(judge, store.summary_evidence(task), store.nodes)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         store.fail_summary_draft(task, run, str(exc))
         raise

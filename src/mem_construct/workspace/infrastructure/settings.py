@@ -7,6 +7,7 @@ such as MEMORY_SOCKET and MEMORY_STATE.
 
 import json
 import os
+from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import TypedDict
@@ -51,7 +52,9 @@ PROFILE_SETTINGS = (
     "MEMORY_SUBMIT_REMINDER",
     "MEMORY_AGENT_VERDICTS",
     "MEMORY_SUMMARY_ON_PUSH",
+    "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
+    "MEMORY_JUDGE_CLAUDE",
     "MEMORY_SOCKET",
 )
 # Only hooks read these settings. Agents do not forward them to the MCP server.
@@ -63,7 +66,9 @@ MACHINE_SETTINGS = (
     "MEMORY_CATALOG",
     "MEMORY_CATALOG_FORMATTER",
     "MEMORY_SOCKET",
+    "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
+    "MEMORY_JUDGE_CLAUDE",
 )
 PROFILES: dict[str, dict[str, str]] = {
     # The frozen configuration is always in effect. Each profile writes the stop hook
@@ -130,12 +135,43 @@ def summary_on_push_setting() -> bool:
     return switch_setting("MEMORY_SUMMARY_ON_PUSH", "on")
 
 
-def judge_codex_setting() -> str:
-    """The Codex command that judges a task on request. The default is codex on PATH."""
-    value = os.getenv("MEMORY_JUDGE_CODEX", "codex").strip()
-    if not value:
-        raise ValueError("MEMORY_JUDGE_CODEX must name the Codex command.")
-    return value
+# The agent CLIs that can judge, summarize, and suggest domains on request.
+JUDGE_PROVIDERS = ("codex", "claude")
+
+
+@dataclass(frozen=True)
+class JudgeAgent:
+    """The agent CLI that judges tasks and records, and drafts summaries and domains."""
+
+    provider: str
+    command: str
+
+    @property
+    def name(self) -> str:
+        """The product name that the UI and the errors show."""
+        return self.provider.capitalize()
+
+    @property
+    def command_setting(self) -> str:
+        """The setting that names the command of this provider."""
+        return f"MEMORY_JUDGE_{self.provider.upper()}"
+
+
+def judge_agent_setting() -> JudgeAgent:
+    """The judge agent. MEMORY_JUDGE_PROVIDER picks codex, the default, or claude.
+
+    MEMORY_JUDGE_CODEX and MEMORY_JUDGE_CLAUDE name the commands. The defaults are
+    codex and claude on PATH.
+    """
+    provider = os.getenv("MEMORY_JUDGE_PROVIDER", "codex").strip()
+    if provider not in JUDGE_PROVIDERS:
+        raise ValueError("MEMORY_JUDGE_PROVIDER must be codex or claude.")
+    agent = JudgeAgent(
+        provider, os.getenv(f"MEMORY_JUDGE_{provider.upper()}", provider).strip()
+    )
+    if not agent.command:
+        raise ValueError(f"{agent.command_setting} must name the {agent.name} command.")
+    return agent
 
 
 def submit_reminder_setting() -> bool:

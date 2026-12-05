@@ -5,8 +5,9 @@ import subprocess
 import sys
 from typing import cast
 
-from mem_construct.agents.infrastructure.judge import run_codex
+from mem_construct.agents.infrastructure.judge import run_agent
 from mem_construct.memory.domain.tasks import TASK_SUMMARY_MAX_CHARS, TaskSummaryContent
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_METADATA_RESERVE = 512
 SUMMARY_CONTENT_MAX_CHARS = TASK_SUMMARY_MAX_CHARS - SUMMARY_METADATA_RESERVE
@@ -69,9 +70,9 @@ def parse_summary(text: str) -> TaskSummaryContent:
     return cast(TaskSummaryContent, reply)
 
 
-def run_summary_generation(codex: str, prompt: str) -> TaskSummaryContent:
+def run_summary_generation(judge: JudgeAgent, prompt: str) -> TaskSummaryContent:
     """Return a validated proposal without writing task state or final outcomes."""
-    return parse_summary(run_codex(codex, prompt, SUMMARY_SCHEMA))
+    return parse_summary(run_agent(judge, prompt, SUMMARY_SCHEMA))
 
 
 def start_summary_draft(project: str, task: str, run: float) -> None:

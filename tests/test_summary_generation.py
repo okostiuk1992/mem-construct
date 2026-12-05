@@ -20,6 +20,7 @@ from mem_construct.agents.infrastructure.summary import (
     parse_summary,
     run_summary_generation,
 )
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
 class SummaryGenerationTests(ProjectFixture):
@@ -31,6 +32,7 @@ class SummaryGenerationTests(ProjectFixture):
             FAKE_CODEX.format(python=sys.executable, log=str(self.log))
         )
         self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
+        self.judge = JudgeAgent("codex", str(self.codex))
 
     def test_generation_accepts_pending_verdict_and_does_not_save(self):
         self.s.propose_outcome("new", False, "The visual check remains.")
@@ -45,7 +47,7 @@ class SummaryGenerationTests(ProjectFixture):
             ],
         }
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(answer)}):
-            proposal = run_summary_generation(str(self.codex), prepared.prompt)
+            proposal = run_summary_generation(self.judge, prepared.prompt)
         self.assertEqual(proposal, answer)
         self.assertIsNone(self.s.task_summary("new"))
         self.assertEqual(
@@ -73,7 +75,7 @@ class SummaryGenerationTests(ProjectFixture):
             "FAKE_CODEX_DOMAINS": json.dumps(domains),
         }
         with patch.dict(os.environ, answers):
-            draft_summary(self.s, "new", str(self.codex), run)
+            draft_summary(self.s, "new", self.judge, run)
         draft = self.s.summary_draft("new")
         self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
         self.assertEqual(
@@ -86,14 +88,14 @@ class SummaryGenerationTests(ProjectFixture):
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
             with self.assertRaisesRegex(RuntimeError, "list of domain suggestions"):
                 draft_summary(
-                    self.s, "new", str(self.codex), self.s.claim_summary_draft("new")
+                    self.s, "new", self.judge, self.s.claim_summary_draft("new")
                 )
         self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaises(RuntimeError):
                 draft_summary(
-                    self.s, "new", str(self.codex), self.s.claim_summary_draft("new")
+                    self.s, "new", self.judge, self.s.claim_summary_draft("new")
                 )
         self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
@@ -133,7 +135,7 @@ class SummaryGenerationTests(ProjectFixture):
         prepared = prepare_summary(self.s, "new")
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaisesRegex(RuntimeError, "status 3"):
-                run_summary_generation(str(self.codex), prepared.prompt)
+                run_summary_generation(self.judge, prepared.prompt)
         self.assertIsNone(self.s.task_summary("new"))
 
     def test_real_missing_worktree_is_explicit_and_does_not_block_summary(self):

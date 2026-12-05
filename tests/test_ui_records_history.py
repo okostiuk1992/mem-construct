@@ -22,7 +22,7 @@ h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity)
  setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){this.listeners[key]=fn;},focus(){},showModal(){},close(){this.closed=true;},remove(){}});
 textField=(label,value)=>{const input=h("input");return {input,label:h("label",{},label,input)};};
 refreshChrome=()=>{};say=()=>{};render=()=>{};
-state.digest="project";
+state.digest="project";state.judge="Codex";
 `, context);
 function nodes(node){return node && typeof node==="object" ? [node,...(node.children||[]).flatMap(nodes)] : [];}
 function text(node){return typeof node==="string" ? node : [node.textContent||"",...(node.children||[]).map(text)].join(" ");}

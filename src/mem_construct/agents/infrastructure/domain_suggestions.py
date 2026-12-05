@@ -3,12 +3,13 @@
 import json
 from typing import TypedDict, cast
 
-from mem_construct.agents.infrastructure.judge import run_codex
+from mem_construct.agents.infrastructure.judge import run_agent
 from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
     usable_domain_id,
 )
 from mem_construct.memory.domain.tasks import DomainSuggestion
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 INSTRUCTIONS = (
     "Classify this task using only the supplied project catalog. "
@@ -49,15 +50,17 @@ SCHEMA = {
 
 
 def suggest_domains(
-    codex: str, prompt: str, allowed: set[str]
+    judge: JudgeAgent, prompt: str, allowed: set[str]
 ) -> list[DomainSuggestion]:
     try:
-        reply = json.loads(run_codex(codex, prompt, SCHEMA))
+        reply = json.loads(run_agent(judge, prompt, SCHEMA))
     except json.JSONDecodeError:
-        raise RuntimeError("Codex did not return valid domain suggestions.") from None
+        raise RuntimeError(
+            "The judge did not return valid domain suggestions."
+        ) from None
     items = reply.get("suggestions") if isinstance(reply, dict) else None
     if not isinstance(items, list):
-        raise RuntimeError("Codex did not return a list of domain suggestions.")
+        raise RuntimeError("The judge did not return a list of domain suggestions.")
     suggestions: list[DomainSuggestion] = []
     seen: set[str] = set()
     for item in items:
@@ -106,23 +109,25 @@ class DomainDraft(TypedDict):
     reason: str
 
 
-def draft_domain(codex: str, prompt: str, existing: set[str]) -> DomainDraft | None:
+def draft_domain(
+    judge: JudgeAgent, prompt: str, existing: set[str]
+) -> DomainDraft | None:
     try:
-        reply = json.loads(run_codex(codex, prompt, DOMAIN_DRAFT_SCHEMA))
+        reply = json.loads(run_agent(judge, prompt, DOMAIN_DRAFT_SCHEMA))
     except json.JSONDecodeError:
-        raise RuntimeError("Codex did not return a valid domain draft.") from None
+        raise RuntimeError("The judge did not return a valid domain draft.") from None
     if not isinstance(reply, dict) or set(reply) != {"draft"}:
-        raise RuntimeError("Codex did not return a domain draft.")
+        raise RuntimeError("The judge did not return a domain draft.")
     draft = reply["draft"]
     if draft is None:
         return None
     if not isinstance(draft, dict) or set(draft) != DOMAIN_DRAFT_LIMITS.keys():
-        raise RuntimeError("Codex returned an incomplete domain draft.")
+        raise RuntimeError("The judge returned an incomplete domain draft.")
     for field, limit in DOMAIN_DRAFT_LIMITS.items():
         value = draft[field]
         if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
-            raise RuntimeError(f"Codex returned invalid domain text for {field}.")
+            raise RuntimeError(f"The judge returned invalid domain text for {field}.")
         draft[field] = value.strip()
     if not usable_domain_id(draft["id"]) or draft["id"] in existing:
-        raise RuntimeError("Codex did not propose a new valid domain ID.")
+        raise RuntimeError("The judge did not propose a new valid domain ID.")
     return cast(DomainDraft, draft)

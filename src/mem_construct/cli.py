@@ -67,7 +67,7 @@ from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
     catalog_formatter_setting,
     catalog_setting,
-    judge_codex_setting,
+    judge_agent_setting,
     read_settings,
 )
 from mem_construct.memory.application.store import Store
@@ -636,7 +636,7 @@ def run_verdicts(c: StoreCommand) -> object:
     if a.evidence:
         c.parser.error("verdicts request takes no evidence. The judge writes it.")
     try:
-        return request_verdict_proposal(c.store, a.task, judge_codex_setting())
+        return request_verdict_proposal(c.store, a.task, judge_agent_setting())
     except (ValueError, RuntimeError) as exc:
         print(f"mem-construct verdicts request: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
@@ -651,7 +651,7 @@ def run_summary_draft(c: StoreCommand) -> object:
         )
         if run is None:
             return {"task": task, "status": "running elsewhere"}
-        draft_summary(c.store, task, judge_codex_setting(), run)
+        draft_summary(c.store, task, judge_agent_setting(), run)
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"mem-construct summary-draft: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc

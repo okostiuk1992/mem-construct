@@ -1,6 +1,6 @@
-"""Run Codex as a judge of one task or one record, and read the transcript that it judges.
+"""Run Codex or Claude as a judge of one task or one record, and read its transcript.
 
-A transcript and the reply of Codex are external data. This module validates both.
+A transcript and the reply of the judge agent are external data. This module validates both.
 """
 
 import json
@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, TypedDict
 
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
+
 # The judge reads at most this many characters of the transcripts of a task. The user
 # requests and the agent answers come first, because they hold the task and its result.
 # Tool lines fill the rest of the space, the latest first.
@@ -18,6 +20,12 @@ MESSAGE_MAX_CHARS = 2000
 TOOL_TEXT_MAX_CHARS = 600
 JUDGE_TIMEOUT_SECONDS = 600
 EVIDENCE_MAX_CHARS = 4000
+# Claude replaces its coding-agent system prompt with this one. The default prompt holds
+# its own memory guidance, which biases a review of memory records.
+CLAUDE_SYSTEM_PROMPT = (
+    "You assess the evidence in the user message. "
+    "Follow the instructions in that message, and answer with the requested JSON."
+)
 
 VERDICT_SCHEMA = {
     "type": "object",
@@ -213,14 +221,34 @@ def transcript_excerpt(paths: list[str]) -> str:
     return "\n".join(excerpt)
 
 
-def judge_command(codex: str, workdir: Path, schema: Path, answer: Path) -> list[str]:
-    """Run Codex read-only in an empty folder, without user config, rules, or session files.
+def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[str]:
+    """Run the judge agent read-only in folder/work, without user config or session files.
 
     The empty folder has no project hooks and no MCP server, so the judge cannot start
-    another verdict request.
+    another verdict request. Codex reads folder/schema.json and writes folder/answer.json.
+    Claude gets the schema as text and a neutral system prompt. It has no tools, and it
+    writes its answer to stdout.
     """
+    if judge.provider == "claude":
+        return [
+            judge.command,
+            "--print",
+            "--system-prompt",
+            CLAUDE_SYSTEM_PROMPT,
+            "--output-format",
+            "json",
+            "--json-schema",
+            answer_schema,
+            "--tools",
+            "",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--no-session-persistence",
+            "--disable-slash-commands",
+        ]
     return [
-        codex,
+        judge.command,
         "exec",
         "--ephemeral",
         "--ignore-user-config",
@@ -229,11 +257,11 @@ def judge_command(codex: str, workdir: Path, schema: Path, answer: Path) -> list
         "--sandbox",
         "read-only",
         "--cd",
-        str(workdir),
+        str(folder / "work"),
         "--output-schema",
-        str(schema),
+        str(folder / "schema.json"),
         "--output-last-message",
-        str(answer),
+        str(folder / "answer.json"),
         "-",
     ]
 
@@ -291,23 +319,24 @@ def parse_review(text: str) -> JudgeReview:
     return JudgeReview(accept=reply["decision"] == "accept", evidence=evidence.strip())
 
 
-def run_judge(codex: str, prompt: str) -> JudgeVerdict:
+def run_judge(judge: JudgeAgent, prompt: str) -> JudgeVerdict:
     """Run the judge of a task once and return its validated verdict."""
-    return parse_verdict(run_codex(codex, prompt, VERDICT_SCHEMA))
+    return parse_verdict(run_agent(judge, prompt, VERDICT_SCHEMA))
 
 
-def run_record_judge(codex: str, prompt: str) -> JudgeReview:
+def run_record_judge(judge: JudgeAgent, prompt: str) -> JudgeReview:
     """Run the judge of a record once and return its validated review."""
-    return parse_review(run_codex(codex, prompt, REVIEW_SCHEMA))
+    return parse_review(run_agent(judge, prompt, REVIEW_SCHEMA))
 
 
-def run_codex(codex: str, prompt: str, answer_schema: dict[str, Any]) -> str:
-    """Run Codex once and return its final message, which follows answer_schema."""
-    with tempfile.TemporaryDirectory(prefix="mem-construct-judge-") as folder:
-        workdir = Path(folder) / "work"
+def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> str:
+    """Run the judge agent once and return its final message, which follows answer_schema."""
+    with tempfile.TemporaryDirectory(prefix="mem-construct-judge-") as name:
+        folder = Path(name)
+        workdir = folder / "work"
         workdir.mkdir()
-        schema, answer = Path(folder) / "schema.json", Path(folder) / "answer.json"
-        schema.write_text(json.dumps(answer_schema))
+        schema = json.dumps(answer_schema)
+        (folder / "schema.json").write_text(schema)
         # The judge must not ask for a submission or a verdict itself.
         env = {
             **os.environ,
@@ -316,12 +345,13 @@ def run_codex(codex: str, prompt: str, answer_schema: dict[str, Any]) -> str:
         }
         try:
             done = subprocess.run(
-                judge_command(codex, workdir, schema, answer),
+                judge_command(judge, folder, schema),
                 input=prompt,
                 text=True,
                 capture_output=True,
                 timeout=JUDGE_TIMEOUT_SECONDS,
                 env=env,
+                cwd=workdir,
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError(
@@ -329,11 +359,31 @@ def run_codex(codex: str, prompt: str, answer_schema: dict[str, Any]) -> str:
             ) from None
         except OSError as exc:
             raise RuntimeError(
-                f"Codex did not start: {exc}. Set MEMORY_JUDGE_CODEX."
+                f"{judge.name} did not start: {exc}. Set {judge.command_setting}."
             ) from None
         if done.returncode != 0:
             detail = (done.stderr or done.stdout).strip()[-500:]
-            raise RuntimeError(f"Codex exited with status {done.returncode}: {detail}")
+            raise RuntimeError(
+                f"{judge.name} exited with status {done.returncode}: {detail}"
+            )
+        if judge.provider == "claude":
+            return claude_answer(done.stdout)
+        answer = folder / "answer.json"
         if not answer.exists():
             raise RuntimeError("Codex wrote no final answer.")
         return answer.read_text()
+
+
+def claude_answer(output: str) -> str:
+    """Return the structured output of a Claude print run as JSON text."""
+    try:
+        reply = json.loads(output)
+    except json.JSONDecodeError:
+        raise RuntimeError("Claude did not answer with JSON.") from None
+    if not isinstance(reply, dict) or reply.get("is_error") is not False:
+        detail = reply.get("result") if isinstance(reply, dict) else None
+        raise RuntimeError(f"Claude reported an error: {str(detail)[-500:]}")
+    answer = reply.get("structured_output")
+    if not isinstance(answer, dict):
+        raise RuntimeError("Claude wrote no structured answer.")
+    return json.dumps(answer)

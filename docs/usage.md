@@ -273,7 +273,7 @@ The draft goes to the latest review of the conversation, where you decide the ve
 It starts after the agent saved its own summary update, so you can apply it.
 Codex receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
 It receives no additional context. A session without a task starts no draft.
-`MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to Codex after a push.
+`MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
 If a draft of the review still runs when the turn ends, the push waits. The next turn end starts a new draft.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.

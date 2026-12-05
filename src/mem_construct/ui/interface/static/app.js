@@ -251,11 +251,11 @@ function newDomainEditor(item, picker, actions, onCreate) {
       status.textContent = error.message;
     }
   });
-  propose.onclick = () => run(status, "Codex is reading the evidence…", async () => {
+  propose.onclick = () => run(status, `${state.judge} is reading the evidence…`, async () => {
     const { draft } = await request("/propose", item);
     if (!draft) {
       reason.hidden = true;
-      status.textContent = "Codex found no need for a new domain.";
+      status.textContent = `${state.judge} found no need for a new domain.`;
       return;
     }
     id.input.value = draft.id;
@@ -282,7 +282,7 @@ function newDomainEditor(item, picker, actions, onCreate) {
   const node = h("details", { class: "section-disclosure" },
     h("summary", {}, "Add to the project catalog"),
     h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, "Codex receives the available evidence for this item."),
+      h("p", { class: "muted" }, `${state.judge} receives the available evidence for this item.`),
       h("div", { class: "actions" }, propose),
       id.label, name.label, description.label, reason, status,
       h("div", { class: "actions" }, create, clear)));
@@ -446,6 +446,8 @@ async function render(focus) {
   if (route.digest && route.digest !== state.digest) {
     state.digest = route.digest;
     state.catalog = null;
+    // The judge agent, Codex or Claude, comes from MEMORY_JUDGE_PROVIDER in the project settings.
+    state.judge = null;
     state.skipped = new Set();
     state.openRecord = null;
     state.openTask = null;
@@ -466,6 +468,10 @@ async function render(focus) {
       view.replaceChildren(empty(project ? project.problem : "This project does not exist.",
         h("a", { href: "#/projects" }, "Show the projects")));
       return;
+    }
+    if (state.view !== "projects") {
+      state.judge ??= (await projectApi("judge")).agent;
+      if (run !== state.renderCount) return;
     }
     const content = await RENDERERS[state.view](route.task ?? route.record);
     if (run === state.renderCount) {
@@ -645,11 +651,11 @@ async function reviewView(linkedRecord) {
 // A recommendation never replaces independent verification.
 function proposedReview(proposal) {
   return h("div", { class: "section-disclosure card-body" },
-    h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? "Earlier Codex recommendation" : "Codex recommendation"),
+    h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? `Earlier ${state.judge} recommendation` : `${state.judge} recommendation`),
       tag(proposal.accept ? "Accept" : "Reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten")),
     h("p", {}, proposal.evidence),
     h("p", { class: "muted" }, proposal.stale
-      ? "The candidate changed after this review. Ask Codex to review the current version, or verify it independently."
+      ? `The candidate changed after this review. Ask ${state.judge} to review the current version, or verify it independently.`
       : "Verify the candidate independently before accepting it."));
 }
 
@@ -672,7 +678,7 @@ function recordReviewHistory(record) {
 
 function reviewHistoryList(entries) {
   return h("ol", {}, entries.map((entry) => h("li", {},
-      h("strong", {}, entry.event === "recommendation" ? `Codex recommended ${entry.accept ? "accept" : "reject"}`
+      h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${entry.accept ? "accept" : "reject"}`
         : entry.event === "accepted" ? "Record accepted" : "Record rejected"),
       h("p", {}, entry.evidence),
       h("small", { class: "muted" }, entry.record_version ? `Record version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
@@ -732,12 +738,12 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : "Ask Codex");
+  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : `Ask ${state.judge}`);
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask Codex about record #${record.id}`),
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask ${state.judge} about record #${record.id}`),
       h("p", {}, revision
         ? "Apply creates a separate revision candidate. The active record stays unchanged until the revision is independently verified."
-        : "Request another recommendation or propose changes to the claim, evidence, example, and check. Codex does not verify or activate the candidate."),
+        : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${state.judge} does not verify or activate the candidate.`),
       h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
       h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
@@ -770,26 +776,26 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     busy = true;
     cancel.disabled = true;
     submit.disabled = true;
-    status.textContent = generated ? "Applying the improvements…" : "Preparing the Codex request…";
+    status.textContent = generated ? "Applying the improvements…" : `Preparing the ${state.judge} request…`;
     try {
       if (!generated) {
         if (!token) {
           const preview = await projectApi(`records/${record.id}/assistance/preview`, { body: { mode: mode.value, additional_context: context.input.value } });
-          const effect = `Your Codex provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
-            + "This can include sensitive data. Codex runs read-only in an empty temporary folder. "
+          const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
+            + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
             + (preview.mode === "improve" ? revision
               ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active record stays unchanged. No suggested check runs."
               : "Proposed changes wait for comparison and Apply. No suggested check runs, and the record remains a candidate."
-              : "Codex saves a recommendation. It does not accept, reject, or verify the candidate.");
+              : `${state.judge} saves a recommendation. It does not accept, reject, or verify the candidate.`);
           if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
-            status.textContent = "The Codex request was cancelled.";
+            status.textContent = `The ${state.judge} request was cancelled.`;
             return;
           }
           token = preview.token;
           context.input.disabled = true;
           mode.disabled = true;
         }
-        status.textContent = "Codex is reading the supplied evidence. This can take a few minutes.";
+        status.textContent = `${state.judge} is reading the supplied evidence. This can take a few minutes.`;
         const result = await projectApi(`records/${record.id}/assistance/generate`, { body: { token } });
         if (mode.value === "review") {
           const candidateChanged = reviewed(result.record);
@@ -931,7 +937,7 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
   const ask = h("button", {
     type: "button",
     onclick: () => recordAssistanceDialog(record, (changed) => refreshReviewedCandidate(record, changed, notes)),
-  }, "Ask Codex");
+  }, `Ask ${state.judge}`);
   const proofFields = [
     proof.label,
     h("div", { class: "actions" }, accept),
@@ -1852,7 +1858,7 @@ function editTaskDomains(task, onSave) {
   const search = textField("Search domains", "", { type: "search" });
   const suggestions = h("ul", { class: "plain-list" });
   const status = h("p", { role: "status" });
-  const suggest = h("button", { type: "button" }, "Suggest with Codex");
+  const suggest = h("button", { type: "button" }, `Suggest with ${state.judge}`);
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const save = h("button", { type: "button", class: "primary" }, "Save domains");
   const newDomain = newDomainEditor({ task: task.id }, picker, [save, suggest, cancel], () => {
@@ -1865,7 +1871,7 @@ function editTaskDomains(task, onSave) {
       h("p", {}, task.summary?.title || task.first_query || "Untitled task"),
       h("div", { class: "row-meta" }, "Original lookup ", original ? taskDomainTags(original) : "None recorded"),
       h("div", { class: "actions" }, suggest),
-      h("p", { class: "muted" }, "Codex receives task evidence, including available transcript excerpts."),
+      h("p", { class: "muted" }, `${state.judge} receives task evidence, including available transcript excerpts.`),
       suggestions, search.label, picker.node, newDomain.node,
       status, h("div", { class: "actions" }, cancel, save)));
 
@@ -1878,14 +1884,14 @@ function editTaskDomains(task, onSave) {
   const drafted = task.summary_draft?.domain_suggestions;
   if (drafted?.length) {
     showSuggestions(drafted);
-    status.textContent = "Codex suggested these domains with the summary draft. Review them before saving.";
+    status.textContent = `${state.judge} suggested these domains with the summary draft. Review them before saving.`;
   }
-  suggest.onclick = () => newDomain.run(status, "Codex is reading the task evidence…", async () => {
+  suggest.onclick = () => newDomain.run(status, `${state.judge} is reading the task evidence…`, async () => {
     const result = await request("tasks/domains/suggest", { task: task.id });
     showSuggestions(result.suggestions);
     status.textContent = result.suggestions.length
       ? "Review the selected domains before saving."
-      : "Codex found no supported domains.";
+      : `${state.judge} found no supported domains.`;
   });
   save.onclick = () => newDomain.run(status, "Saving task domains…", async () => {
     const { confirmed_domains: confirmed } = await request("tasks/domains", { task: task.id, scopes: picker.values() });
@@ -1927,15 +1933,15 @@ function revalidationToolbar(subject, items, shown, selection, reload, paint) {
   const parts = [selectAllButton(checkable, selection, REVALIDATE_MAX, paint), run];
   if (running) {
     parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
-      ` Codex is reading ${subject.kind} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
+      ` ${state.judge} is reading ${subject.kind} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
     h("button", { type: "button", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
     return h("div", { class: "actions task-bulk-actions" }, ...parts);
   }
   const differ = shown.filter((item) => item.domain_review?.status === "differs").length;
   const failed = shown.length - checkable.length;
   const notes = [
-    differ ? `Codex suggests other domains for ${many(differ)}. Select Review on a row.` : "",
-    failed ? `Codex failed for ${many(failed)}. A revalidation skips them.` : "",
+    differ ? `${state.judge} suggests other domains for ${many(differ)}. Select Review on a row.` : "",
+    failed ? `${state.judge} failed for ${many(failed)}. A revalidation skips them.` : "",
     job?.skipped ? `The last run skipped ${many(job.skipped)}.` : "",
   ].filter(Boolean);
   if (notes.length) { parts.push(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
@@ -2027,11 +2033,11 @@ function spinner() {
 function revalidationResult(subject, item, reload) {
   const job = revalidationJob(subject);
   const step = job?.steps.get(item.id);
-  if (step === "waiting") { return h("div", { class: "row-meta muted" }, "Waiting for Codex"); }
-  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` Codex is reading this ${subject.kind}`); }
+  if (step === "waiting") { return h("div", { class: "row-meta muted" }, `Waiting for ${state.judge}`); }
+  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this ${subject.kind}`); }
   const review = item.domain_review;
   if (review?.status === "failed") {
-    return h("div", { class: "row-meta" }, tag("Codex failed", "forgotten"), " ", review.error,
+    return h("div", { class: "row-meta" }, tag(`${state.judge} failed`, "forgotten"), " ", review.error,
       h("button", { type: "button", disabled: Boolean(job && !job.finished), onclick: (event) => {
         event.stopPropagation();
         item.domain_review = null;
@@ -2039,13 +2045,13 @@ function revalidationResult(subject, item, reload) {
       } }, "Check again"));
   }
   if (review?.status === "differs") {
-    return h("div", { class: "row-meta" }, tag("Codex suggests other domains", "candidate"),
+    return h("div", { class: "row-meta" }, tag(`${state.judge} suggests other domains`, "candidate"),
       h("button", { type: "button", onclick: (event) => {
         event.stopPropagation();
         domainSuggestionDialog(subject, item, reload, event.currentTarget);
       } }, "Review"));
   }
-  return job?.agrees.has(item.id) ? h("div", { class: "row-meta muted" }, "Codex agrees") : null;
+  return job?.agrees.has(item.id) ? h("div", { class: "row-meta muted" }, `${state.judge} agrees`) : null;
 }
 
 // Show the current and the suggested domains of one item. Apply or keep, then the review goes.
@@ -2065,7 +2071,7 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
       h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
       review.suggestions.length
         ? h("ul", { class: "plain-list" }, review.suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
-        : h("p", { class: "muted" }, `Codex found no catalog domain for this ${subject.kind}.`),
+        : h("p", { class: "muted" }, `${state.judge} found no catalog domain for this ${subject.kind}.`),
       status, h("div", { class: "actions" }, cancel, keep, apply)));
   const decide = (save, message) => async () => {
     for (const button of [cancel, keep, apply]) { button.disabled = true; }
@@ -2188,7 +2194,7 @@ function summaryDraft(task, reload) {
   const started = new Date(draft.started * 1000).toLocaleString();
   if (draft.status === "running") {
     return h("div", { class: "card inset" },
-      h("div", { class: "card-head" }, h("h3", {}, "Codex is drafting a summary"), tag("running", "candidate")),
+      h("div", { class: "card-head" }, h("h3", {}, `${state.judge} is drafting a summary`), tag("running", "candidate")),
       h("p", { class: "muted" }, `A push started this draft at ${started}. Reload the page in a few minutes.`));
   }
   if (draft.status === "failed") {
@@ -2199,7 +2205,7 @@ function summaryDraft(task, reload) {
   }
   return h("div", { class: "card inset current" },
     h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
-    h("p", { class: "muted" }, `Codex drafted this summary from the task evidence at ${started}. Apply saves it.`),
+    h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
     draft.domain_suggestions?.length ? h("div", {},
       h("h4", {}, "Suggested domains"),
@@ -2222,7 +2228,7 @@ function updateSummaryDialog(task, reload) {
   const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
   const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
     h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, "Update task summary"),
-      h("p", {}, "Codex proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal."),
+      h("p", {}, `${state.judge} proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
       context.label, h("label", {}, h("span", {}, "After applying the summary"), reassess),
       task.verdict ? h("p", { class: "muted" }, "This task already has a final verdict. You can update its summary only.") : null,
       task.proposed_verdict?.snapshot_unavailable ? h("p", { class: "muted" }, "Restore the assessment worktree before requesting reassessment.") : null,
@@ -2253,9 +2259,9 @@ function updateSummaryDialog(task, reload) {
           const preview = await projectApi("tasks/summary/preview", { body: {
             task: task.id, additional_context: context.input.value, reassess: reassess.value === "reassess",
           } });
-          const effect = `Your Codex provider receives ${preview.prompt_chars} characters of task evidence and context. `
-            + "This can include sensitive data. Codex runs read-only in an empty temporary folder. "
-            + (preview.reassess ? "After you apply the summary, a second Codex run proposes a verdict. You must decide that verdict separately." : "The generated summary waits for your review and Apply.");
+          const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of task evidence and context. `
+            + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
+            + (preview.reassess ? `After you apply the summary, a second ${state.judge} run proposes a verdict. You must decide that verdict separately.` : "The generated summary waits for your review and Apply.");
           if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
             status.textContent = "Generation was cancelled. Nothing was saved.";
             return;
@@ -2264,7 +2270,7 @@ function updateSummaryDialog(task, reload) {
           context.input.disabled = true;
           reassess.disabled = true;
         }
-        status.textContent = "Codex is generating a proposal. This can take a few minutes.";
+        status.textContent = `${state.judge} is generating a proposal. This can take a few minutes.`;
         const result = await projectApi("tasks/summary/generate", { body: { task: task.id, token } });
         const difference = proposalComparison(result.current_summary, { ...result.proposal, covered_turn: result.covered_turn },
           [...SUMMARY_FIELDS, ["covered_turn", "Covered turn"]]);
@@ -2433,25 +2439,25 @@ function judgeAction(task, reload) {
   const snapshotUnavailable = Boolean(task.proposed_verdict?.snapshot_unavailable);
   const request = (event) => act(event.currentTarget, async () => {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
-    const effect = `Codex reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
-      + "Your Codex provider receives that text, and the transcript can hold sensitive data. "
-      + "Codex runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide. "
-      + "If the evidence shows neither the result nor a defect, Codex proposes nothing.";
+    const effect = `${state.judge} reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
+      + `Your ${state.judge} provider receives that text, and the transcript can hold sensitive data. `
+      + `${state.judge} runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide. `
+      + `If the evidence shows neither the result nor a defect, ${state.judge} proposes nothing.`;
     if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
-      say("Codex did not run.");
+      say(`${state.judge} did not run.`);
       return;
     }
-    say("Codex judges the task. This can take a few minutes.");
+    say(`${state.judge} judges the task. This can take a few minutes.`);
     await projectApi("tasks/judge", { body: { task: task.id, confirmation: preview.confirmation } });
-    say(`Codex proposed a verdict for task ${task.id.slice(0, 8)}. Review it below.`);
+    say(`${state.judge} proposed a verdict for task ${task.id.slice(0, 8)}. Review it below.`);
     refreshChrome();
     reload();
   });
   if (proposal?.stale) {
-    return h("button", { type: "button", class: "primary", onclick: request }, "Reassess with Codex");
+    return h("button", { type: "button", class: "primary", onclick: request }, `Reassess with ${state.judge}`);
   }
   return h("div", { class: "actions" },
-    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, "Ask Codex for a verdict"),
+    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, `Ask ${state.judge} for a verdict`),
     snapshotUnavailable ? h("p", { class: "muted" }, "Restore the assessment worktree and refresh this page to request a new assessment.") : null);
 }
 

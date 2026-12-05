@@ -11,6 +11,7 @@ from mem_construct.agents.infrastructure.judge import (
 )
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.tasks import AssessmentContext, TASK_SUMMARY_MAX_CHARS
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 JUDGE_PROMPT_MAX_CHARS = 120_000
 COMMITS_MAX_CHARS = 8000
@@ -139,7 +140,7 @@ def save_judge_verdict(
     """
     if verdict["success"] is None:
         raise ValueError(
-            "Codex found no proof of the result and proposed no verdict. "
+            "The judge found no proof of the result and proposed no verdict. "
             f"{verdict['evidence']} Record the verdict yourself, "
             "or ask again after the checks run."
         )
@@ -153,7 +154,9 @@ def save_judge_verdict(
     return {"task": task, **verdict, "status": "pending"}
 
 
-def request_verdict_proposal(store: Store, task: str, codex: str) -> dict[str, object]:
+def request_verdict_proposal(
+    store: Store, task: str, judge: JudgeAgent
+) -> dict[str, object]:
     """Run the judge for a task and save its answer as a pending proposed verdict.
 
     The judge runs outside any store transaction. A caller that holds a store lock
@@ -161,5 +164,5 @@ def request_verdict_proposal(store: Store, task: str, codex: str) -> dict[str, o
     """
     prepared = prepare_judge(store, task)
     return save_judge_verdict(
-        store, task, run_judge(codex, prepared.prompt), prepared.assessment_context
+        store, task, run_judge(judge, prepared.prompt), prepared.assessment_context
     )

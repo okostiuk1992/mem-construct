@@ -12,6 +12,7 @@ from mem_construct.agents.application.judge_record import (
     PreparedRecordReview,
 )
 from mem_construct.memory.domain.tasks import TaskSummary, TaskSummaryContent
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
 # A confirmation is good for one run, within this time.
@@ -72,7 +73,7 @@ class PendingSummary(PendingProposal):
     task: str
     prepared: PreparedSummary
     current_summary: TaskSummary | None
-    codex: str
+    judge: JudgeAgent
     reassess: bool
     proposal: TaskSummaryContent | None
     result: dict[str, object] | None
@@ -83,6 +84,6 @@ class PendingRecordAssistance(PendingProposal):
     mode: str
     prepared: PreparedRecordReview
     current_record: dict
-    codex: str
+    judge: JudgeAgent
     proposal: RecordImprovement | None
     result: dict[str, object] | None

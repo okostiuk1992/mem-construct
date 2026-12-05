@@ -13,6 +13,7 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     suggest_domains,
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
 COMPACT_DESCRIPTION_MAX_CHARS = 120
@@ -20,21 +21,21 @@ RECORD_FIELD_MAX_CHARS = 4000
 
 
 def suggest_task_domains(
-    codex: str, evidence: dict[str, Any], nodes: dict[str, dict[str, Any]]
+    judge: JudgeAgent, evidence: dict[str, Any], nodes: dict[str, dict[str, Any]]
 ) -> list[DomainSuggestion]:
     if not nodes:
         return []
     prompt = task_prompt(evidence, catalog_prompt(INSTRUCTIONS, nodes))
-    return suggest_domains(codex, prompt, set(nodes))
+    return suggest_domains(judge, prompt, set(nodes))
 
 
 def suggest_record_domains(
-    codex: str, record: dict[str, Any], nodes: dict[str, dict[str, Any]]
+    judge: JudgeAgent, record: dict[str, Any], nodes: dict[str, dict[str, Any]]
 ) -> list[DomainSuggestion]:
     if not nodes:
         return []
     prompt = record_prompt(record, catalog_prompt(RECORD_INSTRUCTIONS, nodes))
-    return suggest_domains(codex, prompt, set(nodes))
+    return suggest_domains(judge, prompt, set(nodes))
 
 
 def record_prompt(record: dict[str, Any], instructions: str) -> str:
@@ -70,7 +71,9 @@ def catalog_prompt(instructions: str, nodes: dict[str, dict[str, Any]]) -> str:
         {"ids": list(nodes)}, ensure_ascii=False, separators=(",", ":")
     )
     if len(payload) > CATALOG_PROMPT_MAX_CHARS:
-        raise ValueError("The project catalog has too many domain IDs to ask Codex.")
+        raise ValueError(
+            "The project catalog has too many domain IDs to ask the judge."
+        )
     return prefix + payload
 
 
@@ -95,7 +98,7 @@ DRAFT_INSTRUCTIONS = (
 
 
 def propose_new_domain(
-    codex: str,
+    judge: JudgeAgent,
     evidence: dict[str, Any],
     nodes: dict[str, dict[str, Any]],
     *,
@@ -106,4 +109,4 @@ def propose_new_domain(
         prompt = record_prompt(evidence, instructions)
     else:
         prompt = task_prompt(evidence, instructions)
-    return draft_domain(codex, prompt, set(nodes))
+    return draft_domain(judge, prompt, set(nodes))

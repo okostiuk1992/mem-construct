@@ -2106,8 +2106,7 @@ function taskDetail(task, reload) {
   return h("div", { class: "detail-content" },
     taskSummary(task),
     summaryDraft(task, reload),
-    h("div", { class: "actions" },
-      h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary")),
+    summaryActions(task, reload),
     producedMemories(task.id),
     stale ? verdict : null,
     proposal || !history ? proposedVerdict(task) : null,
@@ -2216,22 +2215,27 @@ function summaryDraft(task, reload) {
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }
 
-function updateSummaryDialog(task, reload) {
+// A final verdict or a lost assessment worktree blocks a reassessment, not a summary update.
+function summaryActions(task, reload) {
+  const blocked = task.verdict ? "This task already has a final verdict. You can update its summary only."
+    : task.proposed_verdict?.snapshot_unavailable ? "Restore the assessment worktree before requesting reassessment." : null;
+  return h("div", { class: "actions" },
+    h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload, false) }, "Update summary"),
+    h("button", { type: "button", disabled: Boolean(blocked), onclick: () => updateSummaryDialog(task, reload, true) }, "Update and reassess"),
+    blocked ? h("span", { class: "muted" }, blocked) : null);
+}
+
+function updateSummaryDialog(task, reload, reassess) {
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
   context.input.maxLength = 8000;
-  const reassess = h("select", {},
-    h("option", { value: "summary" }, "Update summary only"),
-    h("option", { value: "reassess", disabled: Boolean(task.verdict || task.proposed_verdict?.snapshot_unavailable) }, "Update summary and reassess"));
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
   const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, "Update task summary"),
+    h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, reassess ? "Update summary and reassess" : "Update task summary"),
       h("p", {}, `${state.judge} proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
-      context.label, h("label", {}, h("span", {}, "After applying the summary"), reassess),
-      task.verdict ? h("p", { class: "muted" }, "This task already has a final verdict. You can update its summary only.") : null,
-      task.proposed_verdict?.snapshot_unavailable ? h("p", { class: "muted" }, "Restore the assessment worktree before requesting reassessment.") : null,
+      context.label,
       comparison, status, h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
   let token = null;
@@ -2241,7 +2245,6 @@ function updateSummaryDialog(task, reload) {
     token = null;
     generated = false;
     context.input.disabled = false;
-    reassess.disabled = false;
     submit.textContent = "Generate again";
   };
   dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
@@ -2257,7 +2260,7 @@ function updateSummaryDialog(task, reload) {
       if (!generated) {
         if (!token) {
           const preview = await projectApi("tasks/summary/preview", { body: {
-            task: task.id, additional_context: context.input.value, reassess: reassess.value === "reassess",
+            task: task.id, additional_context: context.input.value, reassess,
           } });
           const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of task evidence and context. `
             + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
@@ -2268,7 +2271,6 @@ function updateSummaryDialog(task, reload) {
           }
           token = preview.token;
           context.input.disabled = true;
-          reassess.disabled = true;
         }
         status.textContent = `${state.judge} is generating a proposal. This can take a few minutes.`;
         const result = await projectApi("tasks/summary/generate", { body: { task: task.id, token } });
@@ -2294,7 +2296,7 @@ function updateSummaryDialog(task, reload) {
         submit.textContent = "Close";
         status.textContent = result.reassessment_error
           ? `The summary was saved, but reassessment failed: ${result.reassessment_error}. Close this dialog to retry assessment from the task.`
-          : reassess.value === "reassess" ? "The summary was saved. Review the pending verdict proposal in the task." : "The summary was saved.";
+          : reassess ? "The summary was saved. Review the pending verdict proposal in the task." : "The summary was saved.";
         reload();
         refreshChrome();
       }
@@ -2302,7 +2304,7 @@ function updateSummaryDialog(task, reload) {
       if (error.recover === "regenerate") {
         resetProposal();
         comparison.replaceChildren();
-        status.textContent = `${error.message} Select Generate again. Your context and request choice are preserved.`;
+        status.textContent = `${error.message} Select Generate again. Your context is preserved.`;
       } else {
         status.textContent = error.message;
       }

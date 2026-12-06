@@ -268,17 +268,22 @@ class TaskStore(CatalogStore):
             return added.rowcount == 1
 
     def record_review_turn(self, task: str, session: str, turn: str) -> None:
-        """Capture the contents that precede a prompt, once per turn."""
+        """Capture the contents and the review summary revision that precede a prompt.
+
+        This happens once per turn. A task without a summary has revision 0.
+        """
         if self.db.execute(
             "SELECT 1 FROM review_turns WHERE session=? AND turn=?", (session, turn)
         ).fetchone():
             return
         content = self.read_worktree()
+        review = self.latest_review_task(task)
         with self.db:
             self.db.execute(
                 """INSERT OR IGNORE INTO review_turns
-                (task,session,turn,head,committed_tree,tree,tree_without_catalog)
-                VALUES(?,?,?,?,?,?,?)""",
+                (task,session,turn,head,committed_tree,tree,tree_without_catalog,summary_revision)
+                VALUES(?,?,?,?,?,?,?,
+                COALESCE((SELECT revision FROM task_summaries WHERE task=?),0))""",
                 (
                     task,
                     session,
@@ -287,13 +292,28 @@ class TaskStore(CatalogStore):
                     content.committed_tree,
                     content.tree,
                     content.tree_without_excluded,
+                    review,
                 ),
             )
 
+    def summary_updated_in_turn(self, review: str, task: str, session: str) -> bool:
+        """Return whether the summary of a review changed in the latest turn.
+
+        A summary that the agent saved in the turn makes a summary request redundant.
+        A new review has no summary, and an older turn has no recorded revision.
+        """
+        before = self._latest_review_turn(task, session)
+        if before is None or before["summary_revision"] is None:
+            return False
+        row = self.db.execute(
+            "SELECT revision FROM task_summaries WHERE task=?", (review,)
+        ).fetchone()
+        return row is not None and row["revision"] > before["summary_revision"]
+
     def _latest_review_turn(self, task: str, session: str) -> sqlite3.Row | None:
         return self.db.execute(
-            """SELECT h.rowid AS revision,h.turn,r.head,r.committed_tree,r.tree,r.requested
-            FROM host_turns h LEFT JOIN review_turns r ON r.session=h.session AND r.turn=h.turn
+            """SELECT h.rowid AS revision,h.turn,r.head,r.committed_tree,r.tree,r.requested,
+            r.summary_revision FROM host_turns h LEFT JOIN review_turns r ON r.session=h.session AND r.turn=h.turn
             WHERE h.task=? AND h.session=? ORDER BY h.rowid DESC LIMIT 1""",
             (task, session),
         ).fetchone()

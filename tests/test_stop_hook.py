@@ -612,6 +612,54 @@ class ChangeReviewTests(StopHookFixture):
         self.assertNotIn("with the changes from this review", reason)
         self.assertEqual(self.review_store().verdict_proposals(), [])
 
+    def test_a_summary_saved_in_the_turn_skips_the_review_request(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        self.commit()
+        store.update_task_summary("s1", SUMMARY)
+        self.assertEqual(self.stop().stdout, "")
+
+        # The next turn saves no summary, so its commit gets a request.
+        self.prompt(turn="followup", text="Add shipping fees.")
+        (self.main / "shipping.py").write_text("FEE = 3\n")
+        self.commit("Shipping")
+        self.assertEqual(self.requested_review("followup"), "s1")
+
+    def test_a_summary_saved_in_the_turn_skips_the_commit_request(self):
+        self.change()
+        self.prompt()
+        git("-C", str(self.main), "add", "-A")
+        git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
+        self.review_store().update_task_summary("s1", SUMMARY)
+        self.assertEqual(self.stop().stdout, "")
+
+    def test_a_turn_without_a_summary_revision_keeps_the_request(self):
+        store = self.review_store()
+        self.prompt()
+        # A turn of an older store recorded no summary revision.
+        with store.db:
+            store.db.execute("UPDATE review_turns SET summary_revision=NULL")
+        self.change()
+        self.commit()
+        store.update_task_summary("s1", SUMMARY)
+        self.assertEqual(self.requested_review(), "s1")
+
+    def test_an_older_store_gets_the_summary_revision_column(self):
+        self.prompt()
+        db = self.folder / "store.sqlite3"
+        with closing(sqlite3.connect(db)) as conn, conn:
+            conn.execute("ALTER TABLE review_turns DROP COLUMN summary_revision")
+        self.change()
+        self.commit()
+        # The stop opens the store, which adds the column back. The old turn keeps the request.
+        self.assertEqual(self.requested_review(), "s1")
+        with closing(sqlite3.connect(db)) as conn:
+            columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(review_turns)")
+            }
+        self.assertIn("summary_revision", columns)
+
     def test_agents_have_no_verdict_tool(self):
         # The judge agent proposes a verdict only when the user asks for it.
         self.assertNotIn("propose_verdict", self.tools(self.env))

@@ -610,10 +610,12 @@ proposal.status = "rejected";
 proposal.snapshot_unavailable = true;
 const rejectedUnavailable = context.judgeAction(task, () => {});
 const historical = context.proposedVerdict(task);
-task.verdict_history = [{status: "rejected", success: true, evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
+task.proposed_verdict.reason = "The final full run exited 1.";
+const reasoned = context.proposedVerdict(task);
+task.verdict_history = [{status: "rejected", success: true, reason: "Earlier reason.", evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
 const history = context.verdictHistory(task);
 const noHistory = context.verdictHistory({});
-process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, history, noHistory}));
+process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, reasoned, history, noHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -664,6 +666,13 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertEqual(views["history"]["tag"], "details")
         self.assertIn("Decision history (1)", json.dumps(views["history"]))
         self.assertIn("The result was incomplete.", json.dumps(views["history"]))
+        # The deciding reason shows before the evidence, when the judge gave one.
+        self.assertNotIn('"Reason"', json.dumps(views["historical"]))
+        reasoned = json.dumps(views["reasoned"])
+        self.assertLess(
+            reasoned.index("The final full run exited 1."), reasoned.index('"Evidence"')
+        )
+        self.assertIn("Earlier reason.", json.dumps(views["history"]))
         self.assertIsNone(views["noHistory"])
 
     # Projects.
@@ -1995,6 +2004,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 self.assertEqual(store.task_summary("new")["revision"], 1)
             return {
                 "success": True,
+                "reason": "The revised task passed its checks.",
                 "evidence": "The revised task passed.",
                 "check": None,
             }
@@ -2063,7 +2073,12 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         preview = self.api("GET", "tasks/judge?task=new").json()
         with patch(
             "mem_construct.ui.interface.handler.run_judge",
-            return_value={"success": None, "evidence": "No output.", "check": None},
+            return_value={
+                "success": None,
+                "reason": "No check result is available.",
+                "evidence": "No output.",
+                "check": None,
+            },
         ):
             reply = self.api(
                 "POST",
@@ -2084,6 +2099,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             (self.root / "changed-during-judge.py").write_text("changed = True\n")
             return {
                 "success": True,
+                "reason": "The earlier implementation passed its checks.",
                 "evidence": "The earlier implementation passed.",
                 "check": None,
             }
@@ -2592,6 +2608,8 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             task["proposed_verdict"],
             {
                 "success": True,
+                # A proposal saved without a reason, as an earlier version did.
+                "reason": None,
                 "evidence": "Tests pass.",
                 "check": ["make", "test"],
                 "status": "pending",

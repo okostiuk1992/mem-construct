@@ -525,8 +525,8 @@ class SummaryStore(ReportStore):
         """Preserve an assessment and decision inside the caller transaction."""
         self.db.execute(
             """INSERT INTO verdict_history
-            (task,success,evidence,check_command,status,decision_evidence,summary_revision,code_snapshot,turn_revision,root)
-            SELECT p.task,p.success,p.evidence,p.check_command,coalesce(?,p.status),?,c.summary_revision,c.code_snapshot,c.turn_revision,c.root
+            (task,success,evidence,check_command,status,decision_evidence,summary_revision,code_snapshot,turn_revision,root,reason)
+            SELECT p.task,p.success,p.evidence,p.check_command,coalesce(?,p.status),?,c.summary_revision,c.code_snapshot,c.turn_revision,c.root,p.reason
             FROM proposed_outcomes p LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
             (status, decision_evidence, task),
         )

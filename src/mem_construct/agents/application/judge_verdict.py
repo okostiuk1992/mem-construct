@@ -141,7 +141,7 @@ def save_judge_verdict(
     if verdict["success"] is None:
         raise ValueError(
             "The judge found no proof of the result and proposed no verdict. "
-            f"{verdict['evidence']} Record the verdict yourself, "
+            f"{verdict['reason']} {verdict['evidence']} Record the verdict yourself, "
             "or ask again after the checks run."
         )
     store.propose_outcome(
@@ -149,6 +149,7 @@ def save_judge_verdict(
         verdict["success"],
         verdict["evidence"],
         verdict["check"],
+        reason=verdict["reason"],
         assessment_context=assessment_context,
     )
     return {"task": task, **verdict, "status": "pending"}

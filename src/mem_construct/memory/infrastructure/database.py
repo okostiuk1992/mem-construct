@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY REFERENCES tasks(id)
  worked INTEGER NOT NULL CHECK(worked IN (0,1)));
 CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
- status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')));
+ status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')),
+ reason TEXT);
 CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
 CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id),
@@ -84,7 +85,8 @@ CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks
  review TEXT REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
  success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
- decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT);
+ decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT,
+ reason TEXT);
 CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
  session TEXT NOT NULL, turn TEXT NOT NULL, head TEXT NOT NULL, committed_tree TEXT, tree TEXT NOT NULL,
  requested INTEGER NOT NULL DEFAULT 0, tree_without_catalog TEXT, summary_revision INTEGER,
@@ -273,6 +275,20 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(summary_drafts)")}
         if "domain_suggestions" not in columns:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
+
+
+def migrate_verdict_reasons(db: sqlite3.Connection) -> None:
+    """Add the reason of a proposed verdict and of its history.
+
+    An older proposal has none. The inserts name their columns, so an earlier
+    version that still runs keeps working.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        for table in ("proposed_outcomes", "verdict_history"):
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if "reason" not in columns:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN reason TEXT")
 
 
 def migrate_task_summaries(db: sqlite3.Connection) -> None:

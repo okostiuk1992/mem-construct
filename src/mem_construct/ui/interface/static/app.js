@@ -2382,6 +2382,7 @@ function verdictHistory(task) {
     h("ol", {}, task.verdict_history.map((assessment) => h("li", {},
       h("p", {}, tag(assessment.status), ` Proposed ${verdictName(assessment)}`),
       facts([
+        assessment.reason ? ["Reason", assessment.reason] : null,
         ["Assessment evidence", assessment.evidence],
         assessment.check ? ["Check", h("code", {}, shellLine(assessment.check))] : null,
         assessment.decision_evidence ? ["Decision evidence", assessment.decision_evidence] : null,
@@ -2523,6 +2524,7 @@ function proposedVerdict(task) {
           h("code", { title: proposal.code_snapshot }, proposal.code_snapshot.slice(0, 12)))
         : "This older proposal has no recorded revision or code snapshot."],
       !pending ? ["Historical snapshot", "This recorded decision applies to the saved assessment. MemConstruct does not check its current freshness."] : null,
+      proposal.reason ? ["Reason", h("p", {}, proposal.reason)] : null,
       ["Evidence", h("p", {}, proposal.evidence)],
       ["Check", proposal.check
         ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),

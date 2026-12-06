@@ -31,6 +31,8 @@ class ProposedVerdict(TypedDict):
     code_snapshot: str | None
     turn_revision: int | None
     success: bool
+    # None for a proposal from an earlier version, which had no reason.
+    reason: str | None
     evidence: str
     check: list[str] | None
     status: str
@@ -113,6 +115,7 @@ class VerdictStore(SummaryStore):
                 )
         return ProposedVerdict(
             success=bool(row["success"]),
+            reason=row["reason"],
             evidence=row["evidence"],
             check=json.loads(row["check_command"]) if row["check_command"] else None,
             status=row["status"],
@@ -349,6 +352,7 @@ class VerdictStore(SummaryStore):
         evidence: str,
         check: list[str] | None = None,
         *,
+        reason: str | None = None,
         assessment_context: AssessmentContext | None = None,
     ) -> dict[str, object]:
         """Record the verdict that the judge agent proposes for a task.
@@ -402,11 +406,12 @@ class VerdictStore(SummaryStore):
                 if not archived:
                     self._archive_verdict(task, None)
             written = self.db.execute(
-                """INSERT INTO proposed_outcomes(task,success,evidence,check_command)
-                VALUES(?,?,?,?) ON CONFLICT(task) DO UPDATE SET success=excluded.success,
-                evidence=excluded.evidence,check_command=excluded.check_command,status='pending'
+                """INSERT INTO proposed_outcomes(task,success,evidence,check_command,reason)
+                VALUES(?,?,?,?,?) ON CONFLICT(task) DO UPDATE SET success=excluded.success,
+                evidence=excluded.evidence,check_command=excluded.check_command,
+                reason=excluded.reason,status='pending'
                 WHERE proposed_outcomes.status IN ('pending','rejected')""",
-                (task, success, evidence, json.dumps(check) if check else None),
+                (task, success, evidence, json.dumps(check) if check else None, reason),
             )
             if written.rowcount != 1:
                 raise ValueError(

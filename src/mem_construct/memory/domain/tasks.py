@@ -97,3 +97,5 @@ class VerdictHistoryItem(TypedDict):
     code_snapshot: str | None
     turn_revision: int | None
     root: str | None
+    # None for an assessment from an earlier version, which had no reason.
+    reason: str | None

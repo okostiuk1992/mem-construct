@@ -50,7 +50,8 @@ with open(answer, "w") as out:
         out.write(os.environ["FAKE_CODEX_DOMAINS"])
         sys.exit(0)
     out.write(os.environ.get("FAKE_CODEX_ANSWER") or json.dumps(
-        {{"verdict": "pass", "evidence": "make test passed.", "check": ["make", "test"]}}))
+        {{"verdict": "pass", "reason": "The requested change passed make test.",
+          "evidence": "make test passed.", "check": ["make", "test"]}}))
 """
 
 # The fake Claude records its arguments, its folder, and two settings, then prints the
@@ -64,7 +65,8 @@ with open({log!r}, "w") as log:
                "reminder": os.environ.get("MEMORY_SUBMIT_REMINDER"),
                "verdicts": os.environ.get("MEMORY_AGENT_VERDICTS")}}, log)
 print(os.environ.get("FAKE_CLAUDE_REPLY") or json.dumps({{"is_error": False,
-    "structured_output": {{"verdict": "pass", "evidence": "make test passed.",
+    "structured_output": {{"verdict": "pass", "reason": "The requested change passed make test.",
+    "evidence": "make test passed.",
                            "check": ["make", "test"]}}}}))
 """
 
@@ -187,17 +189,26 @@ class JudgeTests(ProjectFixture):
     def test_parse_verdict_refuses_bad_answers(self):
         for text in (
             "not json",
-            '{"verdict": "maybe", "evidence": "x", "check": null}',
-            '{"verdict": "pass", "evidence": " ", "check": null}',
-            '{"verdict": "pass", "evidence": "x", "check": []}',
+            '{"verdict": "maybe", "reason": "r", "evidence": "x", "check": null}',
+            '{"verdict": "pass", "reason": "r", "evidence": " ", "check": null}',
+            '{"verdict": "pass", "reason": "r", "evidence": "x", "check": []}',
+            # A verdict without its deciding reason is refused.
+            '{"verdict": "pass", "evidence": "x", "check": null}',
+            '{"verdict": "pass", "reason": " ", "evidence": "x", "check": null}',
         ):
             with self.assertRaises(RuntimeError, msg=text):
                 parse_verdict(text)
         self.assertEqual(
             parse_verdict(
-                '{"verdict": "fail", "evidence": "Tests fail.", "check": null}'
+                '{"verdict": "fail", "reason": " The suite fails. ", '
+                '"evidence": "Tests fail.", "check": null}'
             ),
-            {"success": False, "evidence": "Tests fail.", "check": None},
+            {
+                "success": False,
+                "reason": "The suite fails.",
+                "evidence": "Tests fail.",
+                "check": None,
+            },
         )
 
     def test_request_saves_a_pending_proposal_and_isolates_codex(self):
@@ -224,6 +235,19 @@ class JudgeTests(ProjectFixture):
 
         with self.assertRaisesRegex(ValueError, "pending proposed verdict"):
             request_verdict_proposal(self.s, "new", self.judge)
+
+    def test_the_reason_stays_with_the_proposal_and_its_history(self):
+        request_verdict_proposal(self.s, "new", self.judge)
+        reason = "The requested change passed make test."
+        [pending] = self.s.verdict_proposals()
+        self.assertEqual(pending["reason"], reason)
+        self.s.decide_verdict("new", "reject")
+        [archived] = self.s.task_verdict_history("new")
+        self.assertEqual((archived["status"], archived["reason"]), ("rejected", reason))
+        # A proposal from an earlier version has no reason.
+        self.s.propose_outcome("new", False, "It fails.")
+        [pending] = self.s.verdict_proposals()
+        self.assertIsNone(pending["reason"])
 
     def test_request_reports_a_failed_or_bad_judge(self):
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
@@ -307,11 +331,18 @@ class JudgeTests(ProjectFixture):
 
     def test_unproven_verdict_proposes_nothing(self):
         answer = json.dumps(
-            {"verdict": "unproven", "evidence": "No check output.", "check": None}
+            {
+                "verdict": "unproven",
+                "reason": "No check result is available.",
+                "evidence": "No check output.",
+                "check": None,
+            }
         )
         self.assertIsNone(parse_verdict(answer)["success"])
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": answer}):
-            with self.assertRaisesRegex(ValueError, "no proof.*No check output"):
+            with self.assertRaisesRegex(
+                ValueError, "no proof.*No check result is available.*No check output"
+            ):
                 request_verdict_proposal(self.s, "new", self.judge)
         self.assertEqual(self.s.verdict_proposals(), [])
         self.assertEqual(self.s.report()["outcomes"]["judged"], 0)

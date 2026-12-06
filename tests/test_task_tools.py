@@ -135,6 +135,7 @@ class TaskToolTests(ProjectFixture):
             )
             return {
                 "success": True,
+                "reason": "The change passed make test.",
                 "evidence": "make test passed.",
                 "check": ["make", "test"],
             }

@@ -5,7 +5,10 @@ from test_store import ProjectFixture
 from test_task_summaries import summary
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import RecordImprovement, RecordChangedError
-from mem_construct.memory.infrastructure.database import migrate_review_versions
+from mem_construct.memory.infrastructure.database import (
+    migrate_judge_reasons,
+    migrate_review_versions,
+)
 
 
 def improvement():
@@ -186,12 +189,15 @@ class RecordImprovementTests(ProjectFixture):
                 "ALTER TABLE record_review_history DROP COLUMN record_snapshot"
             )
             self.s.db.execute("ALTER TABLE proposed_reviews DROP COLUMN record_version")
+            for table in ("proposed_reviews", "record_review_history"):
+                self.s.db.execute(f"ALTER TABLE {table} DROP COLUMN reason")
             self.s.db.execute(
                 "INSERT INTO proposed_reviews VALUES(?,0,'Legacy recommendation.')",
                 (memory,),
             )
         for _ in range(2):
             migrate_review_versions(self.s.db)
+            migrate_judge_reasons(self.s.db)
         candidate = self.s.candidates()[0]
         self.assertIsNone(candidate["proposed_review"]["record_version"])
         self.s.edit(

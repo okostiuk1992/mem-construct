@@ -46,9 +46,10 @@ REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         "decision": {"type": "string", "enum": ["accept", "reject"]},
+        "reason": {"type": "string"},
         "evidence": {"type": "string"},
     },
-    "required": ["decision", "evidence"],
+    "required": ["decision", "reason", "evidence"],
     "additionalProperties": False,
 }
 
@@ -63,6 +64,8 @@ The latest task summary can correct superseded status, but it is not independent
 Do not invent results or infer successful checks from proposed commands.
 Evidence omission is not proof that a check failed. Explain any remaining uncertainty.
 Answer reject when the evidence does not show the claim, the claim contradicts the evidence, or the claim describes only a routine edit.
+In reason, write one sentence that names what decides accept or reject, and why.
+For example: Reject, because the evidence shows one passing run but not that the claim stays true after this task.
 In evidence, write one to three sentences. Name the commands, results, or files that support the decision."""
 
 JUDGE_INSTRUCTIONS = """You judge whether a coding task succeeded. Use only the evidence below.
@@ -93,6 +96,8 @@ class JudgeVerdict(TypedDict):
 
 class JudgeReview(TypedDict):
     accept: bool
+    # What decides accept or reject.
+    reason: str
     evidence: str
 
 
@@ -288,6 +293,14 @@ def reply_evidence(reply: dict) -> str:
     return evidence.strip()
 
 
+def reply_reason(reply: dict) -> str:
+    """Return the stripped reason of a judge reply, clipped. It must not be empty."""
+    reason = reply.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        raise RuntimeError("The judge answer has no reason for its decision.")
+    return clip(reason.strip(), REASON_MAX_CHARS)
+
+
 def parse_verdict(text: str) -> JudgeVerdict:
     """Validate the final message of the judge."""
     reply = load_reply(text)
@@ -298,9 +311,7 @@ def parse_verdict(text: str) -> JudgeVerdict:
     ):
         raise RuntimeError("The judge answer has no pass, fail, or unproven verdict.")
 
-    reason = reply.get("reason")
-    if not isinstance(reason, str) or not reason.strip():
-        raise RuntimeError("The judge answer has no reason for its verdict.")
+    reason = reply_reason(reply)
     evidence = reply_evidence(reply)
     check = reply.get("check")
     if check is not None and (
@@ -312,7 +323,7 @@ def parse_verdict(text: str) -> JudgeVerdict:
 
     return JudgeVerdict(
         success=None if reply["verdict"] == "unproven" else reply["verdict"] == "pass",
-        reason=clip(reason.strip(), REASON_MAX_CHARS),
+        reason=reason,
         evidence=clip(evidence, EVIDENCE_MAX_CHARS),
         check=check,
     )
@@ -323,15 +334,18 @@ def parse_review(text: str) -> JudgeReview:
     reply = load_reply(text)
     if (
         not isinstance(reply, dict)
-        or set(reply) != {"decision", "evidence"}
+        or set(reply) != {"decision", "reason", "evidence"}
         or reply.get("decision") not in ("accept", "reject")
     ):
         raise RuntimeError("The judge answer has no accept or reject decision.")
 
+    reason = reply_reason(reply)
     evidence = reply_evidence(reply)
     if len(evidence) > EVIDENCE_MAX_CHARS:
         raise RuntimeError("The record review evidence exceeds the supported size.")
-    return JudgeReview(accept=reply["decision"] == "accept", evidence=evidence)
+    return JudgeReview(
+        accept=reply["decision"] == "accept", reason=reason, evidence=evidence
+    )
 
 
 def run_judge(judge: JudgeAgent, prompt: str) -> JudgeVerdict:

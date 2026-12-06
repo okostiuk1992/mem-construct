@@ -147,6 +147,7 @@ def save_record_review(
         memory,
         review["accept"],
         review["evidence"],
+        reason=review["reason"],
         expected_version=expected_version,
         record_snapshot=record_snapshot,
     )

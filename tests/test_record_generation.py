@@ -71,7 +71,11 @@ class RecordGenerationTests(ProjectFixture):
         prepared = prepare_record_review(
             self.s, self.memory, "I confirmed the example."
         )
-        answer = {"decision": "accept", "evidence": "The user confirmed the example."}
+        answer = {
+            "decision": "accept",
+            "reason": "The user confirmed the example.",
+            "evidence": "The user confirmed the example.",
+        }
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(answer)}):
             review = run_record_judge(self.judge, prepared.prompt)
         saved = save_record_review(
@@ -91,7 +95,7 @@ class RecordGenerationTests(ProjectFixture):
         saved = save_record_review(
             self.s,
             self.memory,
-            {"accept": True, "evidence": "Old evidence."},
+            {"accept": True, "reason": "Old reason.", "evidence": "Old evidence."},
             expected_version=prepared.record_version,
             record_snapshot=prepared.record_snapshot,
         )
@@ -124,8 +128,8 @@ class RecordGenerationTests(ProjectFixture):
             None,
         )
         for answer in (
-            {"decision": "accept", "evidence": "x", "extra": True},
-            {"decision": "reject", "evidence": "x" * 4001},
+            {"decision": "accept", "reason": "r", "evidence": "x", "extra": True},
+            {"decision": "reject", "reason": "r", "evidence": "x" * 4001},
         ):
             with self.assertRaises(RuntimeError):
                 parse_review(json.dumps(answer))

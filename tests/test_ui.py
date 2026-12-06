@@ -615,7 +615,9 @@ const reasoned = context.proposedVerdict(task);
 task.verdict_history = [{status: "rejected", success: true, reason: "Earlier reason.", evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
 const history = context.verdictHistory(task);
 const noHistory = context.verdictHistory({});
-process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, reasoned, history, noHistory}));
+const review = context.proposedReview({accept: false, stale: false, reason: "No check ran.", evidence: "Review evidence."});
+const reviewHistory = context.reviewHistoryList([{event: "recommendation", accept: true, reason: "The test ran.", evidence: "History evidence.", record_version: null, record_snapshot: null}]);
+process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, reasoned, history, noHistory, review, reviewHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -673,6 +675,13 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
             reasoned.index("The final full run exited 1."), reasoned.index('"Evidence"')
         )
         self.assertIn("Earlier reason.", json.dumps(views["history"]))
+        # A record review shows its reason before its evidence too.
+        for key, reason, evidence in (
+            ("review", "No check ran.", "Review evidence."),
+            ("reviewHistory", "The test ran.", "History evidence."),
+        ):
+            view = json.dumps(views[key])
+            self.assertLess(view.index(reason), view.index(evidence))
         self.assertIsNone(views["noHistory"])
 
     # Projects.
@@ -2375,6 +2384,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 "mem_construct.ui.interface.handler.run_record_judge",
                 return_value={
                     "accept": accept,
+                    "reason": "The supplied evidence decides it.",
                     "evidence": "Checked supplied evidence.",
                 },
             ) as judge:
@@ -2416,7 +2426,11 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         def concurrent_edit(codex, prompt):
             with self.server.open_store(self.digest, vectors=False) as store:
                 store.edit(memory, "scope", scopes=["s"])
-            return {"accept": True, "evidence": "Earlier evidence supported the claim."}
+            return {
+                "accept": True,
+                "reason": "The earlier evidence supported the claim.",
+                "evidence": "Earlier evidence supported the claim.",
+            }
 
         with patch(
             "mem_construct.ui.interface.handler.run_record_judge",
@@ -2527,7 +2541,9 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         codex.chmod(0o700)
         memory = self.s.submit("new", "A claim that waits.", "Seen in a test.")["id"]
         other = self.s.submit("new", "Another claim.", "Seen in a test.")["id"]
-        answer = json.dumps({"decision": "accept", "evidence": "The test ran."})
+        answer = json.dumps(
+            {"decision": "accept", "reason": "A test ran.", "evidence": "The test ran."}
+        )
         env = {"MEMORY_JUDGE_CODEX": str(codex), "FAKE_CODEX_ANSWER": answer}
         with patch.dict(os.environ, env):
             preview = self.api("GET", f"records/{memory}/judge").json()

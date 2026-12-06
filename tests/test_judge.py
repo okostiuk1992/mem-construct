@@ -362,7 +362,13 @@ class JudgeTests(ProjectFixture):
 
     def test_record_judge_proposes_a_review_that_changes_no_record(self):
         memory = self.submit_candidate()
-        answer = json.dumps({"decision": "reject", "evidence": "No test ran."})
+        answer = json.dumps(
+            {
+                "decision": "reject",
+                "reason": "No observed check supports the claim.",
+                "evidence": "No test ran.",
+            }
+        )
         prompt = build_record_judge_prompt(self.s, memory)
         for part in (
             "Claim:\nThe refund export rounds each amount to cents.",
@@ -378,6 +384,12 @@ class JudgeTests(ProjectFixture):
         saved_review = save_record_review(self.s, memory, review)
         self.assertFalse(saved_review["accept"])
         self.assertEqual(saved_review["evidence"], "No test ran.")
+        # The reason stays with the recommendation and its history.
+        reason = "No observed check supports the claim."
+        self.assertEqual(saved_review["reason"], reason)
+        [candidate] = self.s.candidates()
+        self.assertEqual(candidate["proposed_review"]["reason"], reason)
+        self.assertEqual(candidate["review_history"][-1]["reason"], reason)
         [candidate] = self.s.candidates()
         self.assertEqual(candidate["status"], "candidate")
         self.assertEqual(candidate["proposed_review"]["accept"], review["accept"])
@@ -408,8 +420,14 @@ class JudgeTests(ProjectFixture):
 
         for text, problem in (
             ("no", "JSON"),
-            ('{"decision": "maybe", "evidence": "x"}', "accept or reject"),
-            ('{"decision": "accept", "evidence": " "}', "no evidence"),
+            (
+                '{"decision": "maybe", "reason": "r", "evidence": "x"}',
+                "accept or reject",
+            ),
+            ('{"decision": "accept", "reason": "r", "evidence": " "}', "no evidence"),
+            # A review without its deciding reason is refused.
+            ('{"decision": "accept", "evidence": "x"}', "accept or reject"),
+            ('{"decision": "accept", "reason": " ", "evidence": "x"}', "no reason"),
         ):
             with self.assertRaisesRegex(RuntimeError, problem):
                 parse_review(text)

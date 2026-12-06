@@ -100,6 +100,8 @@ class ProposedReview(TypedDict):
     record_version: str | None
     stale: bool
     accept: bool
+    # None for a recommendation from an earlier version, which had no reason.
+    reason: str | None
     evidence: str
 
 
@@ -286,6 +288,7 @@ class RecordStore(TaskStore):
         version = proposal["record_version"]
         return ProposedReview(
             accept=bool(proposal["accept"]),
+            reason=proposal["reason"],
             evidence=proposal["evidence"],
             record_version=version,
             stale=version is not None and version != record["record_version"],
@@ -308,8 +311,8 @@ class RecordStore(TaskStore):
 
     def _archive_legacy_review(self, memory: int) -> None:
         self.db.execute(
-            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
-            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot FROM proposed_reviews
+            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason)
+            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot,reason FROM proposed_reviews
             WHERE memory=? AND NOT EXISTS(SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation')""",
             (memory, memory),
         )
@@ -1027,6 +1030,7 @@ class RecordStore(TaskStore):
         accept: bool,
         evidence: str,
         *,
+        reason: str | None = None,
         expected_version: str | None = None,
         record_snapshot: RecordSnapshot | None = None,
     ) -> ProposedReview:
@@ -1065,9 +1069,9 @@ class RecordStore(TaskStore):
             ).fetchone()
             if not archived:
                 self.db.execute(
-                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot)
-                    VALUES(?,'recommendation',?,?,?,?)""",
-                    (memory, accept, evidence, version, serialized),
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason)
+                    VALUES(?,'recommendation',?,?,?,?,?)""",
+                    (memory, accept, evidence, version, serialized, reason),
                 )
             previous = self.db.execute(
                 "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
@@ -1082,11 +1086,17 @@ class RecordStore(TaskStore):
                 retained["retained_current"] = True
                 return retained
             self.db.execute(
-                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot) VALUES(?,?,?,?,?)
+                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot,reason)
+                VALUES(?,?,?,?,?,?)
                 ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,evidence=excluded.evidence,
-                record_version=excluded.record_version,record_snapshot=excluded.record_snapshot""",
-                (memory, accept, evidence, version, serialized),
+                record_version=excluded.record_version,record_snapshot=excluded.record_snapshot,
+                reason=excluded.reason""",
+                (memory, accept, evidence, version, serialized, reason),
             )
             return ProposedReview(
-                accept=accept, evidence=evidence, record_version=version, stale=late
+                accept=accept,
+                reason=reason,
+                evidence=evidence,
+                record_version=version,
+                stale=late,
             )

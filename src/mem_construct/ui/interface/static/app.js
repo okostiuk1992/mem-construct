@@ -653,6 +653,7 @@ function proposedReview(proposal) {
   return h("div", { class: "section-disclosure card-body" },
     h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? `Earlier ${state.judge} recommendation` : `${state.judge} recommendation`),
       tag(proposal.accept ? "Accept" : "Reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten")),
+    proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), proposal.reason) : null,
     h("p", {}, proposal.evidence),
     h("p", { class: "muted" }, proposal.stale
       ? `The candidate changed after this review. Ask ${state.judge} to review the current version, or verify it independently.`
@@ -680,6 +681,7 @@ function reviewHistoryList(entries) {
   return h("ol", {}, entries.map((entry) => h("li", {},
       h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${entry.accept ? "accept" : "reject"}`
         : entry.event === "accepted" ? "Record accepted" : "Record rejected"),
+      entry.reason ? h("p", {}, h("strong", {}, "Reason: "), entry.reason) : null,
       h("p", {}, entry.evidence),
       h("small", { class: "muted" }, entry.record_version ? `Record version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
       entry.record_snapshot ? h("details", {}, h("summary", {}, "Assessed content"), assessedRecordContent(entry.record_snapshot))

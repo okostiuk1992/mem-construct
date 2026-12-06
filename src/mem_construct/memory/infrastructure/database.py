@@ -52,9 +52,11 @@ CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES ta
  status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')),
  reason TEXT);
 CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
- accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
+ accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT,
+ reason TEXT);
 CREATE TABLE IF NOT EXISTS record_review_history(seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id),
- event TEXT NOT NULL, accept INTEGER, evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT);
+ event TEXT NOT NULL, accept INTEGER, evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT,
+ reason TEXT);
 CREATE TABLE IF NOT EXISTS task_worktrees(task TEXT PRIMARY KEY REFERENCES tasks(id), root TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS task_domains(task TEXT PRIMARY KEY REFERENCES tasks(id),
  domains TEXT NOT NULL, catalog_version TEXT);
@@ -277,15 +279,20 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
 
 
-def migrate_verdict_reasons(db: sqlite3.Connection) -> None:
-    """Add the reason of a proposed verdict and of its history.
+def migrate_judge_reasons(db: sqlite3.Connection) -> None:
+    """Add the reason of a judge verdict, a record review, and their history.
 
     An older proposal has none. The inserts name their columns, so an earlier
     version that still runs keeps working.
     """
     with db:
         db.execute("BEGIN IMMEDIATE")
-        for table in ("proposed_outcomes", "verdict_history"):
+        for table in (
+            "proposed_outcomes",
+            "verdict_history",
+            "proposed_reviews",
+            "record_review_history",
+        ):
             columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
             if "reason" not in columns:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN reason TEXT")

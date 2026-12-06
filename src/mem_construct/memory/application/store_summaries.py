@@ -63,7 +63,9 @@ class SummaryStore(ReportStore):
         if before is None or before["summary_revision"] is None:
             return False
         row = self.db.execute(
-            "SELECT revision,head FROM task_summaries WHERE task=?", (review,)
+            """SELECT s.revision,h.head FROM task_summaries s
+            LEFT JOIN summary_heads h ON h.task=s.task WHERE s.task=?""",
+            (review,),
         ).fetchone()
         if row is None or row["revision"] <= before["summary_revision"]:
             return False
@@ -159,15 +161,22 @@ class SummaryStore(ReportStore):
                 raise ValueError(
                     f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
                 )
-            self.db.execute(
-                """INSERT INTO task_summaries(task,revision,content,covered_turn,head)
-                VALUES(?,1,?,?,?) ON CONFLICT(task)
+            saved = self.db.execute(
+                """INSERT INTO task_summaries(task,revision,content,covered_turn)
+                VALUES(?,1,?,?) ON CONFLICT(task)
                 DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
-                covered_turn=excluded.covered_turn, head=excluded.head
+                covered_turn=excluded.covered_turn
                 WHERE task_summaries.content!=excluded.content
                 OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
-                (task, content, covered_turn, head),
+                (task, content, covered_turn),
             )
+            # A new revision gets the current HEAD. Without one, it gets no stale HEAD.
+            if saved.rowcount:
+                self.db.execute("DELETE FROM summary_heads WHERE task=?", (task,))
+                if head is not None:
+                    self.db.execute(
+                        "INSERT INTO summary_heads VALUES(?,?)", (task, head)
+                    )
             if supersede_pending:
                 self._supersede_pending_verdict(task)
             result = self.task_summary(task)

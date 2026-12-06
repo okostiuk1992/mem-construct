@@ -64,7 +64,11 @@ CREATE TABLE IF NOT EXISTS domain_reviews(task TEXT PRIMARY KEY REFERENCES tasks
  status TEXT NOT NULL CHECK(status IN ('differs','failed')), suggestions TEXT NOT NULL,
  error TEXT, catalog_version TEXT NOT NULL, checked REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS task_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id),
- revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT, head TEXT);
+ revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT);
+-- The HEAD of the task worktree when its summary was saved. A separate table keeps the
+-- positional summary insert of earlier versions working while they still run.
+CREATE TABLE IF NOT EXISTS summary_heads(task TEXT PRIMARY KEY REFERENCES tasks(id),
+ head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
  task TEXT NOT NULL REFERENCES tasks(id), title TEXT NOT NULL, evidence TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('passed','partial','blocked')),
@@ -272,15 +276,20 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
 
 
 def migrate_task_summaries(db: sqlite3.Connection) -> None:
-    """Add the HEAD of the task worktree when the summary was saved.
+    """Move a head column of task_summaries to summary_heads.
 
-    An older summary has none.
+    One version added that column. An earlier version that still runs inserts
+    summaries by position, and the extra column breaks that insert.
     """
     with db:
         db.execute("BEGIN IMMEDIATE")
         columns = {row[1] for row in db.execute("PRAGMA table_info(task_summaries)")}
-        if "head" not in columns:
-            db.execute("ALTER TABLE task_summaries ADD COLUMN head TEXT")
+        if "head" in columns:
+            db.execute(
+                """INSERT OR IGNORE INTO summary_heads
+                SELECT task,head FROM task_summaries WHERE head IS NOT NULL"""
+            )
+            db.execute("ALTER TABLE task_summaries DROP COLUMN head")
 
 
 def migrate_review_turns(db: sqlite3.Connection) -> None:

@@ -225,33 +225,57 @@ class TaskSummaryTests(ProjectFixture):
                 [{"id": "b", "reason": "Billing."}],
             )
 
-    def test_older_task_summaries_get_a_head_column(self):
+    def test_a_summary_head_column_moves_to_its_own_table(self):
+        subprocess.run(
+            ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+            + ["commit", "--allow-empty", "-qm", "First"],
+            check=True,
+        )
         self.s.update_task_summary("old", summary())
-        self.s.db.execute("ALTER TABLE task_summaries DROP COLUMN head")
+        head = self.s.head()
+        # One version kept the HEAD in a column of task_summaries.
+        with self.s.db:
+            self.s.db.execute("DELETE FROM summary_heads")
+            self.s.db.execute("ALTER TABLE task_summaries ADD COLUMN head TEXT")
+            self.s.db.execute("UPDATE task_summaries SET head=?", (head,))
         with closing(Store(self.root, vectors=False)) as reopened:
-            row = reopened.db.execute(
-                "SELECT revision,head FROM task_summaries WHERE task='old'"
+            columns = {
+                row[1]
+                for row in reopened.db.execute("PRAGMA table_info(task_summaries)")
+            }
+            self.assertNotIn("head", columns)
+            moved = reopened.db.execute(
+                "SELECT head FROM summary_heads WHERE task='old'"
             ).fetchone()
-            # An older summary keeps its revision and has no HEAD.
-            self.assertEqual((row["revision"], row["head"]), (1, None))
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(self.root),
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@t",
-                ]
-                + ["commit", "--allow-empty", "-qm", "First"],
-                check=True,
-            )
-            reopened.update_task_summary("old", {**summary(), "title": "Newer"})
-            row = reopened.db.execute(
-                "SELECT head FROM task_summaries WHERE task='old'"
-            ).fetchone()
-            self.assertEqual(row["head"], reopened.head())
+            self.assertEqual(moved["head"], head)
+            # An earlier version that still runs inserts a summary by position.
+            with reopened.db:
+                reopened.db.execute(
+                    "INSERT INTO task_summaries VALUES('new',1,?,NULL)",
+                    (json.dumps(summary()),),
+                )
+            self.assertEqual(reopened.task_summary("new")["revision"], 1)
+
+    def test_a_new_summary_revision_replaces_its_head(self):
+        self.s.update_task_summary("old", summary())
+        # The fixture repository has no commit, so the summary has no HEAD.
+        self.assertIsNone(
+            self.s.db.execute("SELECT head FROM summary_heads").fetchone()
+        )
+        subprocess.run(
+            ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+            + ["commit", "--allow-empty", "-qm", "First"],
+            check=True,
+        )
+        self.s.update_task_summary("old", {**summary(), "title": "Newer"})
+        row = self.s.db.execute(
+            "SELECT head FROM summary_heads WHERE task='old'"
+        ).fetchone()
+        self.assertEqual(row["head"], self.s.head())
+        # A deletion removes the HEAD with the summary.
+        self.assertIn(
+            "summary_heads", self.s.task_deletion_preview("old")["owned_counts"]
+        )
 
     def test_older_task_domains_get_a_catalog_version_column(self):
         self.s.db.executescript(

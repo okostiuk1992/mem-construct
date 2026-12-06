@@ -37,7 +37,7 @@ set -o pipefail; base=$(git merge-base origin/main HEAD) && git diff "$base" -- 
 set -o pipefail; base=$(git merge-base origin/main HEAD) && git diff "$base" -- <paths> | claude -p "$prompt" --no-session-persistence --settings '{"disableAllHooks":true}' --model claude-opus-5-5 --effort high --permission-mode plan --tools "Read,Grep,Glob" --strict-mcp-config
 ```
 
-Keep the prompt immediately after `-p`. Both commands disable hooks and the memory MCP server, which write state.
+Keep the prompt immediately after `-p`. Both commands disable unmanaged hooks and the memory MCP server, which can write state.
 The prompt states the agreed scope and lists new untracked files for the reviewer to read.
 It asks the reviewer to confirm that it read the diff and each listed file.
 It asks for one read-only pass without file changes, state changes, or delegation.

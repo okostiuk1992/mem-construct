@@ -605,6 +605,7 @@ proposal.stale = false;
 const fresh = context.verdictForm(task, () => {});
 const recorded = context.verdictForm({id: "task", verdict: {success: true, evidence: "Checked."}}, () => {});
 const unrecorded = context.verdictForm({id: "task", verdict: null}, () => {});
+const actions = context.taskActions({id: "task", verdict: null, proposed_verdict: null, dismissed: false}, () => {});
 proposal.status = "rejected";
 proposal.snapshot_unavailable = true;
 const rejectedUnavailable = context.judgeAction(task, () => {});
@@ -612,7 +613,7 @@ const historical = context.proposedVerdict(task);
 task.verdict_history = [{status: "rejected", success: true, evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
 const history = context.verdictHistory(task);
 const noHistory = context.verdictHistory({});
-process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, rejectedUnavailable, historical, history, noHistory}));
+process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, history, noHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -646,8 +647,14 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         unrecorded = json.dumps(views["unrecorded"])
         self.assertIn('"Pass"', unrecorded)
         self.assertNotIn("Update evidence", unrecorded)
+        # The judge agent is the first verdict action of a task without a verdict.
+        self.assertIn("Assess with Codex", unrecorded)
+        # Dismiss acts on the task, so it sits with the task actions, not the verdict.
+        for verdict_view in (unavailable, available, fresh, recorded, unrecorded):
+            self.assertNotIn("Dismiss task", verdict_view)
+        self.assertIn("Dismiss task", json.dumps(views["actions"]))
         rejected = views["rejectedUnavailable"]
-        self.assertTrue(rejected["children"][0]["attrs"]["disabled"])
+        self.assertTrue(rejected[0]["attrs"]["disabled"])
         self.assertIn("Restore the assessment worktree", json.dumps(rejected))
         self.assertNotIn("You can still reject", json.dumps(rejected))
         self.assertNotIn("Request a new assessment", json.dumps(views["historical"]))

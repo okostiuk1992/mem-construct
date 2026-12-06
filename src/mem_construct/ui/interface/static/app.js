@@ -2106,12 +2106,11 @@ function taskDetail(task, reload) {
   return h("div", { class: "detail-content" },
     taskSummary(task),
     summaryDraft(task, reload),
-    summaryActions(task, reload),
+    taskActions(task, reload),
     producedMemories(task.id),
     stale ? verdict : null,
     proposal || !history ? proposedVerdict(task) : null,
     stale ? null : verdict,
-    stale ? null : judgeAction(task, reload),
     history,
     task.milestones?.length ? h("details", { class: "section-disclosure" },
       h("summary", {}, `Milestone assessments (${task.milestones.length})`), taskMilestones(task)) : null,
@@ -2215,14 +2214,30 @@ function summaryDraft(task, reload) {
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }
 
-// A final verdict or a lost assessment worktree blocks a reassessment, not a summary update.
-function summaryActions(task, reload) {
+// The actions on the task as a whole. A final verdict or a lost assessment worktree
+// blocks a reassessment, not a summary update.
+function taskActions(task, reload) {
   const blocked = task.verdict ? "This task already has a final verdict. You can update its summary only."
     : task.proposed_verdict?.snapshot_unavailable ? "Restore the assessment worktree before requesting reassessment." : null;
   return h("div", { class: "actions" },
     h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload, false) }, "Update summary"),
     h("button", { type: "button", disabled: Boolean(blocked), onclick: () => updateSummaryDialog(task, reload, true) }, "Update and reassess"),
-    blocked ? h("span", { class: "muted" }, blocked) : null);
+    blocked ? h("span", { class: "muted" }, blocked) : null,
+    h("span", { class: "spacer" }), dismissButton(task, reload));
+}
+
+function dismissButton(task, reload) {
+  return h("button", {
+    type: "button",
+    class: "quiet",
+    onclick: (event) => act(event.currentTarget, async () => {
+      await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
+      if (task.dismissed) { state.taskFilter = "all"; }
+      say(task.dismissed ? "Task restored to Current." : "Task moved to Dismissed.");
+      refreshChrome();
+      await reload();
+    }),
+  }, task.dismissed ? "Restore" : "Dismiss task");
 }
 
 function updateSummaryDialog(task, reload, reassess) {
@@ -2412,18 +2427,6 @@ function verdictForm(task, reload) {
     refreshChrome();
     return reload();
   });
-  const dismiss = h("button", {
-    type: "button",
-    class: "quiet",
-    onclick: (event) => act(event.currentTarget, async () => {
-      await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: !task.dismissed } });
-      if (task.dismissed) { state.taskFilter = "all"; }
-      say(task.dismissed ? "Task restored to Current." : "Task moved to Dismissed.");
-      refreshChrome();
-      await reload();
-    }),
-  }, task.dismissed ? "Restore" : "Dismiss task");
-
   if (proposal?.stale) {
     const unavailable = proposal.snapshot_unavailable;
     const reassess = unavailable ? null : judgeAction(task, reload);
@@ -2436,8 +2439,7 @@ function verdictForm(task, reload) {
       h("p", {}, "To use your own evidence, reject the proposal and enter your verdict."),
       h("div", { class: "actions" },
         reassess,
-        h("button", { type: "button", class: reassess ? null : "primary", onclick: decide("reject") }, "Reject and enter verdict"),
-        h("span", { class: "spacer" }), dismiss));
+        h("button", { type: "button", class: reassess ? null : "primary", onclick: decide("reject") }, "Reject and enter verdict")));
   }
 
   let buttons;
@@ -2458,8 +2460,10 @@ function verdictForm(task, reload) {
       h("button", { type: "button", onclick: record(opposite) }, `Change to ${opposite}`),
     ];
   } else {
+    // The judge agent is the usual way to a verdict. Pass and Fail record your own.
     buttons = [
-      h("button", { type: "button", class: "primary", onclick: record("pass") }, "Pass"),
+      judgeAction(task, reload),
+      h("button", { type: "button", onclick: record("pass") }, "Pass"),
       h("button", { type: "button", onclick: record("fail") }, "Fail"),
     ];
   }
@@ -2469,7 +2473,7 @@ function verdictForm(task, reload) {
         !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null),
       h("p", { class: "muted" }, "Verify any proposed memories separately in Memory review.")),
     evidence.label,
-    h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss));
+    h("div", { class: "actions" }, buttons));
 }
 
 // The judge agent rates a task on request. Its verdict waits as a proposal for your decision.
@@ -2498,18 +2502,19 @@ function judgeAction(task, reload) {
   if (proposal?.stale) {
     return h("button", { type: "button", class: "primary", onclick: request }, `Reassess with ${state.judge}`);
   }
-  return h("div", { class: "actions" },
-    h("button", { type: "button", disabled: snapshotUnavailable, onclick: request }, `Ask ${state.judge} for a verdict`),
-    snapshotUnavailable ? h("p", { class: "muted" }, "Restore the assessment worktree and refresh this page to request a new assessment.") : null);
+  return [
+    h("button", { type: "button", class: "primary", disabled: snapshotUnavailable, onclick: request }, `Assess with ${state.judge}`),
+    snapshotUnavailable ? h("span", { class: "muted" }, "Restore the assessment worktree and refresh this page to request a new assessment.") : null,
+  ];
 }
 
-// A verdict that an agent proposed counts only after the user confirms or changes it.
+// A proposed verdict counts only after the user confirms or changes it.
 function proposedVerdict(task) {
   const proposal = task.proposed_verdict;
   if (!proposal) return null;
   const pending = proposal.status === "pending";
   return h("div", { class: pending && !proposal.stale ? "card inset current" : "card inset" },
-    h("div", { class: "card-head" }, h("h3", {}, "Proposed by an agent"),
+    h("div", { class: "card-head" }, h("h3", {}, "Proposed verdict"),
       h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""),
         pending && proposal.stale ? tag("stale", "candidate") : null)),
     facts([

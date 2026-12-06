@@ -332,6 +332,9 @@ memc outcome TASK pass 'All settlement checks passed.'
 ### Task and review history
 
 Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
+The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
+**Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
 **Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.
 **Restore** returns a dismissed task to **Current** with its existing verdict.
 

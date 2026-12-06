@@ -15,7 +15,7 @@ from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
 from mem_construct.workspace.infrastructure.project import store_exists
 from mem_construct.workspace.infrastructure.settings import (
-    agent_verdicts_setting,
+    change_reviews_setting,
     apply_settings,
     domain_proposals_setting,
     submit_reminder_setting,
@@ -104,14 +104,15 @@ def submit_reminder(task: str) -> str:
     )
 
 
-def verdict_request(task: str) -> str:
-    """Ask for a verdict on the new or revised change set. The user decides whether it counts."""
+def review_summary_request(task: str) -> str:
+    """Ask for a summary of the new or revised change set.
+
+    The judge agent assesses the review later, when the user asks for it.
+    """
     return (
         f"Before you stop, update the summary for task {task} with the changes from this review. "
-        "Prefer an independent subagent that reads the diff, the test output, and the requirements. Call the "
-        f"{SERVER} propose_verdict tool once with task {task}, pass or fail, the evidence, "
-        "and the test command as check if a test proves it. If the task is not complete, "
-        "propose fail."
+        "Give the tests or commands that you ran and their results. Do not judge whether "
+        "the task succeeded. The user asks for that assessment."
     )
 
 
@@ -119,8 +120,7 @@ def commit_summary_request(task: str) -> str:
     """Ask for a summary that records the commits of this turn."""
     return (
         f"Before you stop, update the summary for task {task} with the commits of this "
-        "turn. Give the commit subjects and whether you pushed them. Do not propose a "
-        "verdict again unless the code changed."
+        "turn. Give the commit subjects and whether you pushed them."
     )
 
 
@@ -323,14 +323,14 @@ def hook(request: object, *, host: str = "codex") -> str:
 
     # Check the setting before any write, so a bad value skips the whole prompt.
     ask_aliases = domain_proposals_setting()
-    ask_verdict = agent_verdicts_setting()
+    review_changes = change_reviews_setting()
     store = Store(project)
     store.start(task, prompt)
     store.record_host_turn(
         task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
     )
 
-    if ask_verdict:
+    if review_changes:
         store.record_review_turn(task, payload["session_id"], payload["turn_id"])
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
@@ -353,7 +353,7 @@ def hook(request: object, *, host: str = "codex") -> str:
 def stop_hook(request: object, *, host: str = "codex") -> str | None:
     """Return the reason to keep the agent working, or None to let it stop.
 
-    The submit reminder goes once per task. A verdict request follows a turn that
+    The submit reminder goes once per task. A summary request follows a turn that
     commits changed contents. The hook asks nothing in a continuation that a stop hook
     started. When the turn ends, a push in it starts the summary draft.
     """
@@ -385,10 +385,10 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
 def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
     """Return the requests for the agent at the end of a turn, or None."""
     ask_submit = submit_reminder_setting()
-    ask_verdict = agent_verdicts_setting()
+    review_changes = change_reviews_setting()
     # One read of the contents serves the change check and the review claim.
-    # Without verdict requests, the status of the worktree is enough.
-    content = store.read_worktree() if ask_verdict else None
+    # Without change reviews, the status of the worktree is enough.
+    content = store.read_worktree() if review_changes else None
     # A task that committed its work leaves a clean worktree, so check commits too.
     worked = store.has_task_commits(task) or store.has_task_changes(
         task, payload["session_id"], content
@@ -407,7 +407,7 @@ def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
             task, payload["session_id"], payload["turn_id"], content
         )
         if review is not None:
-            reasons.append(verdict_request(review))
+            reasons.append(review_summary_request(review))
         else:
             committed = store.claim_commit_summary(
                 task, payload["session_id"], payload["turn_id"]

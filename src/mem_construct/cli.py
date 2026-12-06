@@ -296,7 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "verdicts",
-        description="Review the verdicts that agents proposed. Request runs the judge "
+        description="Review the verdicts that the judge agent proposed. Request runs the judge "
         "agent on a task and saves its verdict as a proposal. Confirm or change records "
         "a verdict, which trains the recall policy. Reject records none.",
     )

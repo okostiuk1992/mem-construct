@@ -165,7 +165,7 @@ class StopHookTests(StopHookFixture):
         self.commit()
         reason = json.loads(self.stop(env=self.env).stdout)["reason"]
         self.assertIn("submit tool", reason)
-        self.assertIn("propose_verdict tool", reason)
+        self.assertIn("with the changes from this review", reason)
 
         off = {
             **self.env,
@@ -317,7 +317,7 @@ class StopHookInstallTests(RepositoryFixture):
         self.assertEqual(self.hooks(settings), {"Stop": [user_stop]})
 
 
-class AgentVerdictTests(StopHookFixture):
+class ChangeReviewTests(StopHookFixture):
     def setUp(self):
         super().setUp()
         self.on = {
@@ -326,7 +326,7 @@ class AgentVerdictTests(StopHookFixture):
             "MEMORY_SUBMIT_REMINDER": "off",
         }
 
-    def tools(self, env, calls=()):
+    def tools(self, env):
         async def exercise():
             server = StdioServerParameters(
                 command=sys.executable,
@@ -338,23 +338,23 @@ class AgentVerdictTests(StopHookFixture):
                 ClientSession(*streams) as client,
             ):
                 await client.initialize()
-                names = {t.name for t in (await client.list_tools()).tools}
-                replies = []
-                for args in calls:
-                    reply = await client.call_tool("propose_verdict", args)
-                    replies.append((reply.isError, reply.content[0].text))
-                return names, replies
+                return {t.name for t in (await client.list_tools()).tools}
 
         return asyncio.run(exercise())
 
-    def test_asks_once_for_a_verdict_after_a_commit(self):
+    def test_asks_once_for_a_review_summary_after_a_commit(self):
         self.prompt()
         self.change()
-        # A change without a commit requests no verdict.
+        # A change without a commit requests no summary.
         self.assertEqual(self.stop().stdout, "")
         self.commit()
         reply = json.loads(self.stop().stdout)
-        self.assertIn("propose_verdict tool once with task s1", reply["reason"])
+        self.assertIn(
+            "update the summary for task s1 with the changes from this review",
+            reply["reason"],
+        )
+        # The agent does not judge its own work.
+        self.assertNotIn("verdict", reply["reason"])
         self.assertNotIn("submit tool", reply["reason"])
         self.assertEqual(self.stop().stdout, "")
 
@@ -365,19 +365,11 @@ class AgentVerdictTests(StopHookFixture):
         self.commit()
         reason = json.loads(self.stop(env=both).stdout)["reason"]
         self.assertIn("submit tool", reason)
-        self.assertIn("propose_verdict tool", reason)
+        self.assertIn("with the changes from this review", reason)
 
     def test_no_request_for_a_task_with_a_proposal(self):
         self.prompt()
-        names, replies = self.tools(
-            self.on,
-            [
-                {"task": "s1", "verdict": "pass", "evidence": "Tests pass."},
-                {"task": "s1", "verdict": "maybe", "evidence": "Unsure."},
-            ],
-        )
-        self.assertIn("propose_verdict", names)
-        self.assertEqual([error for error, _ in replies], [False, True])
+        self.review_store().propose_outcome("s1", True, "Tests pass.")
         self.change()
         self.assertEqual(self.stop().stdout, "")
 
@@ -393,8 +385,8 @@ class AgentVerdictTests(StopHookFixture):
         self.assertEqual(reply["decision"], "block")
         return (
             reply["reason"]
-            .split("propose_verdict tool once with task ", 1)[1]
-            .split(",")[0]
+            .split("update the summary for task ", 1)[1]
+            .split(" with the changes from this review")[0]
         )
 
     def test_refinement_updates_one_review_and_commit_and_push_keep_it_actionable(self):
@@ -496,17 +488,7 @@ class AgentVerdictTests(StopHookFixture):
         self.commit("Shipping")
         self.assertEqual(self.requested_review("followup"), original)
         self.assertTrue(store.verdict_proposals()[0]["stale"])
-        _, [reply] = self.tools(
-            self.on,
-            [
-                {
-                    "task": original,
-                    "verdict": "pass",
-                    "evidence": "Billing and shipping checks pass.",
-                }
-            ],
-        )
-        self.assertFalse(reply[0], reply[1])
+        store.propose_outcome(original, True, "Billing and shipping checks pass.")
         [item] = store.task_list()
         self.assertEqual(item["id"], original)
         proposal = item["proposed_verdict"]
@@ -592,7 +574,9 @@ class AgentVerdictTests(StopHookFixture):
         self.change()
         self.commit()
         run = self.stop(env={**self.on, "MEMORY_SUMMARY_ON_PUSH": "yes"})
-        self.assertIn("propose_verdict tool once", json.loads(run.stdout)["reason"])
+        self.assertIn(
+            "with the changes from this review", json.loads(run.stdout)["reason"]
+        )
 
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()
@@ -625,14 +609,13 @@ class AgentVerdictTests(StopHookFixture):
         git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
         reason = json.loads(self.stop().stdout)["reason"]
         self.assertIn("with the commits of this turn", reason)
-        self.assertNotIn("propose_verdict tool once", reason)
+        self.assertNotIn("with the changes from this review", reason)
         self.assertEqual(self.review_store().verdict_proposals(), [])
 
-    def test_the_tool_is_on_by_default_and_can_be_off(self):
-        names, _ = self.tools(self.env)
-        self.assertIn("propose_verdict", names)
-        names, _ = self.tools({**self.env, "MEMORY_AGENT_VERDICTS": "off"})
-        self.assertNotIn("propose_verdict", names)
+    def test_agents_have_no_verdict_tool(self):
+        # The judge agent proposes a verdict only when the user asks for it.
+        self.assertNotIn("propose_verdict", self.tools(self.env))
+        self.assertNotIn("propose_verdict", self.tools(self.on))
 
 
 class ChangedFilesLabelTests(StopHookFixture):

@@ -499,7 +499,6 @@ class RepositoryInstallTests(RepositoryFixture):
             server["tools"],
             {
                 "update_task_summary": {"approval_mode": "approve"},
-                "propose_verdict": {"approval_mode": "approve"},
             },
         )
         self.assertEqual(json.loads(standalone.read_text())["hooks"], {"Stop": []})
@@ -1570,14 +1569,12 @@ class AliasProposalTests(RepositoryFixture):
             names, _ = self.mcp_tools([])
         finally:
             self.env = saved
-        # MEMORY_AGENT_VERDICTS is on by default, so propose_verdict stays.
         self.assertEqual(
             names,
             {
                 "recall",
                 "submit",
                 "inspect",
-                "propose_verdict",
                 "update_task_summary",
                 "get_task_summary",
                 "record_milestone",

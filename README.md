@@ -159,15 +159,15 @@ The hook sends the request at most once for each task. It sends it only when all
 
 A submission is a candidate, so it waits for `review` like other candidates. The setting is `on` by default, and both profiles write it to the settings file. Set it to `off` in the settings file to stop the request. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
 
-### Agent verdicts
+### Task verdicts
 
-A verdict trains the recall policy, so an agent cannot record one directly. With `MEMORY_AGENT_VERDICTS=on`, the MCP server adds the `propose_verdict` tool. An agent proposes pass or fail for a task, with evidence and an optional check command. Prefer an independent subagent as the judge. It reads the diff, the test output, and the requirements.
+A verdict trains the recall policy, so an agent cannot record or propose one. The agent that did the task does not judge its own work. The judge agent proposes a verdict only when you ask for it.
 
-The stop hook asks for a verdict at the end of a prompt that commits changed contents. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no verdict. A change that you commit outside the conversation also requests none. Use `request` or the **Task verdicts** page for it.
+With `MEMORY_AGENT_VERDICTS=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
 
-A later commit to a pending change requests an updated verdict. A conversation keeps one review until you decide its verdict. After that decision, a prompt that commits new changes opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary and verdict under the task ID in the stop reply.
+A later commit to a pending change requests an updated summary. A conversation keeps one review until you decide its verdict. After that decision, a prompt that commits new changes opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary under the review ID in the stop reply.
 
-Verdict requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
+Summary requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 
 A proposed verdict trains nothing until you decide. Review it on the **Task verdicts** page of the UI, or with the `verdicts` command:
 
@@ -179,7 +179,7 @@ mem-construct verdicts change TASK 'What you checked.'
 mem-construct verdicts reject TASK
 ```
 
-`request` asks Codex to judge a task that has no verdict and no pending proposal. Codex reads the first query, the commits since the task started, and an excerpt of the task transcripts. The excerpt holds up to 80,000 characters. It keeps the user requests and the agent answers first, each clipped to 2,000 characters. The latest tool lines fill the rest of the space. It runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal like the proposal of an agent. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`.
+`request` asks the judge agent to judge a task that has no verdict and no pending proposal. The judge reads the first query, the commits since the task started, and an excerpt of the task transcripts. The excerpt holds up to 80,000 characters. It keeps the user requests and the agent answers first, each clipped to 2,000 characters. The latest tool lines fill the rest of the space. With Codex, it runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`.
 
 To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. Your Claude provider then receives the excerpt. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
 
@@ -187,9 +187,9 @@ The **Task verdicts** page has the same action. It shows the command first, and 
 
 The **Memory review** page has a similar action for a candidate record. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with its evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
-`confirm` records the proposed verdict. Your evidence replaces the evidence of the agent when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. An agent can replace its proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
+`confirm` records the proposed verdict. Your evidence replaces the evidence of the judge when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. A new judge run replaces the proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 
-The setting is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
+The setting keeps its earlier name, so settings files from earlier versions still load. It is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
 
 After an agent push, the judge agent drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. The judge then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
 

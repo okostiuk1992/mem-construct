@@ -141,7 +141,7 @@ For Codex, the installer uses `.codex/config.toml` when it already defines hooks
 If both files define hooks in a worktree, the installer stops before it writes.
 Consolidate the hook definitions into one file before you retry.
 The installer registers a local stdio server. The submission and alias tools write to the local project store.
-The installer sets Codex tool approval to `approve` for `update_task_summary` and `propose_verdict`.
+The installer sets Codex tool approval to `approve` for `update_task_summary`.
 
 #### Use the repository formatter
 

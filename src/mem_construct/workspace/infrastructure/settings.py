@@ -117,12 +117,12 @@ def domain_proposals_setting() -> bool:
     return switch_setting("MEMORY_DOMAIN_PROPOSALS")
 
 
-def agent_verdicts_setting() -> bool:
-    """Whether agents can propose a verdict for a task.
+def change_reviews_setting() -> bool:
+    """Whether the hooks capture each change review and ask the agent for its summary.
 
-    A proposed verdict trains no recall policy until the user confirms or changes it.
+    The judge agent assesses a review only when the user asks for it.
     """
-    # On by default. A proposal changes nothing until the user decides.
+    # On by default. The name stays, because settings files from earlier versions use it.
     return switch_setting("MEMORY_AGENT_VERDICTS", "on")
 
 

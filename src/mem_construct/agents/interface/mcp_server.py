@@ -13,7 +13,6 @@ from mem_construct.agents.interface.hooks import (
 )
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.workspace.infrastructure.settings import (
-    agent_verdicts_setting,
     apply_settings,
     domain_proposals_setting,
 )
@@ -125,26 +124,5 @@ def serve(project: str) -> None:
         def propose_aliases(task: str, domain: str, aliases: list[str]) -> str:
             """Save proposed catalog aliases in the local project store. The user reviews them."""
             return compact_json(Store(project).propose_aliases(task, domain, aliases))
-
-    try:
-        propose_verdicts = agent_verdicts_setting()
-    except ValueError as exc:
-        print(
-            f"Project memory: {exc} The server has no propose_verdict tool.",
-            file=sys.stderr,
-        )
-        propose_verdicts = False
-    if propose_verdicts:
-
-        @server.tool(structured_output=False)
-        def propose_verdict(
-            task: str, verdict: str, evidence: str, check: list[str] | None = None
-        ) -> str:
-            """Propose pass or fail for a completed task. Prefer an independent judge that reads the diff and the test output. Give the evidence and, if a test proves it, the test command as check. The user confirms, changes, or rejects the verdict."""
-            if verdict not in ("pass", "fail"):
-                raise ValueError("verdict must be pass or fail.")
-            return compact_json(
-                Store(project).propose_outcome(task, verdict == "pass", evidence, check)
-            )
 
     server.run(transport="stdio")

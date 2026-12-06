@@ -15,8 +15,9 @@ Run `make setup` to install the locked development environment.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
 Run `make lock` after changing dependency requirements. Review and include the resulting `poetry.lock` changes.
 Keep each change single-purpose. Do not mix a behavior change and a refactor in one commit.
-After validation, use the read-only `reviewer` role when delegation is authorized.
-Confirm each finding against the source. Rerun affected checks after a fix.
+After validation, follow the [development loop](docs/engineering/development-loop.md) for review.
+After the `reviewer` loop stops successfully, follow [cross-model review](docs/engineering/development-loop.md#cross-model-review).
+Follow [learn from issues](docs/engineering/development-loop.md#learn-from-issues).
 
 ## Architecture
 

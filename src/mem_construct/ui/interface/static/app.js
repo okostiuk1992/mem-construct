@@ -2230,13 +2230,16 @@ function updateSummaryDialog(task, reload, reassess) {
   context.input.maxLength = 8000;
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
+  const domains = h("div", {});
+  const saveDomains = h("input", { type: "checkbox", id: "summary-save-domains", checked: true });
+  let suggested = [];
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
   const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
     h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, reassess ? "Update summary and reassess" : "Update task summary"),
-      h("p", {}, `${state.judge} proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
+      h("p", {}, `${state.judge} proposes a summary and its catalog domains from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
       context.label,
-      comparison, status, h("div", { class: "actions" }, cancel, submit)));
+      comparison, domains, status, h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
   let token = null;
   let generated = false;
@@ -2277,6 +2280,8 @@ function updateSummaryDialog(task, reload, reassess) {
         const difference = proposalComparison(result.current_summary, { ...result.proposal, covered_turn: result.covered_turn },
           [...SUMMARY_FIELDS, ["covered_turn", "Covered turn"]]);
         comparison.replaceChildren(difference.node);
+        domains.replaceChildren(summaryDomains(result.domain_suggestions, difference.changed ? saveDomains : null));
+        suggested = result.domain_suggestions.map(({ id }) => id);
         if (difference.changed) {
           generated = true;
           submit.textContent = result.reassess ? "Apply and reassess" : "Apply summary";
@@ -2291,10 +2296,21 @@ function updateSummaryDialog(task, reload, reassess) {
         }
       } else {
         const result = await projectApi("tasks/summary/apply", { body: { task: task.id, token } });
+        // The summary is saved first, so a domain failure leaves it applied.
+        let domainError = null;
+        if (saveDomains.checked && suggested.length) {
+          try {
+            await projectApi("tasks/domains", { body: { task: task.id, scopes: suggested } });
+          } catch (error) {
+            domainError = error.message;
+          }
+        }
         applied = true;
         cancel.hidden = true;
         submit.textContent = "Close";
-        status.textContent = result.reassessment_error
+        status.textContent = domainError
+          ? `The summary was saved, but the domains were not: ${domainError} Use Edit domains to save them.`
+          : result.reassessment_error
           ? `The summary was saved, but reassessment failed: ${result.reassessment_error}. Close this dialog to retry assessment from the task.`
           : reassess ? "The summary was saved. Review the pending verdict proposal in the task." : "The summary was saved.";
         reload();
@@ -2304,6 +2320,7 @@ function updateSummaryDialog(task, reload, reassess) {
       if (error.recover === "regenerate") {
         resetProposal();
         comparison.replaceChildren();
+        domains.replaceChildren();
         status.textContent = `${error.message} Select Generate again. Your context is preserved.`;
       } else {
         status.textContent = error.message;
@@ -2317,6 +2334,20 @@ function updateSummaryDialog(task, reload, reassess) {
   document.body.append(dialog);
   dialog.showModal();
   context.input.focus();
+}
+
+// The domains that the judge suggests with a summary proposal. The box saves them on Apply.
+// Without a box, the summary has no change to apply, so Edit domains saves them.
+function summaryDomains(found, box) {
+  if (!found.length) {
+    return h("p", { class: "muted" }, `${state.judge} found no supported domains.`);
+  }
+  return h("div", {},
+    h("h3", {}, "Suggested domains"),
+    h("ul", { class: "plain-list" }, found.map(({ id, reason }) =>
+      h("li", {}, h("strong", {}, domainName(id)), " ", reason))),
+    box ? h("label", { for: box.id }, box, " Save these domains when I apply the summary")
+      : h("p", { class: "muted" }, "Use Edit domains to save them."));
 }
 
 function taskMilestones(task) {

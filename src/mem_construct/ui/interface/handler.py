@@ -26,6 +26,7 @@ from mem_construct.workspace.infrastructure.settings import (
 )
 from mem_construct.agents.application.summarize_task import (
     prepare_summary,
+    suggest_summary_domains,
 )
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
@@ -114,14 +115,17 @@ PAGE_POLICY = (
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
 
 
-def judge_preview(judge: JudgeAgent, prompt: str) -> dict[str, object]:
-    """Return the command of a judge run as the user sees it, and the prompt size."""
+def judge_preview(judge: JudgeAgent, *prompts: str) -> dict[str, object]:
+    """Return the command of a judge run as the user sees it, and the prompt size.
+
+    A request that runs the judge more than once counts the prompts of all runs.
+    """
     command = judge_command(judge, Path("<temporary folder>"), "<answer schema>")
     return {
         "agent": judge.name,
         "command": command,
         "shell": shlex.join(command),
-        "prompt_chars": len(prompt),
+        "prompt_chars": sum(len(prompt) for prompt in prompts),
     }
 
 
@@ -855,14 +859,18 @@ class Handler(BaseHTTPRequestHandler):
                 expires=time.monotonic() + CONFIRMATION_SECONDS,
                 busy=False,
                 proposal=None,
+                domain_suggestions=None,
                 result=None,
             )
         )
+        prompts = [prepared.prompt]
+        if prepared.domain_prompt is not None:
+            prompts.append(prepared.domain_prompt)
         return {
             "task": task,
             "token": token,
             "reassess": reassess,
-            **judge_preview(judge, prepared.prompt),
+            **judge_preview(judge, *prompts),
         }
 
     def generate_summary(self, digest: str, body: dict) -> dict[str, object]:
@@ -874,6 +882,11 @@ class Handler(BaseHTTPRequestHandler):
                 pending["proposal"] = run_summary_generation(
                     pending["judge"], pending["prepared"].prompt
                 )
+            # A failed domain run keeps the summary proposal. Generate again retries it.
+            if pending["domain_suggestions"] is None:
+                pending["domain_suggestions"] = suggest_summary_domains(
+                    pending["judge"], pending["prepared"]
+                )
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return {
                 "proposal": pending["proposal"],
@@ -881,6 +894,7 @@ class Handler(BaseHTTPRequestHandler):
                 "base_revision": pending["prepared"].base_revision,
                 "covered_turn": pending["prepared"].covered_turn,
                 "reassess": pending["reassess"],
+                "domain_suggestions": pending["domain_suggestions"],
             }
 
     def apply_summary(self, digest: str, body: dict) -> dict[str, object]:

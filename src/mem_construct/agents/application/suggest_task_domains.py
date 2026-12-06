@@ -25,8 +25,14 @@ def suggest_task_domains(
 ) -> list[DomainSuggestion]:
     if not nodes:
         return []
-    prompt = task_prompt(evidence, catalog_prompt(INSTRUCTIONS, nodes))
-    return suggest_domains(judge, prompt, set(nodes))
+    return suggest_domains(judge, task_domain_prompt(evidence, nodes), set(nodes))
+
+
+def task_domain_prompt(
+    evidence: dict[str, Any], nodes: dict[str, dict[str, Any]]
+) -> str:
+    """Return the prompt that asks the judge for the catalog domains of a task."""
+    return task_prompt(evidence, catalog_prompt(INSTRUCTIONS, nodes))
 
 
 def suggest_record_domains(

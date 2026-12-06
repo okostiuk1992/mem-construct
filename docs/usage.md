@@ -260,6 +260,11 @@ Select **Select them** to select those tasks for a revalidation. Nothing runs un
 Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
+The same request asks the judge for the catalog domains of the task, as the push draft does.
+The dialog lists the suggested domains and their reasons.
+Select **Save these domains when I apply the summary** to confirm them with the summary.
+Clear it to keep the current domains. If the summary does not change, use **Edit domains** to save them.
+If the domain run fails, **Generate again** keeps the summary proposal and retries only the domains.
 The proposal distinguishes user-reported validation from tool results.
 If another update changes the saved revision or the proposal expires, select **Generate again**.
 The dialog preserves your context and reassessment choice. Comparisons highlight changed fields and collapse unchanged fields.

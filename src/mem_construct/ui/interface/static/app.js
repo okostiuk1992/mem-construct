@@ -1777,7 +1777,7 @@ async function tasksView(linkedTask) {
   return section;
 }
 
-// A proposal of an agent that waits for your decision, or null.
+// A proposal of the judge agent that waits for your decision, or null.
 function pendingProposal(task) {
   const proposal = task.proposed_verdict;
   return proposal && proposal.status === "pending" ? proposal : null;
@@ -2398,7 +2398,7 @@ function verdictForm(task, reload) {
   const proposal = pendingProposal(task);
   const short = task.id.slice(0, 8);
   const evidence = textField(
-    proposal ? "Your evidence: what you checked. Confirm uses the evidence of the agent if you write none." : "Evidence: what you checked",
+    proposal ? "Your evidence: what you checked. Confirm uses the evidence of the judge if you write none." : "Evidence: what you checked",
     !proposal && task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
   evidence.input.id = `verdict-evidence-${task.id}`;
   const needEvidence = () => {

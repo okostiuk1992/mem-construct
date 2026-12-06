@@ -36,7 +36,7 @@ class ProposedVerdict(TypedDict):
     status: str
 
 
-# What the user can do with a verdict that an agent proposed.
+# What the user can do with a verdict that the judge agent proposed.
 VERDICT_DECISIONS = ("confirm", "change", "reject")
 
 
@@ -351,10 +351,10 @@ class VerdictStore(SummaryStore):
         *,
         assessment_context: AssessmentContext | None = None,
     ) -> dict[str, object]:
-        """Record the verdict that an agent proposes for a task.
+        """Record the verdict that the judge agent proposes for a task.
 
         The proposal trains no recall policy. The user confirms, changes, or rejects it.
-        An agent can replace its proposal until the user decides.
+        A new judge run can replace the proposal until the user decides.
         """
         if not evidence.strip() or type(success) is not bool:
             raise ValueError("Supply a verdict and the evidence for it.")
@@ -456,7 +456,7 @@ class VerdictStore(SummaryStore):
     def decide_verdict(
         self, task: str, decision: str, evidence: str | None = None
     ) -> dict[str, object]:
-        """Confirm, change, or reject the verdict that an agent proposed.
+        """Confirm, change, or reject the verdict that the judge agent proposed.
 
         Confirm records the proposed verdict. Change records the opposite verdict and
         needs the evidence of the user. Reject records no verdict.

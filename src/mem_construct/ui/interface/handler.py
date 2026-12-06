@@ -1164,7 +1164,7 @@ class Handler(BaseHTTPRequestHandler):
             return next(item for item in store.task_list() if item["id"] == task)
 
     def decide_verdict(self, digest: str, body: dict) -> TaskListItem:
-        """Confirm, change, or reject the verdict that an agent proposed."""
+        """Confirm, change, or reject the verdict that the judge agent proposed."""
         task = text_value(body, "task", 200)
         decision = choice_value(body, "decision", VERDICT_DECISIONS)
         evidence = text_value(body, "evidence", 4000)

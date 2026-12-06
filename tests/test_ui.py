@@ -603,6 +603,8 @@ proposal.snapshot_unavailable = false;
 const available = context.verdictForm(task, () => {});
 proposal.stale = false;
 const fresh = context.verdictForm(task, () => {});
+const recorded = context.verdictForm({id: "task", verdict: {success: true, evidence: "Checked."}}, () => {});
+const unrecorded = context.verdictForm({id: "task", verdict: null}, () => {});
 proposal.status = "rejected";
 proposal.snapshot_unavailable = true;
 const rejectedUnavailable = context.judgeAction(task, () => {});
@@ -610,7 +612,7 @@ const historical = context.proposedVerdict(task);
 task.verdict_history = [{status: "rejected", success: true, evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
 const history = context.verdictHistory(task);
 const noHistory = context.verdictHistory({});
-process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnavailable, historical, history, noHistory}));
+process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, rejectedUnavailable, historical, history, noHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -636,6 +638,14 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, rejectedUnav
         self.assertIn("Confirm pass", fresh)
         self.assertIn("Change to fail", fresh)
         self.assertIn("textarea", fresh)
+        # A recorded pass offers new evidence for pass, and a change only to fail.
+        recorded = json.dumps(views["recorded"])
+        self.assertIn("Update evidence", recorded)
+        self.assertIn("Change to fail", recorded)
+        self.assertNotIn("Change to pass", recorded)
+        unrecorded = json.dumps(views["unrecorded"])
+        self.assertIn('"Pass"', unrecorded)
+        self.assertNotIn("Update evidence", unrecorded)
         rejected = views["rejectedUnavailable"]
         self.assertTrue(rejected["children"][0]["attrs"]["disabled"])
         self.assertIn("Restore the assessment worktree", json.dumps(rejected))

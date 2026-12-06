@@ -2418,15 +2418,24 @@ function verdictForm(task, reload) {
       h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
       h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
     ];
+  } else if (task.verdict) {
+    // The button of the current verdict saves new evidence. The other button changes the verdict.
+    const current = verdictName(task.verdict);
+    const opposite = task.verdict.success ? "fail" : "pass";
+    buttons = [
+      h("button", { type: "button", class: "primary", onclick: record(current) }, "Update evidence"),
+      h("button", { type: "button", onclick: record(opposite) }, `Change to ${opposite}`),
+    ];
   } else {
     buttons = [
-      h("button", { type: "button", class: "primary", onclick: record("pass") }, task.verdict ? "Change to pass" : "Pass"),
-      h("button", { type: "button", onclick: record("fail") }, task.verdict ? "Change to fail" : "Fail"),
+      h("button", { type: "button", class: "primary", onclick: record("pass") }, "Pass"),
+      h("button", { type: "button", onclick: record("fail") }, "Fail"),
     ];
   }
   return h("div", { class: "verdict-form" },
     h("div", {},
-      h("h2", {}, proposal ? "Decide on the proposed verdict" : "Task verdict"),
+      h("h2", {}, proposal ? "Decide on the proposed verdict" : "Task verdict",
+        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null),
       h("p", { class: "muted" }, "Verify any proposed memories separately in Memory review.")),
     evidence.label,
     h("div", { class: "actions" }, buttons, h("span", { class: "spacer" }), dismiss));

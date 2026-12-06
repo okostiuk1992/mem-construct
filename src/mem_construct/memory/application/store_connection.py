@@ -25,6 +25,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_task_domains,
     migrate_summary_pushes,
     migrate_review_turns,
+    migrate_task_summaries,
     migrate_verdict_contexts,
     migrate_review_versions,
     migrate_record_revisions,
@@ -91,6 +92,7 @@ class StoreConnection:
         migrate_summary_drafts(self.db)
         migrate_task_domains(self.db)
         migrate_review_turns(self.db)
+        migrate_task_summaries(self.db)
         migrate_review_versions(self.db)
         migrate_record_revisions(self.db)
         migrate_record_ids(self.db)

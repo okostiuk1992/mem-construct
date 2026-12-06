@@ -225,6 +225,34 @@ class TaskSummaryTests(ProjectFixture):
                 [{"id": "b", "reason": "Billing."}],
             )
 
+    def test_older_task_summaries_get_a_head_column(self):
+        self.s.update_task_summary("old", summary())
+        self.s.db.execute("ALTER TABLE task_summaries DROP COLUMN head")
+        with closing(Store(self.root, vectors=False)) as reopened:
+            row = reopened.db.execute(
+                "SELECT revision,head FROM task_summaries WHERE task='old'"
+            ).fetchone()
+            # An older summary keeps its revision and has no HEAD.
+            self.assertEqual((row["revision"], row["head"]), (1, None))
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(self.root),
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@t",
+                ]
+                + ["commit", "--allow-empty", "-qm", "First"],
+                check=True,
+            )
+            reopened.update_task_summary("old", {**summary(), "title": "Newer"})
+            row = reopened.db.execute(
+                "SELECT head FROM task_summaries WHERE task='old'"
+            ).fetchone()
+            self.assertEqual(row["head"], reopened.head())
+
     def test_older_task_domains_get_a_catalog_version_column(self):
         self.s.db.executescript(
             """DROP TABLE task_domains;

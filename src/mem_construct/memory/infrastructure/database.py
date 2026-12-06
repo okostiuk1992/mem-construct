@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS domain_reviews(task TEXT PRIMARY KEY REFERENCES tasks
  status TEXT NOT NULL CHECK(status IN ('differs','failed')), suggestions TEXT NOT NULL,
  error TEXT, catalog_version TEXT NOT NULL, checked REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS task_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id),
- revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT);
+ revision INTEGER NOT NULL, content TEXT NOT NULL, covered_turn TEXT, head TEXT);
 CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
  task TEXT NOT NULL REFERENCES tasks(id), title TEXT NOT NULL, evidence TEXT NOT NULL,
  status TEXT NOT NULL CHECK(status IN ('passed','partial','blocked')),
@@ -269,6 +269,18 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(summary_drafts)")}
         if "domain_suggestions" not in columns:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
+
+
+def migrate_task_summaries(db: sqlite3.Connection) -> None:
+    """Add the HEAD of the task worktree when the summary was saved.
+
+    An older summary has none.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(task_summaries)")}
+        if "head" not in columns:
+            db.execute("ALTER TABLE task_summaries ADD COLUMN head TEXT")
 
 
 def migrate_review_turns(db: sqlite3.Connection) -> None:

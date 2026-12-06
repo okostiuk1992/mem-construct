@@ -53,18 +53,28 @@ class SummaryStore(ReportStore):
         )
 
     def summary_updated_in_turn(self, review: str, task: str, session: str) -> bool:
-        """Return whether the summary of a review changed in the latest turn.
+        """Return whether the agent saved the summary of a review after its last commit.
 
-        A summary that the agent saved in the turn makes a summary request redundant.
-        A new review has no summary, and an older turn has no recorded revision.
+        The summary must change in the latest turn, at the HEAD that the worktree has
+        now. Then a summary request is redundant. A commit after the summary, a new
+        review, an older turn, and an older summary keep the request.
         """
         before = self._latest_review_turn(task, session)
         if before is None or before["summary_revision"] is None:
             return False
         row = self.db.execute(
-            "SELECT revision FROM task_summaries WHERE task=?", (review,)
+            "SELECT revision,head FROM task_summaries WHERE task=?", (review,)
         ).fetchone()
-        return row is not None and row["revision"] > before["summary_revision"]
+        if row is None or row["revision"] <= before["summary_revision"]:
+            return False
+        return row["head"] is not None and row["head"] == self._task_head(review)
+
+    def _task_head(self, task: str) -> str | None:
+        """Return HEAD of the task worktree, or None when Git cannot read it."""
+        try:
+            return git(self._task_worktree(task), "rev-parse", "HEAD")
+        except (OSError, subprocess.CalledProcessError):
+            return None
 
     def update_task_summary(
         self,
@@ -111,6 +121,8 @@ class SummaryStore(ReportStore):
                 f"Limit the covered turn identifier to {TASK_COVERED_TURN_MAX_CHARS} characters."
             )
         content = json.dumps(summary, sort_keys=True)
+        # Read Git before the write transaction.
+        head = self._task_head(task)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if not self.db.execute(
@@ -148,12 +160,13 @@ class SummaryStore(ReportStore):
                     f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
                 )
             self.db.execute(
-                """INSERT INTO task_summaries VALUES(?,1,?,?) ON CONFLICT(task)
+                """INSERT INTO task_summaries(task,revision,content,covered_turn,head)
+                VALUES(?,1,?,?,?) ON CONFLICT(task)
                 DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
-                covered_turn=excluded.covered_turn
+                covered_turn=excluded.covered_turn, head=excluded.head
                 WHERE task_summaries.content!=excluded.content
                 OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
-                (task, content, covered_turn),
+                (task, content, covered_turn, head),
             )
             if supersede_pending:
                 self._supersede_pending_verdict(task)

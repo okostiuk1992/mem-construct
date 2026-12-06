@@ -626,6 +626,17 @@ class ChangeReviewTests(StopHookFixture):
         self.commit("Shipping")
         self.assertEqual(self.requested_review("followup"), "s1")
 
+    def test_a_commit_after_the_saved_summary_keeps_the_request(self):
+        store = self.review_store()
+        self.prompt()
+        self.change()
+        self.commit()
+        store.update_task_summary("s1", SUMMARY)
+        # The agent commits more work after it saved the summary.
+        (self.main / "shipping.py").write_text("FEE = 3\n")
+        self.commit("Shipping")
+        self.assertEqual(self.requested_review(), "s1")
+
     def test_a_summary_saved_in_the_turn_skips_the_commit_request(self):
         self.change()
         self.prompt()

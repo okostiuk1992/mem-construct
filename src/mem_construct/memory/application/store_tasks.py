@@ -296,20 +296,6 @@ class TaskStore(CatalogStore):
                 ),
             )
 
-    def summary_updated_in_turn(self, review: str, task: str, session: str) -> bool:
-        """Return whether the summary of a review changed in the latest turn.
-
-        A summary that the agent saved in the turn makes a summary request redundant.
-        A new review has no summary, and an older turn has no recorded revision.
-        """
-        before = self._latest_review_turn(task, session)
-        if before is None or before["summary_revision"] is None:
-            return False
-        row = self.db.execute(
-            "SELECT revision FROM task_summaries WHERE task=?", (review,)
-        ).fetchone()
-        return row is not None and row["revision"] > before["summary_revision"]
-
     def _latest_review_turn(self, task: str, session: str) -> sqlite3.Row | None:
         return self.db.execute(
             """SELECT h.rowid AS revision,h.turn,r.head,r.committed_tree,r.tree,r.requested,

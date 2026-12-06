@@ -406,18 +406,17 @@ def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
         review = store.claim_change_review(
             task, payload["session_id"], payload["turn_id"], content
         )
-        if review is not None:
-            if not store.summary_updated_in_turn(review, task, payload["session_id"]):
-                reasons.append(review_summary_request(review))
-        else:
-            committed = store.claim_commit_summary(
+        request = review_summary_request
+        if review is None:
+            review = store.claim_commit_summary(
                 task, payload["session_id"], payload["turn_id"]
             )
-            # The agent can save the summary before it stops. Then it needs no request.
-            if committed is not None and not store.summary_updated_in_turn(
-                committed, task, payload["session_id"]
-            ):
-                reasons.append(commit_summary_request(committed))
+            request = commit_summary_request
+        # The agent can save the summary before it stops. Then it needs no request.
+        if review is not None and not store.summary_updated_in_turn(
+            review, task, payload["session_id"]
+        ):
+            reasons.append(request(review))
     return "\n".join(reasons) or None
 
 

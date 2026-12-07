@@ -455,9 +455,245 @@ assert.deepEqual(requests,["tasks/produced?task=task"]);
 assert.match(text(detail),/Check the original query/);
 assert.match(text(detail),/python smoke\.py/);
 const links=nodes(detail).filter(n=>n.tag==="a"&&n.attrs.href.includes("?record="));
-assert.deepEqual(links.map(n=>n.attrs.href),["#/project/review?record=7","#/project/records?record=8"]);
-assert.match(text(detail),/Record #7\s+Pending\s+Pending claim/);
+assert.deepEqual(links.map(n=>n.attrs.href),["#/project/records?record=8"]);
+assert.match(text(detail),/Review memory #7: Pending claim/);
 assert.match(text(detail),/Record #8\s+Verified\s+Verified claim/);
+""")
+
+    def test_inline_review_and_task_verdict_use_independent_actions(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+const makeField=textField;
+textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
+state.catalog={domains:[]};
+loadCatalog=async()=>state.catalog;
+let taskVerdict;
+let improved=false;
+recordAssistanceDialog=(_record,_reviewed,options)=>{improved=true;return options.reload();};
+projectApi=async(path,options)=>{
+  calls.push([path,options?.body]);
+  if(path==="tasks?visibility=all")return [{id:"task",delivered:[],scopes:[],verdict:taskVerdict}];
+  if(path.startsWith("tasks/produced"))return [
+    {id:7,status:"candidate",preview:"Verify this claim."},
+    {id:8,status:"candidate",preview:"Leave this claim pending."},
+    {id:9,status:"active",preview:"Prior claim."}
+  ];
+  if(path==="records/7/review")return {id:7,status:"candidate",kind:"fact",text:improved?"Improved claim. Full text.":"Verify this claim.",preview:improved?"Improved claim.":"Verify this claim.",scopes:"[]",record_version:improved?"v2":"v1"};
+  if(path==="records/7/verify")return {id:7,status:"active",text:"Improved claim.",revision_of:9};
+  if(path==="tasks/outcome")taskVerdict={success:true,evidence:options.body.evidence};
+};
+`,context);
+const task=await vm.runInContext('tasksView("task")',context);
+await new Promise(resolve=>setImmediate(resolve));
+const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim()===label);
+const disclosure=nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #7"));
+disclosure.open=true;
+await disclosure.listeners.toggle();
+await findButton("Ask Codex").attrs.onclick();
+assert.match(text(disclosure),/Review memory #7: Improved claim/);
+assert.doesNotMatch(text(disclosure.children[0]),/Full text/);
+const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
+const proofInput=nodes(proof).find(n=>n.tag==="input");
+proofInput.value="Checked against the source.";
+let focusRestored=false;
+proofInput.focus=()=>{focusRestored=true;};
+context.document.activeElement=proofInput;
+
+const verdict=nodes(task).find(n=>n.id==="verdict-evidence-task");
+verdict.value="The task passed its test.";
+const pass=findButton("Pass");
+await pass.attrs.onclick({currentTarget:pass});
+assert.ok(nodes(task).includes(proof));
+assert.equal(focusRestored,true);
+assert.equal(disclosure.open,true);
+const accept=findButton("Accept with proof");
+await accept.attrs.onclick({currentTarget:accept});
+assert.deepEqual(calls.map(([path])=>path),[
+  "tasks?visibility=all","tasks/produced?task=task","records/7/review","records/7/review",
+  "tasks/outcome","tasks?visibility=all","records/7/verify"
+]);
+assert.equal(calls[6][1].record_version,"v2");
+assert.equal(calls[6][1].proof,"Checked against the source.");
+assert.match(text(task),/Proposed memories \(1\)/);
+assert.match(text(task),/Record #7\s+Verified\s+Improved claim/);
+assert.match(text(task),/Record #9\s+Superseded/);
+assert.match(text(task),/Review memory #8: Leave this claim pending/);
+assert.match(text(task),/Task verdict\s+pass/);
+""")
+
+    def test_reopening_a_task_reads_newly_submitted_memories(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+loadCatalog=async()=>state.catalog;
+let reads=0;
+projectApi=async path=>path==="tasks?visibility=all"
+  ? [{id:"task",delivered:[],scopes:[]}]
+  : ++reads===1 ? [] : [{id:7,status:"candidate",preview:"Submitted after opening."}];
+`,context);
+const task=await vm.runInContext('tasksView("task")',context);
+await new Promise(resolve=>setImmediate(resolve));
+assert.doesNotMatch(text(task),/Submitted after opening/);
+const clickRow=()=>nodes(task).find(n=>n.tag==="tr"&&n.listeners.click).listeners.click();
+clickRow();
+clickRow();
+await new Promise(resolve=>setImmediate(resolve));
+assert.match(text(task),/Submitted after opening/);
+""")
+
+    def test_completed_inline_actions_leave_focus_on_the_verdict(self) -> None:
+        self.run_frontend(r"""
+for (const action of ["Run suggested check","Accept with proof"]) {
+  let complete;
+  context.completion=new Promise(resolve=>{complete=resolve;});
+  context.useCheck=action==="Run suggested check";
+  const row=vm.runInContext(`
+(() => {
+  const makeNode=h;
+  h=(...args)=>{const node=makeNode(...args);node.focus=()=>{document.activeElement=node;};return node;};
+  const makeField=textField;
+  textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
+  state.catalog={domains:[]};
+  const candidate={id:7,status:"candidate",kind:"fact",text:"Claim.",preview:"Claim.",scopes:"[]",record_version:"v1"};
+  if(useCheck)candidate.proposed_check=["check"];
+  projectApi=async path=>path.endsWith("/review")?candidate:completion;
+  runCheck=()=>completion;
+  return inlineCandidate(candidate,()=>{});
+})()
+`,context);
+  const disclosure=nodes(row).find(n=>n.tag==="details");
+  disclosure.open=true;
+  await disclosure.listeners.toggle();
+  const proof=nodes(row).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
+  nodes(proof).find(n=>n.tag==="input").value="Proof.";
+  const button=nodes(row).find(n=>n.tag==="button"&&text(n).trim()===action);
+  const request=button.attrs.onclick({currentTarget:button});
+  const verdict={};context.document.activeElement=verdict;
+  const verified={id:7,status:"active"};
+  complete(context.useCheck?{exit_code:0,verified:true,record:verified}:verified);
+  await request;
+  assert.equal(context.document.activeElement,verdict);
+  assert.match(text(row),context.useCheck?/Close review/:/Record #7\s+Verified/);
+}
+""")
+
+    def test_check_confirmation_cannot_replace_an_unfinished_confirmation(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+const dialog=h("dialog");
+dialog.showModal=()=>{dialog.open=true;};
+dialog.close=(value)=>{dialog.returnValue=value;dialog.open=false;};
+const parts=new Map([["#check-dialog",dialog]]);
+for (const part of ["cwd","args","effect","run","cancel"])parts.set("#check-"+part,h("div"));
+document.querySelector=selector=>parts.get(selector);
+globalThis.beginCheck=command=>confirmCheck({cwd:"/tmp",command:[command]});
+globalThis.finishCheck=()=>dialog.onclose();
+globalThis.clickRun=()=>parts.get("#check-run").onclick();
+`,context);
+const first=vm.runInContext('beginCheck("first")',context);
+assert.throws(()=>vm.runInContext('beginCheck("second")',context),/Finish the open confirmation/);
+vm.runInContext('clickRun()',context);
+assert.throws(()=>vm.runInContext('beginCheck("second")',context),/Finish the open confirmation/);
+vm.runInContext('finishCheck()',context);
+assert.equal(await first,true);
+const second=vm.runInContext('beginCheck("second")',context);
+vm.runInContext('finishCheck()',context);
+assert.equal(await second,false);
+""")
+
+    def test_a_check_preview_cannot_open_after_switching_projects(self) -> None:
+        self.run_frontend(r"""
+const paths=[];context.paths=paths;
+let sendPreview;
+context.preview=new Promise(resolve=>{sendPreview=resolve;});
+vm.runInContext(`
+projectApi=(path,options,digest)=>{paths.push([path,digest]);return preview;};
+confirmCheck=()=>{globalThis.confirmed=true;return true;};
+`,context);
+const check=vm.runInContext('runCheck(7,"proposed",null,"v1")',context);
+vm.runInContext('state.digest="other"',context);
+sendPreview({command:["check"],confirmation:"token"});
+assert.equal(await check,null);
+assert.equal(context.confirmed,undefined);
+assert.deepEqual(paths,[["records/7/check?purpose=proposed&record_version=v1","project"]]);
+""")
+
+    def test_outgoing_controls_are_inert_during_a_project_switch(self) -> None:
+        self.run_frontend(r"""
+let sendProjects;
+context.projectList=new Promise(resolve=>{sendProjects=resolve;});
+vm.runInContext(`
+globalThis.page=h("main");
+page.removeAttribute=()=>{};
+document.querySelector=selector=>selector==="#view"?page:null;
+parseHash=()=>({digest:"other",view:"tasks"});
+loadProjects=()=>projectList;
+updateChrome=()=>{};
+currentProject=()=>null;
+`,context);
+const rendering=vm.runInContext('renderView()',context);
+assert.equal(context.page.inert,true);
+assert.equal(vm.runInContext('state.digest',context),"other");
+sendProjects();
+await rendering;
+assert.equal(context.page.inert,false);
+""")
+
+    def test_check_does_not_report_running_after_leaving_its_project(self) -> None:
+        self.run_frontend(r"""
+let confirm;
+context.confirmation=new Promise(resolve=>{confirm=resolve;});
+const messages=[];context.messages=messages;
+vm.runInContext(`
+projectApi=async path=>{
+  if(!path.includes("?"))throw Error("Unexpected check write");
+  return {command:["check"],confirmation:"token"};
+};
+confirmCheck=()=>confirmation;
+say=message=>messages.push(message);
+`,context);
+const check=vm.runInContext('runCheck(7,"proposed",null,"v1")',context);
+await new Promise(resolve=>setImmediate(resolve));
+vm.runInContext('state.digest="other"',context);
+confirm(true);
+assert.equal(await check,null);
+assert.deepEqual(messages,["The command did not run."]);
+""")
+
+    def test_assistance_does_not_cross_projects_during_preview_or_confirmation(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+for (const switchBeforeConfirmation of [true,false]) {
+  const calls=[];context.calls=calls;
+  let sendPreview, confirm;
+  context.preview=new Promise(resolve=>{sendPreview=resolve;});
+  context.confirmation=new Promise(resolve=>{confirm=resolve;});
+  vm.runInContext(`
+state.digest="original";state.judge="Codex";
+projectApi=(path,options,digest)=>{calls.push([path,digest]);return preview;};
+globalThis.effect=undefined;
+confirmCheck=(_preview,text)=>{globalThis.effect=text;return confirmation;};
+recordAssistanceDialog({id:7},()=>{});
+`,context);
+  const dialog=context.dialog;
+  const ask=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Ask Codex");
+  const request=ask.onclick();
+  if (switchBeforeConfirmation)vm.runInContext('state.digest="other";state.judge="Codex"',context);
+  sendPreview({agent:"Claude",prompt_chars:10,mode:"review",token:"token"});
+  await new Promise(resolve=>setImmediate(resolve));
+  if (switchBeforeConfirmation) {
+    assert.equal(context.effect,undefined);
+  } else {
+    assert.match(context.effect,/Your Claude provider receives/);
+    vm.runInContext('state.digest="other";state.judge="Codex"',context);
+  }
+  confirm(true);
+  await request;
+  assert.deepEqual(calls,[["records/7/assistance/preview","original"]]);
+  assert.equal(dialog.closed,true);
+}
 """)
 
     def test_restored_task_preview_explains_dismissal_requirement(self) -> None:

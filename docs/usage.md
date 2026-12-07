@@ -334,6 +334,8 @@ memc outcome TASK pass 'All settlement checks passed.'
 Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
 Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
 The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
+Under **Proposed memories**, expand a claim to verify or reject it on the task page.
+You can record the verdict while memories are pending. Pending memories also appear in **Memory review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
 **Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.
 **Restore** returns a dismissed task to **Current** with its existing verdict.

@@ -1586,6 +1586,33 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(produced[1]["status"], "active")
         self.assertEqual(self.api("GET", "tasks/produced").status, 400)
 
+    def test_candidate_detail_includes_the_same_review_as_the_backlog(self) -> None:
+        claim = "Refunds exclude fees. " * 20
+        candidate = self.s.submit("old", claim.strip(), "Test output.", ["r"])
+        memory = candidate["id"]
+        self.s.propose_review(memory, True, "The test supports the claim.")
+
+        with patch.object(
+            Store, "records", side_effect=AssertionError("Full record scan")
+        ):
+            detail = self.api("GET", f"records/{memory}/review").json()
+        backlog = self.api("GET", "candidates").json()[0]
+        self.assertTrue(detail["proposed_review"]["accept"])
+        self.assertEqual(detail["preview"], claim[:180].rstrip() + "…")
+        self.assertEqual(
+            detail["preview"],
+            self.api("GET", "tasks/produced?task=old").json()[0]["preview"],
+        )
+        for field in ("proposed_review", "review_history", "record_version"):
+            self.assertEqual(detail[field], backlog[field])
+
+    def test_candidate_detail_rejects_missing_and_out_of_range_ids(self) -> None:
+        for memory in (str(2**63 - 1), str(2**63), "9" * 100):
+            with self.subTest(memory=memory):
+                self.assertEqual(
+                    self.api("GET", f"records/{memory}/review").status, 404
+                )
+
     def test_task_list_hides_pasted_content_tags(self):
         self.s.recall(
             "new", '<pasted_content id="c303">Fix the refund\nexport.</pasted_content>'

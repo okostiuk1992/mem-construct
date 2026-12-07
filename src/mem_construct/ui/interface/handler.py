@@ -96,6 +96,7 @@ STATIC_FILES = {
 # Review sends expect, so a decision never overwrites a decision of another process.
 EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
+MAX_RECORD_ID = 2**63 - 1
 CHECK_PURPOSES = ("proposed", "saved")
 VERDICTS = ("pass", "fail")
 BODY_MAX_BYTES = 64_000
@@ -331,13 +332,28 @@ class Handler(BaseHTTPRequestHandler):
             )
 
         if len(parts) >= 2 and parts[0] == "records":
-            if not parts[1].isdigit() or not parts[1].isascii():
+            digits = parts[1].lstrip("0")
+            if (
+                not digits.isascii()
+                or not digits.isdigit()
+                or len(digits) > len(str(MAX_RECORD_ID))
+            ):
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, "Give a record ID.")
-            memory = int(parts[1])
+            memory = int(digits)
+            if memory > MAX_RECORD_ID:
+                raise HTTPProblem(HTTPStatus.NOT_FOUND, "Give a record ID.")
             action = parts[2:]
             if action == [] and get:
                 with self.server.open_store(digest, vectors=False) as store:
                     return self.send_json(HTTPStatus.OK, find_record(store, memory))
+            if action == ["review"] and get:
+                with self.server.open_store(digest, vectors=False) as store:
+                    record = store.read_record_review(memory)
+                    if record is None:
+                        raise HTTPProblem(
+                            HTTPStatus.NOT_FOUND, f"Record {memory} does not exist."
+                        )
+                    return self.send_json(HTTPStatus.OK, record)
             if action == ["delete-preview"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.preview_deletion(digest, memory, self.body())

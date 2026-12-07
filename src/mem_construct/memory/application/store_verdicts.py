@@ -15,7 +15,11 @@ from mem_construct.memory.domain.tasks import (
     TaskSummary,
 )
 from mem_construct.memory.application.store_tasks import query_preview
-from mem_construct.memory.application.store_records import _record_snapshot
+from mem_construct.memory.application.store_records import (
+    PRODUCED_MEMORY_PREVIEW,
+    _record_snapshot,
+    record_preview,
+)
 from mem_construct.memory.application.store_summaries import SummaryStore
 
 
@@ -75,9 +79,6 @@ class TaskListItem(TypedDict):
     chat_only: bool
 
 
-PRODUCED_MEMORY_PREVIEW = 180
-
-
 class VerdictStore(SummaryStore):
     def _proposed_verdict(
         self, row: sqlite3.Row, current_code: dict[str, bool | None] | None = None
@@ -133,10 +134,9 @@ class VerdictStore(SummaryStore):
             "SELECT id,status,substr(text,1,?) FROM memories WHERE task=? ORDER BY id",
             (PRODUCED_MEMORY_PREVIEW + 1, task),
         ):
-            preview = text
-            if len(text) > PRODUCED_MEMORY_PREVIEW:
-                preview = text[:PRODUCED_MEMORY_PREVIEW].rstrip() + "…"
-            produced.append(ProducedMemory(id=memory, status=status, preview=preview))
+            produced.append(
+                ProducedMemory(id=memory, status=status, preview=record_preview(text))
+            )
         return produced
 
     def task_list(self) -> list[TaskListItem]:

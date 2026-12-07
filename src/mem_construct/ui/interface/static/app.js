@@ -69,8 +69,8 @@ async function api(path, options = {}) {
   return data;
 }
 
-function projectApi(path, options) {
-  return api(`projects/${state.digest}/${path}`, options);
+function projectApi(path, options, digest = state.digest) {
+  return api(`projects/${digest}/${path}`, options);
 }
 
 let statusTimer;
@@ -331,41 +331,41 @@ function checkResult(result) {
 // Show the exact argument list, and run the check only when the user confirms it.
 function confirmCheck(preview, effect) {
   const dialog = $("#check-dialog");
+  if (dialog.open || dialog.onclose) { throw new Error("Finish the open confirmation first, then try again."); }
   $("#check-cwd").textContent = preview.cwd;
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
   $("#check-effect").textContent = effect || (preview.purpose === "proposed"
     ? "If the command exits with code 0, it verifies the displayed record. A candidate becomes active. An active record keeps its existing proof. The store keeps the successful command for recheck."
     : "The record does not change. A failed check shows that the claim can be out of date.");
   return new Promise((resolve) => {
-    let answered = false;
-    const answer = (value) => {
-      if (answered) return;
-      answered = true;
+    dialog.returnValue = "cancel";
+    dialog.onclose = () => {
       $("#check-run").onclick = null;
       $("#check-cancel").onclick = null;
       dialog.onclose = null;
-      if (dialog.open) dialog.close();
-      resolve(value);
+      resolve(dialog.returnValue === "confirm");
     };
-    $("#check-run").onclick = () => answer(true);
-    $("#check-cancel").onclick = () => answer(false);
-    dialog.onclose = () => answer(false);
+    $("#check-run").onclick = () => dialog.close("confirm");
+    $("#check-cancel").onclick = () => dialog.close("cancel");
     dialog.showModal();
     $("#check-cancel").focus();
   });
 }
 
 async function runCheck(memory, purpose, example, recordVersion) {
+  const digest = state.digest;
+  const path = `records/${memory}/check`;
   const version = recordVersion ? `&record_version=${encodeURIComponent(recordVersion)}` : "";
-  const preview = await projectApi(`records/${memory}/check?purpose=${purpose}${version}`);
-  if (!(await confirmCheck(preview))) {
+  const preview = await projectApi(`${path}?purpose=${purpose}${version}`, undefined, digest);
+  if (digest !== state.digest) { return null; }
+  if (!(await confirmCheck(preview)) || digest !== state.digest) {
     say("The command did not run.");
     return null;
   }
   say("The command runs. Wait for its result.");
-  const result = await projectApi(`records/${memory}/check`, {
+  const result = await projectApi(path, {
     body: { purpose, command: preview.command, confirmation: preview.confirmation, example: example || null },
-  });
+  }, digest);
   if (result.exit_code === 0) say(result.verified ? `The check passed. Record ${memory} is active.` : "The check passed.");
   else say(result.exit_code === null ? "The command did not complete." : `The check failed with exit code ${result.exit_code}.`, true);
   return result;
@@ -443,6 +443,8 @@ function parseHash() {
 async function render(focus) {
   const run = ++state.renderCount;
   const route = parseHash();
+  const view = $("#view");
+  view.inert = true;
   if (route.digest && route.digest !== state.digest) {
     state.digest = route.digest;
     state.catalog = null;
@@ -457,7 +459,6 @@ async function render(focus) {
     state.reviewVisibility = "current";
   }
   state.view = route.view;
-  const view = $("#view");
   view.setAttribute("aria-busy", "true");
   try {
     await loadProjects();
@@ -469,13 +470,15 @@ async function render(focus) {
         h("a", { href: "#/projects" }, "Show the projects")));
       return;
     }
-    if (state.view !== "projects") {
-      state.judge ??= (await projectApi("judge")).agent;
+    if (state.view !== "projects" && state.judge === null) {
+      const { agent } = await projectApi("judge");
       if (run !== state.renderCount) return;
+      state.judge = agent;
     }
     const content = await RENDERERS[state.view](route.task ?? route.record);
     if (run === state.renderCount) {
       view.replaceChildren(content);
+      view.inert = false;
       const heading = $("h1", content);
       const title = heading?.textContent;
       document.title = [title, route.digest ? projectLabel(project) : null, "MemConstruct"].filter(Boolean).join(" · ");
@@ -494,7 +497,10 @@ async function render(focus) {
       view.replaceChildren(h("div", { class: "callout" }, h("strong", {}, "The page could not load."), h("p", {}, error.message)));
     }
   } finally {
-    if (run === state.renderCount) view.removeAttribute("aria-busy");
+    if (run === state.renderCount) {
+      view.inert = false;
+      view.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -692,9 +698,9 @@ function reviewNotes(record) {
   return [record.proposed_review ? proposedReview(record.proposed_review) : null, recordReviewHistory(record)].filter(Boolean);
 }
 
-function refreshReviewedCandidate(record, changed, slot) {
+function refreshReviewedCandidate(record, changed, slot, refresh = render) {
   if (record.record_version !== changed.record_version) {
-    render();
+    refresh();
     say("The candidate changed during review. Its content and verification form were reloaded; enter proof for the new version.");
     return true;
   }
@@ -732,6 +738,9 @@ function proposalComparison(current, proposed, fields) {
 }
 
 function recordAssistanceDialog(record, reviewed, options = {}) {
+  const digest = state.digest;
+  let judge = state.judge;
+  const path = `records/${record.id}/assistance`;
   const revision = options.revision === true;
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
   context.input.maxLength = 8000;
@@ -740,12 +749,12 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : `Ask ${state.judge}`);
+  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : `Ask ${judge}`);
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask ${state.judge} about record #${record.id}`),
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask ${judge} about record #${record.id}`),
       h("p", {}, revision
         ? "Apply creates a separate revision candidate. The active record stays unchanged until the revision is independently verified."
-        : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${state.judge} does not verify or activate the candidate.`),
+        : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${judge} does not verify or activate the candidate.`),
       h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
       h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
@@ -763,14 +772,20 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
   dialog.addEventListener("close", () => dialog.remove());
   cancel.onclick = () => dialog.close();
+  const onOriginalProject = () => {
+    if (digest === state.digest) { return true; }
+    dialog.close();
+    return false;
+  };
   submit.onclick = async () => {
+    if (!onOriginalProject()) { return; }
     if (complete) {
       dialog.close();
       if (revisionCandidate !== null) {
         state.recordVisibility = "current";
         state.filters = { status: "candidate", kind: "", domain: "", q: "" };
         state.openRecord = revisionCandidate;
-        location.hash = `#/${state.digest}/records`;
+        location.hash = `#/${digest}/records`;
         render();
       }
       return;
@@ -778,27 +793,32 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     busy = true;
     cancel.disabled = true;
     submit.disabled = true;
-    status.textContent = generated ? "Applying the improvements…" : `Preparing the ${state.judge} request…`;
+    status.textContent = generated ? "Applying the improvements…" : `Preparing the ${judge} request…`;
     try {
       if (!generated) {
         if (!token) {
-          const preview = await projectApi(`records/${record.id}/assistance/preview`, { body: { mode: mode.value, additional_context: context.input.value } });
-          const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
-            + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
+          const preview = await projectApi(`${path}/preview`, { body: { mode: mode.value, additional_context: context.input.value } }, digest);
+          if (!onOriginalProject()) { return; }
+          judge = preview.agent;
+          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
+            + `This can include sensitive data. ${judge} runs read-only in an empty temporary folder. `
             + (preview.mode === "improve" ? revision
               ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active record stays unchanged. No suggested check runs."
               : "Proposed changes wait for comparison and Apply. No suggested check runs, and the record remains a candidate."
-              : `${state.judge} saves a recommendation. It does not accept, reject, or verify the candidate.`);
-          if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
-            status.textContent = `The ${state.judge} request was cancelled.`;
+              : `${judge} saves a recommendation. It does not accept, reject, or verify the candidate.`);
+          const confirmed = await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect);
+          if (!onOriginalProject()) { return; }
+          if (!confirmed) {
+            status.textContent = `The ${judge} request was cancelled.`;
             return;
           }
           token = preview.token;
           context.input.disabled = true;
           mode.disabled = true;
         }
-        status.textContent = `${state.judge} is reading the supplied evidence. This can take a few minutes.`;
-        const result = await projectApi(`records/${record.id}/assistance/generate`, { body: { token } });
+        status.textContent = `${judge} is reading the supplied evidence. This can take a few minutes.`;
+        const result = await projectApi(`${path}/generate`, { body: { token } }, digest);
+        if (!onOriginalProject()) { return; }
         if (mode.value === "review") {
           const candidateChanged = reviewed(result.record);
           comparison.replaceChildren(proposedReview(result.review));
@@ -828,7 +848,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
           }
         }
       } else {
-        const result = await projectApi(`records/${record.id}/assistance/apply`, { body: { token } });
+        const result = await projectApi(`${path}/apply`, { body: { token } }, digest);
+        if (!onOriginalProject()) { return; }
         complete = true;
         cancel.hidden = true;
         revisionCandidate = revision ? result.record.id : null;
@@ -858,7 +879,14 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   context.input.focus();
 }
 
-function candidateCard(record, skipCandidate, resolveCandidate) {
+function reviewOwnsFocus(container) {
+  const active = document.activeElement;
+  return !active || active === document.body || container.contains(active);
+}
+
+function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim")) {
+  const inline = !skipCandidate;
+  const digest = state.digest;
   const results = h("div", { class: "results" });
   const rule = record.kind === "rule";
   const example = textField(rule ? "Example (required)" : "Example", record.proposed_example, { multiline: true, rows: 4 });
@@ -875,7 +903,7 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
 
   const finish = (message) => {
     say(message);
-    return render("#candidate-claim");
+    return refresh();
   };
 
   const buttons = [];
@@ -892,11 +920,12 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
         return result.verified ? result.record : null;
       });
       if (verifiedRecord) {
+        const moveFocus = !inline || reviewOwnsFocus(card);
         resolveCandidate(verifiedRecord);
         for (const button of buttons) { button.disabled = true; }
-        const next = h("button", { type: "button", class: "primary", onclick: () => render("#candidate-claim") }, "Next candidate");
+        const next = h("button", { type: "button", class: "primary", onclick: () => refresh() }, inline ? "Close review" : "Next candidate");
         results.append(next);
-        next.focus();
+        if (moveFocus) { next.focus(); }
       }
     },
   }, "Run suggested check") : null;
@@ -911,7 +940,7 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
       needExample("Enter a concrete input and its expected result.");
       const updated = await projectApi(`records/${record.id}/verify`, {
         body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
-      });
+      }, digest);
       resolveCandidate(updated);
       return finish(`Record ${record.id} is active.`);
     }),
@@ -922,38 +951,42 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
     type: "button",
     class: "danger",
     onclick: (event) => act(event.currentTarget, async () => {
-      const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } });
+      const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } }, digest);
       resolveCandidate(updated);
-      return finish(`Record ${record.id} was rejected. You can restore it from History.`);
+      return finish(`Record ${record.id} was rejected. You can restore it from History in Memory review.`);
     }),
   }, "Reject");
-  const skip = h("button", {
+  const skip = skipCandidate ? h("button", {
     type: "button",
     class: "quiet",
     onclick: skipCandidate,
-  }, "Skip");
-  buttons.push(accept, saveDomains, reject, skip);
+  }, "Skip") : null;
+  buttons.push(accept, saveDomains, reject);
+  if (skip) { buttons.push(skip); }
   if (run) { buttons.push(run); }
 
   const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record));
   const ask = h("button", {
     type: "button",
-    onclick: () => recordAssistanceDialog(record, (changed) => refreshReviewedCandidate(record, changed, notes)),
+    onclick: () => recordAssistanceDialog(record, (changed) =>
+      refreshReviewedCandidate(record, changed, notes, inline ? refresh : render),
+      inline ? { reload: refresh } : undefined),
   }, `Ask ${state.judge}`);
   const proofFields = [
     proof.label,
     h("div", { class: "actions" }, accept),
   ];
-  return h("article", { class: "card candidate" },
+  const heading = inline ? "h3" : "h2";
+  const card = h("article", { class: inline ? "candidate inline-candidate" : "card candidate" },
     h("div", { class: "candidate-content" },
       h("div", { class: "candidate-heading" },
-        h("h2", { id: "candidate-claim", tabindex: "-1" }, `Proposed memory #${record.id}`), tag(record.kind)),
+        h(heading, { id: inline ? null : "candidate-claim", tabindex: "-1" }, `Proposed memory #${record.id}`), tag(record.kind)),
       record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until this candidate is independently verified.") : null,
       h("p", { class: "candidate-text" }, record.text),
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
-      facts([sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
+      facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
     h("div", { class: "decision" },
-      h("h2", {}, "Verify this memory"),
+      h(heading, {}, "Verify this memory"),
       rule || record.proposed_example ? example.label
         : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
       run ? h("div", { class: "actions" }, run) : null,
@@ -961,6 +994,7 @@ function candidateCard(record, skipCandidate, resolveCandidate) {
       results,
       h("div", { class: "review-actions" }, notes, h("div", { class: "actions" }, ask, skip, reject))),
   );
+  return card;
 }
 
 // Record table.
@@ -1696,6 +1730,11 @@ async function tasksView(linkedTask) {
   ];
   let tasks = [];
   let loadNumber = 0;
+  let openMemories;
+  function taskMemories(task) {
+    if (openMemories?.task !== task) { openMemories = { task, section: producedMemories(task) }; }
+    return openMemories.section;
+  }
   // The dismissed tasks that you selected for permanent deletion.
   const selected = new Set();
   // The current tasks that you selected for a domain revalidation.
@@ -1709,7 +1748,10 @@ async function tasksView(linkedTask) {
   } }, label));
   views.append(...buttons);
 
-  function paint() {
+  function paint(closedTask) {
+    const active = document.activeElement;
+    const focused = openMemories?.section.contains(active) ? active : null;
+    if (closedTask && closedTask === openMemories?.task) { openMemories = undefined; }
     filters.forEach(([key, label, matches, message], index) => {
       const shown = tasks.filter(matches);
       const isSelected = key === state.taskFilter;
@@ -1717,14 +1759,15 @@ async function tasksView(linkedTask) {
       buttons[index].setAttribute("aria-pressed", String(isSelected));
       if (!isSelected) { return; }
       if (!shown.length) { list.replaceChildren(empty(message)); return; }
-      if (key === "needs") { list.replaceChildren(taskTable(shown, load, paint)); return; }
+      if (key === "needs") { list.replaceChildren(taskTable(shown, load, paint, null, BULK_DELETE_MAX, taskMemories)); return; }
       if (key === "all") {
         list.replaceChildren(...[catalogChangePrompt(shown), revalidateToolbar(shown),
-          taskTable(shown, load, paint, revalidate, REVALIDATE_MAX)].filter(Boolean));
+          taskTable(shown, load, paint, revalidate, REVALIDATE_MAX, taskMemories)].filter(Boolean));
         return;
       }
-      list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected));
+      list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected, BULK_DELETE_MAX, taskMemories));
     });
+    if (focused && list.contains(focused)) { focused.focus({ preventScroll: true }); }
   }
 
   // Confirmed domains name the catalog of their confirmation. A catalog edit can make them wrong.
@@ -1758,6 +1801,7 @@ async function tasksView(linkedTask) {
     const [fetched] = await Promise.all([projectApi("tasks?visibility=all"), loadCatalog()]);
     if (run !== state.renderCount || request !== loadNumber) { return; }
     tasks = fetched;
+    if (openMemories && !tasks.some(task => task.id === openMemories.task)) { openMemories = undefined; }
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
     for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
     const current = new Set(tasks.filter((task) => !task.dismissed).map((task) => task.id));
@@ -1795,14 +1839,14 @@ function needsVerdict(task) {
 }
 
 // With a selection, each row has a checkbox that adds the task to it, up to the limit.
-function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX) {
+function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX, taskMemories = producedMemories) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
     const proposal = pendingProposal(task);
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
-      paint();
+      paint(isOpen ? task.id : null);
     };
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const boxId = `task-select-${task.id}`;
@@ -1838,7 +1882,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
-      isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload)) : null));
+      isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload, taskMemories)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
@@ -2100,7 +2144,7 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
   dialog.showModal();
 }
 
-function taskDetail(task, reload) {
+function taskDetail(task, reload, taskMemories = producedMemories) {
   const proposal = pendingProposal(task);
   const stale = proposal?.stale;
   const verdict = verdictForm(task, reload);
@@ -2109,10 +2153,10 @@ function taskDetail(task, reload) {
     taskSummary(task),
     summaryDraft(task, reload),
     taskActions(task, reload),
-    producedMemories(task.id),
     stale ? verdict : null,
     proposal || !history ? proposedVerdict(task) : null,
     stale ? null : verdict,
+    taskMemories(task.id),
     history,
     task.milestones?.length ? h("details", { class: "section-disclosure" },
       h("summary", {}, `Milestone assessments (${task.milestones.length})`), taskMilestones(task)) : null,
@@ -2137,22 +2181,83 @@ function taskDetail(task, reload) {
 
 function producedMemories(task) {
   const run = state.renderCount;
-  const summary = h("summary", {}, "Memories produced");
+  const heading = h("h2", {}, "Memories produced");
   const body = h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, "Loading memories…"));
+  const section = h("section", { class: "section-disclosure", "aria-label": "Memories produced" }, heading, body);
   const query = new URLSearchParams({ task });
   projectApi(`tasks/produced?${query}`).then(records => {
     if (run !== state.renderCount) { return; }
-    summary.textContent = `Memories produced (${records.length})`;
-    body.replaceChildren(records.length ? h("ul", { class: "summary-list" }, records.map(record => {
-      const status = { candidate: "Pending", active: "Verified" }[record.status] ?? recordStatusLabel(record.status);
-      const view = record.status === "candidate" ? "review" : "records";
-      return h("li", {}, recordReference(record.id, view), " ",
-        tag(status, record.status), h("p", { class: "muted" }, record.preview));
-    })) : h("p", { class: "muted" }, "This task has no submitted memories."));
+    section.hidden = !records.length;
+    const updateHeading = () => {
+      const pending = records.filter(record => record.status === "candidate").length;
+      heading.textContent = pending ? `Proposed memories (${pending})` : `Memories produced (${records.length})`;
+    };
+    updateHeading();
+    const rows = new Map();
+    const resolved = (current) => {
+      updateHeading();
+      const source = records.find(record => record.id === current.revision_of);
+      if (current.status === "active" && source?.status === "active") {
+        source.status = "superseded";
+        rows.get(source.id).replaceChildren(...producedMemoryLink(source));
+      }
+    };
+    for (const record of records) {
+      rows.set(record.id, h("li", {}, record.status === "candidate" ? inlineCandidate(record, resolved) : producedMemoryLink(record)));
+    }
+    body.replaceChildren(h("ul", { class: "summary-list task-memories" }, [...rows.values()]));
   }).catch(error => {
     body.replaceChildren(h("p", { role: "status" }, error.message));
   });
-  return h("details", { class: "section-disclosure", open: true }, summary, body);
+  return section;
+}
+
+function producedMemoryLink(record) {
+  const status = record.status === "active" ? "Verified" : recordStatusLabel(record.status);
+  return [recordReference(record.id), " ", tag(status, record.status), h("p", { class: "muted" }, record.preview)];
+}
+
+function inlineCandidate(record, resolved) {
+  const digest = state.digest;
+  const summary = h("summary", {}, `Review memory #${record.id}: ${record.preview}`);
+  const body = h("div", { class: "disclosure-body" });
+  const details = h("details", {}, summary, body);
+  const row = h("div", {}, details);
+  let loaded = false;
+  const update = (current) => {
+    record.status = current.status;
+    summary.textContent = `Memory #${record.id} ${record.status === "active" ? "verified" : "archived"}: ${record.preview}`;
+    resolved(current);
+    refreshChrome();
+  };
+  const showResolved = () => {
+    const moveFocus = reviewOwnsFocus(row);
+    const content = producedMemoryLink(record);
+    row.replaceChildren(...content);
+    if (moveFocus) { content[0].focus(); }
+  };
+  async function load() {
+    if (digest !== state.digest) { return; }
+    if (record.status !== "candidate") { showResolved(); return; }
+    if (loaded && reviewOwnsFocus(row)) { summary.focus(); }
+    loaded = true;
+    body.replaceChildren(h("p", { role: "status" }, "Loading memory…"));
+    try {
+      const current = await projectApi(`records/${record.id}/review`, undefined, digest);
+      if (digest !== state.digest) { return; }
+      record.preview = current.preview;
+      if (current.status !== "candidate") { update(current); showResolved(); return; }
+      summary.textContent = `Review memory #${record.id}: ${record.preview}`;
+      body.replaceChildren(candidateCard(current, null, update, load));
+    } catch (error) {
+      body.replaceChildren(h("p", { role: "status" }, error.message),
+        h("button", { type: "button", onclick: load }, "Retry loading memory"));
+    }
+  }
+  details.addEventListener("toggle", () => {
+    if (details.open && !loaded) { return load(); }
+  });
+  return row;
 }
 
 function summaryItems(items) {
@@ -2473,8 +2578,7 @@ function verdictForm(task, reload) {
   return h("div", { class: "verdict-form" },
     h("div", {},
       h("h2", {}, proposal ? "Decide on the proposed verdict" : "Task verdict",
-        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null),
-      h("p", { class: "muted" }, "Verify any proposed memories separately in Memory review.")),
+        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null)),
     evidence.label,
     h("div", { class: "actions" }, buttons));
 }

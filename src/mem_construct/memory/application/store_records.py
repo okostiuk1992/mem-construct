@@ -35,6 +35,7 @@ from mem_construct.memory.application.store_connection import vector_text
 from mem_construct.memory.application.store_tasks import TaskStore
 
 
+PRODUCED_MEMORY_PREVIEW = 180
 RECORD_SNAPSHOT_FIELDS = frozenset(
     (
         "status",
@@ -113,16 +114,31 @@ def record_list(ids: list[int]) -> str:
     return f"records {', '.join(names[:-1])} and {names[-1]}"
 
 
+def record_preview(text: str) -> str:
+    if len(text) > PRODUCED_MEMORY_PREVIEW:
+        return text[:PRODUCED_MEMORY_PREVIEW].rstrip() + "…"
+    return text
+
+
 class RecordStore(TaskStore):
     def inspect(self, memory: int) -> dict[str, Any]:
-        record = self.one(
+        record = self._find_record(memory)
+        if record is None:
+            raise ValueError("Record does not exist.")
+        return record
+
+    def _find_record(self, memory: int) -> dict[str, Any] | None:
+        row = self.db.execute(
             """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check FROM memories m
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id WHERE m.id=?""",
             (memory,),
-        )
-        if record and record["proposed_check"]:
+        ).fetchone()
+        if row is None:
+            return None
+        record = dict(row)
+        if record["proposed_check"]:
             record["proposed_check"] = json.loads(record["proposed_check"])
         record["record_version"] = _record_version(record)
         return record
@@ -265,22 +281,31 @@ class RecordStore(TaskStore):
                 "SELECT id FROM memories WHERE status='candidate' ORDER BY id"
             )
         ]
-        candidates = []
-        for memory in ids:
-            record = self.inspect(memory)
-            proposal = self.db.execute(
-                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
-            ).fetchone()
-            candidates.append(
-                {
-                    **record,
-                    "proposed_review": self._proposed_review(proposal, record)
-                    if proposal
-                    else None,
-                    "review_history": self.record_review_history(memory),
-                }
-            )
-        return candidates
+        return [self._include_candidate_review(self.inspect(memory)) for memory in ids]
+
+    def read_record_review(self, memory: int) -> dict[str, Any] | None:
+        """Return the record, its preview, and any pending review for one ID."""
+        record = self._find_record(memory)
+        if record is None:
+            return None
+        record["preview"] = record_preview(record["text"])
+        if record["status"] == "candidate":
+            return self._include_candidate_review(record)
+        return record
+
+    def _include_candidate_review(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Include the current recommendation and review history of a candidate."""
+        memory = record["id"]
+        proposal = self.db.execute(
+            "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+        ).fetchone()
+        return {
+            **record,
+            "proposed_review": self._proposed_review(proposal, record)
+            if proposal
+            else None,
+            "review_history": self.record_review_history(memory),
+        }
 
     def _proposed_review(
         self, proposal: sqlite3.Row, record: dict[str, Any]

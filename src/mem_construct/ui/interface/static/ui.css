@@ -150,9 +150,12 @@ label > span:first-child { color: var(--muted); }
 .decision textarea { font-size: 1rem; field-sizing: content; min-block-size: 3lh; max-block-size: 10lh; }
 .review-actions { display: grid; gap: 10px; border-block-start: 1px solid var(--rule); padding-block-start: 12px; }
 @media (min-width: 900px) {
-  .candidate { grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 28px; }
-  .decision { border-block-start: 0; border-inline-start: 1px solid var(--rule); padding-block-start: 0; padding-inline-start: 28px; }
+  .card.candidate { grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 28px; }
+  .card.candidate > .decision { border-block-start: 0; border-inline-start: 1px solid var(--rule); padding-block-start: 0; padding-inline-start: 28px; }
 }
+.inline-candidate { display: grid; padding: 0 0 12px; }
+.summary-list.task-memories { display: grid; gap: 10px; list-style: none; padding: 0; }
+#view[inert] { opacity: 0.5; }
 .review-content { display: grid; gap: 14px; }
 .results:empty, .alias-outcome:empty, .review-notes:empty { display: none; }
 .results { display: grid; justify-items: start; gap: 10px; }

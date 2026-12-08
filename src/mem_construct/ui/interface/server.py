@@ -78,7 +78,7 @@ class UIServer(ThreadingHTTPServer):
 
     def url(self, digest: str | None = None) -> str:
         page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
-        return page + (f"#/{digest}/review" if digest else "")
+        return page + (f"#/{digest}/memories" if digest else "")
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

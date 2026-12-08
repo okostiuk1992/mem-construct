@@ -270,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.OK, self.dismiss_domain_review(digest, self.body())
             )
         if parts == ["candidates"] and get:
-            return self.send_json(HTTPStatus.OK, self.candidates(digest, query))
+            return self.send_json(HTTPStatus.OK, self.candidates(digest))
         if parts == ["records"] and get:
             return self.send_json(HTTPStatus.OK, self.records(digest, query))
         if parts == ["aliases"] and get:
@@ -568,32 +568,9 @@ class Handler(BaseHTTPRequestHandler):
             store.dismiss_domain_review(task)
         return {"task": task}
 
-    def candidates(self, digest: str, query: dict[str, str]) -> list[dict]:
-        visibility = (
-            choice_value(query, "visibility", ("current", "history", "all"))
-            or "current"
-        )
+    def candidates(self, digest: str) -> list[dict]:
         with self.server.open_store(digest, vectors=False) as store:
-            current = store.candidates() if visibility != "history" else []
-            if visibility == "current":
-                return current
-            current_ids = {record["id"] for record in current}
-            history = [
-                record
-                for record in store.records()
-                if record["id"] not in current_ids
-                and (
-                    (
-                        record["status"] == "forgotten"
-                        and record["previous"] == "candidate"
-                    )
-                    or any(
-                        entry["event"] in ("accepted", "rejected")
-                        for entry in record["review_history"]
-                    )
-                )
-            ]
-            return current + history
+            return store.candidates()
 
     def records(self, digest: str, query: dict[str, str]) -> list[dict]:
         status = choice_value(query, "status", STATUSES)

@@ -115,7 +115,7 @@ context.onSaved({id:7,status:"active",scopes:'["food","training"]'},context.rows
 assert.equal(context.rows[0].scopes,'["food","training"]');
 context.onSaved({id:7,status:"active",scopes:'["training"]'},context.rows[0]);
 assert.deepEqual(Array.from(context.rows,r=>r.id),[8]);
-assert.ok(nodes(view).some(n=>n.tag==="button"&&n.textContent==="Current (1)"));
+assert.ok(nodes(view).some(n=>n.tag==="button"&&n.textContent==="Active (1)"));
 assert.equal(reads,1);
 """)
 
@@ -132,14 +132,14 @@ projectApi=async()=>[
 recordTable=(rows)=>{globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
-assert.match(text(view),/1 record names a domain that the catalog no longer has\./);
-assert.match(text(view),/The domain catalog changed after the domains of 1 record were set\./);
+assert.match(text(view),/1 memory names a domain that the catalog no longer has\./);
+assert.match(text(view),/The domain catalog changed after the domains of 1 memory were set\./);
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show removed domains (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show older catalog (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show all records").attrs.onclick();
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show all memories").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 """)
 
@@ -157,6 +157,7 @@ globalThis.served=[
   {id:3,text:"Fine",status:"active",record_version:"v3",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:false},
   {id:4,text:"Failed",status:"active",record_version:"v4",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true,
    domain_review:{status:"failed",suggestions:[],error:"Codex timed out."}},
+  {id:5,text:"Archived",status:"forgotten",record_version:"v5",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
 ];
 api=async(path,options)=>{
   calls.push([path.split("/").slice(2).join("/"),options?.body]);
@@ -167,9 +168,9 @@ api=async(path,options)=>{
 projectApi=(path,options)=>api("projects/d/"+path,options);
 recordTable=(rows,reload,paint,onSaved,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
 `,context);
-const view=await vm.runInContext("recordsView()",context);
+const view=await vm.runInContext('state.recordTab="all";recordsView()',context);
 assert.match(text(view),/Revalidate domains \(0\)/);
-assert.match(text(view),/Codex failed for 1 record\. A revalidation skips them\./);
+assert.match(text(view),/Codex failed for 1 memory\. A revalidation skips them\./);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them").attrs.onclick();
 assert.deepEqual([...context.selection],[1,2]);
 calls.length=0;
@@ -191,7 +192,7 @@ assert.match(text(failed),/Codex failed\s+Codex timed out\./);
 record.domain_review={status:"differs",suggestions:[]};
 const keepRow=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[1],async()=>{})",context);
 nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-assert.match(text(context.dialog),/Codex found no catalog domain for this record\./);
+assert.match(text(context.dialog),/Codex found no catalog domain for this memory\./);
 await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["records/2/domains/keep",{}]);
 """)
@@ -253,17 +254,24 @@ pending[4]([saved]); await save; await flush();
 assert.equal(context.rows[0].scopes,saved.scopes);
 """)
 
-    def test_current_history_counts_and_related_record_navigation(self) -> None:
+    def test_memory_tabs_counts_and_related_memory_navigation(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({domains:[],kinds:[]});
+state.projects=[{digest:"project",records:{active:1,candidate:4,forgotten:1,superseded:1}}];
 projectApi=async(path)=>{(globalThis.requests??=[]).push(path);return ["active","candidate","forgotten","superseded"].map((status,i)=>({id:i+1,status}));};
 recordTable=(records)=>{globalThis.shown=records;return h("div");};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
-assert.deepEqual(Array.from(context.shown,r=>r.status),["active","candidate"]);
+assert.deepEqual(Array.from(context.shown,r=>r.status),["active"]);
+const tabs=nodes(view).find(n=>n.attrs?.["aria-label"]==="Memory views").children;
+assert.deepEqual(tabs.map(n=>n.textContent),["Active (1)","To review (4)","Archived (2)","All (4)"]);
+tabs[1].attrs.onclick();
+assert.equal(context.location.hash,"#/project/review");
+vm.runInContext("state.projects[0].records.candidate=3;state.repaintMemoryTabs()",context);
+assert.equal(tabs[1].textContent,"To review (3)");
 assert.deepEqual(Array.from(context.requests),["records?visibility=all"]);
-const history=nodes(view).find(n=>n.tag==="button"&&n.textContent==="History (2)");
+const history=tabs[2];
 history.attrs.onclick();await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(Array.from(context.shown,r=>r.status),["forgotten","superseded"]);
 assert.equal(history.attrs["aria-pressed"],"true");
@@ -289,7 +297,7 @@ assert.equal(context.rendered,true);
         self.run_frontend(r"""
 vm.runInContext(`
 location.hash="#/"+"a".repeat(64)+"/records?record=7";
-state.recordVisibility="history";
+state.recordTab="archived";
 state.filters={status:"forgotten",kind:"rule",domain:"food",q:"filter"};
 loadCatalog=async()=>({domains:[],kinds:[]});
 projectApi=async(path)=>{globalThis.request=path;return [{id:7,status:"candidate"}];};
@@ -326,7 +334,7 @@ assert.equal(calls[1].body.confirmation_text,"DELETE 7");
 let deletes=0;context.handler=async(path)=>{if(path.endsWith("/delete")){deletes++;throw Error("Network failure.");}return {memory:7,text:"Claim",record_version:"v1",effects:[],allowed:false,blockers:[8],confirmation:null,confirmation_text:"DELETE 7"};};
 vm.runInContext('api=(...args)=>handler(...args)',context);
 await vm.runInContext('deleteRecordDialog({id:7,record_version:"v1"},async()=>{})',context);
-assert.match(text(context.dialog),/blocked by records: #8/);
+assert.match(text(context.dialog),/blocked by memories: #8/);
 assert.equal(nodes(context.dialog).some(n=>n.tag==="button"&&text(n).includes("Delete permanently")),false);
 nodes(context.dialog).find(n=>n.tag==="button").attrs.onclick();assert.equal(deletes,0);
 context.handler=async(path)=>{if(path.endsWith("/delete")){deletes++;throw Error("Network failure.");}return {memory:7,text:"Claim",record_version:"v1",effects:[],allowed:true,blockers:[],confirmation:"token",confirmation_text:"DELETE 7"};};
@@ -335,5 +343,5 @@ const input=nodes(context.dialog).find(n=>n.tag==="input");
 const remove=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).includes("Delete permanently"));
 input.value="DELETE 7";input.listeners.input();await remove.attrs.onclick();await remove.attrs.onclick();
 assert.equal(deletes,1);assert.equal(remove.disabled,true);
-assert.match(text(context.dialog),/refresh the records before trying again/);
+assert.match(text(context.dialog),/refresh the memories before trying again/);
 """)

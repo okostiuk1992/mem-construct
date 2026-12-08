@@ -95,12 +95,15 @@ memc ui
 `memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`.
 
 1. Select a project on the **Projects** page or in the header.
-2. On **Memory review**, decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
-3. On **Records**, filter the records. Select a row to verify, pin, change the domains, archive, restore, or recheck the record.
+2. On **Memories**, select **To review** and decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
+3. On **Memories**, select **Active** and filter the memories. Select a row to verify, pin, change the domains, archive, or recheck the memory.
 4. On **Aliases**, select one or more proposals. Then accept or reject them.
-5. On **Metrics**, read the counts of the store and the pass rate of each record.
+5. On **Metrics**, read the counts of the store and the pass rate of each memory.
 
-On **Memory review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
+The UI calls a record a memory. The CLI and the store use the word record.
+**Memories** opens **To review** if candidates wait, or **Active** otherwise.
+
+On **To review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
 A recommendation never replaces independent verification. You can request another review after any recommendation.
 
 For improvements, compare the highlighted changes to the claim, evidence, example, and check.
@@ -116,8 +119,8 @@ Recommendations show their assessed version. A stale recommendation does not des
 Expand **Assessed content** to see the exact saved fields. Older entries explicitly identify unavailable content.
 Accept the candidate only with your independent proof or a passing check that you explicitly run.
 
-On **Records**, **Current** shows active records and candidates. **History** shows archived and superseded records.
-**Current** also reports two domain issues. The domains of a record decide which lookups recall it.
+On **Memories**, **Active** shows the records that agents can recall. **Archived** shows archived and superseded records. **All** shows every record.
+**Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
 Select **Show removed domains** or **Show older catalog** to show only those records. Changing the domains of a record clears its issue.
@@ -125,17 +128,17 @@ Select **Select them** to select those records, or select up to 20 records with 
 The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
 Select **Review** on a row to compare the current and the suggested domains. **Apply suggested domains** changes the domains of the record, so lookups recall it for those domains.
 **Keep current domains** keeps the domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
-**All records** shows both groups. View counts follow the search, kind, and domain filters.
-Select **Archive** to remove a record from Current without deleting it. The API operation remains `forget`.
-**Restore** returns an archived record to its previous state. **Restore as candidate** returns a superseded record for independent verification.
+In the table, the counts of **Active**, **Archived**, and **All** follow the search, kind, and domain filters. **To review** counts all candidates.
+Select **Archive** to move a record to **Archived** without deleting it. The API operation remains `forget`.
+**Restore** returns an archived record to **Active**. **Restore as candidate** returns an archived candidate or a superseded record to **To review**.
 Follow **Revision of** or **Replaced by** to open the related record.
 
 Permanent deletion is available only for archived and superseded records under **Permanent removal**.
 Review the claim and deletion effects. Type the displayed confirmation phrase before selecting **Delete permanently**.
 Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
-Permanent deletion cannot be undone. **Reject** on Memory review still archives the candidate and records the rejection.
+Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
-On **Records**, select **Show details** to expand a compact claim and read its verification evidence.
+In the table, select **Show details** to expand a compact claim and read its verification evidence.
 Domain names appear in the table. Expanded details retain the technical domain IDs.
 The **Automated check** column distinguishes **Suggested check**, **Previously passed**, and **No check**.
 A previous success does not establish that the check passes now.
@@ -335,7 +338,7 @@ Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks 
 Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
 The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
 Under **Proposed memories**, expand a claim to verify or reject it on the task page.
-You can record the verdict while memories are pending. Pending memories also appear in **Memory review**.
+You can record the verdict while memories are pending. Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
 **Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.
 **Restore** returns a dismissed task to **Current** with its existing verdict.
@@ -346,7 +349,6 @@ Type the displayed confirmation phrase before selecting **Delete permanently**.
 Deletion removes the task, its stored history, and the links from its memory records.
 The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
 
-**History** in Memory review shows recorded acceptances and rejections, their proof when available, and links to the records.
-It also shows archived candidates from older stores. **Restore as candidate** returns an archived candidate for independent verification.
-**Skip** hides a candidate temporarily. **Archive** moves it to History and records a rejection, like **Reject**.
+Open a memory on **Memories** to read its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
+**Skip** hides a candidate temporarily. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
 Archiving a candidate does not accept or reject a task verdict.

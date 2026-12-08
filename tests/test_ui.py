@@ -1394,7 +1394,7 @@ const button = walk(table).find(node => node.tag === "button");
 assert.equal(button.attrs.type, "button");
 assert.equal(button.attrs["aria-expanded"], "false");
 assert.equal(button.attrs["aria-controls"], "record-detail-1");
-assert.match(button.attrs["aria-label"], /record 1/);
+assert.match(button.attrs["aria-label"], /memory 1/);
 assert.equal(walk(table).some(node => node.attrs.class === "record-claim"), true);
 assert.match(text(table), /Refunds/);
 assert.doesNotMatch(text(table), /r \(Refunds\)/);
@@ -1787,7 +1787,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         archived = self.record("Archived active record.", "r")
         self.s.edit(candidate, "forget", "The test contradicted the claim.")
         self.s.edit(archived, "forget")
-        history = self.api("GET", "candidates?visibility=history").json()
+        history = self.api("GET", "records?visibility=all").json()
         self.assertEqual(
             [record["id"] for record in history], [candidate, accepted, archived]
         )
@@ -1808,18 +1808,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             [record["id"] for record in self.api("GET", "candidates").json()],
             [candidate],
         )
-        for visibility in ("history", "all"):
-            self.assertEqual(
-                [
-                    record["id"]
-                    for record in self.api(
-                        "GET", f"candidates?visibility={visibility}"
-                    ).json()
-                ],
-                [candidate, accepted, archived],
-            )
         self.assertEqual(self.api("GET", "tasks?visibility=invalid").status, 400)
-        self.assertEqual(self.api("GET", "candidates?visibility=invalid").status, 400)
 
     def test_judge_request_needs_a_one_time_confirmation(self):
         log, codex = self.base / "codex-log.json", self.base / "codex"
@@ -2742,8 +2731,8 @@ class CommandTests(ProjectFixture):
         line = process.stdout.readline()
         self.assertIn("http://127.0.0.1:", line)
         url = line.split()[-1]
-        # The address opens the review queue of the current repository.
-        self.assertTrue(url.endswith(f"#/{self.s.folder.name}/review"), url)
+        # The address opens the memories of the current repository.
+        self.assertTrue(url.endswith(f"#/{self.s.folder.name}/memories"), url)
         host, _, path = url.removeprefix("http://").partition("/")
         port = int(host.rpartition(":")[2])
         target = "/" + path.partition("#")[0]

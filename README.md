@@ -185,7 +185,7 @@ To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default
 
 The **Task verdicts** page has the same action. It shows the command first, and it runs only after you confirm.
 
-The **Memory review** page has a similar action for a candidate record. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
+The **To review** tab of the **Memories** page has a similar action for a candidate record. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
 `confirm` records the proposed verdict. Your evidence replaces the evidence of the judge when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. A new judge run replaces the proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
 
@@ -289,9 +289,8 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 | Page | Contents |
 |---|---|
-| Projects | The repository name, path, and counts for active records and candidates. Select a project to open Memory review if candidates are pending, or Records otherwise. |
-| Memory review | The candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. |
-| Records | All records, with filters for status, kind, and domain, and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, forget, restore, or recheck the record. |
+| Projects | The repository name, path, and counts for active records and candidates. Select a project to open its Memories page. |
+| Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, run its proposed check, edit the example or the domains, reject it, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page opens **To review** if candidates wait, or **Active** otherwise. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
 | Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
@@ -300,7 +299,7 @@ Each store records its repository in the file `project.json` when a task starts 
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
 
-A check runs a command with your permissions. Before a check runs, the page shows the folder and each argument of the command. The command runs only after you select **Run the command**, and each confirmation is good for one run. A proposed check that passes makes the candidate active, and the store keeps the check. A saved check that you run from **Records** changes no record. Like `recheck`, it shows the exit code and the output.
+A check runs a command with your permissions. Before a check runs, the page shows the folder and each argument of the command. The command runs only after you select **Run the command**, and each confirmation is good for one run. A proposed check that passes makes the candidate active, and the store keeps the check. A saved check that you run from **Memories** changes no record. Like `recheck`, it shows the exit code and the output.
 
 The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
 

@@ -2,7 +2,9 @@
 // Agents write the record text, so the page inserts it only as text, never as HTML.
 "use strict";
 
-const VIEWS = ["projects", "review", "records", "aliases", "tasks", "metrics"];
+// "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
+const VIEWS = ["projects", "memories", "review", "records", "aliases", "tasks", "metrics"];
+const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
 const STATUSES = ["candidate", "active", "superseded", "forgotten"];
 const HARNESS = "https://github.com/okostiuk1992/memory-harness";
 
@@ -13,16 +15,18 @@ const state = {
   catalog: null,
   skipped: new Set(),
   openRecord: null,
-  recordVisibility: "current",
+  // The tab of the memory table: "active", "archived", or "all".
+  recordTab: "active",
   openTask: null,
   taskFilter: "needs",
-  reviewVisibility: "current",
   filters: { status: "", kind: "", domain: "", q: "" },
   renderCount: 0,
   // The domain revalidation of each subject, "task" or "record". It keeps running when the page repaints.
   revalidations: {},
   // Repaint the page of each subject, when it shows.
   repaintDomains: {},
+  // Repaint the counts of the memory tabs after the project counts change.
+  repaintMemoryTabs: null,
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -308,12 +312,12 @@ function checkResult(result) {
   const notes = [];
   if (result.purpose === "proposed") {
     notes.push(result.verified
-      ? "The check passed. The record is active, and the store keeps the check."
-      : "The record did not change.");
+      ? "The check passed. The memory is active, and the store keeps the check."
+      : "The memory did not change.");
   } else if (passed) {
     notes.push("The saved check still passes.");
   } else {
-    notes.push("The saved check failed. The record did not change. Forget or replace it if its claim is no longer true.");
+    notes.push("The saved check failed. The memory did not change. Archive or replace it if its claim is no longer true.");
   }
   if (result.error) notes.push(result.error);
   return h(
@@ -335,8 +339,8 @@ function confirmCheck(preview, effect) {
   $("#check-cwd").textContent = preview.cwd;
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
   $("#check-effect").textContent = effect || (preview.purpose === "proposed"
-    ? "If the command exits with code 0, it verifies the displayed record. A candidate becomes active. An active record keeps its existing proof. The store keeps the successful command for recheck."
-    : "The record does not change. A failed check shows that the claim can be out of date.");
+    ? "If the command exits with code 0, it verifies the displayed memory. A candidate becomes active. An active memory keeps its existing proof. The store keeps the successful command for recheck."
+    : "The memory does not change. A failed check shows that the claim can be out of date.");
   return new Promise((resolve) => {
     dialog.returnValue = "cancel";
     dialog.onclose = () => {
@@ -366,7 +370,7 @@ async function runCheck(memory, purpose, example, recordVersion) {
   const result = await projectApi(path, {
     body: { purpose, command: preview.command, confirmation: preview.confirmation, example: example || null },
   }, digest);
-  if (result.exit_code === 0) say(result.verified ? `The check passed. Record ${memory} is active.` : "The check passed.");
+  if (result.exit_code === 0) say(result.verified ? `The check passed. Memory #${memory} is active.` : "The check passed.");
   else say(result.exit_code === null ? "The command did not complete." : `The check failed with exit code ${result.exit_code}.`, true);
   return result;
 }
@@ -397,6 +401,11 @@ function projectLabel(project) {
 
 // The header, the project switcher, and the tabs.
 
+// The page that the main tabs show. The review queue and the memory table are one page.
+function currentPage() {
+  return ["review", "records"].includes(state.view) ? "memories" : state.view;
+}
+
 function updateChrome() {
   const project = currentProject();
   const inProject = state.view !== "projects" && Boolean(project?.available);
@@ -408,29 +417,31 @@ function updateChrome() {
   select.replaceChildren(...available.map((p) =>
     h("option", { value: p.digest }, available.some((other) => other !== p && other.name === p.name) ? p.root : projectLabel(p))));
   select.value = state.digest;
+  const page = currentPage();
   for (const link of document.querySelectorAll(".tabs a")) {
     const view = link.dataset.view;
     if (view !== "projects") { link.href = `#/${project.digest}/${view}`; }
-    if (view === state.view) { link.setAttribute("aria-current", "page"); }
+    if (view === page) { link.setAttribute("aria-current", "page"); }
     else { link.removeAttribute("aria-current"); }
   }
   const counts = {
-    review: project ? project.records.candidate : 0,
+    memories: project ? project.records.candidate : 0,
     aliases: project ? project.pending_aliases : 0,
     tasks: project ? project.pending_verdicts : 0,
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const key = badge.dataset.count;
-    const n = key === state.view ? 0 : counts[key];
+    const n = key === page ? 0 : counts[key];
     badge.textContent = n ? String(n) : "";
   }
+  state.repaintMemoryTabs?.();
 }
 
 function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?", 2);
   const parts = path.split("/").filter(Boolean);
   if (parts[0] && /^[0-9a-f]{64}$/.test(parts[0])) {
-    const view = VIEWS.includes(parts[1]) ? parts[1] : "review";
+    const view = VIEWS.includes(parts[1]) ? parts[1] : "memories";
     const params = new URLSearchParams(query);
     const task = view === "tasks" ? params.get("task") : null;
     const recordId = view === "records" || view === "review" ? params.get("record") : null;
@@ -454,17 +465,21 @@ async function render(focus) {
     state.openRecord = null;
     state.openTask = null;
     state.filters = { status: "", kind: "", domain: "", q: "" };
-    state.recordVisibility = "current";
+    state.recordTab = "active";
     state.taskFilter = "needs";
-    state.reviewVisibility = "current";
   }
   state.view = route.view;
   view.setAttribute("aria-busy", "true");
   try {
     await loadProjects();
     if (run !== state.renderCount) return;
-    updateChrome();
     const project = currentProject();
+    if (state.view === "memories" && project?.available) {
+      state.view = project.records.candidate ? "review" : "records";
+      state.recordTab = "active";
+      window.history.replaceState(window.history.state, "", `#/${state.digest}/${state.view}`);
+    }
+    updateChrome();
     if (state.view !== "projects" && (!project || !project.available)) {
       view.replaceChildren(empty(project ? project.problem : "This project does not exist.",
         h("a", { href: "#/projects" }, "Show the projects")));
@@ -524,16 +539,53 @@ function projectsView() {
   }
   section.append(h("ul", { class: "project-list", role: "list" }, state.projects.map((p) => {
     const { candidate, active } = p.records;
-    const view = candidate ? "review" : "records";
     return h("li", { class: "project-row" },
       h("div", { class: "card-head" },
-        h("h2", {}, p.available ? h("a", { href: `#/${p.digest}/${view}` }, projectLabel(p)) : p.name || "Store without a project"),
-        p.available ? h("span", { class: "muted" }, counted(active, "active record", "active records"),
-          candidate ? ` · ${counted(candidate, "candidate", "candidates")}` : null) : null),
+        h("h2", {}, p.available ? h("a", { href: `#/${p.digest}/memories` }, projectLabel(p)) : p.name || "Store without a project"),
+        p.available ? h("span", { class: "muted" }, counted(active, "active memory", "active memories"),
+          candidate ? ` · ${candidate} to review` : null) : null),
       p.root ? h("code", { class: "muted" }, p.root) : h("code", { class: "muted" }, p.digest),
       p.problem ? h("p", { class: "muted" }, p.problem) : null);
   })));
   return section;
+}
+
+// The header and the tabs of the Memories page.
+
+function memoriesHeading() {
+  return h("h1", { tabindex: "-1" }, "Memories");
+}
+
+function memoriesIntro(heading) {
+  return h("header", { class: "page-intro" }, heading,
+    h("p", { class: "muted" },
+      "Agents submit lessons from their work. Verify a memory to make it active. Only active memories are eligible for recall. "
+      + "The prompt hook can give them to the agent automatically, and the agent can request them during a task."));
+}
+
+function inMemoryTab(status, tab) {
+  if (tab === "all") { return true; }
+  if (tab === "review") { return status === "candidate"; }
+  return tab === "active" ? status === "active" : ["forgotten", "superseded"].includes(status);
+}
+
+function memoryTabs(select) {
+  const buttons = MEMORY_TABS.map(([tab]) => h("button", { type: "button", onclick: () => select(tab) }));
+  return {
+    node: h("div", { class: "record-views", role: "group", "aria-label": "Memory views" }, buttons),
+    paint(current, count) {
+      MEMORY_TABS.forEach(([tab, label], i) => {
+        buttons[i].textContent = `${label} (${count(tab)})`;
+        buttons[i].setAttribute("aria-pressed", String(tab === current));
+      });
+    },
+  };
+}
+
+// The number of memories of the project in a tab, without the table filters.
+function projectMemoryCount(tab) {
+  return Object.entries(currentProject()?.records ?? {})
+    .reduce((total, [status, n]) => total + (inMemoryTab(status, tab) ? n : 0), 0);
 }
 
 // Review queue.
@@ -547,32 +599,24 @@ function sourceTaskFact(record) {
 
 async function reviewView(linkedRecord) {
   const linkedHash = location.hash;
-  if (linkedRecord) { state.reviewVisibility = "current"; }
-  const [records] = await Promise.all([projectApi("candidates?visibility=all"), loadCatalog()]);
-  let candidates = records.filter((record) => record.status === "candidate");
-  const history = new Map();
-  function rememberReview(record) {
-    const decisions = (record.review_history || []).filter((entry) => ["accepted", "rejected"].includes(entry.event));
-    const canRestore = record.status === "forgotten" && record.previous === "candidate";
-    if (decisions.length || canRestore) { history.set(record.id, { record, decisions, canRestore }); }
-  }
-  records.forEach(rememberReview);
+  let [candidates] = await Promise.all([projectApi("candidates"), loadCatalog()]);
   const section = h("section", {});
-  const heading = h("h1", { tabindex: "-1" }, "Memory review");
-  const views = h("div", { class: "record-views", role: "group", "aria-label": "Memory review views" });
-  const buttons = [["current", `Pending (${candidates.length})`], ["history", `History (${history.size})`]].map(([view, label]) =>
-    h("button", { type: "button", onclick: () => {
+  const heading = memoriesHeading();
+  const tabs = memoryTabs((tab) => {
+    if (tab === "review") {
       clearLink();
-      state.reviewVisibility = view;
       paint();
-    } }, label));
-  views.append(...buttons);
+      return;
+    }
+    state.recordTab = tab;
+    state.filters.status = "";
+    state.openRecord = null;
+    location.hash = `#/${state.digest}/records`;
+  });
+  const paintTabs = () => tabs.paint("review", (tab) => tab === "review" ? candidates.length : projectMemoryCount(tab));
+  state.repaintMemoryTabs = paintTabs;
   const content = h("div", { class: "review-content" });
-  section.append(
-    h("header", { class: "page-intro" }, heading,
-      h("p", { class: "muted" },
-        "Agents submit lessons from their work as proposed memories. Verification makes a proposed memory active and eligible for recall.")),
-    views, content);
+  section.append(memoriesIntro(heading), tabs.node, content);
 
   function clearLink() {
     if (linkedRecord && location.hash === linkedHash) {
@@ -585,37 +629,17 @@ async function reviewView(linkedRecord) {
 
   function paint() {
     displayedCandidate = null;
-    const archived = state.reviewVisibility === "history";
     const waiting = candidates.filter((record) => record.id === linkedRecord || !state.skipped.has(record.id));
     const linked = waiting.find((record) => record.id === linkedRecord);
-    section.classList.toggle("reading-column", archived || !waiting.length);
-    buttons[0].setAttribute("aria-pressed", String(!archived));
-    buttons[1].setAttribute("aria-pressed", String(archived));
-    if (archived) {
-      if (!history.size) {
-        content.replaceChildren(empty("No review decisions or archived candidates."));
-        return;
-      }
-      content.replaceChildren(...Array.from(history.values(), ({ record, decisions, canRestore }) =>
-        h("article", { class: "card" }, h("h2", {}, recordReference(record.id)),
-          h("p", { class: "claim" }, record.text), facts([["Evidence", record.evidence], sourceTaskFact(record)]),
-          decisions.length ? reviewHistoryList(decisions) : h("p", { class: "muted" }, "Archived candidate"),
-          canRestore ? h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
-            await projectApi(`records/${record.id}/restore`, { body: { record_version: record.record_version } });
-            state.skipped.delete(record.id);
-            state.reviewVisibility = "current";
-            say(`Record ${record.id} was restored as an unverified candidate.`);
-            return render("#candidate-claim");
-          }) }, "Restore as candidate") : null)));
-      return;
-    }
+    section.classList.toggle("reading-column", !waiting.length);
+    paintTabs();
     if (linkedRecord && !linked) {
       content.replaceChildren(empty("This memory is no longer pending.",
-        recordReference(linkedRecord, "records", `Open record #${linkedRecord} in Records`)));
+        recordReference(linkedRecord, `Open memory #${linkedRecord}`)));
       return;
     }
     if (!candidates.length) {
-      content.replaceChildren(empty("No proposed memories need verification."));
+      content.replaceChildren(empty("No memories to review."));
       return;
     }
     if (!waiting.length) {
@@ -633,14 +657,12 @@ async function reviewView(linkedRecord) {
       clearLink();
       state.skipped.add(record.id);
       advance();
-    }, (updated) => {
+    }, () => {
       if (linkedRecord === record.id) { clearLink(); }
       candidates = candidates.filter((candidate) => candidate.id !== record.id);
-      rememberReview(updated);
-      buttons[0].textContent = `Pending (${candidates.length})`;
-      buttons[1].textContent = `History (${history.size})`;
-      if (state.reviewVisibility === "history"
-        || (displayedCandidate === record && content.isConnected && !card.isConnected)) { paint(); }
+      paintTabs();
+      refreshChrome();
+      if (displayedCandidate === record && content.isConnected && !card.isConnected) { paint(); }
     });
     content.append(card);
   }
@@ -686,10 +708,10 @@ function recordReviewHistory(record) {
 function reviewHistoryList(entries) {
   return h("ol", {}, entries.map((entry) => h("li", {},
       h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${entry.accept ? "accept" : "reject"}`
-        : entry.event === "accepted" ? "Record accepted" : "Record rejected"),
+        : entry.event === "accepted" ? "Memory accepted" : "Memory rejected"),
       entry.reason ? h("p", {}, h("strong", {}, "Reason: "), entry.reason) : null,
       h("p", {}, entry.evidence),
-      h("small", { class: "muted" }, entry.record_version ? `Record version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
+      h("small", { class: "muted" }, entry.record_version ? `Memory version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
       entry.record_snapshot ? h("details", {}, h("summary", {}, "Assessed content"), assessedRecordContent(entry.record_snapshot))
         : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry."))));
 }
@@ -751,9 +773,9 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : `Ask ${judge}`);
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of record #${record.id}` : `Ask ${judge} about record #${record.id}`),
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of memory #${record.id}` : `Ask ${judge} about memory #${record.id}`),
       h("p", {}, revision
-        ? "Apply creates a separate revision candidate. The active record stays unchanged until the revision is independently verified."
+        ? "Apply creates a separate revision candidate. The active memory stays unchanged until the revision is independently verified."
         : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${judge} does not verify or activate the candidate.`),
       h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
       h("div", { class: "actions" }, cancel, submit)));
@@ -782,11 +804,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     if (complete) {
       dialog.close();
       if (revisionCandidate !== null) {
-        state.recordVisibility = "current";
-        state.filters = { status: "candidate", kind: "", domain: "", q: "" };
-        state.openRecord = revisionCandidate;
-        location.hash = `#/${digest}/records`;
-        render();
+        location.hash = `#/${digest}/review?record=${revisionCandidate}`;
       }
       return;
     }
@@ -800,11 +818,11 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
           const preview = await projectApi(`${path}/preview`, { body: { mode: mode.value, additional_context: context.input.value } }, digest);
           if (!onOriginalProject()) { return; }
           judge = preview.agent;
-          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of record and task evidence, plus your context. `
+          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of memory and task evidence, plus your context. `
             + `This can include sensitive data. ${judge} runs read-only in an empty temporary folder. `
             + (preview.mode === "improve" ? revision
-              ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active record stays unchanged. No suggested check runs."
-              : "Proposed changes wait for comparison and Apply. No suggested check runs, and the record remains a candidate."
+              ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active memory stays unchanged. No suggested check runs."
+              : "Proposed changes wait for comparison and Apply. No suggested check runs, and the memory remains a candidate."
               : `${judge} saves a recommendation. It does not accept, reject, or verify the candidate.`);
           const confirmed = await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect);
           if (!onOriginalProject()) { return; }
@@ -840,8 +858,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
             generated = true;
             submit.textContent = revision ? "Create revision candidate" : "Apply improvements";
             status.textContent = revision
-              ? "Review the changed fields. Apply creates a revision candidate and leaves the active record unchanged."
-              : "Review the changed fields. Apply keeps the record as a candidate. Cancel leaves its content unchanged.";
+              ? "Review the changed fields. Apply creates a revision candidate and leaves the active memory unchanged."
+              : "Review the changed fields. Apply keeps the memory as a candidate. Cancel leaves its content unchanged.";
           } else {
             resetProposal();
             status.textContent = "No changes proposed. Update the context and generate again, or cancel without changing the candidate.";
@@ -855,8 +873,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
         revisionCandidate = revision ? result.record.id : null;
         submit.textContent = revision ? "Review revision candidate" : "Close";
         status.textContent = revision
-          ? `Revision candidate #${result.record.id} was created for record #${record.id}. The original remains active until the revision is independently verified.`
-          : "The improvements were saved. The record remains a candidate; no check ran. Verify the updated claim independently.";
+          ? `Revision candidate #${result.record.id} was created for memory #${record.id}. The original remains active until the revision is independently verified.`
+          : "The improvements were saved. The memory remains a candidate; no check ran. Verify the updated claim independently.";
         if (options.reload) { options.reload(); } else { render(); }
         refreshChrome();
       }
@@ -942,7 +960,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
       }, digest);
       resolveCandidate(updated);
-      return finish(`Record ${record.id} is active.`);
+      return finish(`Memory #${record.id} is active.`);
     }),
   }, "Accept with proof");
   const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
@@ -953,7 +971,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     onclick: (event) => act(event.currentTarget, async () => {
       const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } }, digest);
       resolveCandidate(updated);
-      return finish(`Record ${record.id} was rejected. You can restore it from History in Memory review.`);
+      return finish(`Memory #${record.id} was rejected. You can restore it from Archived on the Memories page.`);
     }),
   }, "Reject");
   const skip = skipCandidate ? h("button", {
@@ -1003,13 +1021,13 @@ function recordStatusLabel(status) {
   return { active: "Active", candidate: "Candidate", forgotten: "Archived", superseded: "Superseded" }[status] || status;
 }
 
-function recordVisibilityMatches(record, visibility) {
-  if (visibility === "all") { return true; }
-  return visibility === "current" ? ["active", "candidate"].includes(record.status) : ["forgotten", "superseded"].includes(record.status);
+// An active memory or a candidate. Its domains can change, so a revalidation can include it.
+function isCurrentRecord(record) {
+  return ["active", "candidate"].includes(record.status);
 }
 
-function recordReference(id, view = "records", label = `Record #${id}`) {
-  const href = `#/${state.digest}/${view}?record=${id}`;
+function recordReference(id, label = `Memory #${id}`) {
+  const href = `#/${state.digest}/records?record=${id}`;
   return h("a", { href, onclick: (event) => {
     if (location.hash !== href || event.button !== 0 || event.metaKey
       || event.ctrlKey || event.shiftKey || event.altKey) { return; }
@@ -1020,38 +1038,35 @@ function recordReference(id, view = "records", label = `Record #${id}`) {
 
 async function recordsView(linkedRecord) {
   if (linkedRecord) {
-    state.recordVisibility = "all";
+    state.recordTab = "all";
     state.filters = { status: "", kind: "", domain: "", q: "" };
     state.openRecord = linkedRecord;
   }
   const catalog = await loadCatalog();
-  const section = h("section", {}, h("header", { class: "page-intro" },
-    h("h1", {}, "Records"),
-    h("p", { class: "muted" },
-      "Only active memories are eligible for recall. When you send a prompt, the prompt hook can automatically give the agent relevant memories. The agent can also request recall during the task.")));
+  const section = h("section", {}, memoriesIntro(memoriesHeading()));
   const table = h("div", {});
-  const visibilityButtons = new Map();
   const statusSelect = h("select", {});
+  const statusFilter = h("label", {}, h("span", {}, "Status"), statusSelect);
   const updateStatusOptions = () => {
-    const statuses = STATUSES.filter(status => recordVisibilityMatches({ status }, state.recordVisibility));
+    const statuses = STATUSES.filter(status => inMemoryTab(status, state.recordTab));
+    statusFilter.hidden = statuses.length < 2;
     if (!statuses.includes(state.filters.status)) { state.filters.status = ""; }
     statusSelect.replaceChildren(h("option", { value: "" }, "All statuses"), ...statuses.map(status => h("option", { value: status }, recordStatusLabel(status))));
     statusSelect.value = state.filters.status;
   };
   statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; paintRows(); });
-  const views = h("div", { class: "record-views", role: "group", "aria-label": "Record views" });
-  for (const [visibility, label] of [["current", "Current"], ["history", "History"], ["all", "All records"]]) {
-    const button = h("button", { type: "button", "aria-pressed": state.recordVisibility === visibility ? "true" : "false", onclick: () => {
-      state.recordVisibility = visibility;
-      state.filters.status = "";
-      state.openRecord = null;
-      domainIssue = null;
-      revalidate.clear();
-      paint();
-    } }, label);
-    visibilityButtons.set(visibility, { button, label });
-    views.append(button);
-  }
+  const tabs = memoryTabs((tab) => {
+    if (tab === "review") {
+      location.hash = `#/${state.digest}/review`;
+      return;
+    }
+    state.recordTab = tab;
+    state.filters.status = "";
+    state.openRecord = null;
+    domainIssue = null;
+    revalidate.clear();
+    paint();
+  });
   const select = (label, key, options) => {
     const node = h("select", {}, h("option", { value: "" }, "All"), options.map(([value, text]) => h("option", { value }, text)));
     node.value = state.filters[key];
@@ -1070,10 +1085,10 @@ async function recordsView(linkedRecord) {
     }, 250);
   });
   const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
-  section.append(views,
-    h("search", { class: "filters", "aria-label": "Filter records" },
+  section.append(tabs.node,
+    h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search"), search),
-      h("label", {}, h("span", {}, "Status"), statusSelect),
+      statusFilter,
       select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions)),
     table);
 
@@ -1126,53 +1141,58 @@ async function recordsView(linkedRecord) {
   function paint() {
     updateStatusOptions();
     if (!records) { return; }
-    for (const [visibility, { button, label }] of visibilityButtons) {
-      button.textContent = `${label} (${records.filter(record => recordVisibilityMatches(record, visibility)).length})`;
-      button.setAttribute("aria-pressed", state.recordVisibility === visibility ? "true" : "false");
-    }
+    paintTabs();
     paintRows();
   }
 
+  // The table tabs count the filtered memories. The review queue has no filters, so its tab counts all candidates.
+  function paintTabs() {
+    if (!records) { return; }
+    tabs.paint(state.recordTab, (tab) => tab === "review" ? projectMemoryCount(tab)
+      : records.filter((record) => inMemoryTab(record.status, tab)).length);
+  }
+  state.repaintMemoryTabs = paintTabs;
+
   function paintRows() {
     if (!records) { return; }
-    const visible = records.filter(record => recordVisibilityMatches(record, state.recordVisibility)
+    const visible = records.filter(record => inMemoryTab(record.status, state.recordTab)
       && (!state.filters.status || record.status === state.filters.status));
-    const shown = domainIssue ? visible.filter((record) => recordDomainIssue(record) === domainIssue) : visible;
-    if (state.recordVisibility !== "current") {
-      table.replaceChildren(recordTable(shown, loadTable, paintRows, onDomainsSaved));
+    if (state.recordTab === "archived") {
+      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved));
       return;
     }
-    const present = new Set(visible.map((record) => record.id));
+    const current = visible.filter(isCurrentRecord);
+    const shown = domainIssue ? current.filter((record) => recordDomainIssue(record) === domainIssue) : visible;
+    const present = new Set(current.map((record) => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
-    table.replaceChildren(...[domainIssuePrompt(visible),
-      revalidationToolbar(RECORD_DOMAINS, records, shown, revalidate, loadTable, paintRows),
+    table.replaceChildren(...[domainIssuePrompt(current),
+      revalidationToolbar(RECORD_DOMAINS, records, shown.filter(isCurrentRecord), revalidate, loadTable, paintRows),
       recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate)].filter(Boolean));
   }
 
   // Record domains decide recall. A removed domain or a catalog edit can make them wrong.
-  function domainIssuePrompt(visible) {
-    if (state.recordVisibility !== "current") { return null; }
-    const missing = visible.filter((record) => recordDomainIssue(record) === "missing").length;
+  function domainIssuePrompt(current) {
+    const missing = current.filter((record) => recordDomainIssue(record) === "missing").length;
     // A removed domain stays counted, because it breaks recall. A judge failure leaves the older catalog uncounted, as on Tasks.
-    const changed = visible.filter((record) => recordDomainIssue(record) === "changed" && !codexFailed(record)).length;
+    const changed = current.filter((record) => recordDomainIssue(record) === "changed" && !codexFailed(record)).length;
     if (!missing && !changed && !domainIssue) { return null; }
     const show = (issue, label) => h("button", { type: "button", "aria-pressed": String(domainIssue === issue),
       onclick: () => { domainIssue = domainIssue === issue ? null : issue; paintRows(); } }, label);
-    const issues = visible.filter((record) => recordDomainIssue(record) && !codexFailed(record));
+    const issues = current.filter((record) => recordDomainIssue(record) && !codexFailed(record));
     const select = issues.length ? h("button", { type: "button", id: "record-select-issues", onclick: () => {
       revalidate.clear();
       issues.slice(0, REVALIDATE_MAX).forEach((record) => revalidate.add(record.id));
       paintKeepingFocus(paintRows, "record-select-issues");
     } }, issues.length > REVALIDATE_MAX ? `Select first ${REVALIDATE_MAX}` : "Select them") : null;
     return h("div", { class: "card inset" },
-      missing ? h("p", {}, `${counted(missing, "record names", "records name")} a domain that the catalog no longer has. `
+      missing ? h("p", {}, `${counted(missing, "memory names", "memories name")} a domain that the catalog no longer has. `
         + "A lookup of the new domains does not recall them.") : null,
-      changed ? h("p", {}, `The domain catalog changed after the domains of ${counted(changed, "record were", "records were")} set.`) : null,
+      changed ? h("p", {}, `The domain catalog changed after the domains of ${counted(changed, "memory", "memories")} were set.`) : null,
       h("div", { class: "actions" },
         missing ? show("missing", `Show removed domains (${missing})`) : null,
         changed ? show("changed", `Show older catalog (${changed})`) : null,
         select,
-        domainIssue ? h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Show all records") : null));
+        domainIssue ? h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Show all memories") : null));
   }
   state.repaintDomains.record = paintRows;
   await loadTable();
@@ -1232,7 +1252,7 @@ function detailButton(kind, id, isOpen, toggle) {
   const label = isOpen ? "Hide details" : "Show details";
   return h("button", {
     id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
-    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind} ${id}`,
+    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
     onclick: (event) => {
       event.stopPropagation();
       toggle();
@@ -1248,9 +1268,9 @@ function recordDomainIssue(record) {
   return record.scopes_catalog_changed ? "changed" : null;
 }
 
-// With a selection, each row has a checkbox that adds the record to it, up to REVALIDATE_MAX.
+// With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
 function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null) {
-  if (!records.length) { return empty("No record matches the filters."); }
+  if (!records.length) { return empty("No memory matches the filters."); }
   const body = h("tbody", {});
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
@@ -1259,7 +1279,7 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
       paint();
     };
     const boxId = `record-select-${record.id}`;
-    const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select record ${record.id}`,
+    const box = selection && isCurrentRecord(record) ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select memory ${record.id}`,
       checked: selection.has(record.id),
       disabled: !selection.has(record.id) && selection.size >= REVALIDATE_MAX,
       onclick: (event) => event.stopPropagation(),
@@ -1268,7 +1288,7 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
         paintKeepingFocus(paint, boxId);
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
-      box ? h("td", { class: "task-select" }, box) : null,
+      selection ? h("td", { class: "task-select" }, box) : null,
       h("td", {}, h("p", { class: "record-claim" }, record.text),
         h("div", { class: "row-meta" }, h("code", { class: "muted" }, `#${record.id} · ${record.kind}`),
           detailButton("record", record.id, isOpen, toggle))),
@@ -1283,10 +1303,10 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
       isOpen ? h("td", { colspan: selection ? "5" : "4" }, recordDetail(record, reload, onDomainsSaved)) : null));
   }
   return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-    h("caption", { class: "visually-hidden" }, counted(records.length, "record", "records")),
+    h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      ["Record", "Status", "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
+      ["Memory", "Status", "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
 }
 
 function verificationEvidence(record) {
@@ -1328,13 +1348,13 @@ async function deleteRecordDialog(record, reload) {
       close();
       if (state.digest === digest) {
         state.openRecord = null;
-        say(`Record ${preview.memory} was permanently deleted.`);
+        say(`Memory #${preview.memory} was permanently deleted.`);
         refreshChrome();
         await reload();
       }
     } catch (failure) {
       failed = true;
-      error.textContent = `${failure.message} Close this dialog and refresh the records before trying again.`;
+      error.textContent = `${failure.message} Close this dialog and refresh the memories before trying again.`;
     } finally {
       busy = false;
       cancel.disabled = false;
@@ -1345,11 +1365,11 @@ async function deleteRecordDialog(record, reload) {
   });
   dialog.addEventListener("cancel", event => { event.preventDefault(); close(); });
   dialog.append(h("div", { class: "dialog-body" },
-    h("h2", { id: "delete-record-title" }, `Permanently delete record #${preview.memory}?`),
+    h("h2", { id: "delete-record-title" }, `Permanently delete memory #${preview.memory}?`),
     h("blockquote", { class: "delete-record-claim" }, preview.text),
-    h("p", {}, "This action cannot be undone. It deletes this record and the associated data listed below."),
+    h("p", {}, "This action cannot be undone. It deletes this memory and the associated data listed below."),
     h("ul", { class: "delete-record-effects" }, preview.effects.map(effect => h("li", {}, effect))),
-    !preview.allowed ? h("p", { class: "callout" }, `Deletion is blocked by records: ${preview.blockers.map(id => `#${id}`).join(", ")}.`) : phrase.label,
+    !preview.allowed ? h("p", { class: "callout" }, `Deletion is blocked by memories: ${preview.blockers.map(id => `#${id}`).join(", ")}.`) : phrase.label,
     error, h("div", { class: "actions" }, cancel, preview.allowed ? remove : null)));
   document.body.append(dialog);
   dialog.showModal();
@@ -1425,8 +1445,8 @@ async function deleteTaskDialog(task, reload, trigger) {
   body.append(h("div", { class: "disclosure-body" },
     h("p", { id: "delete-task-message" }, "This deletes the task and its stored history. You cannot undo this action."),
     preview.preserved_records.length ? h("div", { class: "task-delete-records" },
-      h("h3", {}, "Memory records to keep"),
-      h("p", {}, "Each record loses its task link."),
+      h("h3", {}, "Memories to keep"),
+      h("p", {}, "Each memory loses its task link."),
       h("div", { class: "tags" }, preview.preserved_records.map(id => tag(`#${id}`)))) : null,
     h("details", { class: "task-delete-effects" }, h("summary", {}, "Deletion details"),
       h("ul", {}, preview.effects.map(effect => h("li", {}, effect))),
@@ -1506,8 +1526,8 @@ async function deleteTasksDialog(ids, reload, trigger) {
   body.append(h("div", { class: "disclosure-body" },
     h("p", { id: "delete-tasks-message" }, "This deletes the selected tasks and their stored history. You cannot undo this action."),
     preview.preserved_records.length ? h("div", { class: "task-delete-records" },
-      h("h3", {}, "Memory records to keep"),
-      h("p", {}, "Each record loses its task link."),
+      h("h3", {}, "Memories to keep"),
+      h("p", {}, "Each memory loses its task link."),
       h("div", { class: "tags" }, preview.preserved_records.map(id => tag(`#${id}`)))) : null,
     phrase.label));
   dialog.append(body, h("div", { class: "task-delete-footer" }, error,
@@ -1527,7 +1547,7 @@ function recordDetail(record, reload, onDomainsSaved) {
 
   if (canVerify) {
     const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
-    const replaces = textField(record.revision_of ? "Source record replaced after verification" : "Replaces active record ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
+    const replaces = textField(record.revision_of ? "Source memory replaced after verification" : "Replaces active memory ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
     replaces.input.readOnly = Boolean(record.revision_of);
     verify.append(h("summary", {}, record.status === "active" ? "Verify again with proof" : "Verify with proof"),
       h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
@@ -1536,19 +1556,19 @@ function recordDetail(record, reload, onDomainsSaved) {
           class: "primary",
           onclick: (event) => act(event.currentTarget, async () => {
             const old = replaces.input.value.trim();
-            if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the record to replace."); }
+            if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
             await post("verify", {
               proof: proof.input.value,
               example: example.input.value.trim() || null,
               replaces: old ? Number(old) : null,
               expect: record.status,
             });
-            changed(`Record ${record.id} is verified.`);
+            changed(`Memory #${record.id} is verified.`);
           }),
         }, "Verify"))));
   }
   const editDomains = recordDomainsEditor(record, saved => {
-    say(`The domains of record ${saved.id} changed.`);
+    say(`The domains of memory #${saved.id} changed.`);
     return onDomainsSaved(saved, record);
   }).node;
 
@@ -1556,21 +1576,29 @@ function recordDetail(record, reload, onDomainsSaved) {
     type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
   }, label);
   actions.append(record.pinned
-    ? button("Unpin", "", async () => { await post("unpin"); changed(`Record ${record.id} is not pinned.`); })
-    : button("Pin", "", async () => { await post("pin"); changed(`Record ${record.id} is pinned.`); }));
+    ? button("Unpin", "", async () => { await post("unpin"); changed(`Memory #${record.id} is not pinned.`); })
+    : button("Pin", "", async () => { await post("pin"); changed(`Memory #${record.id} is pinned.`); }));
   if (record.status === "active" || record.status === "candidate") {
     actions.append(button("Archive", "", async () => {
       await post("forget", { expect: record.status });
-      changed(`Record ${record.id} was archived. Find it in History to restore it.`);
+      changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);
     }));
   }
   if (["forgotten", "superseded"].includes(record.status)) {
-    actions.append(button(record.status === "superseded" ? "Restore as candidate" : "Restore", "", async () => {
+    const toReview = record.status === "superseded" || record.previous === "candidate";
+    actions.append(button(toReview ? "Restore as candidate" : "Restore", "", async () => {
       const restored = await post("restore");
-      state.recordVisibility = "current";
+      const message = `Memory #${record.id} was restored as ${recordStatusLabel(restored.status).toLowerCase()}.`;
+      if (restored.status === "candidate") {
+        say(message);
+        state.skipped.delete(restored.id);
+        location.hash = `#/${state.digest}/review?record=${restored.id}`;
+        return;
+      }
+      state.recordTab = "active";
       state.filters.status = "";
       state.openRecord = restored.id;
-      changed(`Record ${record.id} was restored as ${recordStatusLabel(restored.status).toLowerCase()}.`);
+      changed(message);
     }));
   }
   if (record.status === "active" && record.saved_check) {
@@ -1618,7 +1646,7 @@ function recordDetail(record, reload, onDomainsSaved) {
     results,
     canVerify ? verify : null,
     editDomains,
-    h("details", { class: "section-disclosure" }, h("summary", {}, "Record metadata"),
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Memory metadata"),
       h("div", { class: "disclosure-body" }, facts([
         ["Domain IDs", h("code", {}, domains(record).join(", "))],
         ["Submission revision", h("code", {}, record.revision)],
@@ -1626,7 +1654,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       ]))),
     ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
       h("summary", {}, "Permanent removal"),
-      h("p", {}, "Permanent deletion cannot be undone. Review the record and its deletion effects before confirming."),
+      h("p", {}, "Permanent deletion cannot be undone. Review the memory and its deletion effects before confirming."),
       button("Delete permanently…", "danger", () => deleteRecordDialog(record, reload))) : null,
   );
 }
@@ -1969,7 +1997,7 @@ function selectAllButton(shown, selection, limit, paint) {
 function revalidationToolbar(subject, items, shown, selection, reload, paint) {
   const job = revalidationJob(subject);
   const running = job && !job.finished;
-  const many = (n) => counted(n, subject.kind, `${subject.kind}s`);
+  const many = (n) => counted(n, subject.noun, subject.plural);
   const run = h("button", { type: "button", disabled: !selection.size || running, onclick: () => {
     const chosen = items.filter((item) => selection.has(item.id));
     selection.clear();
@@ -1979,7 +2007,7 @@ function revalidationToolbar(subject, items, shown, selection, reload, paint) {
   const parts = [selectAllButton(checkable, selection, REVALIDATE_MAX, paint), run];
   if (running) {
     parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
-      ` ${state.judge} is reading ${subject.kind} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
+      ` ${state.judge} is reading ${subject.noun} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
     h("button", { type: "button", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
     return h("div", { class: "actions task-bulk-actions" }, ...parts);
   }
@@ -2002,6 +2030,8 @@ function codexFailed(item) {
 // What a domain revalidation needs to know about its subject.
 const TASK_DOMAINS = {
   kind: "task",
+  noun: "task",
+  plural: "tasks",
   title: (task) => task.summary?.title || task.first_query || "Untitled task",
   label: (task) => task.id.slice(0, 8),
   // The lookup label "unknown" means that the task has no domain.
@@ -2017,6 +2047,8 @@ const TASK_DOMAINS = {
 
 const RECORD_DOMAINS = {
   kind: "record",
+  noun: "memory",
+  plural: "memories",
   title: (record) => record.text,
   label: (record) => `#${record.id}`,
   current: (record) => domains(record).filter((id) => id !== "unknown"),
@@ -2080,7 +2112,7 @@ function revalidationResult(subject, item, reload) {
   const job = revalidationJob(subject);
   const step = job?.steps.get(item.id);
   if (step === "waiting") { return h("div", { class: "row-meta muted" }, `Waiting for ${state.judge}`); }
-  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this ${subject.kind}`); }
+  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this ${subject.noun}`); }
   const review = item.domain_review;
   if (review?.status === "failed") {
     return h("div", { class: "row-meta" }, tag(`${state.judge} failed`, "forgotten"), " ", review.error,
@@ -2117,7 +2149,7 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
       h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
       review.suggestions.length
         ? h("ul", { class: "plain-list" }, review.suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
-        : h("p", { class: "muted" }, `${state.judge} found no catalog domain for this ${subject.kind}.`),
+        : h("p", { class: "muted" }, `${state.judge} found no catalog domain for this ${subject.noun}.`),
       status, h("div", { class: "actions" }, cancel, keep, apply)));
   const decide = (save, message) => async () => {
     for (const button of [cancel, keep, apply]) { button.disabled = true; }
@@ -2167,7 +2199,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
         task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
         task.first_query ? ["First query", task.first_query] : null,
         ["Lookups", task.lookups],
-        ["Delivered records", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
+        ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
         proposal && task.verdict ? ["Current verdict evidence", task.verdict.evidence] : null,
         task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
       ]))),
@@ -2663,7 +2695,7 @@ async function metricsView() {
   const r = data.report;
   const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
   const overview = [
-    ["Active records", records.by_status.active || 0],
+    ["Active memories", records.by_status.active || 0],
     ["Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`],
     ["Hook lookups with a delivery", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`],
     ["Candidate acceptance", percent(records.acceptance_rate)],
@@ -2672,13 +2704,13 @@ async function metricsView() {
     h("dl", { class: "metric-summary" },
       overview.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
-  section.append(h("h2", {}, "Task outcomes by delivered record"));
+  section.append(h("h2", {}, "Task outcomes by delivered memory"));
   if (used.length) {
     section.append(h("p", { class: "muted" }, "Pass rates show association only. They count tasks with a verdict and use deliveries before that verdict."));
   }
   section.append(used.length
     ? h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-      h("thead", {}, h("tr", {}, ["Record", "Status", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Memory", "Status", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, used.map((s) => h("tr", {},
         h("td", {}, h("p", { class: "record-claim" }, s.text),
           h("div", { class: "row-meta" }, recordReference(s.id), h("code", { class: "muted" }, s.kind))),
@@ -2688,27 +2720,27 @@ async function metricsView() {
         h("td", { class: "n", "data-label": "Failed" }, s.failed),
         h("td", { class: "n", "data-label": "No verdict" }, s.unjudged),
         h("td", { class: "n", "data-label": "Pass rate" }, percent(s.pass_rate)))))))
-    : empty("No lookup has delivered a record yet."));
+    : empty("No lookup has delivered a memory yet."));
   section.append(
     h("details", { class: "section-disclosure" }, h("summary", {}, "Metric details"),
       h("div", { class: "disclosure-body grid2 metric-details" },
         smallTable("Retrieval", [
-          ["Missed lookups with records in scope", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`],
+          ["Missed lookups with memories in scope", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`],
           ["Hook lookups with scope counts", `${retrieval.hook_lookups_counted} of ${retrieval.hook_lookups}`],
           ["Agent searches", retrieval.agent_searches],
           ["Tasks with repeat searches", retrieval.tasks_with_repeat_searches],
-          ["Active records never delivered", retrieval.active_records_never_delivered],
+          ["Active memories never delivered", retrieval.active_records_never_delivered],
         ]),
         smallTable("Review and verdicts", [
           ["Candidates reviewed", `${records.accepted} accepted · ${records.rejected} rejected`],
-          ["Active records with a saved check", records.active_with_check],
-          ["Current records without a domain", records.without_domain],
+          ["Active memories with a saved check", records.active_with_check],
+          ["Active and candidate memories without a domain", records.without_domain],
           ["Task verdicts", `${outcomes.passed} pass · ${outcomes.failed} fail`],
           ["Proposed verdicts", `${r.verdict_proposals.confirmed} confirmed · ${r.verdict_proposals.changed} changed · ${r.verdict_proposals.rejected} rejected · ${r.verdict_proposals.pending} pending`],
           ["Agreement with proposed verdicts", percent(r.verdict_proposals.agreement_rate)],
           ["Submissions after a reminder", `${reminders.with_submission} of ${reminders.sent}`],
         ]),
-        smallTable("Records by status", Object.entries(records.by_status).map(([status, count]) => [recordStatusLabel(status), count])),
+        smallTable("Memories by status", Object.entries(records.by_status).map(([status, count]) => [recordStatusLabel(status), count])),
         smallTable("Task classification", [
           ["Tasks from the prompt hook", tasks.from_hook],
           ["Prompts", tasks.prompts],
@@ -2759,7 +2791,7 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#theme-select").addEventListener("change", (event) => applyTheme(event.target.value));
   $("#project-select").addEventListener("change", (event) => {
     const digest = event.target.value;
-    location.hash = `#/${digest}/${state.view}`;
+    location.hash = `#/${digest}/${currentPage()}`;
   });
   window.addEventListener("hashchange", () => render("h1"));
   render();

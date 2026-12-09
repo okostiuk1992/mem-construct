@@ -1055,6 +1055,17 @@ async function recordsView(linkedRecord) {
     statusSelect.value = state.filters.status;
   };
   statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; paintRows(); });
+  const issueSelect = h("select", {});
+  const issueFilter = h("label", { hidden: true }, h("span", {}, "Domain status"), issueSelect);
+  issueSelect.addEventListener("change", () => { domainIssue = issueSelect.value || null; paintRows(); });
+  // The options count the shown rows of each issue. An option stays while it is selected.
+  const updateIssueOptions = (current) => {
+    const options = DOMAIN_ISSUES.map(([issue, label]) => [issue, label, current.filter((record) => recordDomainIssue(record) === issue).length])
+      .filter(([issue, , n]) => n || issue === domainIssue);
+    issueFilter.hidden = !options.length;
+    issueSelect.replaceChildren(h("option", { value: "" }, "All"), ...options.map(([issue, label, n]) => h("option", { value: issue }, `${label} (${n})`)));
+    issueSelect.value = domainIssue || "";
+  };
   const tabs = memoryTabs((tab) => {
     if (tab === "review") {
       location.hash = `#/${state.digest}/review`;
@@ -1089,7 +1100,7 @@ async function recordsView(linkedRecord) {
     h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search"), search),
       statusFilter,
-      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions)),
+      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions), issueFilter),
     table);
 
   let records = null;
@@ -1158,6 +1169,7 @@ async function recordsView(linkedRecord) {
     const visible = records.filter(record => inMemoryTab(record.status, state.recordTab)
       && (!state.filters.status || record.status === state.filters.status));
     if (state.recordTab === "archived") {
+      issueFilter.hidden = true;
       table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved));
       return;
     }
@@ -1165,6 +1177,7 @@ async function recordsView(linkedRecord) {
     const shown = domainIssue ? current.filter((record) => recordDomainIssue(record) === domainIssue) : visible;
     const present = new Set(current.map((record) => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
+    updateIssueOptions(current);
     table.replaceChildren(...[domainIssuePrompt(current),
       revalidationToolbar(RECORD_DOMAINS, records, shown.filter(isCurrentRecord), revalidate, loadTable, paintRows),
       recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate)].filter(Boolean));
@@ -1172,27 +1185,27 @@ async function recordsView(linkedRecord) {
 
   // Record domains decide recall. A removed domain or a catalog edit can make them wrong.
   function domainIssuePrompt(current) {
-    const missing = current.filter((record) => recordDomainIssue(record) === "missing").length;
+    const withIssue = (issue) => current.filter((record) => recordDomainIssue(record) === issue);
+    if (domainIssue) {
+      const shown = withIssue(domainIssue);
+      return h("div", { class: "card inset" },
+        h("p", {}, domainIssue === "missing"
+          ? `Showing ${counted(shown.length, "memory that names", "memories that name")} a removed domain.`
+          : `Showing ${counted(shown.length, "memory", "memories")} with domains from an older catalog.`),
+        h("div", { class: "actions" }, revalidateNowButton(RECORD_DOMAINS, shown, revalidate, loadTable),
+          h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Clear filter")));
+    }
+    const missing = withIssue("missing");
     // A removed domain stays counted, because it breaks recall. A judge failure leaves the older catalog uncounted, as on Tasks.
-    const changed = current.filter((record) => recordDomainIssue(record) === "changed" && !codexFailed(record)).length;
-    if (!missing && !changed && !domainIssue) { return null; }
-    const show = (issue, label) => h("button", { type: "button", "aria-pressed": String(domainIssue === issue),
-      onclick: () => { domainIssue = domainIssue === issue ? null : issue; paintRows(); } }, label);
-    const issues = current.filter((record) => recordDomainIssue(record) && !codexFailed(record));
-    const select = issues.length ? h("button", { type: "button", id: "record-select-issues", onclick: () => {
-      revalidate.clear();
-      issues.slice(0, REVALIDATE_MAX).forEach((record) => revalidate.add(record.id));
-      paintKeepingFocus(paintRows, "record-select-issues");
-    } }, issues.length > REVALIDATE_MAX ? `Select first ${REVALIDATE_MAX}` : "Select them") : null;
+    const changed = withIssue("changed").filter((record) => !codexFailed(record));
+    if (!missing.length && !changed.length) { return null; }
+    const line = (issue, message) => h("div", { class: "actions" }, h("span", {}, message),
+      h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = issue; paintRows(); } }, "Show them"));
     return h("div", { class: "card inset" },
-      missing ? h("p", {}, `${counted(missing, "memory names", "memories name")} a domain that the catalog no longer has. `
+      missing.length ? line("missing", `${counted(missing.length, "memory names", "memories name")} a domain that the catalog no longer has. `
         + "A lookup of the new domains does not recall them.") : null,
-      changed ? h("p", {}, `The domain catalog changed after the domains of ${counted(changed, "memory", "memories")} were set.`) : null,
-      h("div", { class: "actions" },
-        missing ? show("missing", `Show removed domains (${missing})`) : null,
-        changed ? show("changed", `Show older catalog (${changed})`) : null,
-        select,
-        domainIssue ? h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Show all memories") : null));
+      changed.length ? line("changed", `The domain catalog changed after the domains of ${counted(changed.length, "memory", "memories")} were set.`) : null,
+      h("div", { class: "actions" }, revalidateNowButton(RECORD_DOMAINS, [...missing, ...changed], revalidate, loadTable)));
   }
   state.repaintDomains.record = paintRows;
   await loadTable();
@@ -1260,6 +1273,9 @@ function detailButton(kind, id, isOpen, toggle) {
     },
   }, label);
 }
+
+// The domain issues that the Memories filter offers, with their option labels.
+const DOMAIN_ISSUES = [["missing", "Removed domain"], ["changed", "Catalog changed"]];
 
 // The domain issue of a record: "missing" when it names a removed domain,
 // "changed" when the catalog changed after its domains were set, or null.
@@ -1804,11 +1820,7 @@ async function tasksView(linkedTask) {
     if (!changed.length) { return null; }
     return h("div", { class: "card inset" },
       h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
-      h("div", { class: "actions" }, h("button", { type: "button", id: "task-select-changed", onclick: () => {
-        revalidate.clear();
-        changed.slice(0, REVALIDATE_MAX).forEach((task) => revalidate.add(task.id));
-        paintKeepingFocus(paint, "task-select-changed");
-      } }, changed.length > REVALIDATE_MAX ? `Select first ${REVALIDATE_MAX}` : "Select them")));
+      h("div", { class: "actions" }, revalidateNowButton(TASK_DOMAINS, changed, revalidate, load)));
   }
 
   function revalidateToolbar(shown) {
@@ -2020,6 +2032,19 @@ function revalidationToolbar(subject, items, shown, selection, reload, paint) {
   ].filter(Boolean);
   if (notes.length) { parts.push(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
   return h("div", { class: "actions task-bulk-actions" }, ...parts);
+}
+
+// Start a domain revalidation of the items now, up to REVALIDATE_MAX. It skips each item where the judge failed.
+function revalidateNowButton(subject, items, selection, reload) {
+  const checkable = items.filter((item) => !codexFailed(item));
+  if (!checkable.length) { return null; }
+  const job = revalidationJob(subject);
+  const chosen = checkable.slice(0, REVALIDATE_MAX);
+  return h("button", { type: "button", class: "primary", disabled: Boolean(job && !job.finished), onclick: () => {
+    selection.clear();
+    startRevalidation(subject, chosen, reload);
+  } }, checkable.length > REVALIDATE_MAX ? `Revalidate first ${REVALIDATE_MAX} ${subject.plural}`
+    : `Revalidate ${counted(chosen.length, subject.noun, subject.plural)}`);
 }
 
 // A task or record where a judge domain check failed. A revalidation skips it until you select Check again.

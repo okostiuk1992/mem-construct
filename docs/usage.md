@@ -123,8 +123,10 @@ On **Memories**, **Active** shows the records that agents can recall. **Archived
 **Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
-Select **Show removed domains** or **Show older catalog** to show only those records. Changing the domains of a record clears its issue.
-Select **Select them** to select those records, or select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
+Select **Show them** next to an issue, or select the issue in the **Domain status** filter, to show only those records.
+Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.
+Select **Revalidate** in the notice to revalidate up to 20 of those records at once.
+To choose the records yourself, select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
 The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
 Select **Review** on a row to compare the current and the suggested domains. **Apply suggested domains** changes the domains of the record, so lookups recall it for those domains.
 **Keep current domains** keeps the domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
@@ -252,13 +254,13 @@ The store keeps each difference and each judge failure until you decide, so a re
 When the judge suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
 Select **Apply suggested domains** or **Keep current domains**. Keep confirms confirmed domains for the current catalog. It does not change lookup labels.
 Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
-A later run skips each task where the judge failed, and **Select all** and **Select them** leave it out.
+A later run skips each task where the judge failed, and **Select all** and **Revalidate** leave it out.
 Its row shows the error. Select **Check again** on the row to run the judge for that task again.
 
 Confirmed domains keep the version of the catalog at their confirmation.
 After a catalog edit, the **Current** view tells you how many tasks have confirmed domains from an older catalog.
 Domains confirmed before this version have no catalog version, so they also count.
-Select **Select them** to select those tasks for a revalidation. Nothing runs until you select **Revalidate domains**.
+Select **Revalidate** in that notice to revalidate up to 20 of those tasks at once.
 
 Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.

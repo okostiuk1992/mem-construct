@@ -135,15 +135,23 @@ const view=await vm.runInContext("recordsView()",context);
 assert.match(text(view),/1 memory names a domain that the catalog no longer has\./);
 assert.match(text(view),/The domain catalog changed after the domains of 1 memory were set\./);
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show removed domains (1)").attrs.onclick();
+const filter=nodes(view).find(n=>n.tag==="label"&&text(n).includes("Domain status"));
+const issue=filter.children[1];
+assert.equal(Boolean(filter.hidden),false);
+assert.deepEqual(issue.children.map(o=>text(o).trim()),["All","Removed domain (1)","Catalog changed (1)"]);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show them").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show older catalog (1)").attrs.onclick();
+assert.equal(issue.value,"missing");
+assert.match(text(view),/Showing 1 memory that names a removed domain\./);
+issue.value="changed";issue.listeners.change();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show all memories").attrs.onclick();
+assert.match(text(view),/Showing 1 memory with domains from an older catalog\./);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Clear filter").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
+assert.equal(issue.value,"");
 """)
 
-    def test_records_page_selects_issues_and_revalidates_records(self) -> None:
+    def test_records_page_revalidates_records_with_domain_issues(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
@@ -171,11 +179,10 @@ recordTable=(rows,reload,paint,onSaved,selection)=>{globalThis.selection=selecti
 const view=await vm.runInContext('state.recordTab="all";recordsView()',context);
 assert.match(text(view),/Revalidate domains \(0\)/);
 assert.match(text(view),/Codex failed for 1 memory\. A revalidation skips them\./);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them").attrs.onclick();
-assert.deepEqual([...context.selection],[1,2]);
 calls.length=0;
-await vm.runInContext("startRevalidation(RECORD_DOMAINS,served.filter(r=>selection.has(r.id)),async()=>{})",context);
-assert.deepEqual(calls.map(([p])=>p),["records/1/domains/revalidate","records/2/domains/revalidate"]);
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 2 memories").attrs.onclick();
+await new Promise(resolve=>setTimeout(resolve,0));
+assert.deepEqual(calls.map(([p])=>p).filter(p=>p.includes("revalidate")),["records/1/domains/revalidate","records/2/domains/revalidate"]);
 
 calls.length=0;
 const record=vm.runInContext("served[1]",context);

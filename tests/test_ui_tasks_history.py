@@ -139,7 +139,7 @@ assert.match(text(context.dialog),/Training\s+Workout evidence\./);
 assert.match(text(context.dialog),/suggested these domains with the summary draft/);
 """)
 
-    def test_catalog_change_prompt_selects_the_changed_tasks(self) -> None:
+    def test_catalog_change_prompt_revalidates_the_changed_tasks(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({});
@@ -156,16 +156,14 @@ const view=await vm.runInContext("tasksView()",context);
 nodes(view).find(n=>n.tag==="button"&&n.textContent.startsWith("Current")).attrs.onclick();
 assert.match(text(view),/The domain catalog changed after you confirmed the domains of 1 task\./);
 assert.equal(context.limit,20);
-const select=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Select them");
-select.attrs.onclick();
-assert.deepEqual([...context.selection],["changed"]);
-const run=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate domains (1)");
-assert.equal(Boolean(run.attrs.disabled),false);
+const now=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 1 task");
+assert.equal(Boolean(now.attrs.disabled),false);
 vm.runInContext(`state.revalidations.task={digest:state.digest,total:3,done:1,finished:false,steps:new Map(),agrees:new Set()};
 state.repaintDomains.task();`,context);
 assert.match(text(view),/Codex is reading task 2 of 3/);
 const busy=nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Revalidate domains"));
 assert.equal(Boolean(busy.attrs.disabled),true);
+assert.equal(Boolean(nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 1 task").attrs.disabled),true);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Stop").attrs.onclick();
 assert.equal(vm.runInContext("state.revalidations.task.stopped",context),true);
 """)

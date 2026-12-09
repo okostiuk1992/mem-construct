@@ -225,6 +225,111 @@ assert.ok(controls.indexOf(picker)<controls.indexOf(save));
 assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
 """)
 
+    def test_candidate_with_a_suggested_check_shows_the_accept_button(self) -> None:
+        self.run_frontend(r"""
+const build=context.h;
+let focused=null;
+context.h=(...args)=>{const node=build(...args);node.focus=()=>{focused=text(node).trim();};return node;};
+const [card,detail,active]=vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{
+  const result=field(...args);
+  result.input.setSelectionRange=()=>{};
+  result.input.value=args[1];
+  return result;
+};
+const review={accept:true,reason:"Tests pass.",evidence:"12 tests passed.",stale:false,record_version:"v1"};
+const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',proposed_check:["make","test"],
+  proposed_example:"1 gives 2.",proposed_review:review,review_history:[{event:"recommendation",...review}]};
+globalThis.record=record;
+[candidateCard(record,()=>{},()=>{}),recordDetail(record,()=>{},()=>{}),
+  recordDetail({...record,status:"active"},()=>{},()=>{})]
+`,context);
+const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+const closedAround=(view,node)=>nodes(view).filter(n=>n.tag==="details"&&!n.attrs.open&&n.contains(node)).length;
+for(const view of [card,detail]){
+  const accept=button(view,"Accept with proof");
+  assert.ok(accept);
+  assert.equal(closedAround(view,accept),0);
+  assert.equal(accept.attrs.class,"");
+  const proof=nodes(view).find(n=>n.tag==="label"&&/What did you verify|Proof: what you checked/.test(text(n)));
+  assert.equal(closedAround(view,proof),0);
+  assert.equal(nodes(proof).find(n=>n.tag==="input").value,"");
+  assert.equal(button(view,"Run suggested check").attrs.class,"primary");
+}
+assert.equal(button(active,"Accept with proof"),undefined);
+assert.equal(closedAround(active,button(active,"Verify")),1);
+
+vm.runInContext("act=(_,work)=>work();checkResult=()=>h('p');runCheck=async()=>({verified:true,record:{status:'active'}})",context);
+for(const [view,label,hidden] of [[detail,"Accept with proof",true],[active,"Verify",false]]){
+  const form=nodes(view).find(n=>n.tag==="details"&&n.contains(button(view,label)));
+  focused=null;
+  context.document.activeElement=button(view,label);
+  await button(view,"Run suggested check").attrs.onclick({});
+  assert.equal(Boolean(form.hidden),hidden);
+  assert.equal(focused,hidden?"Reload verification evidence":null);
+}
+// The server refuses a stale form only if the form keeps the status that it was rendered with.
+assert.equal(context.record.status,"candidate");
+const notes=view=>nodes(view).find(n=>n.attrs?.class==="review-notes card-body");
+assert.equal(notes(detail).hidden,true);
+assert.notEqual(notes(active).hidden,true);
+const reopened=context.recordDetail(context.record,()=>{},()=>{});
+assert.equal(notes(reopened).attrs.hidden,true);
+assert.equal(nodes(reopened).find(n=>n.tag==="details"&&n.contains(button(reopened,"Accept with proof"))).attrs.hidden,true);
+assert.ok(button(reopened,"Reload verification evidence"));
+await button(card,"Run suggested check").attrs.onclick({});
+assert.equal(notes(card).hidden,true);
+""")
+
+    def test_accept_recommendation_saves_the_evidence_of_the_judge_as_proof(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{
+  const result=field(...args);
+  result.input.setSelectionRange=()=>{};
+  result.input.value=args[1];
+  return result;
+};
+act=(_,work)=>work();
+globalThis.calls=[];
+projectApi=async(path,options)=>{calls.push([path,options.body]);return {id:7,status:"active"};};
+`,context);
+const review={accept:true,reason:"Tests pass.",evidence:"12 tests passed.",stale:false,record_version:"v1"};
+const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',record_version:"v1",
+  proposed_example:"1 gives 2.",proposed_review:review,review_history:[]};
+const button=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Accept recommendation");
+const views=item=>[context.candidateCard(item,()=>{},()=>{}),context.recordDetail(item,()=>{},()=>{})];
+const [card,detail]=views(record);
+const replaces=nodes(detail).find(n=>n.tag==="label"&&text(n).includes("Replaces active memory ID"));
+nodes(replaces).find(n=>n.tag==="input").value="3";
+for(const [view,extra] of [[card,{}],[detail,{replaces:3}]]){
+  await button(view).attrs.onclick({});
+  const [path,body]=context.calls.pop();
+  assert.equal(path,"records/7/verify");
+  assert.deepEqual({...body},{proof:"Accepted the judge recommendation: 12 tests passed.",
+    example:"1 gives 2.",expect:"candidate",record_version:"v1",...extra});
+}
+for(const change of [{accept:false},{stale:true},{record_version:null}]){
+  for(const view of views({...record,proposed_review:{...review,...change}})){assert.equal(button(view),undefined);}
+}
+for(const view of views({...record,proposed_review:null})){assert.equal(button(view),undefined);}
+
+assert.match(text(card),/saves this evidence as its proof/);
+assert.match(text(views({...record,proposed_review:{...review,stale:true}})[1]),/Ask Codex for a new review on To review/);
+assert.match(text(context.proposedReview(review)),/Close this dialog to accept the recommendation/);
+
+context.recordAssistanceDialog=(_,reviewed)=>reviewed({...record});
+const asked=context.candidateCard({...record,proposed_review:null},()=>{},()=>{});
+nodes(asked).find(n=>n.tag==="button"&&text(n).trim()==="Ask Codex").attrs.onclick();
+assert.ok(button(asked));
+""")
+
     def test_record_domain_save_reconciles_an_overlapping_filter_request(self) -> None:
         self.run_frontend(r"""
 const pending=[];

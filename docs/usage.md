@@ -49,9 +49,9 @@ Only active records go into recall. A forgotten record keeps its audit history. 
 
 | Kind | Use it for | Needs before recall |
 |---|---|---|
-| `fact` | A fact about the code or the project. | A check or your proof. |
-| `rule` | A business rule. | A check or your proof, and an example that you accept. |
-| `pitfall` | A verified cause of a failure. | A check or your proof. |
+| `fact` | A fact about the code or the project. | A check, your proof, or a judge recommendation that you accept. |
+| `rule` | A business rule. | A check, your proof, or a judge recommendation that you accept. A rule also needs an example that you accept. |
+| `pitfall` | A verified cause of a failure. | A check, your proof, or a judge recommendation that you accept. |
 
 ## Daily work
 
@@ -95,7 +95,7 @@ memc ui
 `memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`.
 
 1. Select a project on the **Projects** page or in the header.
-2. On **Memories**, select **To review** and decide on each candidate. Accept it with a proof, run its proposed check, reject it, or skip it.
+2. On **Memories**, select **To review** and decide on each candidate. Accept it with a proof, with the recommendation of the judge, or with its proposed check. You can also reject it or skip it.
 3. On **Memories**, select **Active** and filter the memories. Select a row to verify, pin, change the domains, archive, or recheck the memory.
 4. On **Aliases**, select one or more proposals. Then accept or reject them.
 5. On **Metrics**, read the counts of the store and the pass rate of each memory.
@@ -104,7 +104,7 @@ The UI calls a record a memory. The CLI and the store use the word record.
 **Memories** opens **To review** if candidates wait, or **Active** otherwise.
 
 On **To review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
-A recommendation never replaces independent verification. You can request another review after any recommendation.
+A recommendation never activates a memory. You decide whether to accept it. You can request another review after any recommendation.
 
 For improvements, compare the highlighted changes to the claim, evidence, example, and check.
 Expand **Unchanged fields** when you need the complete context.
@@ -117,7 +117,9 @@ The dialog preserves your additional context and request choice. A temporary mod
 Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
 **Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.
 Expand **Assessed content** to see the exact saved fields. Older entries explicitly identify unavailable content.
-Accept the candidate only with your independent proof or a passing check that you explicitly run.
+Accept the candidate with your own proof, with a passing check that you run, or with **Accept recommendation**.
+**Accept recommendation** appears when the judge recommends acceptance of the current version. Read the evidence before you select it.
+The saved proof starts with "Accepted the judge recommendation" and contains the evidence of the judge.
 
 On **Memories**, **Active** shows the records that agents can recall. **Archived** shows archived and superseded records. **All** shows every record.
 **Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
@@ -153,7 +155,7 @@ Each action requires command confirmation. A changed record version prevents an 
 
 For an active record, select **Propose revision** and review the generated field changes.
 **Create revision candidate** creates a separate candidate and leaves the source active.
-The candidate identifies its source. Independent verification replaces the source only if its captured version remains active.
+The candidate identifies its source. Acceptance replaces the source only if its captured version remains active.
 
 Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
 

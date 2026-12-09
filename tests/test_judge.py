@@ -5,6 +5,7 @@ import os
 import stat
 import subprocess
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from test_store import ProjectFixture
@@ -15,6 +16,7 @@ from mem_construct.agents.application.judge_record import (
 )
 from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.infrastructure.judge import (
+    RECORD_JUDGE_INSTRUCTIONS,
     CLAUDE_SYSTEM_PROMPT,
     MESSAGE_MAX_CHARS,
     TRANSCRIPT_MAX_CHARS,
@@ -24,6 +26,9 @@ from mem_construct.agents.infrastructure.judge import (
     run_judge,
     run_record_judge,
     transcript_excerpt,
+)
+from mem_construct.agents.infrastructure.record_improvement import (
+    IMPROVEMENT_INSTRUCTIONS,
 )
 from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
@@ -122,6 +127,17 @@ class JudgeTests(ProjectFixture):
         transcript.write_text("\n".join(lines))
         self.s.record_host_turn("new", "new", "turn-1", str(transcript))
         self.s.recall("new", "Fix the refund export.", "turn-1")
+
+    def test_record_prompts_explain_the_proof_of_an_accepted_recommendation(
+        self,
+    ) -> None:
+        prefix = "Accepted the judge recommendation"
+        page = (
+            Path(__file__).parents[1] / "src/mem_construct/ui/interface/static/app.js"
+        )
+        self.assertIn(f"`{prefix}: ${{proposal.evidence}}`", page.read_text())
+        for instructions in (RECORD_JUDGE_INSTRUCTIONS, IMPROVEMENT_INSTRUCTIONS):
+            self.assertIn(f'A proof that starts with "{prefix}"', instructions)
 
     def test_transcript_excerpt_reads_both_hosts_and_keeps_the_ends(self):
         claude = self.base / "t.jsonl"

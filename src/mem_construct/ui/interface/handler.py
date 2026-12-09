@@ -50,6 +50,7 @@ from mem_construct.agents.application.judge_record import (
     save_record_review,
 )
 from mem_construct.agents.infrastructure.judge import (
+    EVIDENCE_MAX_CHARS,
     judge_command,
     run_judge,
     run_record_judge,
@@ -103,6 +104,8 @@ BODY_MAX_BYTES = 64_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
+# The proof of an accepted recommendation is a short prefix and the evidence of the judge.
+PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 ALIAS_DECISIONS_MAX = 200
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page loads its fonts from Google Fonts, like docs/article.css. Without them,
@@ -1170,7 +1173,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:
         expect = choice_value(body, "expect", EXPECTED_STATUSES)
-        proof = text_value(body, "proof", 4000) if operation == "verify" else None
+        proof = (
+            text_value(body, "proof", PROOF_MAX_CHARS)
+            if operation == "verify"
+            else None
+        )
         example = text_value(body, "example", 4000) if operation == "verify" else None
         replaces = int_value(body, "replaces") if operation == "verify" else None
         scopes = scopes_value(body) if operation == "scope" else None

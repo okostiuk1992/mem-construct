@@ -4,6 +4,8 @@
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
 const VIEWS = ["projects", "memories", "review", "records", "aliases", "tasks", "metrics"];
+const ACCEPT_LABEL = "Accept with proof";
+const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
 const STATUSES = ["candidate", "active", "superseded", "forgotten"];
 const HARNESS = "https://github.com/okostiuk1992/memory-harness";
@@ -676,16 +678,34 @@ async function reviewView(linkedRecord) {
   return section;
 }
 
-// A recommendation never replaces independent verification.
-function proposedReview(proposal) {
+// A recommendation never activates a memory. Only the user accepts one, and only for the version that the judge assessed.
+function canAcceptRecommendation(proposal) {
+  return Boolean(proposal?.accept && !proposal.stale && proposal.record_version);
+}
+
+// The saved proof names its source, because the user did not write it.
+function recommendationProof(proposal) {
+  return `Accepted the judge recommendation: ${proposal.evidence}`;
+}
+
+function recommendationHint(proposal, hasButton) {
+  if (proposal.stale) {
+    return `The candidate changed after this review. Ask ${state.judge} for a new review on To review, or verify it independently.`;
+  }
+  if (!canAcceptRecommendation(proposal)) { return "Verify the candidate independently before accepting it."; }
+  return hasButton ? `${ACCEPT_RECOMMENDATION_LABEL} makes the memory active and saves this evidence as its proof.`
+    : "Close this dialog to accept the recommendation or to enter your own proof.";
+}
+
+// The assistance dialog shows a recommendation without the button. The card behind the dialog has it.
+function proposedReview(proposal, acceptButton = null) {
   return h("div", { class: "section-disclosure card-body" },
     h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? `Earlier ${state.judge} recommendation` : `${state.judge} recommendation`),
       tag(proposal.accept ? "Accept" : "Reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten")),
     proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), proposal.reason) : null,
     h("p", {}, proposal.evidence),
-    h("p", { class: "muted" }, proposal.stale
-      ? `The candidate changed after this review. Ask ${state.judge} to review the current version, or verify it independently.`
-      : "Verify the candidate independently before accepting it."));
+    h("p", { class: "muted" }, recommendationHint(proposal, Boolean(acceptButton))),
+    acceptButton && canAcceptRecommendation(proposal) ? h("div", { class: "actions" }, acceptButton) : null);
 }
 
 function assessedRecordContent(snapshot) {
@@ -716,18 +736,18 @@ function reviewHistoryList(entries) {
         : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry."))));
 }
 
-function reviewNotes(record) {
-  return [record.proposed_review ? proposedReview(record.proposed_review) : null, recordReviewHistory(record)].filter(Boolean);
+function reviewNotes(record, acceptButton) {
+  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton) : null, recordReviewHistory(record)].filter(Boolean);
 }
 
-function refreshReviewedCandidate(record, changed, slot, refresh = render) {
+function refreshReviewedCandidate(record, changed, slot, refresh = render, acceptButton = null) {
   if (record.record_version !== changed.record_version) {
     refresh();
     say("The candidate changed during review. Its content and verification form were reloaded; enter proof for the new version.");
     return true;
   }
   Object.assign(record, changed);
-  slot.replaceChildren(...reviewNotes(record));
+  slot.replaceChildren(...reviewNotes(record, acceptButton));
   return false;
 }
 
@@ -775,7 +795,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
     h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of memory #${record.id}` : `Ask ${judge} about memory #${record.id}`),
       h("p", {}, revision
-        ? "Apply creates a separate revision candidate. The active memory stays unchanged until the revision is independently verified."
+        ? "Apply creates a separate revision candidate. The active memory stays unchanged until you accept the revision."
         : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${judge} does not verify or activate the candidate.`),
       h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
       h("div", { class: "actions" }, cancel, submit)));
@@ -848,7 +868,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
               + (candidateChanged ? " The candidate and verification form were reloaded." : "")
             : candidateChanged
               ? "The candidate changed during review. Its content and verification form were reloaded. Close this dialog and verify the new version."
-              : "The recommendation is saved. The candidate still needs independent verification.";
+              : "The recommendation is saved. The candidate stays inactive until you accept it.";
         } else {
           const difference = proposalComparison({ text: result.current_record.text, evidence: result.current_record.evidence,
             example: result.current_record.proposed_example, check: result.current_record.proposed_check }, result.proposal,
@@ -873,7 +893,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
         revisionCandidate = revision ? result.record.id : null;
         submit.textContent = revision ? "Review revision candidate" : "Close";
         status.textContent = revision
-          ? `Revision candidate #${result.record.id} was created for memory #${record.id}. The original remains active until the revision is independently verified.`
+          ? `Revision candidate #${result.record.id} was created for memory #${record.id}. The original remains active until you accept the revision.`
           : "The improvements were saved. The memory remains a candidate; no check ran. Verify the updated claim independently.";
         if (options.reload) { options.reload(); } else { render(); }
         refreshChrome();
@@ -941,12 +961,25 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         const moveFocus = !inline || reviewOwnsFocus(card);
         resolveCandidate(verifiedRecord);
         for (const button of buttons) { button.disabled = true; }
+        notes.hidden = true;
         const next = h("button", { type: "button", class: "primary", onclick: () => refresh() }, inline ? "Close review" : "Next candidate");
         results.append(next);
         if (moveFocus) { next.focus(); }
       }
     },
   }, "Run suggested check") : null;
+  const verifyWith = async (proofText) => {
+    needExample("Enter a concrete input and its expected result.");
+    const updated = await projectApi(`records/${record.id}/verify`, {
+      body: { proof: proofText, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
+    }, digest);
+    resolveCandidate(updated);
+    return finish(`Memory #${record.id} is active.`);
+  };
+  const acceptRecommendation = h("button", {
+    type: "button",
+    onclick: (event) => act(event.currentTarget, () => verifyWith(recommendationProof(record.proposed_review))),
+  }, ACCEPT_RECOMMENDATION_LABEL);
   const accept = h("button", {
     type: "button",
     class: record.proposed_check ? "" : "primary",
@@ -955,14 +988,9 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         proof.input.focus();
         throw new Error("Enter what you checked.");
       }
-      needExample("Enter a concrete input and its expected result.");
-      const updated = await projectApi(`records/${record.id}/verify`, {
-        body: { proof: proof.input.value, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
-      }, digest);
-      resolveCandidate(updated);
-      return finish(`Memory #${record.id} is active.`);
+      return verifyWith(proof.input.value);
     }),
-  }, "Accept with proof");
+  }, ACCEPT_LABEL);
   const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
     () => finish("Domains saved. The verification fields were reset."), "candidate");
   const reject = h("button", {
@@ -983,11 +1011,11 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   if (skip) { buttons.push(skip); }
   if (run) { buttons.push(run); }
 
-  const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record));
+  const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
   const ask = h("button", {
     type: "button",
     onclick: () => recordAssistanceDialog(record, (changed) =>
-      refreshReviewedCandidate(record, changed, notes, inline ? refresh : render),
+      refreshReviewedCandidate(record, changed, notes, inline ? refresh : render, acceptRecommendation),
       inline ? { reload: refresh } : undefined),
   }, `Ask ${state.judge}`);
   const proofFields = [
@@ -999,7 +1027,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     h("div", { class: "candidate-content" },
       h("div", { class: "candidate-heading" },
         h(heading, { id: inline ? null : "candidate-claim", tabindex: "-1" }, `Proposed memory #${record.id}`), tag(record.kind)),
-      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until this candidate is independently verified.") : null,
+      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
       h("p", { class: "candidate-text" }, record.text),
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
@@ -1008,7 +1036,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       rule || record.proposed_example ? example.label
         : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
       run ? h("div", { class: "actions" }, run) : null,
-      run ? h("details", {}, h("summary", {}, "Verify manually"), h("div", { class: "disclosure-body" }, proofFields)) : proofFields,
+      proofFields,
       results,
       h("div", { class: "review-actions" }, notes, h("div", { class: "actions" }, ask, skip, reject))),
   );
@@ -1557,32 +1585,42 @@ function recordDetail(record, reload, onDomainsSaved) {
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const actions = h("div", { class: "actions" });
-  const verify = h("details", { class: "section-disclosure" });
+  // A passing check made this cached candidate active. Its status and version stay old, so the server refuses a stale form.
+  const checkPassed = Boolean(record.check_passed);
+  const reloadEvidence = h("button", { type: "button", onclick: reload }, "Reload verification evidence");
+  if (checkPassed) { results.append(reloadEvidence); }
+  const verify = h("details", { class: "section-disclosure", open: record.status === "candidate", hidden: checkPassed });
   const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
   const canVerify = record.status === "candidate" || record.status === "active";
+  const replaces = textField(record.revision_of ? "Source memory replaced after verification" : "Replaces active memory ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
+  replaces.input.readOnly = Boolean(record.revision_of);
+  const verifyWith = async (proofText) => {
+    const old = replaces.input.value.trim();
+    if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
+    await post("verify", {
+      proof: proofText,
+      example: example.input.value.trim() || null,
+      replaces: old ? Number(old) : null,
+      expect: record.status,
+    });
+    changed(`Memory #${record.id} is verified.`);
+  };
 
   if (canVerify) {
     const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
-    const replaces = textField(record.revision_of ? "Source memory replaced after verification" : "Replaces active memory ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
-    replaces.input.readOnly = Boolean(record.revision_of);
     verify.append(h("summary", {}, record.status === "active" ? "Verify again with proof" : "Verify with proof"),
       h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
         h("div", { class: "actions" }, h("button", {
           type: "button",
-          class: "primary",
-          onclick: (event) => act(event.currentTarget, async () => {
-            const old = replaces.input.value.trim();
-            if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
-            await post("verify", {
-              proof: proof.input.value,
-              example: example.input.value.trim() || null,
-              replaces: old ? Number(old) : null,
-              expect: record.status,
-            });
-            changed(`Memory #${record.id} is verified.`);
-          }),
-        }, "Verify"))));
+          class: record.status === "candidate" && record.proposed_check ? "" : "primary",
+          onclick: (event) => act(event.currentTarget, () => verifyWith(proof.input.value)),
+        }, record.status === "candidate" ? ACCEPT_LABEL : "Verify"))));
   }
+  const acceptRecommendation = h("button", {
+    type: "button",
+    onclick: (event) => act(event.currentTarget, () => verifyWith(recommendationProof(record.proposed_review))),
+  }, ACCEPT_RECOMMENDATION_LABEL);
+  const notes = h("div", { class: "review-notes card-body", hidden: checkPassed }, reviewNotes(record, acceptRecommendation));
   const editDomains = recordDomainsEditor(record, saved => {
     say(`The domains of memory #${saved.id} changed.`);
     return onDomainsSaved(saved, record);
@@ -1635,8 +1673,16 @@ function recordDetail(record, reload, onDomainsSaved) {
       if (result) {
         results.replaceChildren(checkResult(result));
         if (result.verified) {
+          const focused = document.activeElement;
+          const moveFocus = record.status === "candidate" && (verify.contains(focused) || notes.contains(focused));
+          if (record.status === "candidate") {
+            record.check_passed = true;
+            verify.hidden = true;
+            notes.hidden = true;
+          }
           refreshChrome();
-          results.append(h("button", { type: "button", onclick: reload }, "Reload verification evidence"));
+          results.append(reloadEvidence);
+          if (moveFocus) { reloadEvidence.focus(); }
         }
       }
     }));
@@ -1657,7 +1703,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.proposed_check ? ["Suggested check", commandList(record.proposed_check)] : null,
     ]),
     verificationEvidence(record),
-    recordReviewHistory(record),
+    notes,
     actions,
     results,
     canVerify ? verify : null,

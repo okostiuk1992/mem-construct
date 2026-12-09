@@ -221,7 +221,7 @@ class RecordStore(TaskStore):
         """Return each record like inspect, oldest first.
 
         Each record also has the check that verified it, and the number of lookups that
-        delivered it.
+        delivered it. A candidate also has the review that a judge proposed for it, or None.
         """
         records = []
         current = self.current_catalog_version()
@@ -265,7 +265,10 @@ class RecordStore(TaskStore):
                 self.nodes, json.loads(record["scopes"])
             )
             record["record_version"] = _record_version(record)
-            record["review_history"] = self.record_review_history(record["id"])
+            if record["status"] == "candidate":
+                record = self._include_candidate_review(record)
+            else:
+                record["review_history"] = self.record_review_history(record["id"])
             records.append(record)
 
         return records

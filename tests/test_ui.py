@@ -19,6 +19,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     CATALOG_PROMPT_MAX_CHARS,
 )
 from mem_construct.agents.infrastructure.install import install_repository
+from mem_construct.agents.infrastructure.judge import EVIDENCE_MAX_CHARS
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_FILE,
@@ -1603,8 +1604,18 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             detail["preview"],
             self.api("GET", "tasks/produced?task=old").json()[0]["preview"],
         )
+        listed = self.api("GET", "records").json()
+        record = next(item for item in listed if item["id"] == memory)
         for field in ("proposed_review", "review_history", "record_version"):
             self.assertEqual(detail[field], backlog[field])
+            self.assertEqual(detail[field], record[field])
+
+    def test_an_accepted_recommendation_keeps_the_longest_judge_evidence(self) -> None:
+        memory = self.s.submit("old", "Refunds exclude fees.", "Test output.")["id"]
+        proof = "Accepted the judge recommendation: " + "é" * EVIDENCE_MAX_CHARS
+        reply = self.api("POST", f"records/{memory}/verify", {"proof": proof})
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertEqual(self.s.inspect(memory)["proof"], proof)
 
     def test_candidate_detail_rejects_missing_and_out_of_range_ids(self) -> None:
         for memory in (str(2**63 - 1), str(2**63), "9" * 100):

@@ -2677,6 +2677,54 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(task["proposed_verdict"]["status"], "changed")
         self.assertEqual(decide({"task": "new", "decision": "confirm"}).status, 400)
 
+    def test_verdicts_record_the_claude_code_cost_by_default(self):
+        config = self.base / "claude"
+        log = config / "projects" / "repo" / "sid.jsonl"
+        log.parent.mkdir(parents=True)
+        usage = {"input_tokens": 40, "cache_creation_input_tokens": 2}
+        rows = []
+        for task in ("new", "old"):
+            message = {"id": task, "stop_reason": "end_turn", "usage": usage}
+            rows.append({"type": "user", "sessionId": "sid", "promptId": task})
+            rows.append({"type": "assistant", "sessionId": "sid", "message": message})
+            self.s.record_host_turn(task, "sid", task, str(log))
+        log.write_text("\n".join(map(json.dumps, rows)))
+
+        def cost(task):
+            query = "SELECT uncached FROM costs WHERE task=?"
+            row = self.s.db.execute(query, (task,)).fetchone()
+            return row and row["uncached"]
+
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            body = {"task": "new", "verdict": "pass", "evidence": "Tests pass."}
+            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
+            self.assertEqual(cost("new"), 42)
+
+            self.s.propose_outcome("old", True, "Tests pass.")
+            body = {"task": "old", "decision": "reject"}
+            self.assertEqual(
+                self.api("POST", "tasks/verdict-decision", body).status, 200
+            )
+            self.assertIsNone(cost("old"))
+            self.s.propose_outcome("old", True, "Tests pass.")
+            body = {"task": "old", "decision": "change", "evidence": "It fails."}
+            self.assertEqual(
+                self.api("POST", "tasks/verdict-decision", body).status, 200
+            )
+            self.assertEqual(cost("old"), 42)
+
+            # A correction replaces the cost. An unknown total keeps it.
+            with self.s.db:
+                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='new'")
+            body = {"task": "new", "verdict": "fail", "evidence": "A bug."}
+            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
+            self.assertEqual(cost("new"), 42)
+            with self.s.db:
+                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='new'")
+            log.unlink()
+            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
+            self.assertEqual(cost("new"), 1)
+
     def test_metrics(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")

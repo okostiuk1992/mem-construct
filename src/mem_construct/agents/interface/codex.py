@@ -1,4 +1,7 @@
-"""Run the installed Codex binary and capture its JSONL trace."""
+"""Run the installed Codex binary and capture its JSONL trace.
+
+It also reads the token cost of a task from its Codex or Claude Code transcripts.
+"""
 
 import json
 import os
@@ -12,6 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from mem_construct.agents.interface.claude_transcript import claude_turn_cost
 from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
 from mem_construct.agents.infrastructure.install_common import FORWARDED, SERVER
 from mem_construct.memory.application.store import Store
@@ -52,6 +56,10 @@ def trace_uncached_tokens(path: str | Path) -> int:
 
 
 def host_uncached_tokens(store: Store, task_id: str) -> int | None:
+    """Return the uncached input of the task turns from Codex or Claude Code transcripts.
+
+    Return None when a turn has no transcript or did not complete.
+    """
     sources: dict[tuple[str, str | None], set[str]] = {}
     for session, turn, path in store.host_turns(task_id):
         sources.setdefault((session, path), set()).add(turn)
@@ -60,19 +68,25 @@ def host_uncached_tokens(store: Store, task_id: str) -> int | None:
 
     total = 0
     home = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")).resolve()
+    claude = Path(os.getenv("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).resolve()
     for (session, path), wanted in sources.items():
         if not path:
             return None
-        file = Path(path).resolve()
-        if not any(
-            file.is_relative_to(home / folder)
-            for folder in ("sessions", "archived_sessions")
-        ):
-            return None
         try:
+            file = Path(path).resolve()
+            if file.is_relative_to(claude / "projects"):
+                read_cost = claude_turn_cost
+            elif any(
+                file.is_relative_to(home / folder)
+                for folder in ("sessions", "archived_sessions")
+            ):
+                read_cost = _completed_turn_cost
+            else:
+                return None
             with file.open() as transcript:
-                count = _completed_turn_cost(transcript, session, wanted)
-        except (OSError, ValueError, TypeError, AttributeError):
+                count = read_cost(transcript, session, wanted)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            print(f"The task cost is unknown. {path}: {exc}", file=sys.stderr)
             return None
         if count is None:
             return None

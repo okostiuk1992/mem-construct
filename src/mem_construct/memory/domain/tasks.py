@@ -99,3 +99,11 @@ class VerdictHistoryItem(TypedDict):
     root: str | None
     # None for an assessment from an earlier version, which had no reason.
     reason: str | None
+
+
+def check_uncached_tokens(uncached_tokens: int | None) -> None:
+    """Refuse a task cost that is not a nonnegative integer. None means unknown."""
+    if uncached_tokens is not None and (
+        type(uncached_tokens) is not int or uncached_tokens < 0
+    ):
+        raise ValueError("Uncached input tokens must be a nonnegative integer.")

@@ -38,6 +38,7 @@ from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_improvement,
 )
+from mem_construct.agents.interface.codex import host_uncached_tokens
 from mem_construct.agents.application.judge_verdict import (
     build_judge_prompt,
     prepare_judge,
@@ -777,7 +778,8 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             if not any(item["id"] == task for item in store.task_list()):
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
-            store.outcome(task, verdict == "pass", evidence)
+            cost = host_uncached_tokens(store, task)
+            store.outcome(task, verdict == "pass", evidence, cost)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def dismiss_task(self, digest: str, body: dict) -> TaskListItem:
@@ -1168,7 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a decision.")
 
         with self.server.open_store(digest, vectors=False) as store:
-            store.decide_verdict(task, decision, evidence)
+            cost = host_uncached_tokens(store, task) if decision != "reject" else None
+            store.decide_verdict(task, decision, evidence, cost)
             return next(item for item in store.task_list() if item["id"] == task)
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:

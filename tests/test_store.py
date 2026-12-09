@@ -476,6 +476,94 @@ class MemoryTests(ProjectFixture):
             log.write_text("\n".join(map(json.dumps, rows)))
             self.assertIsNone(host_uncached_tokens(self.s, "meter"))
 
+    def test_host_cost_reads_completed_claude_code_turns(self):
+        config = self.base / "claude"
+        log = config / "projects" / "repo" / "sid.jsonl"
+        log.parent.mkdir(parents=True)
+
+        def prompt(turn, **extra):
+            return {"type": "user", "sessionId": "sid", "promptId": turn, **extra}
+
+        def answer(message, stop, uncached, written=0, **extra):
+            usage = {
+                "input_tokens": uncached,
+                "cache_creation_input_tokens": written,
+                "cache_read_input_tokens": 900,
+            }
+            return {
+                "type": "assistant",
+                "sessionId": "sid",
+                "message": {"id": message, "stop_reason": stop, "usage": usage},
+                **extra,
+            }
+
+        rows = [
+            prompt("other"),
+            answer("m0", "end_turn", 500),
+            prompt("mine"),
+            # Claude Code writes one line for each content block of an answer.
+            answer("m1", "tool_use", 10, 30),
+            answer("m1", "tool_use", 10, 30),
+            answer("side", "end_turn", 700, isSidechain=True),
+            prompt("mine", sessionId="elsewhere"),
+            answer("m2", "end_turn", 5, sessionId="elsewhere"),
+            # A tool result repeats the prompt ID of its turn.
+            prompt("mine"),
+            answer("m3", "stop_sequence", 7),
+        ]
+        failed_request = answer("error", "stop_sequence", 0, isApiErrorMessage=True)
+        log.write_text("\n".join(map(json.dumps, rows)))
+        with patch.dict(
+            os.environ,
+            {
+                "CLAUDE_CONFIG_DIR": str(config),
+                "CLAUDE_PROJECT_DIR": str(self.root),
+                "MEMORY_TASK": "meter",
+            },
+        ):
+            hook(
+                {
+                    "session_id": "sid",
+                    "prompt_id": "mine",
+                    "cwd": str(self.root),
+                    "prompt": "Fix refund",
+                    "transcript_path": str(log),
+                },
+                host="claude",
+            )
+            self.assertEqual(host_uncached_tokens(self.s, "meter"), 47)
+
+            def total(extra):
+                log.write_text("\n".join(map(json.dumps, rows + extra)))
+                return host_uncached_tokens(self.s, "meter")
+
+            # A Stop hook can continue a turn. A failed continuation ends the turn.
+            self.assertIsNone(total([failed_request]))
+            self.assertEqual(total([failed_request, answer("m4", "end_turn", 3)]), 50)
+            # A replayed answer counts only in the turn that first wrote it.
+            self.assertEqual(total([prompt("mine"), answer("m0", "end_turn", 500)]), 47)
+            # An answer without usage makes the total unknown, not too low.
+            no_usage = answer("m5", "end_turn", 0)
+            del no_usage["message"]["usage"]
+            self.assertIsNone(total([no_usage]))
+
+            # A turn that stopped before its final answer has no known cost.
+            rows[-1] = answer("m3", "tool_use", 7)
+            log.write_text("\n".join(map(json.dumps, rows + [failed_request])))
+            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
+            log.write_text("\n".join(map(json.dumps, rows)))
+            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
+            rows[-1] = answer("m3", "end_turn", -1)
+            log.write_text("\n".join(map(json.dumps, rows)))
+            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
+
+            outside = self.base / "sid.jsonl"
+            outside.write_text(log.read_text())
+            self.s.db.execute("UPDATE host_turns SET transcript=?", (str(outside),))
+            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
+            self.s.db.execute("UPDATE host_turns SET transcript=?", ("bad\x00path",))
+            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
+
     def test_concurrent_submission_and_hook(self):
         def insert(i):
             return Store(self.root).submit("old", "One observation", "Proof")["id"]
@@ -749,6 +837,26 @@ class ReportTests(ProjectFixture):
         self.assertEqual(report["reminders"], {"sent": 2, "with_submission": 1})
         deliveries = {r["id"]: r["deliveries"] for r in self.s.records()}
         self.assertEqual(deliveries[refund], 1)
+
+    def test_cli_verdict_records_the_claude_code_cost(self):
+        config = self.base / "claude"
+        log = config / "projects" / "repo" / "sid.jsonl"
+        log.parent.mkdir(parents=True)
+        usage = {"input_tokens": 40, "cache_creation_input_tokens": 2}
+        message = {"id": "m1", "stop_reason": "end_turn", "usage": usage}
+        rows = [
+            {"type": "user", "sessionId": "sid", "promptId": "p1"},
+            {"type": "assistant", "sessionId": "sid", "message": message},
+        ]
+        log.write_text("\n".join(map(json.dumps, rows)))
+        self.s.start("a", "Fix the refund export.")
+        self.s.record_host_turn("a", "sid", "p1", str(log))
+        self.s.propose_outcome("a", True, "Tests pass.")
+
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
+            self.cli("verdicts", "confirm", "a")
+        row = self.s.one("SELECT uncached FROM costs WHERE task='a'")
+        self.assertEqual(row["uncached"], 42)
 
     def test_proposed_verdicts_count_only_after_a_decision(self):
         for task in ("a", "b", "c"):

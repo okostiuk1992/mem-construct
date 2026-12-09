@@ -28,7 +28,10 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_REV
 from mem_construct.embedding.infrastructure.worker import worker
-
+from mem_construct.agents.interface.codex import (
+    host_uncached_tokens,
+    trace_uncached_tokens,
+)
 from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
 from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.agents.infrastructure.install import (
@@ -631,7 +634,8 @@ def run_verdicts(c: StoreCommand) -> object:
     if not a.task:
         c.parser.error(f"verdicts {a.action} needs a task ID.")
     if a.action != "request":
-        return c.store.decide_verdict(a.task, a.action, a.evidence)
+        cost = host_uncached_tokens(c.store, a.task) if a.action != "reject" else None
+        return c.store.decide_verdict(a.task, a.action, a.evidence, cost)
 
     if a.evidence:
         c.parser.error("verdicts request takes no evidence. The judge writes it.")
@@ -696,12 +700,6 @@ def run_milestone(c: StoreCommand) -> object:
 
 
 def run_outcome(c: StoreCommand) -> object:
-    # Only the outcome command reads Codex transcripts. Load that adapter only here.
-    from mem_construct.agents.interface.codex import (
-        host_uncached_tokens,
-        trace_uncached_tokens,
-    )
-
     a = c.args
     cost = (
         trace_uncached_tokens(a.usage_jsonl)

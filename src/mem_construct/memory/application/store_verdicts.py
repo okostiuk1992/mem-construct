@@ -13,6 +13,7 @@ from mem_construct.memory.domain.tasks import (
     VerdictHistoryItem,
     Milestone,
     TaskSummary,
+    check_uncached_tokens,
 )
 from mem_construct.memory.application.store_tasks import query_preview
 from mem_construct.memory.application.store_records import (
@@ -459,18 +460,23 @@ class VerdictStore(SummaryStore):
         ]
 
     def decide_verdict(
-        self, task: str, decision: str, evidence: str | None = None
+        self,
+        task: str,
+        decision: str,
+        evidence: str | None = None,
+        uncached_tokens: int | None = None,
     ) -> dict[str, object]:
         """Confirm, change, or reject the verdict that the judge agent proposed.
 
         Confirm records the proposed verdict. Change records the opposite verdict and
-        needs the evidence of the user. Reject records no verdict.
-        The outcome and proposal decision commit in one transaction.
+        needs the evidence of the user. Reject records no verdict and no cost.
+        The outcome, its cost, and the proposal decision commit in one transaction.
         """
         if decision not in VERDICT_DECISIONS:
             raise ValueError(f"Select one of {', '.join(VERDICT_DECISIONS)}.")
         if decision == "change" and not (evidence and evidence.strip()):
             raise ValueError("Give your evidence for the changed verdict.")
+        check_uncached_tokens(uncached_tokens)
 
         current_code = self._current_code(task) if decision != "reject" else {}
         with self.db:
@@ -491,6 +497,8 @@ class VerdictStore(SummaryStore):
                 )
 
             success = bool(row["success"])
+            if decision != "reject":
+                self._write_cost(task, uncached_tokens)
             if decision == "confirm":
                 self._write_outcome(
                     task, success, (evidence or "").strip() or row["evidence"]
@@ -517,23 +525,24 @@ class VerdictStore(SummaryStore):
     ) -> dict[str, object]:
         if not evidence.strip() or type(success) is not bool:
             raise ValueError("Supply a verified verdict and evidence.")
-        if uncached_tokens is not None and (
-            type(uncached_tokens) is not int or uncached_tokens < 0
-        ):
-            raise ValueError("Uncached input tokens must be a nonnegative integer.")
+        check_uncached_tokens(uncached_tokens)
 
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if uncached_tokens is not None:
-                self.db.execute(
-                    """INSERT INTO costs(task,uncached) VALUES(?,?)
-                    ON CONFLICT(task) DO UPDATE SET uncached=excluded.uncached""",
-                    (task, uncached_tokens),
-                )
-
+            self._write_cost(task, uncached_tokens)
             self._write_outcome(task, success, evidence)
 
         return {"task": task, "success": success}
+
+    def _write_cost(self, task: str, uncached_tokens: int | None) -> None:
+        """Write the task cost inside the caller transaction. None keeps the stored cost."""
+        if uncached_tokens is None:
+            return
+        self.db.execute(
+            """INSERT INTO costs(task,uncached) VALUES(?,?)
+            ON CONFLICT(task) DO UPDATE SET uncached=excluded.uncached""",
+            (task, uncached_tokens),
+        )
 
     def _write_outcome(self, task: str, success: bool, evidence: str) -> None:
         """Write an outcome inside the caller transaction."""

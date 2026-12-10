@@ -1,4 +1,4 @@
-"""Answer the prompt, stop, and push hooks of Codex and Claude Code.
+"""Answer the prompt, stop, and push hooks of Codex, Claude Code, and Antigravity.
 
 A hook sends one JSON request. This module checks the request, calls the store, and
 returns the reply for the agent.
@@ -428,8 +428,61 @@ def is_tool_request(request: object) -> bool:
     return isinstance(request, dict) and request.get("hook_event_name") == "PostToolUse"
 
 
+# An Antigravity stop for these reasons does not end a normal turn.
+ANTIGRAVITY_ABORTS = {"USER_CANCELED", "ERROR"}
+
+
+def antigravity_prompt_request(request: dict) -> HookRequest | None:
+    """Return the prompt request of the first model call of a turn, or None.
+
+    PreInvocation runs before each model call. The step count at the turn start
+    identifies the turn in the conversation.
+    """
+    call, steps = request.get("invocationNum"), request.get("initialNumSteps")
+    if not isinstance(call, int) or not isinstance(steps, int):
+        raise ValueError("The hook request needs invocationNum and initialNumSteps.")
+    if call != 0:
+        return None
+    # The transcript has no format that a verdict can read.
+    return parse_hook_request(
+        {
+            "cwd": request.get("cwd"),
+            "session_id": request.get("conversationId"),
+            "turn_id": str(steps),
+            "prompt": request.get("lastUserInput"),
+            "transcript_path": None,
+        }
+    )
+
+
+def answer_antigravity_hook(request: object) -> dict[str, object]:
+    """Return the JSON reply to an Antigravity hook. Antigravity needs an object."""
+    if not isinstance(request, dict):
+        raise ValueError("The hook request must be a JSON object.")
+    event = request.get("hookEventName")
+    if event == "PreInvocation":
+        prompt = antigravity_prompt_request(request)
+        extra = hook(prompt, host="antigravity") if prompt else ""
+        if not extra:
+            return {}
+        return {"injectSteps": [{"systemMessage": {"systemMessage": extra}}]}
+    if event == "Stop":
+        if request.get("terminationReason") in ANTIGRAVITY_ABORTS:
+            return {}
+        stop = {
+            "cwd": request.get("cwd"),
+            "session_id": request.get("conversationId"),
+            "stop_hook_active": request.get("continuationActive", False),
+        }
+        reason = stop_hook(stop, host="antigravity")
+        return {"decision": "continue", "reason": reason} if reason else {}
+    raise ValueError(f"The Antigravity hook does not answer {event!r}.")
+
+
 def answer_hook(request: object, *, host: str) -> dict[str, object] | None:
     """Return the JSON reply to a hook, or None when there is no reply."""
+    if host == "antigravity":
+        return answer_antigravity_hook(request)
     if is_tool_request(request):
         line = push_hook(request, host=host)
         # The agent shows systemMessage to the user, not to the model.

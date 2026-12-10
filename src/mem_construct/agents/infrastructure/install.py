@@ -1,4 +1,4 @@
-"""Install the prompt hook and MCP server of Codex or Claude Code in each worktree.
+"""Install the hooks and MCP server of Codex, Claude Code, or Antigravity in each worktree.
 
 Each update replaces the entries that install owns where they are, and keeps the
 other entries of the file. A second install with the same Python changes nothing.
@@ -55,6 +55,10 @@ from mem_construct.agents.infrastructure.install_claude import (
     claude_server_text,
 )
 from mem_construct.agents.infrastructure.install_codex import codex_integration
+from mem_construct.agents.infrastructure.install_antigravity import (
+    antigravity_hook_text,
+    is_antigravity_hook,
+)
 from mem_construct.agents.infrastructure.install_git_hooks import (
     GIT_HOOKS,
     hooks_folder,
@@ -72,7 +76,12 @@ def integration(
     files: dict[Path, str | None] = {}
     for name in agents:
         agent = AGENT_FILES[name]
-        server, hooks = root / agent.server_file, root / agent.hook_file
+        hooks = root / agent.hook_file
+        if name == "antigravity":
+            files[hooks] = antigravity_hook_text(hooks, remove)
+            continue
+        assert agent.server_file is not None
+        server = root / agent.server_file
         if name == "codex":
             files.update(codex_integration(server, hooks, remove))
         else:
@@ -89,8 +98,9 @@ def installation_status(root: Path, agent: str) -> tuple[bool, str | None]:
         return False, str(error)
 
 
-def agent_files(agent: str) -> tuple[str, str]:
-    return AGENT_FILES[agent].hook_file, AGENT_FILES[agent].server_file
+def agent_files(agent: str) -> tuple[str, ...]:
+    files = AGENT_FILES[agent].hook_file, AGENT_FILES[agent].server_file
+    return tuple(name for name in files if name is not None)
 
 
 def owns_file(path: Path) -> bool:
@@ -106,6 +116,8 @@ def owns_file(path: Path) -> bool:
     except (ValueError, OSError):
         # Keep the file hidden when its owner is unclear.
         return path.exists()
+    if path.parent.name == ".agents":
+        return is_antigravity_hook(doc.get(SERVER))
     if path.name == ".mcp.json":
         servers = doc.get("mcpServers")
         return isinstance(servers, dict) and any(

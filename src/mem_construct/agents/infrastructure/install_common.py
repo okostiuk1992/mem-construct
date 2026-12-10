@@ -101,7 +101,8 @@ def marked_blocks(path: Path, text: str) -> list[tuple[int, int, str]]:
 @dataclass(frozen=True)
 class Agent:
     hook_file: str
-    server_file: str
+    # Antigravity reads MCP servers only from the user folder, so it has no worktree file.
+    server_file: str | None
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
     # CLAUDE_PROJECT_DIR, the folder where the session started.
     hook_args: tuple[str, ...] = ()
@@ -118,6 +119,7 @@ AGENT_FILES = {
         ("--host", "claude"),
         "Bash(git push *)",
     ),
+    "antigravity": Agent(".agents/hooks.json", None, ("--host", "antigravity")),
 }
 
 

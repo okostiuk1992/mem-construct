@@ -195,7 +195,7 @@ After an agent push, the judge agent drafts a summary of the latest review and s
 
 ### Claude Code
 
-Use `--agent claude` for Claude Code, or `--agent all` for Claude Code and Codex. The default of `install` is `codex`. The default of `uninstall` is `all`, because removal changes only the entries that the installer owns.
+Use `--agent claude` for Claude Code, or `--agent all` for Codex, Claude Code, and Antigravity. The default of `install` is `codex`. The default of `uninstall` is `all`, because removal changes only the entries that the installer owns.
 
 ```sh
 mem-construct install --all-worktrees --agent all --profile guarded --catalog ~/memory/platform-domains.json
@@ -209,6 +209,14 @@ For Claude Code, the installer writes two files in each worktree:
 The installer keeps the other entries in both files. It owns only the `mem-construct` server entry that has its `MEM_CONSTRUCT_INSTALL` marker. It refuses to replace a different `mem-construct` entry, and `uninstall` keeps that entry. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `mem-construct` entry out of your commits.
 
 Claude Code reloads the hook when the settings file changes. It asks you to approve the `mem-construct` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. Permission rules for the tools use the new name, for example `mcp__mem-construct__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. A verdict reads the token cost of a Claude Code task from its transcript in `~/.claude/projects`. Set `CLAUDE_CONFIG_DIR` when Claude Code uses another folder.
+
+### Antigravity
+
+Use `--agent antigravity` for Antigravity. `--agent all` also installs it. The installer writes the `mem-construct` hook into `.agents/hooks.json` in each worktree. It keeps the other named hooks of the file, and it refuses to replace a `mem-construct` hook that it did not write.
+
+The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook asks for the submit reminder and the summary requests. It sends nothing when the user cancels the turn or the turn fails. Antigravity has no push hook, because a `PostToolUse` hook cannot show a line to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
+
+Antigravity reads MCP servers only from `~/.gemini/config/mcp_config.json`, so the installer adds no server. Without the server, the agent cannot call the `mem-construct` tools that the hooks name. Antigravity loads the workspace hooks only after you trust the folder.
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 

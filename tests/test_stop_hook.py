@@ -251,6 +251,47 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(json.loads(run.stdout)["decision"], "block")
 
+    def antigravity(self, event: str, **fields):
+        request = {
+            "conversationId": "c1",
+            "workspacePaths": [str(self.main)],
+            "transcriptPath": "/tmp/transcript.jsonl",
+            "modelName": "auto",
+            "lastUserInput": "Fix the billing rounding.",
+            "hookEventName": event,
+            "cwd": str(self.main),
+            **fields,
+        }
+        run = self.cli(
+            self.main / ".agents",
+            "hook",
+            "--host",
+            "antigravity",
+            stdin=json.dumps(request),
+            env=self.on,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
+    def test_antigravity_request_injects_memory_and_continues_once(self):
+        (self.main / ".agents").mkdir()
+        reply = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=0)
+        [step] = reply["injectSteps"]
+        self.assertIn("Project memory:", step["systemMessage"]["systemMessage"])
+        # Later model calls of the turn get nothing.
+        later = self.antigravity("PreInvocation", invocationNum=1, initialNumSteps=0)
+        self.assertEqual(later, {})
+        self.change()
+        cancel = self.antigravity("Stop", terminationReason="USER_CANCELED")
+        self.assertEqual(cancel, {})
+        stop = self.antigravity("Stop", terminationReason="NO_TOOL_CALL")
+        self.assertEqual(stop["decision"], "continue")
+        self.assertIn("Give task c1", stop["reason"])
+        again = self.antigravity(
+            "Stop", terminationReason="NO_TOOL_CALL", continuationActive=True
+        )
+        self.assertEqual(again, {})
+
     def test_a_store_of_an_earlier_version_gets_the_table(self):
         self.prompt()
         db = self.folder / "store.sqlite3"
@@ -290,9 +331,38 @@ class StopHookInstallTests(RepositoryFixture):
             self.assertEqual(stop["command"], prompt["command"])
             self.assertEqual(push["command"], prompt["command"])
             self.assertTrue(stop["command"].endswith("mem_construct.cli hook" + args))
+        antigravity = json.loads((self.main / ".agents/hooks.json").read_text())
+        hook = antigravity["mem-construct"]
+        self.assertEqual(sorted(hook), ["PreInvocation", "Stop"])
+        self.assertEqual(hook["PreInvocation"], hook["Stop"])
+        [handler] = hook["Stop"]
+        self.assertTrue(
+            handler["command"].endswith("mem_construct.cli hook --host antigravity")
+        )
         self.cli(self.main, "uninstall")
         self.assertFalse((self.main / ".codex/hooks.json").exists())
         self.assertFalse((self.main / ".claude/settings.local.json").exists())
+        self.assertFalse((self.main / ".agents/hooks.json").exists())
+
+    def test_antigravity_install_keeps_other_hooks_and_refuses_a_foreign_entry(self):
+        path = self.main / ".agents/hooks.json"
+        path.parent.mkdir()
+        other = {"PreInvocation": [{"command": "./remind.sh"}]}
+        path.write_text(json.dumps({"reminder": other}))
+        run = self.cli(self.main, "install", "--agent", "antigravity")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(
+            sorted(json.loads(path.read_text())), ["mem-construct", "reminder"]
+        )
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertTrue(doctor["worktrees"][0]["antigravity"])
+        self.cli(self.main, "uninstall")
+        self.assertEqual(json.loads(path.read_text()), {"reminder": other})
+
+        path.write_text(json.dumps({"mem-construct": other}))
+        run = self.cli(self.main, "install", "--agent", "antigravity")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("has another mem-construct hook", run.stderr)
 
     def test_an_install_without_the_stop_hook_is_completed(self):
         self.cli(self.main, "install", "--agent", "claude")

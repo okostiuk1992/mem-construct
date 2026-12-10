@@ -691,7 +691,7 @@ class RepositoryInstallTests(RepositoryFixture):
         doctor = json.loads(self.cli(self.main, "doctor").stdout)
         self.assertEqual(
             sorted(Path(p).name for p in doctor["worktrees"][0]["not_ignored"]),
-            [".mcp.json", "settings.local.json"],
+            [".mcp.json", "hooks.json", "settings.local.json"],
         )
         self.assertEqual(doctor["worktrees"][1]["not_ignored"], [])
 
@@ -791,7 +791,8 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertNotIn("not_ignored", json.loads(run.stdout))
         self.assertTrue(exclude.read_text().startswith(original))
         self.assertIn(
-            "# BEGIN mem-construct\n/.claude/settings.local.json\n/.codex/config.toml\n"
+            "# BEGIN mem-construct\n/.agents/hooks.json\n/.claude/settings.local.json\n"
+            "/.codex/config.toml\n"
             "/.codex/hooks.json\n/.mcp.json\n# END mem-construct\n",
             exclude.read_text(),
         )

@@ -389,7 +389,8 @@ def run_hook(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     except HOOK_ERRORS as exc:
         print(f"Project memory skipped recall: {exc}", file=sys.stderr)
         return
-    if reply:
+    # Antigravity reads an empty object as no reply.
+    if reply is not None:
         print(json.dumps(reply))
 
 

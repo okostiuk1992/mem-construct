@@ -25,6 +25,7 @@ flowchart LR
     subgraph repo["Git repository (each worktree)"]
         codex[".codex/ hooks and MCP config"]
         claude[".claude/settings.local.json and .mcp.json"]
+        antigravity[".agents/hooks.json"]
         catalog[".memory/domains.json (or a private catalog)"]
         githooks[".git/hooks: post-merge, post-checkout, pre-push"]
     end
@@ -38,6 +39,7 @@ flowchart LR
     end
     codex --> cli
     claude --> cli
+    antigravity --> cli
     githooks --> cli
     cli --> db
     cli --> settings
@@ -130,7 +132,7 @@ memc install --all-worktrees --agent all --profile guarded \
 | Option | Effect |
 |---|---|
 | `--all-worktrees` | Installs into every worktree of the repository. |
-| `--agent all` | Installs for Codex and Claude Code. Use `codex` or `claude` for one agent. |
+| `--agent all` | Installs for Codex, Claude Code, and Antigravity. Use `codex`, `claude`, or `antigravity` for one agent. |
 | `--profile guarded` | Turns on alias proposals and submit reminders. |
 | `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
 | `--no-git-hooks` | Skips the Git reminder hooks. Install adds them by default. Use it when the repository has its own `post-merge`, `post-checkout`, or `pre-push` hook, or a `core.hooksPath` outside `.git`. |
@@ -165,12 +167,13 @@ Use `memc install --profile guarded --no-catalog-formatter` to clear the command
 memc doctor
 ```
 
-Make sure that `problems` is empty. Each worktree must show `codex` and `claude`, and `not_ignored` must be empty.
+Make sure that `problems` is empty. Each worktree must show `codex`, `claude`, and `antigravity`, and `not_ignored` must be empty.
 
 ### 7. Approve the hook and the MCP server in each agent
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook, the stop hook, and the push hook. Trust the project, so that Codex loads its MCP configuration.
 - **Claude Code:** Open a new interactive session. Approve the `mem-construct` server from `.mcp.json`.
+- **Antigravity:** Trust the folder, so that Antigravity loads `.agents/hooks.json`. Use `/hooks` to check the prompt hook and the stop hook.
 
 The installer does not approve these items for you.
 

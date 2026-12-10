@@ -342,7 +342,46 @@ class StopHookInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall")
         self.assertFalse((self.main / ".codex/hooks.json").exists())
         self.assertFalse((self.main / ".claude/settings.local.json").exists())
-        self.assertFalse((self.main / ".agents/hooks.json").exists())
+        self.assertEqual(list((self.main / ".agents").rglob("*.json")), [])
+
+    def test_antigravity_plugin_starts_the_server_of_its_worktree(self):
+        run = self.cli(self.main, "install", "--agent", "antigravity")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        plugin = self.main / ".agents/plugins/mem-construct"
+        self.assertEqual(
+            json.loads((plugin / "plugin.json").read_text()), {"name": "mem-construct"}
+        )
+        server = json.loads((plugin / "mcp_config.json").read_text())["mcpServers"][
+            "mem-construct"
+        ]
+
+        async def tools():
+            # The plugin names the worktree, so another start folder finds the same store.
+            params = StdioServerParameters(
+                command=server["command"],
+                args=server["args"],
+                env={**self.env, **server["env"]},
+                cwd=self.base,
+            )
+            async with (
+                stdio_client(params) as streams,
+                ClientSession(*streams) as client,
+            ):
+                await client.initialize()
+                listed = await client.list_tools()
+                reply = await client.call_tool("get_task_summary", {"task": "none"})
+                return [t.name for t in listed.tools], reply.isError
+
+        names, failed = asyncio.run(tools())
+        self.assertIn("submit", names)
+        self.assertFalse(failed)
+        self.assertTrue((self.folder / "store.sqlite3").exists())
+
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertTrue(doctor["worktrees"][0]["antigravity"])
+        self.cli(self.main, "uninstall")
+        self.assertFalse((plugin / "mcp_config.json").exists())
+        self.assertFalse((plugin / "plugin.json").exists())
 
     def test_antigravity_install_keeps_other_hooks_and_refuses_a_foreign_entry(self):
         path = self.main / ".agents/hooks.json"

@@ -56,7 +56,8 @@ from mem_construct.agents.infrastructure.install_claude import (
 )
 from mem_construct.agents.infrastructure.install_codex import codex_integration
 from mem_construct.agents.infrastructure.install_antigravity import (
-    antigravity_hook_text,
+    ANTIGRAVITY_MANIFEST,
+    antigravity_integration,
     is_antigravity_hook,
 )
 from mem_construct.agents.infrastructure.install_git_hooks import (
@@ -76,13 +77,10 @@ def integration(
     files: dict[Path, str | None] = {}
     for name in agents:
         agent = AGENT_FILES[name]
-        hooks = root / agent.hook_file
+        server, hooks = root / agent.server_file, root / agent.hook_file
         if name == "antigravity":
-            files[hooks] = antigravity_hook_text(hooks, remove)
-            continue
-        assert agent.server_file is not None
-        server = root / agent.server_file
-        if name == "codex":
+            files.update(antigravity_integration(root, remove))
+        elif name == "codex":
             files.update(codex_integration(server, hooks, remove))
         else:
             files[server] = claude_server_text(server, remove)
@@ -99,8 +97,8 @@ def installation_status(root: Path, agent: str) -> tuple[bool, str | None]:
 
 
 def agent_files(agent: str) -> tuple[str, ...]:
-    files = AGENT_FILES[agent].hook_file, AGENT_FILES[agent].server_file
-    return tuple(name for name in files if name is not None)
+    a = AGENT_FILES[agent]
+    return tuple(n for n in (a.hook_file, a.server_file, a.manifest_file) if n)
 
 
 def owns_file(path: Path) -> bool:
@@ -118,7 +116,9 @@ def owns_file(path: Path) -> bool:
         return path.exists()
     if path.parent.name == ".agents":
         return is_antigravity_hook(doc.get(SERVER))
-    if path.name == ".mcp.json":
+    if path.name == "plugin.json":
+        return doc == ANTIGRAVITY_MANIFEST
+    if path.name in (".mcp.json", "mcp_config.json"):
         servers = doc.get("mcpServers")
         return isinstance(servers, dict) and any(
             is_managed_server(servers.get(name)) for name in (SERVER,)

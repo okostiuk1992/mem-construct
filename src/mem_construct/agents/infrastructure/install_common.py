@@ -101,14 +101,15 @@ def marked_blocks(path: Path, text: str) -> list[tuple[int, int, str]]:
 @dataclass(frozen=True)
 class Agent:
     hook_file: str
-    # Antigravity reads MCP servers only from the user folder, so it has no worktree file.
-    server_file: str | None
+    server_file: str
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
     # CLAUDE_PROJECT_DIR, the folder where the session started.
     hook_args: tuple[str, ...] = ()
     # The permission rule that limits the PostToolUse hook to a push. Codex has no
     # such filter, so its hook runs after each shell command and checks the command.
     push_filter: str | None = None
+    # An Antigravity plugin needs a manifest beside its MCP configuration.
+    manifest_file: str | None = None
 
 
 AGENT_FILES = {
@@ -119,7 +120,13 @@ AGENT_FILES = {
         ("--host", "claude"),
         "Bash(git push *)",
     ),
-    "antigravity": Agent(".agents/hooks.json", None, ("--host", "antigravity")),
+    # Antigravity has no MCP file in a worktree. A workspace plugin brings the server.
+    "antigravity": Agent(
+        ".agents/hooks.json",
+        f".agents/plugins/{SERVER}/mcp_config.json",
+        ("--host", "antigravity"),
+        manifest_file=f".agents/plugins/{SERVER}/plugin.json",
+    ),
 }
 
 

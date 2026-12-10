@@ -1,4 +1,7 @@
-"""Install the MCP server entry of Claude Code in .mcp.json."""
+"""Install the MCP server entry of Claude Code in .mcp.json.
+
+server_text also writes the server of the Antigravity plugin.
+"""
 
 import sys
 from pathlib import Path
@@ -27,8 +30,20 @@ def is_managed_server(entry: object) -> bool:
 
 
 def claude_server_text(path: Path, remove: bool) -> str | None:
-    """Install owns only the entries with its marker. Another entry with the server name
-    is a conflict on install. An entry without the marker stays on removal."""
+    entry: dict[str, object] = {
+        "command": sys.executable,
+        "args": MCP_ARGS,
+        "env": dict(CLAUDE_SERVER_ENV),
+    }
+    return server_text(path, remove, entry)
+
+
+def server_text(path: Path, remove: bool, entry: dict[str, object]) -> str | None:
+    """Put the server entry in the mcpServers object of the file.
+
+    Install owns only the entries with its marker. Another entry with the server name
+    is a conflict on install. An entry without the marker stays on removal.
+    """
     doc = json_object(path)
     servers = doc.get("mcpServers", {})
     if not isinstance(servers, dict):
@@ -39,12 +54,6 @@ def claude_server_text(path: Path, remove: bool) -> str | None:
         return current_text(path)
     if SERVER in servers and SERVER not in owned:
         raise ValueError(f"{path} has another {SERVER} MCP server.")
-
-    entry = {
-        "command": sys.executable,
-        "args": MCP_ARGS,
-        "env": dict(CLAUDE_SERVER_ENV),
-    }
 
     kept: dict[str, object] = {}
     for name, value in servers.items():

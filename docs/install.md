@@ -25,7 +25,7 @@ flowchart LR
     subgraph repo["Git repository (each worktree)"]
         codex[".codex/ hooks and MCP config"]
         claude[".claude/settings.local.json and .mcp.json"]
-        antigravity[".agents/hooks.json"]
+        antigravity[".agents/hooks.json and plugins/mem-construct/"]
         catalog[".memory/domains.json (or a private catalog)"]
         githooks[".git/hooks: post-merge, post-checkout, pre-push"]
     end
@@ -173,7 +173,7 @@ Make sure that `problems` is empty. Each worktree must show `codex`, `claude`, a
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook, the stop hook, and the push hook. Trust the project, so that Codex loads its MCP configuration.
 - **Claude Code:** Open a new interactive session. Approve the `mem-construct` server from `.mcp.json`.
-- **Antigravity:** Trust the folder, so that Antigravity loads `.agents/hooks.json`. Use `/hooks` to check the prompt hook and the stop hook.
+- **Antigravity:** Trust the folder, so that Antigravity loads `.agents/hooks.json` and the `mem-construct` plugin. Use `/hooks` to check the prompt hook and the stop hook. Make sure that the plugin is on in the plugin settings.
 
 The installer does not approve these items for you.
 

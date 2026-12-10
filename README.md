@@ -216,7 +216,7 @@ Use `--agent antigravity` for Antigravity. `--agent all` also installs it. The i
 
 The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook asks for the submit reminder and the summary requests. It sends nothing when the user cancels the turn or the turn fails. Antigravity has no push hook, because a `PostToolUse` hook cannot show a line to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
 
-Antigravity reads MCP servers only from `~/.gemini/config/mcp_config.json`, so the installer adds no server. Without the server, the agent cannot call the `mem-construct` tools that the hooks name. Antigravity loads the workspace hooks only after you trust the folder.
+Antigravity has no MCP file in a worktree, so the installer writes a workspace plugin in `.agents/plugins/mem-construct/`. Its `mcp_config.json` starts the `mem-construct` server with `--project` and the worktree path. Its `plugin.json` marks the folder as a plugin. The installer owns only the server entry that has its `MEM_CONSTRUCT_INSTALL` marker, and it refuses a `plugin.json` of another plugin. Antigravity loads the workspace hooks and the plugin only after you trust the folder.
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 

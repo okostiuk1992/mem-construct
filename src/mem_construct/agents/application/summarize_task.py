@@ -20,7 +20,7 @@ from mem_construct.memory.application.store import Store
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
-SUMMARY_WORKTREES_MAX = 20
+SUMMARY_WORKTREES_MAX_CHARS = 2000
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,25 @@ class PreparedSummary:
     # None when the catalog has no domains. The judge then suggests none.
     domain_prompt: str | None
     domain_ids: frozenset[str]
+
+
+def repository_worktrees(store: Store) -> str:
+    """List complete paths of the current worktrees within the character budget."""
+    try:
+        roots = worktrees(store.root)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        return f"The worktree list is unavailable: {exc}"
+    listed = ""
+    shown = 0
+    for root in roots:
+        line = f"{root}\n"
+        if len(listed) + len(line) > SUMMARY_WORKTREES_MAX_CHARS:
+            break
+        listed += line
+        shown += 1
+    if shown < len(roots):
+        listed += f"({len(roots) - shown} more are not listed.)\n"
+    return listed
 
 
 def prepare_summary(
@@ -58,20 +77,12 @@ def prepare_summary(
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             commits = f"Commit evidence is unavailable for this task worktree: {exc}"
-    try:
-        roots = worktrees(store.root)
-    except (OSError, subprocess.CalledProcessError) as exc:
-        listed = f"The worktree list is unavailable: {exc}"
-    else:
-        listed = "\n".join(str(root) for root in roots[:SUMMARY_WORKTREES_MAX])
-        if len(roots) > SUMMARY_WORKTREES_MAX:
-            listed += f"\n({len(roots) - SUMMARY_WORKTREES_MAX} more are not listed.)"
     instructions = (
         SUMMARY_INSTRUCTIONS
         + "\n\nTask worktree: "
         + evidence["worktree_root"]
         + "\nCurrent worktrees of the task repository:\n"
-        + listed
+        + repository_worktrees(store)
         + "\n\nAdditional user context (user-reported evidence):\n"
         + json.dumps(additional_context, ensure_ascii=False)
     )

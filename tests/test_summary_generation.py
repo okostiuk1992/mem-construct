@@ -4,6 +4,7 @@ import json
 import os
 import stat
 import sys
+from pathlib import Path
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
@@ -12,8 +13,10 @@ from test_task_tools import SUMMARY
 
 from mem_construct.agents.application.judge_verdict import JUDGE_PROMPT_MAX_CHARS
 from mem_construct.agents.application.summarize_task import (
+    SUMMARY_WORKTREES_MAX_CHARS,
     draft_summary,
     prepare_summary,
+    repository_worktrees,
 )
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_CONTENT_MAX_CHARS,
@@ -116,6 +119,17 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertEqual(prepared.covered_turn, "turn-2")
         self.assertLessEqual(len(prepared.prompt), JUDGE_PROMPT_MAX_CHARS)
         self.assertIn(SUMMARY["goal"], prepared.prompt)
+
+    def test_worktree_list_keeps_complete_paths_within_budget(self):
+        roots = [Path("/w") / f"{n:03d}{'x' * 95}" for n in range(30)]
+        with patch(
+            "mem_construct.agents.application.summarize_task.worktrees",
+            return_value=roots,
+        ):
+            listed = repository_worktrees(self.s)
+        self.assertEqual(listed.splitlines()[:-1], [str(r) for r in roots[:19]])
+        self.assertTrue(listed.endswith("(11 more are not listed.)\n"))
+        self.assertLessEqual(len(listed), SUMMARY_WORKTREES_MAX_CHARS + 40)
 
     def test_additional_context_cannot_exceed_budget(self):
         with self.assertRaisesRegex(ValueError, "8000"):

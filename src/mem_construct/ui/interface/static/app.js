@@ -2588,7 +2588,7 @@ function summaryDomains(found, box) {
     h("h3", {}, "Suggested domains"),
     h("ul", { class: "plain-list" }, found.map(({ id, reason }) =>
       h("li", {}, h("strong", {}, domainName(id)), " ", reason))),
-    box ? h("label", { for: box.id }, box, " Save these domains when I apply the summary")
+    box ? h("label", { class: "check-option", for: box.id }, box, "Save these domains when I apply the summary")
       : h("p", { class: "muted" }, "Use Edit domains to save them."));
 }
 

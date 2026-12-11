@@ -31,7 +31,11 @@ from mem_construct.memory.domain.records import (
 from mem_construct.memory.domain.sources import (
     check_source,
 )
-from mem_construct.memory.application.store_connection import pack, vector_text
+from mem_construct.memory.application.store_connection import (
+    MAX_COSINE_DISTANCE,
+    pack,
+    vector_text,
+)
 from mem_construct.memory.application.store_tasks import TaskStore
 
 
@@ -347,11 +351,11 @@ class RecordStore(TaskStore):
             return None
         row = self.db.execute(
             """SELECT v.memory,v.distance FROM vectors v JOIN memories m ON m.id=v.memory
-            WHERE v.embedding MATCH ? AND v.k=1 AND m.status='active'""",
-            (pack(vectors[0]),),
+            WHERE v.embedding MATCH ? AND v.k=1 AND v.distance <= ?
+            AND m.status='active'""",
+            (pack(vectors[0]), MAX_COSINE_DISTANCE),
         ).fetchone()
-        # A zero vector has no cosine distance.
-        if row is None or row["distance"] is None:
+        if row is None:
             return None
         if 1 - row["distance"] < DUPLICATE_MIN_SIMILARITY:
             return None

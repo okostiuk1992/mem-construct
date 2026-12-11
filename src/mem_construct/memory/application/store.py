@@ -34,7 +34,11 @@ from mem_construct.workspace.infrastructure.settings import (
     recall_token_budget,
     vector_min_similarity,
 )
-from mem_construct.memory.application.store_connection import RECORDS, pack
+from mem_construct.memory.application.store_connection import (
+    MAX_COSINE_DISTANCE,
+    RECORDS,
+    pack,
+)
 from mem_construct.memory.application.store_tasks import MODE
 from mem_construct.memory.application.store_verdicts import VerdictStore
 
@@ -164,8 +168,8 @@ class Store(VerdictStore):
         """Return the nearest active record above the similarity cutoff, and its score."""
         neighbors = self.db.execute(
             """SELECT memory,distance FROM vectors WHERE embedding MATCH ? AND k=?
-            ORDER BY distance""",
-            (pack(query_vector), VECTOR_NEIGHBORS),
+            AND distance <= ? ORDER BY distance""",
+            (pack(query_vector), VECTOR_NEIGHBORS, MAX_COSINE_DISTANCE),
         ).fetchall()
 
         # A KNN query accepts one ORDER BY term. Break equal distances by record ID.

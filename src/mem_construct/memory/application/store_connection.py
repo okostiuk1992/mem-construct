@@ -48,6 +48,11 @@ RECORDS = """SELECT m.id,m.text,m.kind,m.scopes,m.revision,x.verified AS example
  FROM memories m LEFT JOIN examples x ON x.memory=m.id"""
 
 
+# The largest cosine distance. A KNN query bounded by it skips zero vectors, which have
+# no distance, so they cannot take the place of a record.
+MAX_COSINE_DISTANCE = 2.0
+
+
 def vector_text(record: Mapping[str, Any]) -> str:
     """Return the text that a record's vector encodes: the claim and its verified example."""
     return record["text"] + ("\n" + record["example"] if record["example"] else "")

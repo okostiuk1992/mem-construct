@@ -30,7 +30,7 @@ from mem_construct.embedding.infrastructure.embedder import (
 )
 from mem_construct.agents.interface.hooks import hook
 from mem_construct.workspace.infrastructure.settings import vector_min_similarity
-from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store import VECTOR_NEIGHBORS, Store
 
 try:
     import sqlite_vec  # noqa: F401
@@ -190,6 +190,25 @@ class HybridStoreTests(Repositories):
             self.store.one("SELECT result FROM events WHERE task='task'")["result"]
         )
         self.assertEqual(stored["vector_scores"], {str(self.ship): score})
+
+    def test_a_query_with_a_zero_vector_delivers_no_fallback_record(self):
+        # The fake embedder gives a zero vector when no word is longer than two letters.
+        self.store.start("task", "go to it")
+        calls = self.worker.calls
+        result = self.store.recall("task", "go to it", "initial")
+        # Recall requested a query vector.
+        self.assertEqual(self.worker.calls, calls + 1)
+        self.assertEqual((result["records"], "vector_scores" in result), ([], False))
+
+    def test_records_with_zero_vectors_do_not_hide_the_fallback_record(self):
+        # The zero vectors fill all neighbor slots if the search admits them.
+        store = Store(self.repo("zero"))
+        for size in range(VECTOR_NEIGHBORS):
+            self.verified(store, f"Up to {size} kg.", "b", task=f"zero{size}")
+        ship = self.verified(store, "Shipment weighs at most 30 kg.", "s")
+        store.start("task", "parcel heavy limit")
+        result = store.recall("task", "parcel heavy limit", "initial")
+        self.assertEqual([r["id"] for r in result["records"]], [ship])
 
     def test_the_guard_skips_the_fallback_for_a_related_task(self):
         # A second shipment record makes the shared word common, so the shipped ranking
@@ -638,6 +657,14 @@ class DuplicateCandidateTests(Repositories):
             db.execute("DELETE FROM memories WHERE id=?", (mid,))
         count = "SELECT count(*) AS n FROM record_duplicates"
         self.assertEqual(self.store.one(count)["n"], 0)
+
+    def test_a_record_with_a_zero_vector_does_not_hide_the_match(self):
+        store = Store(self.repo("zero"))
+        self.verified(store, "Up to 30 kg.", "b", task="zero")
+        ship = self.verified(store, "Shipment weighs at most 30 kg.", "s")
+        store.start("task", "Record shipping rules.")
+        reply = store.submit("task", self.DUPLICATE, "Seen.", ["s"])
+        self.assertEqual(reply["possible_duplicate"]["id"], ship)
 
     def test_another_project_gets_no_match(self):
         other = Store(self.repo("other"))

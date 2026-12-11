@@ -10,6 +10,7 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     DomainSuggestion,
     suggest_domains,
 )
+from mem_construct.agents.infrastructure.install import worktrees
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_INSTRUCTIONS,
     run_summary_generation,
@@ -19,6 +20,7 @@ from mem_construct.memory.application.store import Store
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
+SUMMARY_WORKTREES_MAX = 20
 
 
 @dataclass(frozen=True)
@@ -56,8 +58,20 @@ def prepare_summary(
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             commits = f"Commit evidence is unavailable for this task worktree: {exc}"
+    try:
+        roots = worktrees(store.root)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        listed = f"The worktree list is unavailable: {exc}"
+    else:
+        listed = "\n".join(str(root) for root in roots[:SUMMARY_WORKTREES_MAX])
+        if len(roots) > SUMMARY_WORKTREES_MAX:
+            listed += f"\n({len(roots) - SUMMARY_WORKTREES_MAX} more are not listed.)"
     instructions = (
         SUMMARY_INSTRUCTIONS
+        + "\n\nTask worktree: "
+        + evidence["worktree_root"]
+        + "\nCurrent worktrees of the task repository:\n"
+        + listed
         + "\n\nAdditional user context (user-reported evidence):\n"
         + json.dumps(additional_context, ensure_ascii=False)
     )

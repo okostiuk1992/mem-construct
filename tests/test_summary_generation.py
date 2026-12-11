@@ -59,6 +59,12 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertIn("No issues.", call["prompt"])
         self.assertIn("Do not return a verdict", call["prompt"])
         self.assertIn("Preserve supported decisions", call["prompt"])
+        self.assertIn("Omit work done in other repositories", call["prompt"])
+        self.assertIn(f"Task worktree: {self.s.root}", call["prompt"])
+        self.assertIn(
+            f"Current worktrees of the task repository:\n{self.s.root}\n",
+            call["prompt"],
+        )
         self.assertEqual(call["args"][call["args"].index("--sandbox") + 1], "read-only")
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
 

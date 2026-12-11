@@ -123,6 +123,7 @@ class TaskSummaryTests(ProjectFixture):
             ("ready", summary(), run),
         )
         self.assertIsNone(self.s.task_summary("old"))
+        self.assertFalse(draft["stale"])
 
         applied = self.s.apply_summary_draft("old", run)
         self.assertEqual((applied["revision"], applied["covered_turn"]), (1, "turn-3"))
@@ -136,6 +137,7 @@ class TaskSummaryTests(ProjectFixture):
         run = self.s.claim_summary_draft("old")
         self.s.save_summary_draft("old", run, summary(), 0, None, [])
         self.s.update_task_summary("old", summary(), "turn-1")
+        self.assertTrue(self.s.summary_draft("old")["stale"])
         with self.assertRaises(SummaryChangedError):
             self.s.apply_summary_draft("old", run)
         self.assertEqual(self.s.summary_draft("old")["status"], "ready")

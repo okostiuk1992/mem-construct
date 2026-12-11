@@ -390,6 +390,10 @@ class SummaryStore(ReportStore):
             and row["started"] <= time.time() - SUMMARY_DRAFT_TIMEOUT_SECONDS
         ):
             status, error = "failed", SUMMARY_DRAFT_STOPPED
+        stale = False
+        if status == "ready":
+            current = self.task_summary(task)
+            stale = row["base_revision"] != (current["revision"] if current else 0)
         return SummaryDraft(
             status=status,
             started=row["started"],
@@ -398,6 +402,7 @@ class SummaryStore(ReportStore):
             if row["domain_suggestions"]
             else None,
             error=error,
+            stale=stale,
         )
 
     def record_summary_push(self, task: str) -> None:

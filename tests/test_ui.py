@@ -224,6 +224,7 @@ class HandlerTests(ProjectFixture):
         self.s.save_summary_draft("old", run, summary, 0, None, [])
         listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
         self.assertEqual(listed["summary_draft"]["proposal"], summary)
+        self.assertFalse(listed["summary_draft"]["stale"])
 
         applied = decide("apply", listed["summary_draft"]["started"])
         self.assertEqual(applied.status, 200)
@@ -237,6 +238,16 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(decide("keep", run).status, 400)
         self.assertEqual(decide("apply", None).status, 400)
         self.assertEqual(decide("apply", run).status, 400)
+
+        # Another summary save makes a ready draft stale. Apply refuses it.
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, summary, 1, None, [])
+        self.s.update_task_summary("old", {**summary, "goal": "Export refunds."}, None)
+        listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
+        self.assertTrue(listed["summary_draft"]["stale"])
+        refused = decide("apply", run)
+        self.assertEqual(refused.json()["recover"], "regenerate")
+        self.assertTrue(self.s.summary_draft("old")["stale"])
 
     def test_task_domain_editing_preserves_lookup_and_verdict(self) -> None:
         self.s.start("later-label", "Fix APS-504.")

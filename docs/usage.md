@@ -293,7 +293,8 @@ The same run asks the judge for the catalog domains of the task, as **Suggest wi
 The draft lists the suggested domains and their reasons. **Apply draft** does not save them.
 **Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
 If one of the two judge calls fails, the draft fails.
-If the summary changes after the draft starts, Apply fails. Discard the draft, and push again or use **Update summary**.
+If the summary changes after the draft starts, the task shows the draft as stale with only **Discard draft**.
+Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.
 Run `memc summary-draft TASK` to start a draft yourself.
 The judge prompt contains at most 120,000 characters.

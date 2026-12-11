@@ -2393,7 +2393,15 @@ function summaryDraft(task, reload) {
   const draft = task.summary_draft;
   if (!draft) { return null; }
   const decide = (action) => (event) => act(event.currentTarget, async () => {
-    await projectApi("tasks/summary/draft", { body: { task: task.id, action, started: draft.started } });
+    try {
+      await projectApi("tasks/summary/draft", { body: { task: task.id, action, started: draft.started } });
+    } catch (error) {
+      // The summary changed after the page loaded. Reload to show the stale draft.
+      if (error.recover !== "regenerate") { throw error; }
+      say("The task summary changed after this draft. Discard the draft.", true);
+      reload();
+      return;
+    }
     say(action === "apply" ? "The summary draft was applied." : "The summary draft was discarded.");
     reload();
     refreshChrome();
@@ -2411,15 +2419,24 @@ function summaryDraft(task, reload) {
       h("p", {}, draft.error),
       h("div", { class: "actions" }, discard));
   }
+  const suggestions = draft.domain_suggestions?.length ? h("div", {},
+      h("h4", {}, "Suggested domains"),
+      h("p", { class: "muted" }, "Apply does not save them. Use Edit domains to confirm them."),
+      h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
+        h("li", {}, h("strong", {}, domainName(id)), " ", reason)))) : null;
+  if (draft.stale) {
+    return h("div", { class: "card inset" },
+      h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("stale", "forgotten")),
+      h("p", {}, `The task summary changed after ${state.judge} drafted this summary at ${started}. `
+        + (suggestions ? "To keep the suggested domains, save them in Edit domains first. " : "") + "Discard the draft."),
+      suggestions,
+      h("div", { class: "actions" }, discard));
+  }
   return h("div", { class: "card inset current" },
     h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
     h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
-    draft.domain_suggestions?.length ? h("div", {},
-      h("h4", {}, "Suggested domains"),
-      h("p", { class: "muted" }, "Apply does not save them. Use Edit domains to confirm them."),
-      h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
-        h("li", {}, h("strong", {}, domainName(id)), " ", reason)))) : null,
+    suggestions,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }

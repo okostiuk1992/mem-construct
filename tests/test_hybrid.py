@@ -1,6 +1,8 @@
 """Module-name labels and the derived sqlite-vec index of hybrid retrieval."""
 
+import contextlib
 import hashlib
+import io
 import json
 import math
 import os
@@ -457,6 +459,82 @@ class DownloadModelTests(unittest.TestCase):
                     },
                 ),
             ],
+        )
+
+
+@unittest.skipUnless(HAS_VECTORS, "sqlite-vec and SQLite extension loading are needed")
+class DuplicateCandidateTests(Repositories):
+    """A new candidate names the active record that it can repeat."""
+
+    DUPLICATE = "A shipment weighs at most 30 kg in total."
+
+    def setUp(self):
+        super().setUp()
+        self.store = Store(self.root)
+        self.ship = self.verified(self.store, "Shipment weighs at most 30 kg.", "s")
+        self.store.start("task", "Record shipping rules.")
+
+    def submit_from_cli(self, text):
+        argv = ["mem-construct", "--project", str(self.root), "submit", "task", text]
+        out = io.StringIO()
+        with patch.object(sys, "argv", [*argv, "Seen.", "--scope", "s"]):
+            with contextlib.redirect_stdout(out):
+                cli_main()
+        return json.loads(out.getvalue())
+
+    def test_a_similar_candidate_names_the_active_record(self):
+        reply = self.submit_from_cli(self.DUPLICATE)
+        match = reply["possible_duplicate"]
+        self.assertEqual(
+            (match["id"], match["text"]), (self.ship, "Shipment weighs at most 30 kg.")
+        )
+        self.assertGreaterEqual(match["similarity"], 0.75)
+        candidate = Store(self.root).candidates()[0]
+        self.assertEqual(candidate["possible_duplicate"], match)
+        # A retry stores nothing new and shows the same match.
+        calls = self.worker.calls
+        self.assertEqual(self.submit_from_cli(self.DUPLICATE), reply)
+        self.assertEqual(
+            self.store.one("SELECT count(*) AS n FROM record_duplicates")["n"], 1
+        )
+        self.assertGreater(self.worker.calls, calls)
+
+    def test_an_unrelated_candidate_names_no_record(self):
+        reply = self.submit_from_cli("Couriers collect parcels at noon.")
+        self.assertNotIn("possible_duplicate", reply)
+        self.assertIsNone(self.store.candidates()[0]["possible_duplicate"])
+
+    def test_a_worker_outage_saves_the_candidate_without_a_match(self):
+        self.worker.available = False
+        reply = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])
+        self.assertEqual(reply["status"], "candidate")
+        self.assertNotIn("possible_duplicate", reply)
+
+    def test_the_match_follows_the_status_of_the_active_record(self):
+        mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
+        self.store.edit(self.ship, "forget")
+        self.assertIsNone(self.store.possible_duplicate(mid))
+        self.store.edit(self.ship, "restore")
+        self.assertEqual(self.store.possible_duplicate(mid)["id"], self.ship)
+
+    def test_a_purge_removes_the_match(self):
+        mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
+        # The matched record can be purged while the candidate keeps its row.
+        self.store.edit(self.ship, "forget")
+        self.purge(self.ship)
+        self.assertIsNone(self.store.possible_duplicate(mid))
+        self.store.edit(mid, "forget")
+        self.purge(mid)
+        self.assertEqual(
+            self.store.one("SELECT count(*) AS n FROM record_duplicates")["n"], 0
+        )
+
+    def purge(self, memory):
+        preview = self.store.deletion_preview(memory)
+        self.store.delete_record(
+            memory,
+            expected_version=preview["record_version"],
+            expected_effects_version=preview["effects_version"],
         )
 
 

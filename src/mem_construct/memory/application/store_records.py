@@ -31,11 +31,15 @@ from mem_construct.memory.domain.records import (
 from mem_construct.memory.domain.sources import (
     check_source,
 )
-from mem_construct.memory.application.store_connection import vector_text
+from mem_construct.memory.application.store_connection import pack, vector_text
 from mem_construct.memory.application.store_tasks import TaskStore
 
 
 PRODUCED_MEMORY_PREVIEW = 180
+# A new candidate at least this similar to an active record names it as a possible
+# duplicate. A duplicate of the Tulado store scored 0.80. Distinct active records scored
+# up to 0.82, so the review shows the match and the user decides.
+DUPLICATE_MIN_SIMILARITY = 0.75
 RECORD_SNAPSHOT_FIELDS = frozenset(
     (
         "status",
@@ -104,6 +108,12 @@ class ProposedReview(TypedDict):
     # None for a recommendation from an earlier version, which had no reason.
     reason: str | None
     evidence: str
+
+
+class PossibleDuplicate(TypedDict):
+    id: int
+    text: str
+    similarity: float
 
 
 def record_list(ids: list[int]) -> str:
@@ -308,7 +318,41 @@ class RecordStore(TaskStore):
             if proposal
             else None,
             "review_history": self.record_review_history(memory),
+            "possible_duplicate": self.possible_duplicate(memory),
         }
+
+    def possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
+        """Return the active record that a candidate can repeat, or None."""
+        row = self.db.execute(
+            """SELECT m.id,m.text,d.similarity FROM record_duplicates d
+            JOIN memories m ON m.id=d.duplicate WHERE d.memory=? AND m.status='active'""",
+            (memory,),
+        ).fetchone()
+        if row is None:
+            return None
+        return PossibleDuplicate(
+            id=row["id"], text=row["text"], similarity=row["similarity"]
+        )
+
+    def _nearest_active_record(self, text: str) -> tuple[int, float] | None:
+        """Return the most similar active record at the duplicate cutoff, and its score.
+
+        The text is embedded, so call it outside a write transaction. A store without
+        active vectors or a missing worker gives None.
+        """
+        if not self.db.execute("SELECT 1 FROM vector_sources LIMIT 1").fetchone():
+            return None
+        vectors = embed([text])
+        if vectors is None:
+            return None
+        row = self.db.execute(
+            """SELECT v.memory,v.distance FROM vectors v JOIN memories m ON m.id=v.memory
+            WHERE v.embedding MATCH ? AND v.k=1 AND m.status='active'""",
+            (pack(vectors[0]),),
+        ).fetchone()
+        if row is None or 1 - row["distance"] < DUPLICATE_MIN_SIMILARITY:
+            return None
+        return row["memory"], round(1 - row["distance"], 4)
 
     def _proposed_review(
         self, proposal: sqlite3.Row, record: dict[str, Any]
@@ -399,6 +443,9 @@ class RecordStore(TaskStore):
         )
         ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
         revision = self.head()
+        duplicate = self._nearest_active_record(
+            vector_text({"text": text.strip(), "example": example})
+        )
 
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -427,6 +474,11 @@ class RecordStore(TaskStore):
                         "INSERT INTO examples(memory,proposed) VALUES(?,?)",
                         (cur.lastrowid, example.strip()),
                     )
+                if duplicate is not None:
+                    self.db.execute(
+                        "INSERT INTO record_duplicates(memory,duplicate,similarity) VALUES(?,?,?)",
+                        (allocated, *duplicate),
+                    )
 
             row = self.one(
                 "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
@@ -451,6 +503,10 @@ class RecordStore(TaskStore):
                     "SELECT command FROM proposed_checks WHERE memory=?", (row["id"],)
                 ).fetchone()
                 row["proposed_check"] = json.loads(stored[0]) if stored else None
+            # A retry shows the match that the first call stored.
+            possible = self.possible_duplicate(row["id"])
+            if possible is not None:
+                row["possible_duplicate"] = possible
             return row
 
     def create_record_revision(
@@ -850,6 +906,7 @@ class RecordStore(TaskStore):
                 "proposed_reviews",
                 "record_review_history",
                 "record_sources",
+                "record_duplicates",
                 "vector_sources",
             )
         }
@@ -985,6 +1042,7 @@ class RecordStore(TaskStore):
                 "proposed_reviews",
                 "record_review_history",
                 "record_sources",
+                "record_duplicates",
                 "record_scope_catalogs",
                 "record_domain_reviews",
                 "vectors",

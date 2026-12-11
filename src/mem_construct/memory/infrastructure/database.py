@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event
 CREATE TABLE IF NOT EXISTS record_sources(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  source TEXT NOT NULL, part INTEGER NOT NULL CHECK(part>=0));
 CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
+CREATE TABLE IF NOT EXISTS record_duplicates(memory INTEGER PRIMARY KEY REFERENCES memories(id),
+ duplicate INTEGER NOT NULL, similarity REAL NOT NULL);
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);

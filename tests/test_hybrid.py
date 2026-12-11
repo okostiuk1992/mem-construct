@@ -462,6 +462,24 @@ class DownloadModelTests(unittest.TestCase):
         )
 
 
+# The tables that the purge of 385c411^ clears before it deletes the record.
+EARLIER_PURGE_TABLES = (
+    "examples",
+    "checks",
+    "proposed_checks",
+    "proposed_reviews",
+    "record_review_history",
+    "record_sources",
+    "record_scope_catalogs",
+    "record_domain_reviews",
+    "vectors",
+    "vector_sources",
+)
+# The record_duplicates table of 385c411. Its owner key has no delete action.
+LEGACY_DUPLICATES = """CREATE TABLE record_duplicates(memory INTEGER PRIMARY KEY
+REFERENCES memories(id), duplicate INTEGER NOT NULL, similarity REAL NOT NULL)"""
+
+
 @unittest.skipUnless(HAS_VECTORS, "sqlite-vec and SQLite extension loading are needed")
 class DuplicateCandidateTests(Repositories):
     """A new candidate names the active record that it can repeat."""
@@ -578,6 +596,48 @@ class DuplicateCandidateTests(Repositories):
             self.store.db.execute("DROP TABLE record_duplicates")
         reply = Store(self.root).submit("task", self.DUPLICATE, "Seen.", ["s"])
         self.assertEqual(reply["possible_duplicate"]["id"], self.ship)
+
+    def legacy_table(self, rows):
+        """Make the table of 385c411, whose owner key has no delete action."""
+        db = self.store.db
+        with db:
+            db.execute("DROP TABLE record_duplicates")
+            db.execute(LEGACY_DUPLICATES)
+            db.executemany("INSERT INTO record_duplicates VALUES(?,?,?)", rows)
+
+    def test_a_table_without_the_cascade_is_migrated(self):
+        mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
+        self.legacy_table([(mid, self.ship, 0.9)])
+        reopened = Store(self.root)
+        actions = [
+            row[6]
+            for row in reopened.db.execute("PRAGMA foreign_key_list(record_duplicates)")
+        ]
+        self.assertEqual(actions, ["CASCADE"])
+        self.assertEqual(reopened.read_possible_duplicate(mid)["similarity"], 0.9)
+
+    def test_a_row_without_its_record_stops_the_migration(self):
+        self.store.db.execute("PRAGMA foreign_keys=OFF")
+        self.legacy_table([(999, self.ship, 0.9)])
+        with self.assertRaisesRegex(ValueError, "Cannot migrate record_duplicates"):
+            Store(self.root)
+
+    def test_an_earlier_process_purges_after_the_migration(self):
+        mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
+        self.assertEqual(self.store.read_possible_duplicate(mid)["id"], self.ship)
+        self.legacy_table([(mid, self.ship, 0.8)])
+        # A new process migrates the table. The earlier process keeps its connection.
+        Store(self.root)
+        db = self.store.db
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            # The purge of 385c411^ deletes these rows and then the record itself.
+            for table in EARLIER_PURGE_TABLES:
+                db.execute(f"DELETE FROM {table} WHERE memory=?", (mid,))
+            db.execute("DELETE FROM search WHERE rowid=?", (mid,))
+            db.execute("DELETE FROM memories WHERE id=?", (mid,))
+        count = "SELECT count(*) AS n FROM record_duplicates"
+        self.assertEqual(self.store.one(count)["n"], 0)
 
     def test_another_project_gets_no_match(self):
         other = Store(self.repo("other"))

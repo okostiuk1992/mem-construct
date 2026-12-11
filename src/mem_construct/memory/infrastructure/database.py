@@ -17,6 +17,11 @@ MEMORIES_SCHEMA = """CREATE TABLE IF NOT EXISTS memories(id INTEGER PRIMARY KEY,
  is_revision INTEGER NOT NULL DEFAULT 0 CHECK(is_revision IN (0,1)),
  CHECK((revision_of IS NULL) = (revision_source_version IS NULL)));"""
 
+# A purge by an earlier version that still runs leaves this table alone. The cascade
+# deletes the match of the purged candidate.
+RECORD_DUPLICATES_SCHEMA = """CREATE TABLE IF NOT EXISTS record_duplicates(memory INTEGER PRIMARY KEY
+ REFERENCES memories(id) ON DELETE CASCADE, duplicate INTEGER NOT NULL, similarity REAL NOT NULL);"""
+
 
 SCHEMA = (
     """
@@ -103,8 +108,9 @@ CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event
 CREATE TABLE IF NOT EXISTS record_sources(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  source TEXT NOT NULL, part INTEGER NOT NULL CHECK(part>=0));
 CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
-CREATE TABLE IF NOT EXISTS record_duplicates(memory INTEGER PRIMARY KEY REFERENCES memories(id),
- duplicate INTEGER NOT NULL, similarity REAL NOT NULL);
+"""
+    + RECORD_DUPLICATES_SCHEMA
+    + """
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
@@ -445,6 +451,31 @@ def migrate_record_revisions(db: sqlite3.Connection) -> None:
     finally:
         db.execute(f"PRAGMA legacy_alter_table={legacy_alter}")
         db.execute(f"PRAGMA foreign_keys={foreign_keys}")
+
+
+def migrate_record_duplicates(db: sqlite3.Connection) -> None:
+    """Add the delete cascade to a record_duplicates table that one version made without it."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if any(
+            row[3] == "memory" and row[6] == "CASCADE"
+            for row in db.execute("PRAGMA foreign_key_list(record_duplicates)")
+        ):
+            return
+        if db.execute(
+            """SELECT 1 FROM record_duplicates
+            WHERE memory NOT IN (SELECT id FROM memories) LIMIT 1"""
+        ).fetchone():
+            raise ValueError(
+                "Cannot migrate record_duplicates: a row names a record that does not exist."
+            )
+        db.execute("ALTER TABLE record_duplicates RENAME TO record_duplicates_old")
+        db.execute(RECORD_DUPLICATES_SCHEMA)
+        db.execute(
+            """INSERT INTO record_duplicates SELECT memory,duplicate,similarity
+            FROM record_duplicates_old"""
+        )
+        db.execute("DROP TABLE record_duplicates_old")
 
 
 def migrate_record_ids(db: sqlite3.Connection) -> None:

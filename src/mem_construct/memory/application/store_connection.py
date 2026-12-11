@@ -30,6 +30,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_verdict_contexts,
     migrate_review_versions,
     migrate_record_revisions,
+    migrate_record_duplicates,
     migrate_record_ids,
 )
 from mem_construct.workspace.infrastructure.project import (
@@ -97,6 +98,7 @@ class StoreConnection:
         migrate_judge_reasons(self.db)
         migrate_review_versions(self.db)
         migrate_record_revisions(self.db)
+        migrate_record_duplicates(self.db)
         migrate_record_ids(self.db)
 
         if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:

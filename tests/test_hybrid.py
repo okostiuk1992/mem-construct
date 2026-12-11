@@ -492,12 +492,10 @@ class DuplicateCandidateTests(Repositories):
         candidate = Store(self.root).candidates()[0]
         self.assertEqual(candidate["possible_duplicate"], match)
         # A retry stores nothing new and shows the same match.
-        calls = self.worker.calls
         self.assertEqual(self.submit_from_cli(self.DUPLICATE), reply)
         self.assertEqual(
             self.store.one("SELECT count(*) AS n FROM record_duplicates")["n"], 1
         )
-        self.assertGreater(self.worker.calls, calls)
 
     def test_an_unrelated_candidate_names_no_record(self):
         reply = self.submit_from_cli("Couriers collect parcels at noon.")
@@ -509,25 +507,84 @@ class DuplicateCandidateTests(Repositories):
         reply = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])
         self.assertEqual(reply["status"], "candidate")
         self.assertNotIn("possible_duplicate", reply)
+        # A retry after the outage adds the match.
+        self.worker.available = True
+        reply = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])
+        self.assertEqual(reply["possible_duplicate"]["id"], self.ship)
 
     def test_the_match_follows_the_status_of_the_active_record(self):
         mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
         self.store.edit(self.ship, "forget")
-        self.assertIsNone(self.store.possible_duplicate(mid))
+        self.assertIsNone(self.store.read_possible_duplicate(mid))
         self.store.edit(self.ship, "restore")
-        self.assertEqual(self.store.possible_duplicate(mid)["id"], self.ship)
+        self.assertEqual(self.store.read_possible_duplicate(mid)["id"], self.ship)
 
     def test_a_purge_removes_the_match(self):
         mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
-        # The matched record can be purged while the candidate keeps its row.
-        self.store.edit(self.ship, "forget")
-        self.purge(self.ship)
-        self.assertIsNone(self.store.possible_duplicate(mid))
+        other = self.store.submit("task", self.DUPLICATE + " Again.", "Seen.", ["s"])
+        count = "SELECT count(*) AS n FROM record_duplicates"
+        self.assertEqual(self.store.one(count)["n"], 2)
+        # A purge of a candidate removes its match.
         self.store.edit(mid, "forget")
         self.purge(mid)
-        self.assertEqual(
-            self.store.one("SELECT count(*) AS n FROM record_duplicates")["n"], 0
+        self.assertEqual(self.store.one(count)["n"], 1)
+        # A purge of the matched record removes the matches that name it.
+        self.store.edit(self.ship, "forget")
+        self.purge(self.ship)
+        self.assertEqual(self.store.one(count)["n"], 0)
+        self.assertEqual(self.store.inspect(other["id"])["status"], "candidate")
+
+    def test_a_claim_without_a_vector_saves_the_candidate(self):
+        # The fake embedder gives a zero vector when no word is longer than two letters.
+        reply = self.store.submit("task", "30 kg.", "Seen.", ["s"])
+        self.assertEqual(reply["status"], "candidate")
+        self.assertNotIn("possible_duplicate", reply)
+
+    def test_a_record_that_stops_being_active_before_the_save_gets_no_match(self):
+        real = self.store._nearest_active_record
+
+        def forget_after_lookup(text):
+            found = real(text)
+            self.store.edit(self.ship, "forget")
+            return found
+
+        with patch.object(self.store, "_nearest_active_record", forget_after_lookup):
+            self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])
+        count = "SELECT count(*) AS n FROM record_duplicates"
+        self.assertEqual(self.store.one(count)["n"], 0)
+
+    def test_a_changed_claim_drops_the_match(self):
+        mid = self.store.submit("task", self.DUPLICATE, "Seen.", ["s"])["id"]
+        record = self.store.inspect(mid)
+        improvement = {
+            "text": record["text"],
+            "evidence": "Rechecked.",
+            "example": None,
+            "check": None,
+        }
+        self.store.apply_record_improvement(
+            mid, improvement, expected_version=record["record_version"]
         )
+        self.assertEqual(self.store.read_possible_duplicate(mid)["id"], self.ship)
+        record = self.store.inspect(mid)
+        improvement["text"] = "Couriers collect parcels at noon."
+        self.store.apply_record_improvement(
+            mid, improvement, expected_version=record["record_version"]
+        )
+        self.assertIsNone(self.store.read_possible_duplicate(mid))
+
+    def test_an_older_store_gets_the_table(self):
+        with self.store.db:
+            self.store.db.execute("DROP TABLE record_duplicates")
+        reply = Store(self.root).submit("task", self.DUPLICATE, "Seen.", ["s"])
+        self.assertEqual(reply["possible_duplicate"]["id"], self.ship)
+
+    def test_another_project_gets_no_match(self):
+        other = Store(self.repo("other"))
+        self.verified(other, "Couriers collect parcels at noon.", "s")
+        other.start("task", "Record shipping rules.")
+        reply = other.submit("task", self.DUPLICATE, "Seen.", ["s"])
+        self.assertNotIn("possible_duplicate", reply)
 
     def purge(self, memory):
         preview = self.store.deletion_preview(memory)

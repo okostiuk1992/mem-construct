@@ -922,6 +922,16 @@ function reviewOwnsFocus(container) {
   return !active || active === document.body || container.contains(active);
 }
 
+// Show the active memory that a candidate can repeat. Return null when there is none.
+function duplicateCallout(record) {
+  const match = record.possible_duplicate;
+  if (!match) { return null; }
+  return h("div", { class: "callout" },
+    h("p", {}, "Possible duplicate of ", recordReference(match.id),
+      ` (similarity ${match.similarity.toFixed(2)}). Compare them before you accept.`),
+    h("p", { class: "candidate-text" }, match.text));
+}
+
 function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim")) {
   const inline = !skipCandidate;
   const digest = state.digest;
@@ -1029,10 +1039,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         h(heading, { id: inline ? null : "candidate-claim", tabindex: "-1" }, `Proposed memory #${record.id}`), tag(record.kind)),
       record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
       h("p", { class: "candidate-text" }, record.text),
-      record.possible_duplicate ? h("div", { class: "callout" },
-        h("p", {}, "Possible duplicate of ", recordReference(record.possible_duplicate.id),
-          ` (similarity ${record.possible_duplicate.similarity.toFixed(2)}). Compare them before you accept.`),
-        h("p", { class: "candidate-text" }, record.possible_duplicate.text)) : null,
+      duplicateCallout(record),
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
     h("div", { class: "decision" },
@@ -1707,6 +1714,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.proposed_check ? ["Suggested check", commandList(record.proposed_check)] : null,
     ]),
     verificationEvidence(record),
+    duplicateCallout(record),
     notes,
     actions,
     results,

@@ -37,8 +37,8 @@ from mem_construct.memory.application.store_tasks import TaskStore
 
 PRODUCED_MEMORY_PREVIEW = 180
 # A new candidate at least this similar to an active record names it as a possible
-# duplicate. A duplicate of the Tulado store scored 0.80. Distinct active records scored
-# up to 0.82, so the review shows the match and the user decides.
+# duplicate. With the shipped embedder, duplicates and distinct records can score alike,
+# so the review shows the match and the user decides.
 DUPLICATE_MIN_SIMILARITY = 0.75
 RECORD_SNAPSHOT_FIELDS = frozenset(
     (
@@ -318,10 +318,10 @@ class RecordStore(TaskStore):
             if proposal
             else None,
             "review_history": self.record_review_history(memory),
-            "possible_duplicate": self.possible_duplicate(memory),
+            "possible_duplicate": self.read_possible_duplicate(memory),
         }
 
-    def possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
+    def read_possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
         """Return the active record that a candidate can repeat, or None."""
         row = self.db.execute(
             """SELECT m.id,m.text,d.similarity FROM record_duplicates d
@@ -350,7 +350,10 @@ class RecordStore(TaskStore):
             WHERE v.embedding MATCH ? AND v.k=1 AND m.status='active'""",
             (pack(vectors[0]),),
         ).fetchone()
-        if row is None or 1 - row["distance"] < DUPLICATE_MIN_SIMILARITY:
+        # A zero vector has no cosine distance.
+        if row is None or row["distance"] is None:
+            return None
+        if 1 - row["distance"] < DUPLICATE_MIN_SIMILARITY:
             return None
         return row["memory"], round(1 - row["distance"], 4)
 
@@ -443,9 +446,8 @@ class RecordStore(TaskStore):
         )
         ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
         revision = self.head()
-        duplicate = self._nearest_active_record(
-            vector_text({"text": text.strip(), "example": example})
-        )
+        # The claim alone is compared, so a retry with another example scores the same.
+        duplicate = self._nearest_active_record(text.strip())
 
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -474,16 +476,19 @@ class RecordStore(TaskStore):
                         "INSERT INTO examples(memory,proposed) VALUES(?,?)",
                         (cur.lastrowid, example.strip()),
                     )
-                if duplicate is not None:
-                    self.db.execute(
-                        "INSERT INTO record_duplicates(memory,duplicate,similarity) VALUES(?,?,?)",
-                        (allocated, *duplicate),
-                    )
 
             row = self.one(
                 "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
                 (task, text.strip()),
             )
+            if duplicate is not None and row["status"] == "candidate":
+                # A retry after a worker outage adds the match. It keeps a stored match.
+                # The matched record can stop being active after the lookup.
+                self.db.execute(
+                    """INSERT OR IGNORE INTO record_duplicates(memory,duplicate,similarity)
+                    SELECT ?,id,? FROM memories WHERE id=? AND status='active'""",
+                    (row["id"], duplicate[1], duplicate[0]),
+                )
             if source is not None:
                 # A retry keeps the source that the first call stored.
                 self.db.execute(
@@ -503,8 +508,8 @@ class RecordStore(TaskStore):
                     "SELECT command FROM proposed_checks WHERE memory=?", (row["id"],)
                 ).fetchone()
                 row["proposed_check"] = json.loads(stored[0]) if stored else None
-            # A retry shows the match that the first call stored.
-            possible = self.possible_duplicate(row["id"])
+            # The reply shows the match that the store holds.
+            possible = self.read_possible_duplicate(row["id"])
             if possible is not None:
                 row["possible_duplicate"] = possible
             return row
@@ -639,6 +644,11 @@ class RecordStore(TaskStore):
                     "The record changed. Generate a new improvement proposal."
                 )
             check_submission(text, evidence, record["kind"], example)
+            if text.strip() != record["text"]:
+                # The match scored the old claim.
+                self.db.execute(
+                    "DELETE FROM record_duplicates WHERE memory=?", (memory,)
+                )
             try:
                 self.db.execute(
                     "UPDATE memories SET text=?,evidence=?,proof=NULL WHERE id=?",
@@ -1050,6 +1060,9 @@ class RecordStore(TaskStore):
             ):
                 if table in tables:
                     self.db.execute(f"DELETE FROM {table} WHERE memory=?", (memory,))
+            self.db.execute(
+                "DELETE FROM record_duplicates WHERE duplicate=?", (memory,)
+            )
             self.db.execute("DELETE FROM search WHERE rowid=?", (memory,))
             self.db.execute("DELETE FROM memories WHERE id=?", (memory,))
         return {"memory": memory, "deleted": True}

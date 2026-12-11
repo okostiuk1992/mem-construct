@@ -10,12 +10,14 @@ The benchmarks, evaluations, and recorded results are in [memory-harness](https:
 Check the branch and working tree before editing. Preserve existing work.
 For a substantial change, trace the affected entry points and their callers before choosing where to edit.
 Use the read-only `explorer` role for a bounded investigation when delegation is authorized.
+Codex loads `explorer` from `.codex/agents/explorer.toml`. Claude Code loads it from `.claude/agents/explorer.md`.
 Use the Python version in `.python-version` and the Poetry version specified in `pyproject.toml`.
 Run `make setup` to install the locked development environment.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
 Run `make lock` after changing dependency requirements. Review and include the resulting `poetry.lock` changes.
 Keep each change single-purpose. Do not mix a behavior change and a refactor in one commit.
 After validation, follow the [development loop](docs/engineering/development-loop.md) for review.
+Codex loads `reviewer` from `.codex/agents/reviewer.toml`. Claude Code loads it from `.claude/agents/reviewer.md`.
 After the `reviewer` loop stops successfully, follow [cross-model review](docs/engineering/development-loop.md#cross-model-review).
 Follow [learn from issues](docs/engineering/development-loop.md#learn-from-issues).
 

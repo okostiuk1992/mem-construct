@@ -1,0 +1,5 @@
+{
+  "permissions": {
+    "deny": ["Agent(honey:hive-reviewer)", "Agent(honey:hive-scout)"]
+  }
+}

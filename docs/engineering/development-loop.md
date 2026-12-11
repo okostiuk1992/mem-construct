@@ -6,6 +6,11 @@ Follow this procedure for review after validation passes. The [AGENTS.md](../../
 
 If you have permission to delegate, use the read-only `reviewer` role.
 Without that permission, report review as not run.
+The Claude Code `reviewer` has no shell.
+For this reviewer, include the full diff against the comparison baseline in the invocation message.
+Also include the list of untracked files and the validation results.
+Run the focused checks that the reviewer instructions require, and include their results.
+Ask the reviewer to confirm that it read each input.
 Run at most three `reviewer` passes for each change request. Count every invocation, including failed ones.
 Classify each finding as `confirmed`, `rejected`, or `requires-human`.
 Confirm each finding against the source. Fix only confirmed findings. Rerun affected checks after a fix.

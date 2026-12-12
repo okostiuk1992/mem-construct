@@ -1,0 +1,283 @@
+"""Exercise the live updates and the project switcher of app.js without a browser."""
+
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+DIGEST = "a" * 64
+
+HARNESS = r"""
+const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const timers = [];
+const doc = {addEventListener(){}, activeElement: null, visibilityState: "visible", title: "",
+  selection: {isCollapsed: true}, getSelection(){ return this.selection; }, dialog: null,
+  querySelector(selector){ return selector === "dialog[open]" ? this.dialog : found[selector] ?? null; }};
+// $ answers from this table. A selector that is not in it finds nothing.
+const found = {};
+const context = vm.createContext({document: doc, URLSearchParams, location: {hash: "#/DIGEST/records"},
+  setTimeout: (fn, ms) => timers.push(ms), clearTimeout(){}, window: {history: {replaceState(){}}}});
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
+
+// A small node: tag, attributes, children, and the methods that the live code calls.
+function node(tag, props = {}, ...children) {
+  const n = {tagName: tag.toUpperCase(), attrs: props.attrs || {}, children, classes: new Set(props.classes || []),
+    isConnected: true, open: false, inert: false, focused: false, ...props};
+  n.getAttribute = (key) => n.attrs[key] ?? null;
+  n.matches = (selector) => (n.matchSelectors || []).includes(selector);
+  n.closest = (selector) => (n.ancestors || {})[selector] ?? null;
+  n.contains = (other) => n === other || n.children.some((child) => child.contains?.(other));
+  n.querySelectorAll = (t) => n.children.flatMap((child) => [child, ...child.querySelectorAll(t)])
+    .filter((child) => child.tagName === t.toUpperCase());
+  n.querySelector = (selector) => /^[a-z0-9]+$/.test(selector) ? n.querySelectorAll(selector)[0] ?? null : null;
+  n.replaceChildren = (...nodes) => { n.children = nodes; n.replaced = (n.replaced || 0) + 1; };
+  n.setAttribute = (key, value) => { n.attrs[key] = value; };
+  n.removeAttribute = (key) => { delete n.attrs[key]; };
+  n.focus = () => { n.focused = true; doc.activeElement = n; };
+  n.classList = {toggle(name, on){ if (on) n.classes.add(name); else n.classes.delete(name); }};
+  return n;
+}
+context.node = node;
+
+const view = node("main");
+const live = node("span");
+found["#view"] = view;
+found[".live"] = live;
+context.found = found;
+vm.runInContext(`h = (tag, attrs = {}, ...children) => ({tag, attrs, value: attrs.value, children: children.flat()});`, context);
+function project(digest, changed, extra = {}) {
+  return {digest, name: digest.slice(0, 4), root: "/r/" + digest, problem: null, available: true, changed,
+    records: {candidate: 0, active: 1}, pending_aliases: 0, pending_verdicts: 0, ...extra};
+}
+const run = (code) => vm.runInContext(code, context);
+// Node exits with status 0 when its event loop empties, also while a promise still waits.
+// The test passes only after every assertion ran.
+process.exitCode = 1;
+(async () => { ASSERTIONS })().then(() => { process.exitCode = 0; },
+  (error) => { console.error(error); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
+class LiveUpdateFrontendTests(unittest.TestCase):
+    def run_frontend(self, assertions: str) -> None:
+        source = (
+            Path(__file__).parents[1] / "src/mem_construct/ui/interface/static/app.js"
+        )
+        script = HARNESS.replace("DIGEST", DIGEST).replace("ASSERTIONS", assertions)
+        result = subprocess.run(
+            ["node", "-e", script, str(source)],
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_project_page_follows_only_its_own_project(self) -> None:
+        self.run_frontend(
+            r"""
+context.shown = project("DIGEST", 10);
+context.other = project("b".repeat(64), 10);
+run(`state.digest = "DIGEST"; state.view = "records";`);
+const before = run("liveSignature([shown, other])");
+context.other.changed = 99;
+assert.equal(run("liveSignature([shown, other])"), before);
+context.shown.records = {candidate: 1, active: 1};
+assert.notEqual(run("liveSignature([shown, other])"), before);
+run(`state.view = "projects";`);
+const all = run("liveSignature([shown, other])");
+context.other.name = "renamed";
+assert.notEqual(run("liveSignature([shown, other])"), all);
+""".replace("DIGEST", DIGEST)
+        )
+
+    def test_touched_controls_and_opened_sections_hold_the_page(self) -> None:
+        self.run_frontend(
+            r"""
+const field = node("textarea");
+const search = node("input", {ancestors: {".filters": node("search")}});
+const row = node("input", {matchSelectors: [run("SELECTION_BOX")]});
+const section = node("details");
+const summary = node("summary", {parentElement: section});
+summary.ancestors = {"summary": summary};
+context.events = {field, search, row, summary};
+run(`markTouched({type: "input", target: events.search});
+markTouched({type: "change", target: events.row});`);
+assert.equal(run("holdsInput()"), false, "filters and row selections are not touched input");
+run(`markTouched({type: "input", target: events.field});`);
+assert.equal(run("holdsInput()"), true);
+field.isConnected = false;
+assert.equal(run("holdsInput()"), false, "a control that a repaint removed holds nothing");
+run(`markTouched({type: "click", target: events.summary});`);
+assert.equal(run("holdsInput()"), false, "a closed section holds nothing");
+section.open = true;
+assert.equal(run("holdsInput()"), true, "an opened section holds the page");
+"""
+        )
+
+    def test_each_guard_blocks_a_repaint(self) -> None:
+        self.run_frontend(
+            r"""
+const SELECTED = `#view :is(.spinner, .results:not(:empty), ${run("SELECTED_ROWS")})`;
+assert.equal(run("canRepaint()"), true);
+const field = node("input", {matchSelectors: ["input, textarea, select, [contenteditable]"],
+  ancestors: {"#view": view}});
+doc.activeElement = field;
+assert.equal(run("canRepaint()"), false, "focus in a field");
+doc.activeElement = null;
+run("state.actions = 1");
+assert.equal(run("canRepaint()"), false, "an action runs");
+run("state.actions = 0");
+found["#view tr.detail:not([hidden])"] = node("tr");
+assert.equal(run("canRepaint()"), false, "a detail row is open");
+delete found["#view tr.detail:not([hidden])"];
+found[SELECTED] = node("input");
+assert.equal(run("canRepaint()"), false, "rows are selected, or a result or a spinner shows");
+delete found[SELECTED];
+doc.selection = {isCollapsed: false};
+assert.equal(run("canRepaint()"), false, "the user selected text");
+doc.selection = {isCollapsed: true};
+doc.dialog = node("dialog");
+assert.equal(run("canRepaint()"), false, "a dialog is open");
+doc.dialog = null;
+view.inert = true;
+assert.equal(run("canRepaint()"), false, "a navigation renders");
+view.inert = false;
+assert.equal(run("canRepaint()"), true);
+"""
+        )
+
+    def test_a_live_render_paints_only_when_the_page_allows_it(self) -> None:
+        self.run_frontend(
+            r"""
+context.projects = [project("DIGEST", 5)];
+const shownHooks = () => "shown page";
+run(`state.digest = "DIGEST"; state.view = "records"; state.judge = "Codex";
+loadProjects = async () => { state.projects = projects; };
+updateChrome = () => {};
+state.repaintMemoryTabs = shownHooks;`.replace("shownHooks", "(" + shownHooks + ")"));
+const keep = run("state.repaintMemoryTabs");
+const count = run("state.renderCount");
+
+// The user starts to type while the renderer loads: the page and its hooks stay.
+context.content = node("section", {}, node("h1"));
+run(`RENDERERS.records = async () => {
+  state.repaintMemoryTabs = () => "new page";
+  state.touched.add(node("input"));
+  return content;
+};`);
+await run("render(undefined, true)");
+assert.equal(view.replaced, undefined, "no paint");
+assert.equal(run("state.repaintMemoryTabs"), keep, "the shown page keeps its hooks");
+assert.equal(run("state.renderCount"), count, "a live render takes no render number");
+
+// A records table that could not load keeps the shown table and marks the Live label.
+run(`state.touched.clear();
+RENDERERS.records = async () => { const c = node("section");
+  c.querySelector = (s) => s === ".load-error" ? {textContent: "The store is busy."} : null; return c; };`);
+await run("render(undefined, true)");
+assert.equal(view.replaced, undefined);
+assert.equal(run("state.liveError"), "The store is busy.");
+
+// The filters change while the renderer loads: no paint.
+run(`RENDERERS.records = async () => { state.filters.q = "typed"; const c = node("section");
+  c.querySelector = () => null; return c; };`);
+await run("render(undefined, true)");
+assert.equal(view.replaced, undefined);
+
+// A clean page paints, clears the touched set, and records the signature.
+run(`state.filters.q = ""; RENDERERS.records = async () => { const c = node("section", {}, node("h1"));
+  c.querySelector = () => null; return c; };`);
+await run("render(undefined, true)");
+assert.equal(view.replaced, 1);
+assert.equal(run("state.painted"), run("liveSignature(state.projects)"));
+assert.equal(run("state.liveError"), null);
+assert.equal(run("state.renderCount"), count);
+
+// A navigation takes a new render number.
+await run("render()");
+assert.equal(run("state.renderCount"), count + 1);
+""".replace("DIGEST", DIGEST)
+        )
+
+    def test_a_poll_repaints_only_after_a_change(self) -> None:
+        self.run_frontend(
+            r"""
+const renders = [];
+context.served = [project("DIGEST", 5)];
+context.fail = false;
+context.renders = renders;
+run(`state.digest = "DIGEST"; state.view = "records";
+api = async () => { if (fail) throw new Error("offline"); return served.map((p) => ({...p})); };
+updateChrome = () => {};
+render = async (focus, live) => { renders.push(live); state.painted = liveSignature(state.projects); };
+state.painted = liveSignature(served);`);
+await run("pollProjects()");
+assert.deepEqual(renders, [], "an unchanged project does not repaint");
+assert.equal(timers.at(-1), 3000, "the next poll waits 3 s after this one");
+context.served[0].changed = 6;
+await run("pollProjects()");
+assert.deepEqual(renders, [true], "a change repaints quietly");
+context.fail = true;
+await run("pollProjects()");
+assert.ok(live.classes.has("off"));
+assert.match(live.title, /offline/);
+assert.equal(timers.length, 3, "a failed poll still schedules the next one");
+context.fail = false;
+await run("pollProjects()");
+assert.ok(!live.classes.has("off"));
+""".replace("DIGEST", DIGEST)
+        )
+
+    def test_the_switcher_lists_the_recent_projects_first(self) -> None:
+        self.run_frontend(
+            r"""
+const select = node("select");
+found["#project-select"] = select;
+context.list = Array.from({length: 7}, (_, i) => project(String(i).repeat(64), 100 - i));
+run(`state.projects = list; state.view = "records";`);
+const labels = () => select.children.map((option) => option.attrs.value);
+run("paintProjectSwitcher(state.projects[6])");
+assert.deepEqual(labels(), ["", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest, "more"],
+  "the five recent projects, the current one, and More projects");
+select.children = [];
+doc.activeElement = select;
+run("paintProjectSwitcher(state.projects[0])");
+assert.deepEqual(select.children, [], "no repaint while the user picks a project");
+run("state.allProjects = true; paintProjectSwitcher(state.projects[0], true)");
+assert.equal(select.children.length, 8, "More projects shows all of them");
+"""
+        )
+
+    def test_a_live_paint_keeps_the_focus_only_on_a_stable_control(self) -> None:
+        self.run_frontend(
+            r"""
+const old = [node("button", {attrs: {"aria-controls": "record-detail-4"}}),
+  node("button", {attrs: {"aria-controls": "record-detail-4"}}), node("button")];
+view.children = old;
+old[1].focus();
+const place = run("focusedPlace($('#view'))");
+assert.deepEqual({...place}, {tag: "BUTTON", key: "record-detail-4", index: 1});
+const fresh = [node("button", {attrs: {"aria-controls": "record-detail-4"}}),
+  node("button", {attrs: {"aria-controls": "record-detail-4"}})];
+context.content = node("section", {}, node("h1"), ...fresh);
+context.place = place;
+run("refocus(content, place)");
+assert.ok(fresh[1].focused && !fresh[0].focused, "the same control of the same row");
+
+// A control without a stable key, such as Reject, does not move the focus to another record.
+old[2].focus();
+const unkeyed = run("focusedPlace($('#view'))");
+const heading = node("h1");
+context.content = node("section", {}, heading, node("button"));
+context.place = unkeyed;
+run("refocus(content, place)");
+assert.ok(heading.focused);
+assert.equal(heading.tabIndex, -1);
+"""
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -811,7 +811,8 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             if action == "apply":
-                store.apply_summary_draft(task, run)
+                domains = scopes_value(body) if body.get("scopes", []) != [] else []
+                store.apply_summary_draft(task, run, domains)
             else:
                 store.discard_summary_draft(task, run)
             return next(item for item in store.task_list() if item["id"] == task)

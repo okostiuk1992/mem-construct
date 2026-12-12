@@ -3,9 +3,11 @@
 import json
 import subprocess
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import cast
 
+from mem_construct.classification.infrastructure.catalog_files import catalog_write_lock
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     DomainSuggestion,
@@ -100,6 +102,23 @@ class SummaryStore(ReportStore):
                 self._validate_worktree(reassessment_root)
             except (OSError, subprocess.CalledProcessError) as exc:
                 raise ValueError("The assessment worktree is unavailable.") from exc
+        head = self._task_head(task)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            return self._write_task_summary(
+                task, summary, covered_turn, expected_revision, head, reassessment_root
+            )
+
+    def _write_task_summary(
+        self,
+        task: str,
+        summary: TaskSummaryContent,
+        covered_turn: str | None,
+        expected_revision: int | None,
+        head: str | None,
+        reassessment_root: Path | None = None,
+    ) -> TaskSummary:
+        """Validate and save the summary inside the caller's transaction."""
         text_fields = ("title", "goal", "current_state")
         list_fields = ("decisions", "changes", "validation", "remaining")
         if set(summary) != {*text_fields, *list_fields}:
@@ -123,64 +142,56 @@ class SummaryStore(ReportStore):
                 f"Limit the covered turn identifier to {TASK_COVERED_TURN_MAX_CHARS} characters."
             )
         content = json.dumps(summary, sort_keys=True)
-        # Read Git before the write transaction.
-        head = self._task_head(task)
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            if not self.db.execute(
-                "SELECT 1 FROM tasks WHERE id=?", (task,)
+        if not self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone():
+            raise ValueError(f"Task {task} does not exist.")
+        previous = self.task_summary(task)
+        revision = previous["revision"] if previous else 0
+        if expected_revision is not None and expected_revision != revision:
+            raise SummaryChangedError(
+                "The task summary changed. Generate a new summary proposal."
+            )
+        if reassessment_root is not None:
+            if self.db.execute(
+                "SELECT 1 FROM outcomes WHERE task=?", (task,)
             ).fetchone():
-                raise ValueError(f"Task {task} does not exist.")
-            previous = self.task_summary(task)
-            revision = previous["revision"] if previous else 0
-            if expected_revision is not None and expected_revision != revision:
-                raise SummaryChangedError(
-                    "The task summary changed. Generate a new summary proposal."
-                )
-            if supersede_pending:
-                if self.db.execute(
-                    "SELECT 1 FROM outcomes WHERE task=?", (task,)
-                ).fetchone():
-                    raise ValueError(f"Task {task} already has a verdict.")
-                if self._task_worktree(task) != reassessment_root:
-                    raise ValueError(
-                        "The assessment worktree changed. Generate a new summary proposal."
-                    )
-            unchanged = (
-                previous is not None
-                and all(previous.get(key) == value for key, value in summary.items())
-                and previous["covered_turn"] == covered_turn
-            )
-            next_revision = previous["revision"] + int(not unchanged) if previous else 1
-            serialized = json.dumps(
-                {**summary, "revision": next_revision, "covered_turn": covered_turn},
-                sort_keys=True,
-                ensure_ascii=False,
-            )
-            if len(serialized) > TASK_SUMMARY_MAX_CHARS:
+                raise ValueError(f"Task {task} already has a verdict.")
+            if self._task_worktree(task) != reassessment_root:
                 raise ValueError(
-                    f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
+                    "The assessment worktree changed. Generate a new summary proposal."
                 )
-            saved = self.db.execute(
-                """INSERT INTO task_summaries(task,revision,content,covered_turn)
-                VALUES(?,1,?,?) ON CONFLICT(task)
-                DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
-                covered_turn=excluded.covered_turn
-                WHERE task_summaries.content!=excluded.content
-                OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
-                (task, content, covered_turn),
+        unchanged = (
+            previous is not None
+            and all(previous.get(key) == value for key, value in summary.items())
+            and previous["covered_turn"] == covered_turn
+        )
+        next_revision = previous["revision"] + int(not unchanged) if previous else 1
+        serialized = json.dumps(
+            {**summary, "revision": next_revision, "covered_turn": covered_turn},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        if len(serialized) > TASK_SUMMARY_MAX_CHARS:
+            raise ValueError(
+                f"Limit the serialized task summary to {TASK_SUMMARY_MAX_CHARS} characters."
             )
-            # A new revision gets the current HEAD. Without one, it gets no stale HEAD.
-            if saved.rowcount:
-                self.db.execute("DELETE FROM summary_heads WHERE task=?", (task,))
-                if head is not None:
-                    self.db.execute(
-                        "INSERT INTO summary_heads VALUES(?,?)", (task, head)
-                    )
-            if supersede_pending:
-                self._supersede_pending_verdict(task)
-            result = self.task_summary(task)
-            assert result is not None
+        saved = self.db.execute(
+            """INSERT INTO task_summaries(task,revision,content,covered_turn)
+            VALUES(?,1,?,?) ON CONFLICT(task)
+            DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
+            covered_turn=excluded.covered_turn
+            WHERE task_summaries.content!=excluded.content
+            OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
+            (task, content, covered_turn),
+        )
+        # A new revision gets the current HEAD. Without one, it gets no stale HEAD.
+        if saved.rowcount:
+            self.db.execute("DELETE FROM summary_heads WHERE task=?", (task,))
+            if head is not None:
+                self.db.execute("INSERT INTO summary_heads VALUES(?,?)", (task, head))
+        if reassessment_root is not None:
+            self._supersede_pending_verdict(task)
+        result = self.task_summary(task)
+        assert result is not None
         return result
 
     def _supersede_pending_verdict(self, task: str) -> None:
@@ -436,27 +447,36 @@ class SummaryStore(ReportStore):
         with self.db:
             self.db.execute("DELETE FROM summary_pushes WHERE task=?", (task,))
 
-    def apply_summary_draft(self, task: str, run: float) -> TaskSummary:
-        """Save the reviewed draft as the task summary.
-
-        Refuse a draft that another run replaced, or a summary that changed after it.
-        """
-        row = self.db.execute(
-            "SELECT * FROM summary_drafts WHERE task=? AND started=? AND status='ready'",
-            (task, run),
-        ).fetchone()
-        if row is None:
-            raise ValueError(
-                "This summary draft is no longer current. Review the current draft."
+    def apply_summary_draft(
+        self, task: str, run: float, domains: list[str] | None = None
+    ) -> TaskSummary:
+        """Save the reviewed draft and any selected domains in one transaction."""
+        head = self._task_head(task)
+        lock = catalog_write_lock(self.folder) if domains else nullcontext()
+        with lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                """DELETE FROM summary_drafts
+                WHERE task=? AND started=? AND status='ready' RETURNING *""",
+                (task, run),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "This summary draft is no longer current. Review the current draft."
+                )
+            summary = self._write_task_summary(
+                task,
+                json.loads(row["proposal"]),
+                row["covered_turn"],
+                row["base_revision"],
+                head,
             )
-        summary = self.update_task_summary(
-            task,
-            json.loads(row["proposal"]),
-            covered_turn=row["covered_turn"],
-            expected_revision=row["base_revision"],
-        )
-        self.discard_summary_draft(task, run)
-        return summary
+            if domains:
+                suggestions = json.loads(row["domain_suggestions"] or "[]")
+                if set(domains) - {item["id"] for item in suggestions}:
+                    raise ValueError("Select only domains from this summary draft.")
+                self._write_task_domains(task, domains)
+            return summary
 
     def discard_summary_draft(self, task: str, run: float) -> None:
         """Delete the draft of a run. A later run of the task stays."""

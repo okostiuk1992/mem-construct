@@ -290,7 +290,8 @@ The draft runs in the background for some minutes. It does not change the saved 
 If a draft of the review still runs when the turn ends, the push waits. The next turn end starts a new draft.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
 The same run asks the judge for the catalog domains of the task, as **Suggest with Codex** or **Suggest with Claude** does.
-The draft lists the suggested domains and their reasons. **Apply draft** does not save them.
+The draft lists the suggested domains and their reasons. Select the domains that apply to the task.
+**Apply draft** replaces the task domains with your selection. If you select none, it keeps the current domains.
 **Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
 If one of the two judge calls fails, the draft fails.
 If the summary changes after the draft starts, the task shows the draft as stale with only **Discard draft**.
@@ -342,6 +343,8 @@ memc outcome TASK pass 'All settlement checks passed.'
 Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
 Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
 The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
+If you checked the UI, you can select **UI checked** before you record your verdict or change a proposal.
+If you leave the evidence field empty, the app records “UI checked.” as evidence.
 Under **Proposed memories**, expand a claim to verify or reject it on the task page.
 You can record the verdict while memories are pending. Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

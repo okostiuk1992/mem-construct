@@ -2582,9 +2582,15 @@ const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", 
 function summaryDraft(task, reload) {
   const draft = task.summary_draft;
   if (!draft) { return null; }
+  const choices = (draft.stale ? [] : draft.domain_suggestions || []).map(({ id, reason }) => ({
+    id, reason, box: h("input", { type: "checkbox", value: id }),
+  }));
   const decide = (action) => (event) => act(event.currentTarget, async () => {
+    const body = { task: task.id, action, started: draft.started };
+    const selected = choices.filter(({ box }) => box.checked).map(({ id }) => id);
+    if (action === "apply" && selected.length) { body.scopes = selected; }
     try {
-      await projectApi("tasks/summary/draft", { body: { task: task.id, action, started: draft.started } });
+      await projectApi("tasks/summary/draft", { body });
     } catch (error) {
       // The summary changed after the page loaded. Reload to show the stale draft.
       if (error.recover !== "regenerate") { throw error; }
@@ -2611,9 +2617,14 @@ function summaryDraft(task, reload) {
   }
   const suggestions = draft.domain_suggestions?.length ? h("div", {},
       h("h4", {}, "Suggested domains"),
-      h("p", { class: "muted" }, "Apply does not save them. Use Edit domains to confirm them."),
-      h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
-        h("li", {}, h("strong", {}, domainName(id)), " ", reason)))) : null;
+      draft.stale
+        ? h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
+          h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
+        : [
+          h("p", { class: "muted" }, "Apply draft replaces the task domains with your selection. Leave all boxes clear to keep the current domains."),
+          choices.map(({ id, reason, box }) => h("label", { class: "check-option" }, box,
+            h("span", {}, h("strong", {}, domainName(id)), " ", reason))),
+        ]) : null;
   if (draft.stale) {
     return h("div", { class: "card inset" },
       h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("stale", "forgotten")),
@@ -2819,21 +2830,22 @@ function verdictForm(task, reload) {
     proposal ? "Your evidence: what you checked. Confirm uses the evidence of the judge if you write none." : "Evidence: what you checked",
     !proposal && task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
   evidence.input.id = `verdict-evidence-${task.id}`;
-  const needEvidence = () => {
-    if (evidence.input.value.trim()) return;
+  const uiChecked = h("input", { type: "checkbox" });
+  const ownEvidence = () => {
+    if (evidence.input.value.trim()) { return evidence.input.value; }
+    if (uiChecked.checked) { return "UI checked."; }
     evidence.input.focus();
-    throw new Error("Write your evidence first: what you checked.");
+    throw new Error("Enter evidence or select UI checked.");
   };
   const record = (verdict) => (event) => act(event.currentTarget, async () => {
-    needEvidence();
-    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: evidence.input.value } });
+    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: ownEvidence() } });
     say(`Task ${short} has the verdict ${verdict}.`);
     refreshChrome();
     return reload();
   });
   const decide = (decision) => (event) => act(event.currentTarget, async () => {
-    if (decision === "change") needEvidence();
-    await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: evidence.input.value } });
+    const proof = decision === "change" ? ownEvidence() : evidence.input.value;
+    await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: proof } });
     if (proposal?.stale && decision === "reject") {
       say("Proposal rejected. Use the verdict form to record your decision.");
       refreshChrome();
@@ -2888,7 +2900,8 @@ function verdictForm(task, reload) {
   return h("div", { class: "verdict-form" },
     h("div", {},
       h("h2", {}, proposal ? "Decide on the proposed verdict" : "Task verdict",
-        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null)),
+        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null),
+      h("label", { class: "check-option" }, uiChecked, "UI checked")),
     evidence.label,
     h("div", { class: "actions" }, buttons));
 }

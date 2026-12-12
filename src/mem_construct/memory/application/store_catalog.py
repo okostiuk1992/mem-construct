@@ -89,26 +89,30 @@ class CatalogStore(StoreConnection):
 
         Keep the catalog version, so a later catalog edit asks for a new review.
         """
-        selected = list(dict.fromkeys(domains))
         with catalog_write_lock(self.folder), self.db:
-            nodes = read_catalog(self.catalog_path())
-            unknown = sorted(set(selected) - nodes.keys())
-            if unknown:
-                raise ValueError(f"Unknown domain IDs: {', '.join(unknown)}.")
             self.db.execute("BEGIN IMMEDIATE")
-            if (
-                self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
-                is None
-            ):
-                raise ValueError(f"Task {task} does not exist.")
-            self.db.execute(
-                """INSERT INTO task_domains(task,domains,catalog_version) VALUES (?,?,?)
-                ON CONFLICT(task) DO UPDATE SET domains=excluded.domains,
-                catalog_version=excluded.catalog_version""",
-                (task, json.dumps(selected), catalog_version(nodes)),
-            )
-            # The user decided the domains, so a judge suggestion has no purpose.
-            self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
+            return self._write_task_domains(task, domains)
+
+    def _write_task_domains(self, task: str, domains: list[str]) -> list[str]:
+        """Save domains inside the catalog lock and the caller's transaction."""
+        selected = list(dict.fromkeys(domains))
+        nodes = read_catalog(self.catalog_path())
+        unknown = sorted(set(selected) - nodes.keys())
+        if unknown:
+            raise ValueError(f"Unknown domain IDs: {', '.join(unknown)}.")
+        if (
+            self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
+            is None
+        ):
+            raise ValueError(f"Task {task} does not exist.")
+        self.db.execute(
+            """INSERT INTO task_domains(task,domains,catalog_version) VALUES (?,?,?)
+            ON CONFLICT(task) DO UPDATE SET domains=excluded.domains,
+            catalog_version=excluded.catalog_version""",
+            (task, json.dumps(selected), catalog_version(nodes)),
+        )
+        # The user decided the domains, so a judge suggestion has no purpose.
+        self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))
         return selected
 
     def current_catalog_version(self) -> str:

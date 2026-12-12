@@ -721,6 +721,35 @@ assert.doesNotMatch(text(context.dialog),/Delete permanently/);
 assert.equal(nodes(context.dialog).some(n=>n.tag==="input"),false);
 """)
 
+    def test_ui_checked_supplies_evidence_for_manual_verdicts(self) -> None:
+        self.run_frontend(r"""
+const requests=[],warnings=[];
+context.requests=requests;context.warnings=warnings;
+vm.runInContext(`projectApi=async(path,options)=>requests.push([path,options.body]);
+say=(message,error)=>{if(error){warnings.push(message);}};`,context);
+for(const [label,verdict] of [["Pass","pass"],["Fail","fail"],["Change to fail",null]]){
+  const task={id:"task",proposed_verdict:verdict?null:{status:"pending",success:true}};
+  const form=context.verdictForm(task,()=>{});
+  const box=nodes(form).find(n=>n.attrs.type==="checkbox");
+  const button=nodes(form).find(n=>n.tag==="button"&&text(n).trim()===label);
+  const submit=()=>button.attrs.onclick({currentTarget:button});
+  assert.match(text(form),/UI checked/);
+  assert.ok(!box.attrs.checked);
+  await submit();
+  assert.equal(requests.length,0);
+  assert.match(warnings.pop(),/evidence/);
+  box.checked=true;
+  await submit();
+  assert.deepEqual(requests.pop(),verdict
+    ? ["tasks/outcome",{task:"task",verdict,evidence:"UI checked."}]
+    : ["tasks/verdict-decision",{task:"task",decision:"change",evidence:"UI checked."}]);
+  nodes(form).find(n=>n.id==="verdict-evidence-task").value="Checked the menu.";
+  await submit();
+  assert.equal(requests.pop()[1].evidence,"Checked the menu.");
+  assert.equal(warnings.length,0);
+}
+""")
+
     def test_summary_draft_shows_changes_and_sends_apply(self) -> None:
         self.run_frontend(r"""
 const requests=[];context.requests=requests;
@@ -740,9 +769,21 @@ assert.deepEqual(requests,[["tasks/summary/draft",{task:"task",action:"apply",st
 assert.equal(reloaded,true);
 
 assert.doesNotMatch(text(draft),/Suggested domains/);
-context.task.summary_draft.domain_suggestions=[{id:"refunds",reason:"The task fixes refunds."}];
+context.task.summary_draft.domain_suggestions=[
+  {id:"refunds",reason:"The task fixes refunds."},{id:"shipping",reason:"Shipping changed."}];
 const suggested=vm.runInContext("summaryDraft(task,reload)",context);
-assert.match(text(suggested),/Suggested domains[\s\S]*Apply does not save them[\s\S]*The task fixes refunds\./);
+assert.match(text(suggested),/Suggested domains[\s\S]*The task fixes refunds\./);
+const boxes=nodes(suggested).filter(n=>n.attrs.type==="checkbox");
+assert.equal(boxes.length,2);
+assert.ok(boxes.every(box=>!box.checked&&!box.attrs.checked));
+boxes[1].checked=true;
+const save=nodes(suggested).find(n=>n.tag==="button"&&text(n).trim()==="Apply draft");
+await save.attrs.onclick({currentTarget:save});
+assert.deepEqual(requests.at(-1),["tasks/summary/draft",{task:"task",action:"apply",started:1,scopes:["shipping"]}]);
+context.task.summary_draft.stale=true;
+const stale=vm.runInContext("summaryDraft(task,reload)",context);
+assert.match(text(stale),/The task fixes refunds/);
+assert.ok(!nodes(stale).some(n=>n.attrs.type==="checkbox"));
 
 context.task.summary_draft={status:"failed",started:1,error:"Codex failed.",proposal:null};
 const failed=vm.runInContext("summaryDraft(task,reload)",context);

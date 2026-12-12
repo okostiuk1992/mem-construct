@@ -266,10 +266,11 @@ class HandlerTests(ProjectFixture):
             "remaining": [],
         }
 
-        def decide(action: str, started: object) -> Response:
-            body = {"task": "old", "action": action, "started": started}
+        def decide(action: str, started: object, **extra: object) -> Response:
+            body = {"task": "old", "action": action, "started": started, **extra}
             return self.api("POST", "tasks/summary/draft", body)
 
+        self.s.confirm_task_domains("old", ["s"])
         run = self.s.claim_summary_draft("old")
         self.s.save_summary_draft("old", run, summary, 0, None, [])
         listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
@@ -282,6 +283,24 @@ class HandlerTests(ProjectFixture):
             applied.json()["summary"]["current_state"], "Committed and pushed."
         )
         self.assertIsNone(applied.json()["summary_draft"])
+        self.assertEqual(applied.json()["confirmed_domains"], ["s"])
+
+        run = self.s.claim_summary_draft("old")
+        suggestions = [
+            {"id": "r", "reason": "Refunds changed."},
+            {"id": "missing", "reason": "The catalog changed."},
+        ]
+        revised = {**summary, "goal": "Check the export."}
+        self.s.save_summary_draft("old", run, revised, 1, None, suggestions)
+        for invalid in ("r", ["s"], ["missing"]):
+            self.assertEqual(decide("apply", run, scopes=invalid).status, 400)
+            self.assertEqual(self.s.task_summary("old")["revision"], 1)
+            self.assertIsNotNone(self.s.summary_draft("old"))
+        saved = decide("apply", run, scopes=["r"]).json()
+        self.assertEqual(saved["confirmed_domains"], ["r"])
+        self.assertEqual(saved["summary"]["revision"], 2)
+        self.assertIsNone(saved["summary_draft"])
+        self.assertEqual(decide("apply", run, scopes=["r"]).status, 400)
 
         run = self.s.claim_summary_draft("old")
         self.assertIsNone(decide("discard", run).json()["summary_draft"])
@@ -291,7 +310,7 @@ class HandlerTests(ProjectFixture):
 
         # Another summary save makes a ready draft stale. Apply refuses it.
         run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary, 1, None, [])
+        self.s.save_summary_draft("old", run, summary, 2, None, [])
         self.s.update_task_summary("old", {**summary, "goal": "Export refunds."}, None)
         listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
         self.assertTrue(listed["summary_draft"]["stale"])

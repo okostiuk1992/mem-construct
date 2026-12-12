@@ -226,6 +226,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="Link this memory-harness report, for example runs/report/index.html.",
     )
+    p.add_argument(
+        "--stop-with-stdin",
+        action="store_true",
+        help="Stop when standard input closes. Use it with a pipe from a parent "
+        "process, which keeps the pipe open while it runs. The server then stops "
+        "with the parent, also after a crash.",
+    )
 
     sub.add_parser(
         "worker", description="Serve embeddings of the pinned embedder for the store."
@@ -440,6 +447,7 @@ def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         open_browser=not a.no_browser,
         benchmark_report=report.expanduser().resolve() if report else None,
         digest=digest,
+        stop_with_stdin=a.stop_with_stdin,
     )
 
 

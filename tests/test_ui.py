@@ -2862,6 +2862,27 @@ class CommandTests(ProjectFixture):
         self.assertEqual(Response(reply).status, 200)
         self.assertIn(b"<title>MemConstruct</title>", reply)
 
+    def test_memc_ui_stops_when_its_stdin_closes(self) -> None:
+        # The menu bar app keeps this pipe open. The kernel closes it when the app exits.
+        process = subprocess.Popen(
+            [sys.executable, "-m", "mem_construct.cli", "--project", str(self.root)]
+            + ["ui", "--no-browser", "--stop-with-stdin"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        assert process.stdin is not None and process.stdout is not None
+        self.addCleanup(process.stderr.close)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.stdin.close)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
+        self.assertIn("http://127.0.0.1:", process.stdout.readline())
+        self.assertIsNone(process.poll())
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=30), 0)
+
     def test_memc_ui_refuses_a_missing_report(self):
         run = subprocess.run(
             [sys.executable, "-m", "mem_construct.cli", "ui", "--no-browser"]

@@ -43,6 +43,8 @@ from mem_construct.ui.interface.pending import (
 )
 
 CONFIRMATIONS_MAX = 64
+# The stdin watcher reads and drops at most this many bytes at a time.
+STDIN_READ_SIZE = 4096
 
 
 class UIServer(ThreadingHTTPServer):
@@ -323,6 +325,22 @@ class UIServer(ThreadingHTTPServer):
         return found
 
 
+def stop_at_end_of_stdin(server: UIServer) -> None:
+    """Stop the server at the end of stdin.
+
+    The parent holds the write end of the stdin pipe. When the parent exits, also after
+    a crash, the kernel closes that end, and this read gets the end of the input.
+
+    An unbuffered read holds no lock of sys.stdin, so the interpreter can exit while
+    the read waits. A read error also stops the server, and its traceback shows.
+    """
+    try:
+        while os.read(0, STDIN_READ_SIZE):
+            pass
+    finally:
+        server.shutdown()
+
+
 def serve(
     state: Path,
     *,
@@ -330,9 +348,14 @@ def serve(
     open_browser: bool = True,
     benchmark_report: Path | None = None,
     digest: str | None = None,
+    stop_with_stdin: bool = False,
 ) -> None:
-    """Serve the UI until the user stops it with Ctrl+C."""
+    """Serve the UI until the user stops it with Ctrl+C, or until stdin closes."""
     server = UIServer(state, port=port, benchmark_report=benchmark_report)
+    if stop_with_stdin:
+        threading.Thread(
+            target=stop_at_end_of_stdin, args=(server,), daemon=True
+        ).start()
     url = server.url(digest)
     # The menu bar app in macos/MemConstructTray.swift reads the address from this line.
     print(f"MemConstruct UI: {url}", flush=True)

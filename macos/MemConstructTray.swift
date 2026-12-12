@@ -1,5 +1,5 @@
 // This app shows in the menu bar what waits for you in the stores on this Mac.
-// It runs `memc ui --no-browser`, reads the address with the session token, and polls
+// It runs `memc ui --no-browser --stop-with-stdin`, reads the address with the session token, and polls
 // api/projects every 5 s. Each kind of work has the color of its badge in the web UI.
 // macos/install.sh builds it into /Applications/MemConstruct.app and starts it at login.
 import AppKit
@@ -65,9 +65,12 @@ final class Tray: NSObject, NSApplicationDelegate {
         }
         let process = Process(), output = Pipe()
         process.executableURL = URL(fileURLWithPath: memc)
-        process.arguments = ["ui", "--no-browser"]
+        process.arguments = ["ui", "--no-browser", "--stop-with-stdin"]
         process.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         process.standardOutput = output
+        // The server stops when this pipe closes. The process object keeps it open while the app runs,
+        // and the kernel closes it when the app exits, also after a crash.
+        process.standardInput = Pipe()
         process.terminationHandler = { stopped in
             DispatchQueue.main.async {
                 guard self.server === stopped else { return }  // An earlier server stopped. Ignore it.
@@ -239,7 +242,7 @@ final class Tray: NSObject, NSApplicationDelegate {
 let app = NSApplication.shared
 let tray = Tray()
 app.delegate = tray
-// launchctl stops the app with SIGTERM. Stop the web UI with it, or the server keeps running.
+// launchctl stops the app with SIGTERM. Quit normally, so the app stops its server at once.
 signal(SIGTERM, SIG_IGN)
 let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
 stop.setEventHandler { NSApp.terminate(nil) }

@@ -128,6 +128,8 @@ On **Memories**, **Active** shows the records that agents can recall. **Archived
 **Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
+For memories, tasks, and summary drafts, the judge suggests background domains only when no specific domain fits.
+You can still select a background domain manually.
 Select **Removed domain** or **Catalog changed** beside the memory count to filter the list.
 You can also use the **Domain status** filter.
 Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.

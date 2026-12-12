@@ -12,7 +12,10 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     draft_domain,
     suggest_domains,
 )
-from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
+from mem_construct.classification.domain.catalog import (
+    DOMAIN_FIELD_LIMITS,
+    is_background,
+)
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
@@ -25,7 +28,7 @@ def suggest_task_domains(
 ) -> list[DomainSuggestion]:
     if not nodes:
         return []
-    return suggest_domains(judge, task_domain_prompt(evidence, nodes), set(nodes))
+    return suggest_domains(judge, task_domain_prompt(evidence, nodes), nodes)
 
 
 def task_domain_prompt(
@@ -41,7 +44,7 @@ def suggest_record_domains(
     if not nodes:
         return []
     prompt = record_prompt(record, catalog_prompt(RECORD_INSTRUCTIONS, nodes))
-    return suggest_domains(judge, prompt, set(nodes))
+    return suggest_domains(judge, prompt, nodes)
 
 
 def record_prompt(record: dict[str, Any], instructions: str) -> str:
@@ -58,7 +61,11 @@ def record_prompt(record: dict[str, Any], instructions: str) -> str:
 def catalog_prompt(instructions: str, nodes: dict[str, dict[str, Any]]) -> str:
     prefix = instructions + "\n\nProject catalog:\n"
     catalog = [
-        {key: node[key] for key in ("id", "name", "parent") if key in node}
+        {
+            key: node[key]
+            for key in ("id", "name", "parent", "background")
+            if key in node
+        }
         for node in nodes.values()
     ]
     descriptions = [node.get("description", "") for node in nodes.values()]
@@ -73,9 +80,11 @@ def catalog_prompt(instructions: str, nodes: dict[str, dict[str, Any]]) -> str:
         if len(payload) <= CATALOG_PROMPT_MAX_CHARS:
             return prefix + payload
 
-    payload = json.dumps(
-        {"ids": list(nodes)}, ensure_ascii=False, separators=(",", ":")
-    )
+    compact = {"ids": [key for key in nodes if not is_background(nodes, key)]}
+    background = [key for key in nodes if is_background(nodes, key)]
+    if background:
+        compact["background_ids"] = background
+    payload = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
     if len(payload) > CATALOG_PROMPT_MAX_CHARS:
         raise ValueError(
             "The project catalog has too many domain IDs to ask the judge."

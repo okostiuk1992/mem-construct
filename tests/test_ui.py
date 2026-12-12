@@ -584,6 +584,43 @@ class HandlerTests(ProjectFixture):
         task = next(task for task in self.s.task_list() if task["id"] == "old")
         self.assertIsNone(task["confirmed_domains"])
 
+    def test_domain_suggestions_only_use_background_domains_as_a_fallback(self) -> None:
+        memory = self.candidate()
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        for domain in catalog["domains"]:
+            if domain["id"] == "s":
+                domain["background"] = True
+        path.write_text(json.dumps(catalog))
+        background = {"id": "s", "reason": "The feature runs in this layer."}
+        feature = {"id": "r", "reason": "The change affects refunds."}
+        mixed = [background, feature]
+        with self.summary_domains(mixed) as agent:
+            task = self.api("POST", "tasks/domains/suggest", {"task": "old"}).json()
+            self.assertEqual(task["suggestions"], [feature])
+            self.assertIn('"background":true', agent.call_args.args[1])
+            review = self.api(
+                "POST", f"records/{memory}/domains/revalidate", {}
+            ).json()["review"]
+            self.assertEqual(review["suggestions"], [feature])
+            self.assertIn('"background":true', agent.call_args.args[1])
+            preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
+            with patch(
+                "mem_construct.ui.interface.handler.run_summary_generation",
+                return_value=self.summary_proposal(),
+            ):
+                generated = self.api(
+                    "POST",
+                    "tasks/summary/generate",
+                    {"task": "new", "token": preview["token"]},
+                ).json()
+            self.assertEqual(generated["domain_suggestions"], [feature])
+        with self.summary_domains(
+            [background, {"id": "missing", "reason": "Invalid ID."}]
+        ):
+            task = self.api("POST", "tasks/domains/suggest", {"task": "old"}).json()
+            self.assertEqual(task["suggestions"], [background])
+
     def test_large_catalog_preserves_ids_in_task_and_record_proposals(self) -> None:
         record = self.candidate()
         catalog = [
@@ -624,6 +661,13 @@ class HandlerTests(ProjectFixture):
                 json.dumps({"version": 1, "domains": catalog})
             )
             self.assertEqual(propose({"task": "old"}), {"ids": ids})
+            catalog[0]["background"] = True
+            self.s.catalog_path().write_text(
+                json.dumps({"version": 1, "domains": catalog})
+            )
+            self.assertEqual(
+                propose({"task": "old"}), {"ids": ids[1:], "background_ids": ids[:1]}
+            )
 
             for index, domain in enumerate(catalog):
                 domain["id"] = f"domain-{index}-" + "x" * 250
@@ -633,7 +677,7 @@ class HandlerTests(ProjectFixture):
             response = self.api("POST", "catalog/domains/propose", {"task": "old"})
             self.assertEqual(response.status, 400)
             self.assertIn("too many domain IDs", response.json()["error"])
-            self.assertEqual(codex.call_count, 3)
+            self.assertEqual(codex.call_count, 4)
 
     # The guard.
 

@@ -3,6 +3,7 @@
 import json
 import subprocess
 from dataclasses import dataclass
+from typing import Any
 
 from mem_construct.agents.application.judge_verdict import judge_prompt
 from mem_construct.agents.application.suggest_task_domains import task_domain_prompt
@@ -31,7 +32,7 @@ class PreparedSummary:
     covered_turn: str | None
     # None when the catalog has no domains. The judge then suggests none.
     domain_prompt: str | None
-    domain_ids: frozenset[str]
+    domain_catalog: dict[str, dict[str, Any]]
 
 
 def repository_worktrees(store: Store) -> str:
@@ -92,7 +93,7 @@ def prepare_summary(
         base_revision=summary["revision"] if summary else 0,
         covered_turn=evidence.get("covered_turn"),
         domain_prompt=task_domain_prompt(evidence, nodes) if nodes else None,
-        domain_ids=frozenset(nodes),
+        domain_catalog={key: node.copy() for key, node in nodes.items()},
     )
 
 
@@ -102,7 +103,7 @@ def suggest_summary_domains(
     """Ask the judge for the catalog domains of a prepared task summary."""
     if prepared.domain_prompt is None:
         return []
-    return suggest_domains(judge, prepared.domain_prompt, set(prepared.domain_ids))
+    return suggest_domains(judge, prepared.domain_prompt, prepared.domain_catalog)
 
 
 def start_pushed_summary_draft(store: Store, project: str, task: str) -> float | None:

@@ -252,7 +252,7 @@ Use **Create domain** to add the entry to the project catalog.
 Select **Save domains** to store the confirmed selection for this task.
 The dialog shows the original lookup domains. Task verdicts are recorded independently.
 
-To revalidate the domains of many tasks, open the **Current** view and select up to 20 tasks.
+To revalidate domains, select up to 20 tasks in **Current** or **Needs a verdict**.
 Select **Revalidate domains**. The judge suggests the domains of each task in the background, one task at a time.
 The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
 Each task row shows the result. When the judge agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
@@ -260,7 +260,7 @@ The store keeps each difference and each judge failure until you decide, so a re
 The row shows any differences. Select **Apply suggested** or **Keep current** on the row.
 Select **Review** to read the reasons. **Keep current** confirms existing task domains for the current catalog and preserves lookup labels.
 Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
-A later run skips each task where the judge failed, and **Select all** and **Revalidate** leave it out.
+**Select all** includes tasks where the judge failed. Domain revalidation skips these tasks.
 Its row shows the error. Select **Check again** on the row to run the judge for that task again.
 
 Confirmed domains keep the version of the catalog at their confirmation.
@@ -347,6 +347,19 @@ memc outcome TASK pass 'All settlement checks passed.'
 ### Task and review history
 
 By default, Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+
+Select up to 20 tasks in either view. Each action shows how many selected tasks it can process.
+You can clear individual checkboxes in the review dialog before you confirm.
+
+- **Dismiss selected** moves the tasks to **Dismissed**. You can restore them later.
+- **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains and verdicts unchanged.
+- **Request assessments** shows each command and the size of its input.
+  One confirmation starts the listed assessments in sequence. Review each proposed verdict separately.
+- **Accept domains** groups tasks with the same set of suggested domains after domain revalidation.
+  Select a group. Review the current domains, suggested domains, and reasons for each task before you confirm.
+
+The app reports failures by task. It keeps failed tasks selected for another attempt.
+
 Select **Review draft** on a task row to go directly to its ready draft.
 For a current proposal, the row shows the judge’s reason or evidence. Run any listed check before you confirm.
 **Confirm pass** or **Confirm fail** records the verdict with the judge’s evidence.

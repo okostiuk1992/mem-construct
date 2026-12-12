@@ -17,7 +17,7 @@ const fs = require("fs"), vm = require("vm"), assert = require("assert");
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
-h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,listeners:{},classList:{toggle(){}},querySelector(){return null;},
+h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){}},querySelector(){return null;},
  contains(node){return this===node||this.children.some(child=>child?.contains?.(node));},
  append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
  setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){this.listeners[key]=fn;},focus(){},showModal(){},close(){this.closed=true;},remove(){}});

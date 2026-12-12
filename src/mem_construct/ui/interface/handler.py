@@ -1,5 +1,6 @@
 """Route the HTTP requests of the web UI and format the responses."""
 
+import hashlib
 import hmac
 import json
 import shlex
@@ -112,6 +113,7 @@ SEARCH_MAX_CHARS = 200
 # The proof of an accepted recommendation is a short prefix and the evidence of the judge.
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 ALIAS_DECISIONS_MAX = 200
+BULK_JUDGE_MAX = 20
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page uses the system fonts, so it loads nothing from another site.
 PAGE_POLICY = (
@@ -121,6 +123,12 @@ PAGE_POLICY = (
 )
 # The benchmark report runs in a sandbox with an opaque origin, so it cannot call the API.
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
+
+
+def assessment_fingerprint(judge: JudgeAgent, prompt: str) -> str:
+    """Bind the preview to the provider, executable, and task evidence."""
+    data = json.dumps([judge.provider, judge.command, prompt])
+    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def judge_preview(judge: JudgeAgent, *prompts: str) -> dict[str, object]:
@@ -336,6 +344,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.preview_judge(digest, query.get("task"))
             )
+        if parts == ["tasks", "judge-many"] and not get:
+            return self.send_json(HTTPStatus.OK, self.judge_tasks(digest, self.body()))
         if parts == ["tasks", "judge"] and not get:
             return self.send_json(HTTPStatus.OK, self.judge_task(digest, self.body()))
         if parts == ["tasks", "verdict-decision"] and not get:
@@ -512,6 +522,20 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Give a task.")
         domains = [] if body.get("scopes") == [] else scopes_value(body)
         with self.server.open_store(digest, vectors=False) as store:
+            if "checked" in body:
+                checked = body["checked"]
+                if isinstance(checked, bool) or not isinstance(checked, (int, float)):
+                    raise ValueError("Give the domain review time.")
+                current = body.get("current")
+                if not isinstance(current, list) or not all(
+                    isinstance(item, str) for item in current
+                ):
+                    raise ValueError("Give the current domain IDs.")
+                return {
+                    "confirmed_domains": store.accept_task_domain_review(
+                        task, checked, current, domains
+                    )
+                }
             return {"confirmed_domains": store.confirm_task_domains(task, domains)}
 
     def suggest_task_domains(self, digest: str, body: dict) -> dict[str, object]:
@@ -979,7 +1003,9 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "task": task,
             **judge_preview(judge, prompt),
-            "confirmation": self.server.confirm_judge_later(digest, task),
+            "confirmation": self.server.confirm_judge_later(
+                digest, task, fingerprint=assessment_fingerprint(judge, prompt)
+            ),
         }
 
     def preview_deletion(
@@ -1173,16 +1199,57 @@ class Handler(BaseHTTPRequestHandler):
         if task is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
         self.server.take_judge_confirmation(body.get("confirmation"), digest, task)
+        self.run_task_judge(digest, task)
+        with self.server.open_store(digest, vectors=False) as store:
+            return next(item for item in store.task_list() if item["id"] == task)
 
+    def judge_tasks(self, digest: str, body: dict) -> dict[str, str]:
+        """Consume every confirmation before the first run. Return errors by task ID."""
+        tasks = tasks_value(body)
+        tokens = body.get("confirmations")
+        if len(tasks) > BULK_JUDGE_MAX or len(set(tasks)) != len(tasks):
+            raise ValueError(f"Select up to {BULK_JUDGE_MAX} different tasks.")
+        if not isinstance(tokens, dict) or set(tokens) != set(tasks):
+            raise ValueError("Confirm each selected task.")
+        previews: dict[str, str] = {}
+        for task in tasks:
+            fingerprint = self.server.take_judge_confirmation(
+                tokens[task], digest, task
+            )
+            if fingerprint is None:
+                raise ValueError("Preview the task assessment again.")
+            previews[task] = fingerprint
+
+        errors = {}
+        for task, expected in previews.items():
+            try:
+                self.run_task_judge(digest, task, expected)
+            except (
+                ValueError,
+                OSError,
+                RuntimeError,
+                sqlite3.Error,
+                subprocess.SubprocessError,
+                HTTPProblem,
+            ) as exc:
+                errors[task] = str(exc)
+        return errors
+
+    def run_task_judge(
+        self, digest: str, task: str, expected: str | None = None
+    ) -> None:
         with self.server.open_store(digest, vectors=False) as store:
             prepared = prepare_judge(store, task)
             judge = judge_agent_setting()
+        if expected is not None and expected != assessment_fingerprint(
+            judge, prepared.prompt
+        ):
+            raise ValueError("The assessment changed. Review the task again.")
         verdict = run_judge(judge, prepared.prompt)
         with self.server.open_store(digest, vectors=False) as store:
             save_judge_verdict(
                 store, task, verdict, assessment_context=prepared.assessment_context
             )
-            return next(item for item in store.task_list() if item["id"] == task)
 
     def decide_verdict(self, digest: str, body: dict) -> TaskListItem:
         """Confirm, change, or reject the verdict that the judge agent proposed."""

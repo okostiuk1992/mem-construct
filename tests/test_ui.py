@@ -1964,6 +1964,76 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(self.api("GET", "tasks?visibility=invalid").status, 400)
 
+    def test_bulk_assessment_requires_all_previews_and_is_single_use(self):
+        for task in ("old", "new"):
+            self.s.recall(task, "Fix the refund export.")
+
+        def request():
+            tasks = ["old", "new"]
+            return {
+                "tasks": tasks,
+                "confirmations": {
+                    task: self.api("GET", f"tasks/judge?task={task}").json()[
+                        "confirmation"
+                    ]
+                    for task in tasks
+                },
+            }
+
+        answer = {
+            "success": True,
+            "reason": "The tests passed.",
+            "evidence": "All tests passed.",
+            "check": None,
+        }
+        with patch(
+            "mem_construct.ui.interface.handler.run_judge", return_value=answer
+        ) as judge:
+            body = request()
+            body["confirmations"]["new"] = "invalid"
+            self.assertEqual(self.api("POST", "tasks/judge-many", body).status, 403)
+            judge.assert_not_called()
+            body = request()
+            self.assertEqual(self.api("POST", "tasks/judge-many", body).json(), {})
+            self.assertEqual(judge.call_count, 2)
+            self.assertEqual(self.api("POST", "tasks/judge-many", body).status, 403)
+            for task in self.api("GET", "tasks").json():
+                self.assertIsNone(task["verdict"])
+                self.assertEqual(task["proposed_verdict"]["status"], "pending")
+
+    def test_bulk_assessment_skips_changed_previews(self):
+        self.s.recall("new", "Fix the refund export.")
+        token = self.api("GET", "tasks/judge?task=new").json()["confirmation"]
+        body = {"tasks": ["new"], "confirmations": {"new": token}}
+        with (
+            patch.dict(os.environ, {"MEMORY_JUDGE_CODEX": "/changed/codex"}),
+            patch("mem_construct.ui.interface.handler.run_judge") as judge,
+        ):
+            self.assertIn(
+                "changed", self.api("POST", "tasks/judge-many", body).json()["new"]
+            )
+            judge.assert_not_called()
+
+    def test_domain_acceptance_requires_the_reviewed_difference(self):
+        self.s.confirm_task_domains("old", ["s"])
+        review = self.s.record_domain_review(
+            "old", self.s.current_catalog_version(), [{"id": "r", "reason": "Refunds."}]
+        )
+        body = {
+            "task": "old",
+            "current": ["s"],
+            "scopes": ["r"],
+            "checked": review["checked"],
+        }
+        for change in ({"current": []}, {"scopes": []}, {"checked": 0}):
+            self.assertEqual(
+                self.api("POST", "tasks/domains", body | change).status, 400
+            )
+        self.assertEqual(
+            self.api("POST", "tasks/domains", body).json(), {"confirmed_domains": ["r"]}
+        )
+        self.assertEqual(self.api("POST", "tasks/domains", body).status, 400)
+
     def test_judge_request_needs_a_one_time_confirmation(self):
         log, codex = self.base / "codex-log.json", self.base / "codex"
         codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))

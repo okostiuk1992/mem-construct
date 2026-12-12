@@ -149,12 +149,18 @@ class UIServer(ThreadingHTTPServer):
         )
 
     def confirm_judge_later(
-        self, digest: str, task: str | None = None, memory: int | None = None
+        self,
+        digest: str,
+        task: str | None = None,
+        memory: int | None = None,
+        *,
+        fingerprint: str | None = None,
     ) -> str:
         """Return a one-time confirmation for a judge run that the user sees now."""
         return self._keep_confirmation(
             self.pending_judges,
             PendingJudge(
+                fingerprint=fingerprint,
                 digest=digest,
                 task=task,
                 memory=memory,
@@ -197,7 +203,7 @@ class UIServer(ThreadingHTTPServer):
         digest: str,
         task: str | None = None,
         memory: int | None = None,
-    ) -> None:
+    ) -> str | None:
         with self.pending_lock:
             found = (
                 self.pending_judges.pop(confirmation, None)
@@ -214,6 +220,7 @@ class UIServer(ThreadingHTTPServer):
                 HTTPStatus.FORBIDDEN,
                 "Confirm the judge run again. A confirmation is good for one run of one task or record.",
             )
+        return found["fingerprint"]
 
     def _keep_proposal(
         self,

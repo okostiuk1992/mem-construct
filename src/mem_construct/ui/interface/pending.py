@@ -59,6 +59,7 @@ class PendingCheck(PendingConfirmation):
 
 # A judge run has one subject: a task, or a candidate record.
 class PendingJudge(PendingConfirmation):
+    fingerprint: str | None
     digest: str
     task: str | None
     memory: int | None

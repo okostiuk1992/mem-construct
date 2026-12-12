@@ -2071,6 +2071,7 @@ async function tasksView(linkedTask) {
     h("p", { class: "muted" },
       "Tasks start from your chats. Agents can propose a pass or fail based on your request, the changes, and the checks. Your recorded verdict helps MemConstruct choose which active memories to recall in future tasks. Agents can look up a saved task summary by ID.")));
   const list = h("div", {});
+  const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
   const filters = [
     ["needs", "Needs a verdict", needsVerdict, "No tasks need a verdict."],
@@ -2086,8 +2087,7 @@ async function tasksView(linkedTask) {
   }
   // The dismissed tasks that you selected for permanent deletion.
   const selected = new Set();
-  // The current tasks that you selected for a domain revalidation.
-  const revalidate = new Set();
+  const chosen = new Set();
   const buttons = filters.map(([key, label]) => h("button", { type: "button", onclick: () => {
     state.taskFilter = key;
     if (location.hash.includes("?") && parseHash().view === "tasks") {
@@ -2096,7 +2096,7 @@ async function tasksView(linkedTask) {
     rememberView({ taskFilter: key });
     state.openTask = null;
     selected.clear();
-    revalidate.clear();
+    chosen.clear();
     paint();
   } }, label));
   views.append(...buttons);
@@ -2112,10 +2112,15 @@ async function tasksView(linkedTask) {
       buttons[index].setAttribute("aria-pressed", String(isSelected));
       if (!isSelected) { return; }
       if (!shown.length) { list.replaceChildren(empty(message)); return; }
-      if (key === "needs") { list.replaceChildren(taskTable(shown, load, paint, null, BULK_DELETE_MAX, taskMemories)); return; }
-      if (key === "all") {
-        list.replaceChildren(...[catalogChangePrompt(shown), revalidateToolbar(shown),
-          taskTable(shown, load, paint, revalidate, REVALIDATE_MAX, taskMemories)].filter(Boolean));
+      if (key !== "dismissed") {
+        const toolbar = revalidationToolbar(TASK_DOMAINS, shown, shown, chosen, load, paint);
+        const checked = shown.filter(task => chosen.has(task.id));
+        const job = revalidationJob(TASK_DOMAINS);
+        if (checked.length && (!job || job.finished)) {
+          toolbar.append(...taskBulkActions(checked, chosen, load, outcome));
+        }
+        list.replaceChildren(...[key === "all" ? catalogChangePrompt(shown) : null, toolbar,
+          taskTable(shown, load, paint, chosen, REVALIDATE_MAX, taskMemories)].filter(Boolean));
         return;
       }
       list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected, BULK_DELETE_MAX, taskMemories));
@@ -2129,11 +2134,7 @@ async function tasksView(linkedTask) {
     if (!changed.length) { return null; }
     return h("div", { class: "card inset" },
       h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
-      h("div", { class: "actions" }, revalidateNowButton(TASK_DOMAINS, changed, revalidate, load)));
-  }
-
-  function revalidateToolbar(shown) {
-    return revalidationToolbar(TASK_DOMAINS, tasks, shown, revalidate, load, paint);
+      h("div", { class: "actions" }, revalidateNowButton(TASK_DOMAINS, changed, chosen, load)));
   }
 
   function dismissedToolbar(shown) {
@@ -2160,8 +2161,8 @@ async function tasksView(linkedTask) {
     if (openMemories && !tasks.some(task => task.id === openMemories.task)) { openMemories = undefined; }
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
     for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
-    const current = new Set(tasks.filter((task) => !task.dismissed).map((task) => task.id));
-    for (const id of revalidate) { if (!current.has(id)) { revalidate.delete(id); } }
+    const current = new Set(tasks.filter(task => state.taskFilter === "needs" ? needsVerdict(task) : !task.dismissed).map(task => task.id));
+    for (const id of chosen) { if (!current.has(id)) { chosen.delete(id); } }
     if (taskId) {
       const task = tasks.find(item => item.id === taskId);
       state.openTask = task?.id ?? null;
@@ -2180,7 +2181,7 @@ async function tasksView(linkedTask) {
   }
   state.repaintDomains.task = paint;
   await load(linkedTask);
-  section.append(views, list);
+  section.append(views, outcome, list);
   return section;
 }
 
@@ -2228,13 +2229,195 @@ function taskQuickActions(task, proposal, reload, readyDraft) {
   return h("div", actions, judgeAction(task, reload), dismissButton(task, reload));
 }
 
+function hasReadyDraft(task) {
+  return task.summary_draft?.status === "ready" && !task.summary_draft.stale;
+}
+
+const busyTaskProjects = new Set();
+
+async function withTaskSelection(digest, work) {
+  if (busyTaskProjects.has(digest)) {
+    say("Wait for the current task operation to finish.", true);
+    return;
+  }
+  busyTaskProjects.add(digest);
+  try { return await work(); }
+  finally { busyTaskProjects.delete(digest); }
+}
+
+function taskBulkActions(tasks, selection, reload, outcome) {
+  const digest = state.digest;
+  const run = async (label, items, execute) => {
+    outcome.replaceChildren(h("p", {}, spinner(), ` ${label} (${items.length})…`));
+    let errors;
+    try {
+      errors = await execute();
+    } catch (error) {
+      outcome.replaceChildren(h("p", { role: "alert" }, error.message));
+      throw error;
+    }
+    const failures = [];
+    for (const task of items) {
+      if (errors.has(task.id)) {
+        failures.push(h("li", {}, TASK_DOMAINS.title(task), " — ", errors.get(task.id)));
+      } else {
+        selection.delete(task.id);
+      }
+    }
+    outcome.replaceChildren(h("div", { class: "card inset" },
+      h("p", {}, `${label} · ${items.length - failures.length} of ${items.length} completed.`),
+      failures.length ? h("ul", { class: "plain-list" }, failures) : null));
+    if (state.digest === digest) {
+      refreshChrome();
+      await reload();
+    }
+  };
+  const button = (label, items, action) => h("button", {
+    type: "button", disabled: !items.length,
+    onclick: event => act(event.currentTarget, () =>
+      withTaskSelection(digest, () => taskBulkDialog(digest, label, items, action, run))),
+  }, `${label} (${items.length})…`);
+  const assessable = tasks.filter(task => !task.verdict && !task.proposed_verdict?.snapshot_unavailable
+    && (!pendingProposal(task) || task.proposed_verdict.stale));
+  return [
+    button("Apply drafts", tasks.filter(hasReadyDraft), "draft"),
+    button("Request assessments", assessable, "judge"),
+    button("Accept domains", tasks.filter(task => task.domain_review?.status === "differs"), "domains"),
+    button("Dismiss selected", tasks, "dismiss"),
+  ];
+}
+
+// Only tasks with the same suggested IDs can share a domain decision.
+function domainGroups(tasks) {
+  const groups = new Map();
+  for (const task of tasks) {
+    const ids = task.domain_review.suggestions.map(item => item.id).sort();
+    const key = JSON.stringify(ids);
+    if (!groups.has(key)) { groups.set(key, { ids, tasks: [] }); }
+    groups.get(key).tasks.push(task);
+  }
+  return [...groups.values()].sort((a, b) => b.tasks.length - a.tasks.length);
+}
+
+async function taskBulkDialog(digest, label, tasks, action, run) {
+  const page = state.renderCount;
+  const leftPage = () => state.digest !== digest || state.renderCount !== page;
+  const previews = new Map();
+  const problems = [];
+  if (action === "judge") {
+    say("Preparing assessment previews…");
+    for (const task of tasks) {
+      if (leftPage()) { return; }
+      try {
+        previews.set(task.id, await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`, undefined, digest));
+      } catch (error) {
+        problems.push(h("li", {}, TASK_DOMAINS.title(task), " — ", error.message));
+      }
+    }
+    tasks = tasks.filter(task => previews.has(task.id));
+  }
+  if (leftPage()) { return; }
+  const title = h("h2", { id: "bulk-title" }, label);
+  const review = h("div", { class: "bulk-review" });
+  const status = h("p", { role: "alert" });
+  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const confirm = h("button", { type: "button", class: "primary" });
+  const groups = action === "domains" ? domainGroups(tasks) : [];
+  const group = groups.length > 1 ? h("select", { "aria-label": "Matching suggestions" },
+    groups.map(({ ids, tasks }, index) => h("option", { value: String(index) },
+      `${ids.map(domainName).join(", ") || "Unclassified"} (${tasks.length})`))) : null;
+  const intro = {
+    dismiss: "You can restore these tasks from Dismissed. Their memories and verdicts stay unchanged.",
+    draft: "Review the summary changes. Applying these drafts keeps the current domains and verdicts.",
+    domains: "Review the differences. Each selected task will use the same suggested domains.",
+    judge: "Each command runs once in a new temporary folder. The provider receives the task summary, first query, commits, and transcript. Transcripts can contain sensitive data. You decide each proposed verdict later.",
+  };
+  const dialog = h("dialog", { class: "delete-task-dialog summary-dialog", "aria-labelledby": "bulk-title" },
+    h("div", { class: "dialog-body" }, title, h("p", {}, intro[action]),
+      problems.length ? [h("h3", {}, "Unavailable assessments"), h("ul", {}, problems)] : null,
+      group, review),
+    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, confirm)));
+
+  let entries;
+  const selected = () => entries.filter(entry => entry.box.checked).map(entry => entry.task);
+  const update = () => {
+    const count = selected().length;
+    confirm.disabled = !count;
+    confirm.textContent = `${label} (${count})`;
+  };
+  const show = () => {
+    const shown = groups.length ? groups[Number(group?.value || 0)].tasks : tasks;
+    entries = shown.map(task => {
+      const box = h("input", { type: "checkbox", checked: true, onchange: update });
+      const heading = h("label", { class: "check-option" }, box,
+        h("span", {}, h("strong", {}, TASK_DOMAINS.title(task)), " ", h("code", {}, task.id)));
+      let detail = null;
+      if (action === "draft") {
+        detail = proposalComparison(task.summary, task.summary_draft.proposal, SUMMARY_FIELDS).node;
+      } else if (action === "domains") {
+        const suggestions = task.domain_review.suggestions;
+        detail = [
+          h("div", { class: "row-meta" }, "Current: ", taskDomainTags(TASK_DOMAINS.current(task))),
+          h("div", { class: "row-meta" }, "Suggested: ", taskDomainTags(suggestions.map(item => item.id))),
+          suggestions.length ? h("ul", {}, suggestions.map(item => h("li", {}, domainName(item.id), " — ", item.reason)))
+            : h("p", {}, "This removes all current domains."),
+        ];
+      } else if (action === "judge") {
+        const preview = previews.get(task.id);
+        detail = [h("p", {}, `${preview.agent} · ${preview.prompt_chars} characters`),
+          h("code", { class: "command" }, shellLine(preview.command))];
+      }
+      return { task, box, node: h("section", { class: "card inset" }, heading, detail) };
+    });
+    review.replaceChildren(...entries.map(entry => entry.node));
+    update();
+  };
+  if (group) { group.onchange = show; }
+  show();
+  cancel.onclick = () => dialog.close();
+  dialog.addEventListener("close", () => dialog.remove());
+  confirm.onclick = () => {
+    const items = selected();
+    if (!items.length || confirm.disabled || leftPage()) { return; }
+    confirm.disabled = true;
+    dialog.close();
+    return act(confirm, () => withTaskSelection(digest, () =>
+      run(label, items, () => executeTaskSelection(digest, action, items, previews))));
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+}
+
+async function executeTaskSelection(digest, action, items, previews) {
+  if (action === "judge") {
+    const confirmations = Object.fromEntries(items.map(task => [task.id, previews.get(task.id).confirmation]));
+    const errors = await projectApi("tasks/judge-many", { body: { tasks: items.map(task => task.id), confirmations } }, digest);
+    return new Map(Object.entries(errors));
+  }
+  const errors = new Map();
+  for (const task of items) {
+    try {
+      if (action === "draft") {
+        await projectApi("tasks/summary/draft", { body: { task: task.id, action: "apply", started: task.summary_draft.started } }, digest);
+      } else if (action === "domains") {
+        await projectApi("tasks/domains", { body: { task: task.id, checked: task.domain_review.checked,
+          current: task.confirmed_domains ?? task.scopes, scopes: task.domain_review.suggestions.map(item => item.id) } }, digest);
+      } else {
+        await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: true } }, digest);
+      }
+    } catch (error) { errors.set(task.id, error.message); }
+  }
+  return errors;
+}
+
 // With a selection, each row has a checkbox that adds the task to it, up to the limit.
 function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX, taskMemories = producedMemories) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
     const proposal = pendingProposal(task);
-    const readyDraft = task.summary_draft?.status === "ready" && !task.summary_draft.stale;
+    const readyDraft = hasReadyDraft(task);
     const label = readyDraft ? "Review draft" : proposal ? "Review" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
@@ -2373,7 +2556,7 @@ function revalidationToolbar(subject, items, shown, selection, reload, paint) {
     startRevalidation(subject, chosen, reload);
   } }, `Revalidate domains (${selection.size})`);
   const checkable = shown.filter((item) => !codexFailed(item));
-  const parts = [selectAllButton(checkable, selection, REVALIDATE_MAX, paint), run];
+  const parts = [selectAllButton(subject === TASK_DOMAINS ? shown : checkable, selection, REVALIDATE_MAX, paint), run];
   if (running) {
     parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
       ` ${state.judge} is reading ${subject.noun} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
@@ -3091,7 +3274,7 @@ function verdictForm(task, reload, choices = []) {
       h("button", { type: "button", onclick: record("pass") }, "Pass"),
       h("button", { type: "button", onclick: record("fail") }, "Fail"),
     ];
-    if (task.summary_draft?.status === "ready" && !task.summary_draft.stale) {
+    if (hasReadyDraft(task)) {
       buttons.push(
         h("button", { type: "button", class: "primary", onclick: record("pass", true) }, "Apply draft & pass"),
         h("button", { type: "button", onclick: record("fail", true) }, "Apply draft & fail"),

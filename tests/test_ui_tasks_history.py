@@ -813,6 +813,67 @@ assert.doesNotMatch(text(context.dialog),/Delete permanently/);
 assert.equal(nodes(context.dialog).some(n=>n.tag==="input"),false);
 """)
 
+    def test_bulk_task_review_and_partial_failure(self) -> None:
+        self.run_frontend(r"""
+const requests=[];context.requests=requests;
+vm.runInContext(`
+document.getElementById=()=>null;
+loadCatalog=async()=>({domains:[]});
+const rows=["first","second","third"].map((id,index)=>({
+  id, delivered:[], scopes:[], summary:{title:"Before "+id},
+  summary_draft:{status:"ready",started:index+1,stale:index===2,proposal:{title:"After "+id}},
+  domain_review:{status:"differs",checked:index+1,
+    suggestions:[["a","b"],["b","a"],["c"]][index].map(id=>({id,reason:"Reason "+id}))}
+}));
+projectApi=async(path,options)=>{
+  if(path==="tasks?visibility=all"){return rows;}
+  if(path.startsWith("tasks/judge?")){return {agent:"Codex",command:["codex"],prompt_chars:10,confirmation:path.split("=")[1]};}
+  requests.push([path,options.body]);
+  if(path==="tasks/dismiss"&&options.body.task==="second"){throw new Error("Cannot dismiss.");}
+  return {};
+};
+`,context);
+const view=await vm.runInContext("tasksView()",context);
+const select=id=>nodes(view).find(n=>n.attrs.id==="task-select-"+id).attrs.onchange({currentTarget:{checked:true}});
+const open=async label=>{
+  const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith(label));
+  assert.ok(button&&!button.disabled,label);
+  await button.attrs.onclick({currentTarget:button});
+  return nodes(context.dialog).find(n=>n.attrs.class==="primary");
+};
+for(const id of ["first","second","third"]){select(id);}
+let confirm=await open("Apply drafts");
+assert.match(text(context.dialog),/Before first/);
+assert.match(text(context.dialog),/After second/);
+assert.doesNotMatch(text(context.dialog),/After third/);
+nodes(context.dialog).find(n=>text(n).trim()==="Cancel"&&n.tag==="button").onclick();
+assert.equal(requests.length,0);
+confirm=await open("Request assessments");
+assert.equal(requests.length,0);
+await confirm.onclick();
+assert.deepEqual(requests.splice(0),[["tasks/judge-many",{tasks:["first","second","third"],
+  confirmations:{first:"first",second:"second",third:"third"}}]]);
+for(const id of ["first","second","third"]){select(id);}
+confirm=await open("Accept domains");
+assert.match(text(context.dialog),/Reason a/);
+assert.doesNotMatch(text(context.dialog),/Reason c/);
+await confirm.onclick();
+assert.deepEqual(requests.splice(0),[["tasks/domains",{task:"first",checked:1,current:[],scopes:["a","b"]}],
+  ["tasks/domains",{task:"second",checked:2,current:[],scopes:["b","a"]}]]);
+select("first");select("second");
+confirm=await open("Apply drafts");
+const box=nodes(context.dialog).find(n=>n.attrs.type==="checkbox");
+box.checked=false;box.attrs.onchange();
+await confirm.onclick();
+assert.deepEqual(requests.splice(0),[["tasks/summary/draft",{task:"second",action:"apply",started:2}]]);
+select("second");
+confirm=await open("Dismiss selected");
+await confirm.onclick();
+assert.deepEqual(requests.map(r=>r[1].task),["first","second","third"]);
+assert.match(text(view),/Cannot dismiss/);
+assert.deepEqual(nodes(view).filter(n=>n.attrs.id?.startsWith("task-select-")&&n.checked).map(n=>n.attrs.id),["task-select-second"]);
+""")
+
     def test_apply_draft_and_advance_to_the_next_pending_task(self) -> None:
         self.run_frontend(r"""
 const requests=[];context.requests=requests;
@@ -838,7 +899,7 @@ const click=async label=>{
   const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
   await button.attrs.onclick({currentTarget:button});
 };
-const [all,r,s,ui]=nodes(view).filter(n=>n.attrs.type==="checkbox");
+const [all,r,s,ui]=nodes(view).filter(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-"));
 all.checked=true;all.attrs.onchange();
 ui.checked=true;
 await click("Apply draft & fail");

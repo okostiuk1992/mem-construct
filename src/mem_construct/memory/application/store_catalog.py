@@ -93,10 +93,41 @@ class CatalogStore(StoreConnection):
             self.db.execute("BEGIN IMMEDIATE")
             return self._write_task_domains(task, domains)
 
-    def _write_task_domains(self, task: str, domains: list[str]) -> list[str]:
+    def accept_task_domain_review(
+        self, task: str, checked: float, current: list[str], suggested: list[str]
+    ) -> list[str]:
+        """Accept only the difference that the operator reviewed."""
+        with catalog_write_lock(self.folder), self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                """SELECT r.suggestions,r.catalog_version,t.labels,d.domains
+                FROM domain_reviews r JOIN tasks t ON t.id=r.task
+                LEFT JOIN task_domains d ON d.task=r.task
+                WHERE r.task=? AND r.checked=? AND r.status='differs'""",
+                (task, checked),
+            ).fetchone()
+            if row is None:
+                raise ValueError("The domain review changed. Review the task again.")
+            actual = (
+                json.loads(row["domains"])
+                if row["domains"] is not None
+                else json.loads(row["labels"])["scopes"]
+            )
+            if actual != current or suggested != [
+                item["id"] for item in json.loads(row["suggestions"])
+            ]:
+                raise ValueError("The domains changed. Review the task again.")
+            return self._write_task_domains(task, suggested, row["catalog_version"])
+
+    def _write_task_domains(
+        self, task: str, domains: list[str], expected_catalog: str | None = None
+    ) -> list[str]:
         """Save domains inside the catalog lock and the caller's transaction."""
         selected = list(dict.fromkeys(domains))
         nodes = read_catalog(self.catalog_path())
+        version = catalog_version(nodes)
+        if expected_catalog is not None and version != expected_catalog:
+            raise ValueError("The catalog changed. Revalidate the task domains.")
         unknown = sorted(set(selected) - nodes.keys())
         if unknown:
             raise ValueError(f"Unknown domain IDs: {', '.join(unknown)}.")
@@ -109,7 +140,7 @@ class CatalogStore(StoreConnection):
             """INSERT INTO task_domains(task,domains,catalog_version) VALUES (?,?,?)
             ON CONFLICT(task) DO UPDATE SET domains=excluded.domains,
             catalog_version=excluded.catalog_version""",
-            (task, json.dumps(selected), catalog_version(nodes)),
+            (task, json.dumps(selected), version),
         )
         # The user decided the domains, so a judge suggestion has no purpose.
         self.db.execute("DELETE FROM domain_reviews WHERE task=?", (task,))

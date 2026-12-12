@@ -6,6 +6,7 @@ A transcript and the reply of the judge agent are external data. This module val
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, TypedDict
@@ -19,6 +20,7 @@ TRANSCRIPT_MAX_CHARS = 80_000
 MESSAGE_MAX_CHARS = 2000
 TOOL_TEXT_MAX_CHARS = 600
 JUDGE_TIMEOUT_SECONDS = 600
+MACOS_COMMAND_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 EVIDENCE_MAX_CHARS = 4000
 REASON_MAX_CHARS = 500
 # Claude replaces its coding-agent system prompt with this one. The default prompt holds
@@ -365,6 +367,24 @@ def run_record_judge(judge: JudgeAgent, prompt: str) -> JudgeReview:
     return parse_review(run_agent(judge, prompt, REVIEW_SCHEMA))
 
 
+def judge_environment(judge: JudgeAgent) -> dict[str, str]:
+    """Keep the caller's command order. Let macOS apps find Node beside the judge or in Homebrew."""
+    env = {
+        **os.environ,
+        "MEMORY_SUBMIT_REMINDER": "off",
+        "MEMORY_AGENT_VERDICTS": "off",
+    }
+    if sys.platform == "darwin":
+        paths = os.get_exec_path(env)
+        command = Path(judge.command)
+        if command.is_absolute() and (command.parent / "node").is_file():
+            if str(command.parent) not in paths:
+                paths.append(str(command.parent))
+        paths.extend(folder for folder in MACOS_COMMAND_DIRS if folder not in paths)
+        env["PATH"] = os.pathsep.join(paths)
+    return env
+
+
 def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> str:
     """Run the judge agent once and return its final message, which follows answer_schema."""
     with tempfile.TemporaryDirectory(prefix="mem-construct-judge-") as name:
@@ -373,12 +393,6 @@ def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> 
         workdir.mkdir()
         schema = json.dumps(answer_schema)
         (folder / "schema.json").write_text(schema)
-        # The judge must not ask for a submission or a verdict itself.
-        env = {
-            **os.environ,
-            "MEMORY_SUBMIT_REMINDER": "off",
-            "MEMORY_AGENT_VERDICTS": "off",
-        }
         try:
             done = subprocess.run(
                 judge_command(judge, folder, schema),
@@ -386,7 +400,7 @@ def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> 
                 text=True,
                 capture_output=True,
                 timeout=JUDGE_TIMEOUT_SECONDS,
-                env=env,
+                env=judge_environment(judge),
                 cwd=workdir,
             )
         except subprocess.TimeoutExpired:

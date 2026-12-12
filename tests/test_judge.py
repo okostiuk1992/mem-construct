@@ -128,6 +128,27 @@ class JudgeTests(ProjectFixture):
         self.s.record_host_turn("new", "new", "turn-1", str(transcript))
         self.s.recall("new", "Fix the refund export.", "turn-1")
 
+    def test_macos_judge_finds_node_when_the_app_has_only_system_paths(self) -> None:
+        self.codex.write_text(
+            FAKE_CODEX.format(python="/usr/bin/env node", log=str(self.log))
+        )
+        (self.base / "node").symlink_to(sys.executable)
+        system = "/usr/bin:/bin:/usr/sbin:/sbin"
+        with (
+            patch.dict(os.environ, {"PATH": system}),
+            patch("sys.platform", "darwin"),
+            patch(
+                "mem_construct.agents.infrastructure.judge.MACOS_COMMAND_DIRS",
+                (str(self.base),),
+            ),
+        ):
+            self.assertTrue(run_judge(JudgeAgent("codex", "codex"), "test")["success"])
+            with patch(
+                "mem_construct.agents.infrastructure.judge.MACOS_COMMAND_DIRS", ()
+            ):
+                self.assertTrue(run_judge(self.judge, "test")["success"])
+            self.assertEqual(os.environ["PATH"], system)
+
     def test_record_prompts_explain_the_proof_of_an_accepted_recommendation(
         self,
     ) -> None:

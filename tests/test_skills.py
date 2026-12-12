@@ -14,8 +14,9 @@ SKILLS = Path(__file__).parents[1] / "skills"
 
 
 class SkillTests(ProjectFixture):
-    def shell(self, script: str) -> str:
+    def shell(self, script: str, *, answers: str = "", **variables: str) -> str:
         env = {
+            **variables,
             "HOME": str(self.base),
             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.defpath,
             "MEMORY_STATE": os.environ["MEMORY_STATE"],
@@ -25,6 +26,7 @@ class SkillTests(ProjectFixture):
             ["sh", "-eu", "-c", script],
             cwd=self.root,
             env=env,
+            input=answers,
             capture_output=True,
             text=True,
             timeout=60,
@@ -63,12 +65,54 @@ class SkillTests(ProjectFixture):
         task = self.shell(stub + script + "\ntrue").splitlines()[-1]
         self.assertTrue(self.s.has_task(task))
 
+    def test_onboard_imports_into_a_fresh_clone_and_leaves_review_to_user(self) -> None:
+        skill = (SKILLS / "mem-construct-onboard" / "SKILL.md").read_text()
+        clone, load, review = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        memory = self.record("Round the refund down.", "r")
+        self.shell(
+            f"memc export-jsonl {memory} > .memory/memories.jsonl\n"
+            "git add .memory/domains.json .memory/memories.jsonl\n"
+            "git -c user.name=Team -c user.email=team@example.org commit -qm Share"
+        )
+        checkout = self.base / "new developer"
+        self.shell(clone, repo_url=str(self.root), project=str(checkout))
+        link = self.base / "team project"
+        link.symlink_to(checkout)
+        project = str(link)
+        env = {"project": project, "memc_path": self.shell("command -v memc")}
+        load = "PATH=/usr/bin:/bin\n" + load
+        review = "PATH=/usr/bin:/bin\n" + review
+        export = str(Path(project) / ".memory/memories.jsonl")
+        result = json.loads(self.shell(load, memory_file=export, **env))
+        (local_id,) = result["imported"]
+        inspect = f'memc --project "$project" inspect {local_id}'
+        self.assertEqual(
+            json.loads(self.shell(inspect, project=project))["status"], "candidate"
+        )
+        lookup = (
+            'memc --project "$project" start "$task" refund\n'
+            'memc --project "$project" recall "$task" refund'
+        )
+        before = self.shell(lookup, project=project, task="before")
+        self.assertEqual(json.loads(before.splitlines()[-1])["records"], [])
+        self.shell(review, answers="a\nChecked the refund test.\n", **env)
+        after = self.shell(lookup, project=project, task="after")
+        self.assertEqual(
+            json.loads(after.splitlines()[-1])["records"][0]["id"], local_id
+        )
+        retry = json.loads(self.shell(load, memory_file=export, **env))
+        self.assertEqual(retry, {"imported": [], "skipped": 1})
+        local = json.loads(self.shell(inspect, project=project))
+        self.assertEqual(local["status"], "active")
+        self.assertEqual(local["proof"], "Checked the refund test.")
+        self.assertEqual(self.s.inspect(memory)["proof"], "Confirmed by maintainer.")
+
     def test_packages_contain_only_the_requested_skill(self) -> None:
         (self.root / "skills").symlink_to(SKILLS)
         for filename in ("Makefile", ".python-version"):
             (self.root / filename).symlink_to(SKILLS.parent / filename)
         self.shell("make agensi-skills")
-        for action in ("setup", "recall", "learn"):
+        for action in ("setup", "recall", "learn", "onboard"):
             name = f"mem-construct-{action}"
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
                 self.assertEqual(archive.namelist(), ["SKILL.md"])

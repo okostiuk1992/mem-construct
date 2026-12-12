@@ -53,6 +53,6 @@ docker-test:
 .PHONY: agensi-skills
 agensi-skills:
 	mkdir -p dist
-	for skill in mem-construct-setup mem-construct-recall mem-construct-learn; do \
+	for skill in mem-construct-setup mem-construct-recall mem-construct-learn mem-construct-onboard; do \
 		"$(PYTHON)" -m zipfile -c "dist/$$skill.zip" "skills/$$skill/SKILL.md" || exit 1; \
 	done

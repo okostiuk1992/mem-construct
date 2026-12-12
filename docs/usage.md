@@ -341,6 +341,11 @@ memc outcome TASK pass 'All settlement checks passed.'
 ### Task and review history
 
 Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+Select **Review draft** on a task row to go directly to its ready draft.
+For a current proposal, the row shows the judge’s reason or evidence. Run any listed check before you confirm.
+**Confirm pass** or **Confirm fail** records the verdict with the judge’s evidence.
+Select **Review** to inspect the full proposal or change the verdict.
+For tasks without a draft or proposal, you can request an assessment or dismiss the task from the row.
 Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
 The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
 If you checked the UI, you can select **UI checked** before you record your verdict or change a proposal.

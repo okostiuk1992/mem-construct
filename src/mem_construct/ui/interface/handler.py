@@ -1183,9 +1183,15 @@ class Handler(BaseHTTPRequestHandler):
         if task is None or decision is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a decision.")
 
+        expected = body.get("expected_proposal")
+        if "expected_proposal" in body and not isinstance(expected, dict):
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give the proposal you reviewed.")
+
         with self.server.open_store(digest, vectors=False) as store:
             cost = host_uncached_tokens(store, task) if decision != "reject" else None
-            store.decide_verdict(task, decision, evidence, cost)
+            store.decide_verdict(
+                task, decision, evidence, cost, expected_proposal=expected
+            )
             return next(item for item in store.task_list() if item["id"] == task)
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:

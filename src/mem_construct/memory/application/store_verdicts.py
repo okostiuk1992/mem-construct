@@ -469,6 +469,8 @@ class VerdictStore(SummaryStore):
         decision: str,
         evidence: str | None = None,
         uncached_tokens: int | None = None,
+        *,
+        expected_proposal: dict[str, object] | None = None,
     ) -> dict[str, object]:
         """Confirm, change, or reject the verdict that the judge agent proposed.
 
@@ -492,13 +494,16 @@ class VerdictStore(SummaryStore):
             if row is None or row["status"] != "pending":
                 raise ValueError(f"Task {task} has no pending proposed verdict.")
 
-            if (
-                decision != "reject"
-                and self._proposed_verdict(row, current_code)["stale"]
-            ):
-                raise ValueError(
-                    "The proposed verdict is stale. Request a new assessment."
-                )
+            if decision != "reject":
+                proposal = self._proposed_verdict(row, current_code)
+                if proposal["stale"]:
+                    raise ValueError(
+                        "The proposed verdict is stale. Request a new assessment."
+                    )
+                if expected_proposal is not None and proposal != expected_proposal:
+                    raise ValueError(
+                        "The proposal changed. Review the current proposal."
+                    )
 
             success = bool(row["success"])
             if decision != "reject":

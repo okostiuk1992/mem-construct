@@ -90,6 +90,44 @@ assert.equal(vm.runInContext("state.openTask",context),"current");
 assert.equal(vm.runInContext("state.taskFilter",context),"all");
 """)
 
+    def test_task_row_actions_follow_the_review_state(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+document.getElementById=()=>null;
+projectApi=async(path,options)=>{calls.push([path,options?.body]);return {prompt_chars:10};};
+confirmCheck=async()=>false;
+`,context);
+let paints=0;
+const table=fields=>context.taskTable([{id:"task",scopes:[],...fields}],()=>{},()=>{paints++;});
+const click=async(view,label)=>{
+  const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+  assert.ok(button,label);
+  await button.attrs.onclick({currentTarget:button,stopPropagation(){}});
+};
+const proposal={status:"pending",success:false,reason:"The export failed.",check:["make","test"]};
+const pending=table({proposed_verdict:proposal});
+assert.match(text(pending),/The export failed[\s\S]*make test/);
+await click(pending,"Confirm fail");
+assert.deepEqual(calls.pop(),["tasks/verdict-decision",{
+  task:"task",decision:"confirm",evidence:"",expected_proposal:proposal
+}]);
+assert.doesNotMatch(text(table({proposed_verdict:{...proposal,stale:true}})),/Confirm fail/);
+assert.doesNotMatch(text(table({dismissed:true})),/Assess with|Dismiss task/);
+assert.doesNotMatch(text(table({verdict:{success:true}})),/Assess with|Dismiss task/);
+const missing=table({});
+await click(missing,"Assess with Codex");
+assert.deepEqual(calls,[["tasks/judge?task=task",undefined]]);
+await click(missing,"Dismiss task");
+assert.deepEqual(calls.pop(),["tasks/dismiss",{task:"task",dismissed:true}]);
+assert.equal(paints,0);
+const draft=table({summary_draft:{status:"ready"}});
+assert.match(text(draft),/Draft ready/);
+await click(draft,"Review draft");
+assert.equal(paints,1);
+assert.equal(vm.runInContext("state.openTask",context),"task");
+""")
+
     def test_task_domains_preserve_inputs_and_render_the_save_response(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

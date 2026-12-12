@@ -2766,6 +2766,30 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             )
         self.assertEqual(pending(), 2)
 
+    def test_row_confirmation_refuses_a_replaced_proposal(self) -> None:
+        self.s.propose_outcome("new", True, "Tests passed.")
+
+        def proposal() -> dict[str, object]:
+            tasks = self.api("GET", "tasks").json()
+            return next(t for t in tasks if t["id"] == "new")["proposed_verdict"]
+
+        def confirm(expected: object) -> Response:
+            return self.api(
+                "POST",
+                "tasks/verdict-decision",
+                {"task": "new", "decision": "confirm", "expected_proposal": expected},
+            )
+
+        original = proposal()
+        self.s.propose_outcome("new", False, "The export failed.")
+        self.assertEqual(confirm(None).status, 400)
+        self.assertEqual(confirm(original).status, 400)
+        self.assertEqual(self.s.report()["outcomes"]["failed"], 0)
+        saved = confirm(proposal()).json()
+        self.assertEqual(
+            saved["verdict"], {"success": False, "evidence": "The export failed."}
+        )
+
     def test_proposed_verdict_review(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()

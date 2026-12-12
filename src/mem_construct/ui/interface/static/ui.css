@@ -247,6 +247,9 @@ tr.open td { background: var(--ours-soft); }
 tr.detail > td { background: var(--sheet); padding: 16px; }
 .detail-content { display: grid; gap: 14px; }
 .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-block-start: 4px; }
+.task-quick button { padding: 4px 8px; font-size: 0.85rem; }
+.task-proposal { max-width: 46ch; overflow-wrap: anywhere; }
+.task-proposal p { margin: 6px 0 0; font-size: 0.9rem; }
 .row-expand { padding: 2px 7px; color: var(--ours); font-size: 0.85rem; }
 .alias-actions { justify-content: space-between; }
 .alias-table td, .alias-table code, .metric-details td { overflow-wrap: anywhere; }

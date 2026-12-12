@@ -1476,10 +1476,10 @@ function automatedCheckLabel(record) {
   return record.proposed_check ? "Suggested check" : "No check";
 }
 
-function detailButton(kind, id, isOpen, toggle) {
+function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
   const key = encodeURIComponent(id);
   const buttonId = `${kind}-toggle-${key}`;
-  const label = isOpen ? "Hide details" : "Show details";
+  const label = isOpen ? "Hide details" : openLabel;
   return h("button", {
     id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
     "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
@@ -2126,15 +2126,49 @@ function needsVerdict(task) {
   return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
 }
 
+function confirmVerdictButton(task, reload, evidence) {
+  const proposal = pendingProposal(task);
+  const verdict = verdictName(proposal);
+  return h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
+    await projectApi("tasks/verdict-decision", { body: {
+      task: task.id, decision: "confirm", evidence: evidence?.value || "", expected_proposal: proposal,
+    } });
+    say(`You confirmed ${verdict} for task ${task.id.slice(0, 8)}.`);
+    refreshChrome();
+    return reload(undefined, task.id);
+  }) }, `Confirm ${verdict}`);
+}
+
+function taskQuickActions(task, proposal, reload, readyDraft) {
+  if (!needsVerdict(task)) { return null; }
+  const actions = { class: "row-meta task-quick", onclick: event => event.stopPropagation() };
+  if (proposal) {
+    return h("div", { class: "task-proposal" },
+      h("p", {}, proposal.reason || proposal.evidence),
+      proposal.stale ? null : [
+        proposal.check ? h("p", {}, "Run this command before you confirm. ",
+          h("code", { class: "command" }, shellLine(proposal.check))) : null,
+        h("div", actions, confirmVerdictButton(task, reload)),
+      ]);
+  }
+  if (readyDraft) { return null; }
+  return h("div", actions, judgeAction(task, reload), dismissButton(task, reload));
+}
+
 // With a selection, each row has a checkbox that adds the task to it, up to the limit.
 function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX, taskMemories = producedMemories) {
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
     const proposal = pendingProposal(task);
+    const readyDraft = task.summary_draft?.status === "ready" && !task.summary_draft.stale;
+    const label = readyDraft ? "Review draft" : proposal ? "Review" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
+      if (readyDraft && !isOpen) {
+        document.getElementById(`draft-${encodeURIComponent(task.id)}`)?.scrollIntoView({ block: "start" });
+      }
     };
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const boxId = `task-select-${task.id}`;
@@ -2150,7 +2184,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     box ? h("td", { class: "task-select" }, box) : null,
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
       h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
-        detailButton("task", task.id, isOpen, toggle))),
+        detailButton("task", task.id, isOpen, toggle, label))),
     h("td", { "data-label": "Domains" },
       domainTags,
       h("div", { class: "row-meta" }, h("button", { type: "button", class: "quiet",
@@ -2166,7 +2200,9 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
       task.verdict || !proposal ? verdictTag(task.verdict) : null,
       proposal ? tag(proposal.stale ? "Stale proposal" : `Proposed ${verdictName(proposal)}`, "candidate") : null,
-      task.chat_only ? tag("Chat only") : null)));
+      readyDraft ? tag("Draft ready", "active") : null,
+      task.chat_only ? tag("Chat only") : null),
+      isOpen ? null : taskQuickActions(task, proposal, reload, readyDraft)));
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
@@ -2670,7 +2706,7 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
       suggestions,
       h("div", { class: "actions" }, discard));
   }
-  return h("div", { class: "card inset current" },
+  return h("div", { class: "card inset current", id: `draft-${encodeURIComponent(task.id)}` },
     h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
     h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
@@ -2922,10 +2958,9 @@ function verdictForm(task, reload, choices = []) {
 
   let buttons;
   if (proposal) {
-    const proposed = verdictName(proposal);
     const opposite = proposal.success ? "fail" : "pass";
     buttons = [
-      h("button", { type: "button", class: "primary", onclick: decide("confirm") }, `Confirm ${proposed}`),
+      confirmVerdictButton(task, reload, evidence.input),
       h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
       h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
     ];

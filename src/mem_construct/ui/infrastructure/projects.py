@@ -26,6 +26,25 @@ class Project(TypedDict):
     records: dict[str, int]
     pending_aliases: int
     pending_verdicts: int
+    changed: float
+
+
+def last_change(folder: Path) -> float:
+    """Return the latest write time of the store files, or 0 without them.
+
+    SQLite writes to the -wal file first, so the main file alone can look old.
+    A read creates an empty -wal file, so an empty one does not count.
+    SQLite deletes the -wal file when its last connection closes, at any time.
+    """
+    times = []
+    for path in (folder / STORE_FILE, folder / f"{STORE_FILE}-wal"):
+        try:
+            found = path.stat()
+        except FileNotFoundError:
+            continue
+        if found.st_size:
+            times.append(found.st_mtime)
+    return max(times, default=0.0)
 
 
 def describe_project(folder: Path) -> Project:
@@ -39,7 +58,13 @@ def describe_project(folder: Path) -> Project:
         records={status: 0 for status in STATUSES},
         pending_aliases=0,
         pending_verdicts=0,
+        changed=0.0,
     )
+
+    try:
+        project["changed"] = last_change(folder)
+    except OSError as exc:
+        project["problem"] = f"Cannot read the store files: {exc}"
 
     try:
         record = read_project(folder)

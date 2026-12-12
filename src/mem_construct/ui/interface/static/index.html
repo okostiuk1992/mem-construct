@@ -6,22 +6,19 @@
 <meta name="referrer" content="no-referrer">
 <title>MemConstruct</title>
 <script src="theme.js"></script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@600;700;800&display=swap">
 <link rel="stylesheet" href="ui.css">
 <script src="app.js" defer></script>
 </head>
 <body>
 <header class="bar">
-  <span class="brand">MemConstruct</span>
+  <a class="brand" href="#/projects">MemConstruct</a>
   <div class="header-controls">
-    <div class="switcher" hidden>
-      <label for="project-select">Project</label>
+    <div class="switcher">
+      <label for="project-select" class="visually-hidden">Project</label>
       <select id="project-select"></select>
     </div>
     <div class="theme">
-      <label for="theme-select">Theme</label>
+      <label for="theme-select" class="visually-hidden">Theme</label>
       <select id="theme-select">
         <option value="auto">System</option>
         <option value="light">Light</option>

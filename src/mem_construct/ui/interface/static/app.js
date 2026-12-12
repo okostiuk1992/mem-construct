@@ -29,6 +29,8 @@ const state = {
   repaintDomains: {},
   // Repaint the counts of the memory tabs after the project counts change.
   repaintMemoryTabs: null,
+  // The project switcher lists all projects after the user selects "More projects".
+  allProjects: false,
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -379,8 +381,9 @@ async function runCheck(memory, purpose, example, recordVersion) {
 
 // Data that several views use.
 
+// The most recently changed project comes first.
 async function loadProjects() {
-  state.projects = await api("projects");
+  state.projects = (await api("projects")).sort((a, b) => b.changed - a.changed);
 }
 
 async function loadCatalog(refresh = false) {
@@ -408,17 +411,30 @@ function currentPage() {
   return ["review", "records"].includes(state.view) ? "memories" : state.view;
 }
 
+// The switcher lists the projects that changed last. "More projects" adds the others.
+const RECENT_PROJECTS = 5;
+const MORE_PROJECTS = "more";
+
+function paintProjectSwitcher(project, force = false) {
+  const select = $("#project-select");
+  // A repaint would close the list or move the highlight while the user picks a project.
+  if (!force && document.activeElement === select) { return; }
+  const available = state.projects.filter((p) => p.available);
+  const shown = state.allProjects ? available : available.filter((p, i) => i < RECENT_PROJECTS || p === project);
+  const label = (p) => available.some((other) => other !== p && other.name === p.name) ? p.root : projectLabel(p);
+  const hiddenCount = available.length - shown.length;
+  const options = [h("option", { value: "" }, "All projects"), ...shown.map((p) => h("option", { value: p.digest }, label(p)))];
+  if (hiddenCount) { options.push(h("option", { value: MORE_PROJECTS }, `More projects… (${hiddenCount})`)); }
+  select.replaceChildren(...options);
+  select.value = project?.available && state.view !== "projects" ? project.digest : "";
+}
+
 function updateChrome() {
   const project = currentProject();
   const inProject = state.view !== "projects" && Boolean(project?.available);
-  $(".switcher").hidden = !inProject;
+  paintProjectSwitcher(project);
   $(".tabs").hidden = !inProject;
   if (!inProject) { return; }
-  const select = $("#project-select");
-  const available = state.projects.filter((p) => p.available);
-  select.replaceChildren(...available.map((p) =>
-    h("option", { value: p.digest }, available.some((other) => other !== p && other.name === p.name) ? p.root : projectLabel(p))));
-  select.value = state.digest;
   const page = currentPage();
   for (const link of document.querySelectorAll(".tabs a")) {
     const view = link.dataset.view;
@@ -533,23 +549,39 @@ async function refreshChrome() {
 
 // Projects.
 
+function workCount(n, kind, label) {
+  return h("span", { class: `count ${kind}${n ? "" : " zero"}`, title: label }, String(n));
+}
+
 function projectsView() {
-  const section = h("section", { class: "reading-column" }, h("h1", {}, "Projects"));
+  const section = h("section", {}, h("h1", {}, "Projects"));
   if (!state.projects.length) {
     section.append(empty("The state folder has no stores. Install MemConstruct in a repository, and start a task."));
     return section;
   }
-  section.append(h("ul", { class: "project-list", role: "list" }, state.projects.map((p) => {
-    const { candidate, active } = p.records;
-    return h("li", { class: "project-row" },
-      h("div", { class: "card-head" },
-        h("h2", {}, p.available ? h("a", { href: `#/${p.digest}/memories` }, projectLabel(p)) : p.name || "Store without a project"),
-        p.available ? h("span", { class: "muted" }, counted(active, "active memory", "active memories"),
-          candidate ? ` · ${candidate} to review` : null) : null),
-      p.root ? h("code", { class: "muted" }, p.root) : h("code", { class: "muted" }, p.digest),
-      p.problem ? h("p", { class: "muted" }, p.problem) : null);
-  })));
+  section.append(h("div", { class: "table-wrap" }, h("table", { class: "project-table stack" },
+    h("thead", {}, h("tr", {},
+      ...["Project", "To review", "Task verdicts", "Aliases", "Active", "Changed"].map((t) => h("th", { scope: "col" }, t)))),
+    h("tbody", {}, state.projects.map((p) => h("tr", {},
+      h("td", { "data-label": "Project" },
+        p.available ? h("a", { href: `#/${p.digest}/memories` }, projectLabel(p)) : h("strong", {}, p.name || "Store without a project"),
+        h("code", {}, p.root || p.digest),
+        p.problem ? h("p", { class: "muted" }, p.problem) : null),
+      h("td", { "data-label": "To review" }, workCount(p.records.candidate, "to-review", "Candidate memories to review")),
+      h("td", { "data-label": "Task verdicts" }, workCount(p.pending_verdicts, "to-judge", "Tasks that need a verdict")),
+      h("td", { "data-label": "Aliases" }, workCount(p.pending_aliases, "to-approve", "Alias proposals to approve")),
+      h("td", { "data-label": "Active", class: "n" }, String(p.records.active)),
+      h("td", { "data-label": "Changed", class: "n" }, changedLabel(p.changed))))))));
   return section;
+}
+
+// A time, not "5 min ago": the table repaints only when a store changes.
+function changedLabel(seconds) {
+  if (!seconds) { return "—"; }
+  const changed = new Date(seconds * 1000);
+  return changed.toDateString() === new Date().toDateString()
+    ? changed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : changed.toLocaleDateString();
 }
 
 // The header and the tabs of the Memories page.
@@ -2891,7 +2923,17 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#theme-select").addEventListener("change", (event) => applyTheme(event.target.value));
   $("#project-select").addEventListener("change", (event) => {
     const digest = event.target.value;
-    location.hash = `#/${digest}/${currentPage()}`;
+    if (digest === MORE_PROJECTS) {
+      state.allProjects = true;
+      paintProjectSwitcher(currentProject(), true);
+      try {
+        event.target.showPicker?.();
+      } catch {
+        // The browser opens the list only after a click of the user. The longer list shows at the next click.
+      }
+      return;
+    }
+    location.hash = digest ? `#/${digest}/${state.view === "projects" ? "memories" : currentPage()}` : "#/projects";
   });
   window.addEventListener("hashchange", () => render("h1"));
   render();

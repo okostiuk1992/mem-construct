@@ -297,11 +297,13 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 | Page | Contents |
 |---|---|
-| Projects | The repository name, path, and counts for active records and candidates. Select a project to open its Memories page. |
+| Projects | A table of the stores, the most recently changed first. Each row shows the repository, its active records, and one count for each kind of work. Amber counts candidates to review, pink counts tasks that need a verdict, and blue counts alias proposals. Select a project to open its Memories page. |
 | Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, with the recommendation of the judge, or with its proposed check. You can also edit the example or the domains, reject the candidate, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page opens **To review** if candidates wait, or **Active** otherwise. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
 | Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
+
+The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

@@ -109,11 +109,10 @@ SEARCH_MAX_CHARS = 200
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 ALIAS_DECISIONS_MAX = 200
 BENCHMARK_REPORT_PATH = "benchmark-report"
-# The page loads its fonts from Google Fonts, like docs/article.css. Without them,
-# the system fonts apply.
+# The page uses the system fonts, so it loads nothing from another site.
 PAGE_POLICY = (
     "default-src 'none'; script-src 'self'; connect-src 'self'; img-src 'self' data:; "
-    "style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; "
+    "style-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 )
 # The benchmark report runs in a sandbox with an opaque origin, so it cannot call the API.

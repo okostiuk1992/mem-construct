@@ -10,6 +10,7 @@ import sys
 import threading
 from contextlib import closing
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
@@ -121,6 +122,52 @@ class ProjectRecordTests(ProjectFixture):
         listed = {p["name"]: p for p in list_projects(self.base / "state")}
         self.assertEqual(listed["fresh"]["records"]["active"], 0)
         self.assertTrue(listed["fresh"]["available"])
+        self.assertEqual(listed["fresh"]["changed"], 0)
+
+    def test_a_write_moves_the_last_change(self) -> None:
+        folder = self.s.folder
+        before = describe_project(folder)["changed"]
+        self.assertGreater(before, 0)
+        old = before - 100
+        for path in folder.glob("store.sqlite3*"):
+            os.utime(path, (old, old))
+        self.assertEqual(describe_project(folder)["changed"], old)
+        self.s.start("later", "refund")
+        self.assertGreater(describe_project(folder)["changed"], old)
+
+    def test_an_empty_wal_file_is_not_a_change(self) -> None:
+        folder = self.s.folder
+        self.s.close()
+        wal = folder / "store.sqlite3-wal"
+        wal.unlink(missing_ok=True)
+        before = describe_project(folder)["changed"]
+        wal.touch()
+        os.utime(wal, (before + 100, before + 100))
+        self.assertEqual(describe_project(folder)["changed"], before)
+
+    def test_a_wal_file_that_disappears_is_not_an_error(self) -> None:
+        real_stat = Path.stat
+
+        def vanished(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+            if path.name.endswith("-wal"):
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", vanished):
+            self.assertGreater(describe_project(self.s.folder)["changed"], 0)
+
+    def test_an_unreadable_wal_file_is_a_problem_of_its_project(self) -> None:
+        real_stat = Path.stat
+
+        def refused(path: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+            if path.name.endswith("-wal"):
+                raise PermissionError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with patch.object(Path, "stat", refused):
+            project = describe_project(self.s.folder)
+        self.assertIn("Cannot read the store files", project["problem"])
+        self.assertEqual(project["changed"], 0)
 
     def test_a_moved_repository_is_not_available(self):
         moved = self.repo("moved")

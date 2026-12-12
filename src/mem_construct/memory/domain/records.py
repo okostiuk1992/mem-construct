@@ -83,6 +83,13 @@ def check_submission(text: str, evidence: str, kind: str, example: str | None) -
         )
 
 
+def check_shared_record(record: SharedRecord) -> None:
+    text, example = record["text"], record["example"]
+    check_submission(text, record["evidence"], record["kind"], example)
+    if text != text.strip() or (example is not None and example != example.strip()):
+        raise ValueError("Remove surrounding whitespace from the claim and example.")
+
+
 def checked_command(command: object) -> list[str]:
     """Validate a proposed check command. It runs without a shell."""
     if (

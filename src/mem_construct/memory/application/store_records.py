@@ -25,6 +25,7 @@ from mem_construct.memory.domain.records import (
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
+    check_shared_record,
     check_submission,
     checked_command,
     record_digest,
@@ -453,12 +454,7 @@ class RecordStore(TaskStore):
         unique: dict[str, SharedRecord] = {}
         for line, record in enumerate(records, 1):
             try:
-                check_submission(
-                    record["text"],
-                    record["evidence"],
-                    record["kind"],
-                    record["example"],
-                )
+                check_shared_record(record)
                 if record["scopes"] != scope_ids(self.nodes, record["scopes"]):
                     raise ValueError("Supply unique scope IDs in sorted order.")
             except ValueError as exc:

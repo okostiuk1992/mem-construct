@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, labels TEXT NOT NULL, mode
 CREATE TABLE IF NOT EXISTS record_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), value INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS record_imports(digest TEXT PRIMARY KEY,
  memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS record_imports_memory ON record_imports(memory);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  state TEXT NOT NULL, action TEXT NOT NULL, records TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(task,event));
@@ -114,6 +115,7 @@ CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
     + RECORD_DUPLICATES_SCHEMA
     + """
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
+CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
 CREATE TRIGGER IF NOT EXISTS index_new_example AFTER INSERT ON examples WHEN new.verified IS NOT NULL BEGIN

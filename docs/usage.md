@@ -200,7 +200,9 @@ memc inspect 9
 
 Check the claims, evidence, domains, and verified examples for private information before you share the file.
 The export excludes task history, verification proofs, commands, and local record IDs.
-Each JSON line contains the format version, a content ID, the claim, evidence, kind, domains, and an optional example.
+Use UTF-8 without a byte order mark. Omit blank lines.
+Keep the exported claims and examples free of leading and trailing whitespace.
+Each JSON line contains the format version, a content ID, the claim, evidence, kind, domains, and an example or `null`.
 The ID detects changes to the content. It does not authenticate the sender.
 
 Give the file to your teammate for the same project.
@@ -215,6 +217,7 @@ memc review
 The import reports new local IDs in `imported` and the number of duplicates in `skipped`.
 An invalid line or an unknown domain stops the entire import.
 New records remain candidates until local verification. Review each example as a proposal.
+An exact match with a local record counts as a duplicate, including a revision or a rejected candidate.
 A repeat import preserves local edits and rejections. Permanent deletion also removes the import history for that record.
 Changed content has a new ID and can create a separate candidate.
 Removing a line from the file leaves the local record unchanged.

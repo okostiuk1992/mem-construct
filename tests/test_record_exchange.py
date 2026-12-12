@@ -88,6 +88,8 @@ class RecordExchangeTests(ProjectFixture):
         for field in ("example", "proof", "task", "proposed_check"):
             self.assertIsNone(row[field])
         self.assertFalse(row["pinned"])
+        with patch("builtins.input", return_value="s"):
+            self.assertIn("Arrondir à zéro.", self.run_cli(self.target, "review"))
         store.start("test", "Refund", scopes=["r"])
         self.assertEqual(store.recall("test", "Arrondir", "before")["records"], [])
         store.edit(1, "verify", "Checked locally.", example="1.5 → 1")
@@ -112,6 +114,9 @@ class RecordExchangeTests(ProjectFixture):
         line = format_record(record).encode()
         for bad in (
             b"[]",
+            b"\xef\xbb\xbf" + line,
+            format_record({**record, "text": " Padded claim."}).encode(),
+            format_record({**record, "example": "Padded example. "}).encode(),
             b"\xff",
             b"",
             b'{"version":1,' + line[1:],
@@ -142,20 +147,38 @@ class RecordExchangeTests(ProjectFixture):
     def test_repeat_import_respects_rejection_of_a_matching_local_candidate(
         self,
     ) -> None:
-        memory = self.s.submit("old", "Round refunds.", "Billing test.", ["r"], "rule")[
-            "id"
-        ]
+        memory = self.s.submit(
+            "old", "Round refunds.", "Billing test.", ["s", "r"], "rule"
+        )["id"]
         self.s.edit(memory, "verify", "Confirmed.", example="1.5 → 1")
         records = self.s.export_records([memory])
         store = Store(self.target)
         store.start("local", "Refund")
         local = store.submit(
-            "local", "Round refunds.", "Billing test.", ["r"], "rule", "1.5 → 1"
+            "local", "Round refunds.", "Billing test.", ["r", "s"], "rule", "1.5 → 1"
         )["id"]
         self.assertEqual(store.import_records(records), {"imported": [], "skipped": 1})
         store.edit(local, "forget")
         self.assertEqual(store.import_records(records), {"imported": [], "skipped": 1})
         self.assertEqual(store.candidates(), [])
+
+    def test_store_rejects_padded_examples_before_import(self) -> None:
+        record = self.s.export_records([self.record("Claim.", "r")])[0]
+        record["example"] = " Padded."
+        store = Store(self.target)
+        with self.assertRaisesRegex(ValueError, "whitespace"):
+            store.import_records([record])
+        self.assertEqual(store.records(), [])
+
+    def test_import_receipts_have_a_deletion_index(self) -> None:
+        columns = self.s.db.execute(
+            "PRAGMA index_info(record_imports_memory)"
+        ).fetchall()
+        self.assertEqual([column[2] for column in columns], ["memory"])
+
+    def test_local_matches_have_a_claim_index(self) -> None:
+        columns = self.s.db.execute("PRAGMA index_info(memories_text)").fetchall()
+        self.assertEqual([column[2] for column in columns], ["text"])
 
     def test_import_survives_local_changes_and_old_store_upgrade(self) -> None:
         records = self.s.export_records([self.record("Share this.", "r")])

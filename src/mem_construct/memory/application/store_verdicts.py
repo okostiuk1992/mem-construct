@@ -2,10 +2,14 @@
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, TypedDict, cast
 
-from mem_construct.classification.infrastructure.catalog_files import catalog_version
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_version,
+    catalog_write_lock,
+)
 from mem_construct.memory.domain.tasks import (
     DomainReview,
     AssessmentContext,
@@ -522,13 +526,29 @@ class VerdictStore(SummaryStore):
         success: bool,
         evidence: str,
         uncached_tokens: int | None = None,
+        *,
+        draft_started: float | None = None,
+        domains: list[str] | None = None,
     ) -> dict[str, object]:
         if not evidence.strip() or type(success) is not bool:
             raise ValueError("Supply a verified verdict and evidence.")
         check_uncached_tokens(uncached_tokens)
 
-        with self.db:
+        if domains and draft_started is None:
+            raise ValueError("Select a summary draft before you confirm domains.")
+        head = self._task_head(task) if draft_started is not None else None
+        lock = catalog_write_lock(self.folder) if domains else nullcontext()
+        with lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if draft_started is not None:
+                if self.db.execute(
+                    """SELECT 1 FROM outcomes WHERE task=?
+                    UNION ALL SELECT 1 FROM proposed_outcomes
+                    WHERE task=? AND status='pending'""",
+                    (task, task),
+                ).fetchone():
+                    raise ValueError("The verdict changed. Reload the task.")
+                self._apply_summary_draft(task, draft_started, domains, head)
             self._write_cost(task, uncached_tokens)
             self._write_outcome(task, success, evidence)
 

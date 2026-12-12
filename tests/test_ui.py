@@ -255,8 +255,50 @@ class HandlerTests(ProjectFixture):
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
 
-    def test_summary_draft_apply_and_discard(self) -> None:
-        summary = {
+    def test_apply_summary_and_verdict_together(self) -> None:
+        run = self.s.claim_summary_draft("old")
+        suggestions = [{"id": "r", "reason": "Refunds changed."}]
+        self.s.save_summary_draft(
+            "old", run, self.refund_summary(), 0, None, suggestions
+        )
+        body = {
+            "task": "old",
+            "verdict": "pass",
+            "evidence": "UI checked.",
+            "draft_started": run,
+            "scopes": ["r"],
+        }
+
+        def submit(**extra: object) -> Response:
+            return self.api("POST", "tasks/outcome", {**body, **extra})
+
+        self.assertEqual(submit(draft_started=True).status, 400)
+        self.assertEqual(submit(draft_started=run + 1).status, 400)
+        self.assertEqual(submit(evidence="").status, 400)
+        self.assertEqual(submit(scopes=["s"]).status, 400)
+        self.assertIsNotNone(self.s.summary_draft("old"))
+        self.assertIsNone(self.s.task_summary("old"))
+        self.assertEqual(self.s.report()["outcomes"]["passed"], 0)
+
+        saved = submit().json()
+        self.assertEqual(saved["verdict"], {"success": True, "evidence": "UI checked."})
+        self.assertEqual(saved["confirmed_domains"], ["r"])
+        self.assertEqual(saved["summary"]["revision"], 1)
+        self.assertIsNone(saved["summary_draft"])
+        self.assertEqual(submit(verdict="fail").status, 400)
+        self.assertEqual(self.s.report()["outcomes"]["passed"], 1)
+
+    def test_combined_verdict_respects_a_new_proposal(self) -> None:
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, self.refund_summary(), 0, None, [])
+        self.s.propose_outcome("old", True, "Tests passed.")
+        with self.assertRaisesRegex(ValueError, "verdict changed"):
+            self.s.outcome("old", False, "UI checked.", draft_started=run)
+        self.assertIsNotNone(self.s.summary_draft("old"))
+        self.assertIsNone(self.s.task_summary("old"))
+
+    def refund_summary(self) -> dict[str, object]:
+        return {
             "title": "Fix the refund export",
             "goal": "Export each refund once.",
             "current_state": "Committed and pushed.",
@@ -265,6 +307,9 @@ class HandlerTests(ProjectFixture):
             "validation": [],
             "remaining": [],
         }
+
+    def test_summary_draft_apply_and_discard(self) -> None:
+        summary = self.refund_summary()
 
         def decide(action: str, started: object, **extra: object) -> Response:
             body = {"task": "old", "action": action, "started": started, **extra}

@@ -455,28 +455,34 @@ class SummaryStore(ReportStore):
         lock = catalog_write_lock(self.folder) if domains else nullcontext()
         with lock, self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            row = self.db.execute(
-                """DELETE FROM summary_drafts
-                WHERE task=? AND started=? AND status='ready' RETURNING *""",
-                (task, run),
-            ).fetchone()
-            if row is None:
-                raise ValueError(
-                    "This summary draft is no longer current. Review the current draft."
-                )
-            summary = self._write_task_summary(
-                task,
-                json.loads(row["proposal"]),
-                row["covered_turn"],
-                row["base_revision"],
-                head,
+            return self._apply_summary_draft(task, run, domains, head)
+
+    def _apply_summary_draft(
+        self, task: str, run: float, domains: list[str] | None, head: str | None
+    ) -> TaskSummary:
+        """Apply the draft inside the caller's transaction and catalog lock."""
+        row = self.db.execute(
+            """DELETE FROM summary_drafts
+            WHERE task=? AND started=? AND status='ready' RETURNING *""",
+            (task, run),
+        ).fetchone()
+        if row is None:
+            raise ValueError(
+                "This summary draft is no longer current. Review the current draft."
             )
-            if domains:
-                suggestions = json.loads(row["domain_suggestions"] or "[]")
-                if set(domains) - {item["id"] for item in suggestions}:
-                    raise ValueError("Select only domains from this summary draft.")
-                self._write_task_domains(task, domains)
-            return summary
+        summary = self._write_task_summary(
+            task,
+            json.loads(row["proposal"]),
+            row["covered_turn"],
+            row["base_revision"],
+            head,
+        )
+        if domains:
+            suggestions = json.loads(row["domain_suggestions"] or "[]")
+            if set(domains) - {item["id"] for item in suggestions}:
+                raise ValueError("Select only domains from this summary draft.")
+            self._write_task_domains(task, domains)
+        return summary
 
     def discard_summary_draft(self, task: str, run: float) -> None:
         """Delete the draft of a run. A later run of the task stays."""

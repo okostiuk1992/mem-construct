@@ -2072,10 +2072,17 @@ async function tasksView(linkedTask) {
     return h("div", { class: "actions task-bulk-actions" }, toggleAll, remove);
   }
 
-  async function load(taskId) {
+  async function load(taskId, completed) {
     const request = ++loadNumber;
     const [fetched] = await Promise.all([projectApi("tasks?visibility=all"), loadCatalog()]);
     if (run !== state.renderCount || request !== loadNumber) { return; }
+    const advance = completed && state.taskFilter === "needs" && state.openTask === completed;
+    if (advance) {
+      const index = tasks.findIndex(task => task.id === completed);
+      const pending = new Set(fetched.filter(needsVerdict).map(task => task.id));
+      const next = tasks.slice(index + 1).find(task => pending.has(task.id));
+      state.openTask = next?.id ?? pending.values().next().value ?? null;
+    }
     tasks = fetched;
     if (openMemories && !tasks.some(task => task.id === openMemories.task)) { openMemories = undefined; }
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
@@ -2092,6 +2099,11 @@ async function tasksView(linkedTask) {
       }
     }
     paint();
+    if (advance && state.openTask) {
+      const toggle = document.getElementById(`task-toggle-${encodeURIComponent(state.openTask)}`);
+      toggle?.focus({ preventScroll: true });
+      toggle?.closest("tr")?.scrollIntoView({ block: "start" });
+    }
   }
   state.repaintDomains.task = paint;
   await load(linkedTask);
@@ -2440,11 +2452,12 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
 function taskDetail(task, reload, taskMemories = producedMemories) {
   const proposal = pendingProposal(task);
   const stale = proposal?.stale;
-  const verdict = verdictForm(task, reload);
+  const choices = draftChoices(task);
+  const verdict = verdictForm(task, reload, choices);
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
     taskSummary(task),
-    summaryDraft(task, reload),
+    summaryDraft(task, reload, choices),
     taskActions(task, reload),
     stale ? verdict : null,
     proposal || !history ? proposedVerdict(task) : null,
@@ -2578,16 +2591,39 @@ function taskSummary(task) {
 const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
   ["decisions", "Decisions"], ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"]];
 
-// A push can start a judge summary draft. It changes nothing until you apply it.
-function summaryDraft(task, reload) {
+function draftChoices(task) {
   const draft = task.summary_draft;
-  if (!draft) { return null; }
-  const choices = (draft.stale ? [] : draft.domain_suggestions || []).map(({ id, reason }) => ({
+  if (draft?.status !== "ready" || draft.stale) { return []; }
+  return (draft.domain_suggestions || []).map(({ id, reason }) => ({
     id, reason, box: h("input", { type: "checkbox", value: id }),
   }));
+}
+
+function selectedDomains(choices) {
+  return choices.filter(({ box }) => box.checked).map(({ id }) => id);
+}
+
+function selectAllDomains(choices) {
+  const all = h("input", { type: "checkbox", onchange: () => {
+    for (const { box } of choices) { box.checked = all.checked; }
+  } });
+  for (const { box } of choices) {
+    box.addEventListener("change", () => {
+      const count = selectedDomains(choices).length;
+      all.checked = count === choices.length;
+      all.indeterminate = count > 0 && !all.checked;
+    });
+  }
+  return h("label", { class: "check-option" }, all, "Select all");
+}
+
+// A push can start a judge summary draft. It changes nothing until you apply it.
+function summaryDraft(task, reload, choices = draftChoices(task)) {
+  const draft = task.summary_draft;
+  if (!draft) { return null; }
   const decide = (action) => (event) => act(event.currentTarget, async () => {
     const body = { task: task.id, action, started: draft.started };
-    const selected = choices.filter(({ box }) => box.checked).map(({ id }) => id);
+    const selected = selectedDomains(choices);
     if (action === "apply" && selected.length) { body.scopes = selected; }
     try {
       await projectApi("tasks/summary/draft", { body });
@@ -2616,7 +2652,8 @@ function summaryDraft(task, reload) {
       h("div", { class: "actions" }, discard));
   }
   const suggestions = draft.domain_suggestions?.length ? h("div", {},
-      h("h4", {}, "Suggested domains"),
+      h("div", { class: "card-head" }, h("h4", {}, "Suggested domains"),
+        choices.length > 1 ? selectAllDomains(choices) : null),
       draft.stale
         ? h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
           h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
@@ -2823,7 +2860,7 @@ function verdictHistory(task) {
 
 // One set of verdict buttons. A pending proposal gets a decision. Without it, you
 // record the verdict yourself.
-function verdictForm(task, reload) {
+function verdictForm(task, reload, choices = []) {
   const proposal = pendingProposal(task);
   const short = task.id.slice(0, 8);
   const evidence = textField(
@@ -2837,11 +2874,22 @@ function verdictForm(task, reload) {
     evidence.input.focus();
     throw new Error("Enter evidence or select UI checked.");
   };
-  const record = (verdict) => (event) => act(event.currentTarget, async () => {
-    await projectApi("tasks/outcome", { body: { task: task.id, verdict, evidence: ownEvidence() } });
+  const record = (verdict, applyDraft = false) => (event) => act(event.currentTarget, async () => {
+    const body = { task: task.id, verdict, evidence: ownEvidence() };
+    if (applyDraft) {
+      body.draft_started = task.summary_draft.started;
+      body.scopes = selectedDomains(choices);
+    }
+    try {
+      await projectApi("tasks/outcome", { body });
+    } catch (error) {
+      if (error.recover !== "regenerate") { throw error; }
+      say(error.message, true);
+      return reload();
+    }
     say(`Task ${short} has the verdict ${verdict}.`);
     refreshChrome();
-    return reload();
+    return reload(undefined, task.id);
   });
   const decide = (decision) => (event) => act(event.currentTarget, async () => {
     const proof = decision === "change" ? ownEvidence() : evidence.input.value;
@@ -2855,7 +2903,7 @@ function verdictForm(task, reload) {
     }
     say(`You chose ${decision} for the proposed verdict of task ${short}.`);
     refreshChrome();
-    return reload();
+    return reload(undefined, decision === "reject" ? undefined : task.id);
   });
   if (proposal?.stale) {
     const unavailable = proposal.snapshot_unavailable;
@@ -2896,6 +2944,12 @@ function verdictForm(task, reload) {
       h("button", { type: "button", onclick: record("pass") }, "Pass"),
       h("button", { type: "button", onclick: record("fail") }, "Fail"),
     ];
+    if (task.summary_draft?.status === "ready" && !task.summary_draft.stale) {
+      buttons.push(
+        h("button", { type: "button", class: "primary", onclick: record("pass", true) }, "Apply draft & pass"),
+        h("button", { type: "button", onclick: record("fail", true) }, "Apply draft & fail"),
+      );
+    }
   }
   return h("div", { class: "verdict-form" },
     h("div", {},

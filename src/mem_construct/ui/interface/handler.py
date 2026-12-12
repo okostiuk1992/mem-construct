@@ -774,11 +774,25 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST, "Give evidence: what you checked."
             )
 
+        started = body.get("draft_started")
+        if "draft_started" in body and (
+            isinstance(started, bool) or not isinstance(started, (int, float))
+        ):
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give the draft start time.")
+        domains = scopes_value(body) if body.get("scopes", []) != [] else []
+
         with self.server.open_store(digest, vectors=False) as store:
             if not any(item["id"] == task for item in store.task_list()):
                 raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
             cost = host_uncached_tokens(store, task)
-            store.outcome(task, verdict == "pass", evidence, cost)
+            store.outcome(
+                task,
+                verdict == "pass",
+                evidence,
+                cost,
+                draft_started=started,
+                domains=domains,
+            )
             return next(item for item in store.task_list() if item["id"] == task)
 
     def dismiss_task(self, digest: str, body: dict) -> TaskListItem:

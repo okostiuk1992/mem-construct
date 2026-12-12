@@ -101,7 +101,10 @@ memc ui
 5. On **Metrics**, read the counts of the store and the pass rate of each memory.
 
 The UI calls a record a memory. The CLI and the store use the word record.
-**Memories** opens **To review** if candidates wait, or **Active** otherwise.
+On **Projects**, select a colored count to open the corresponding queue.
+By default, **Memories** opens **To review** if candidates wait, or **Active** otherwise.
+The app saves your memory tab, task view, and filter selections in each project’s local `ui-preferences.json` file.
+It remembers search text only while the page stays open. Direct links open their targets without replacing your preferences.
 
 On **To review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
 A recommendation never activates a memory. You decide whether to accept it. You can request another review after any recommendation.
@@ -130,8 +133,9 @@ Select **Clear filter** or **All** to show every record again. Changing the doma
 Select **Revalidate** in the notice to revalidate up to 20 of those records at once.
 To choose the records yourself, select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
 The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
-Select **Review** on a row to compare the current and the suggested domains. **Apply suggested domains** changes the domains of the record, so lookups recall it for those domains.
-**Keep current domains** keeps the domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
+Compare the suggested domains with the current domains on the row. Select **Review** to see the reasons.
+Select **Apply suggested** to change the domains that lookups use for the record.
+**Keep current** confirms the existing domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
 In the table, the counts of **Active**, **Archived**, and **All** follow the search, kind, and domain filters. **To review** counts all candidates.
 Select **Archive** to move a record to **Archived** without deleting it. The API operation remains `forget`.
 **Restore** returns an archived record to **Active**. **Restore as candidate** returns an archived candidate or a superseded record to **To review**.
@@ -253,8 +257,8 @@ Select **Revalidate domains**. The judge suggests the domains of each task in th
 The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
 Each task row shows the result. When the judge agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
 The store keeps each difference and each judge failure until you decide, so a reload keeps them.
-When the judge suggests other domains, select **Review** on the row. The dialog shows the current and the suggested domains.
-Select **Apply suggested domains** or **Keep current domains**. Keep confirms confirmed domains for the current catalog. It does not change lookup labels.
+The row shows any differences. Select **Apply suggested** or **Keep current** on the row.
+Select **Review** to read the reasons. **Keep current** confirms existing task domains for the current catalog and preserves lookup labels.
 Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
 A later run skips each task where the judge failed, and **Select all** and **Revalidate** leave it out.
 Its row shows the error. Select **Check again** on the row to run the judge for that task again.
@@ -342,7 +346,7 @@ memc outcome TASK pass 'All settlement checks passed.'
 
 ### Task and review history
 
-Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+By default, Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
 Select **Review draft** on a task row to go directly to its ready draft.
 For a current proposal, the row shows the judge’s reason or evidence. Run any listed check before you confirm.
 **Confirm pass** or **Confirm fail** records the verdict with the judge’s evidence.
@@ -355,7 +359,8 @@ If you leave the evidence field empty, the app records “UI checked.” as evid
 For a ready draft without a verdict or pending proposal, select **Apply draft & pass** or **Apply draft & fail**.
 The app saves the summary, selected domains, and verdict together. **Pass** and **Fail** alone leave the draft unchanged.
 After you record a verdict, **Needs a verdict** opens the next pending task. After the last task, it returns to the first pending task.
-Under **Proposed memories**, expand a claim to verify or reject it on the task page.
+Under **Proposed memories**, the first pending memory opens automatically.
+After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 You can record the verdict while memories are pending. Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
 **Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.

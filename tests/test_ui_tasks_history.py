@@ -10,6 +10,52 @@ import test_ui_records_history
 class TasksHistoryFrontendTests(unittest.TestCase):
     run_frontend = test_ui_records_history.RecordsHistoryFrontendTests.run_frontend
 
+    def test_project_badges_open_the_corresponding_queues(self) -> None:
+        self.run_frontend(r"""
+const digest="a".repeat(64);
+context.digest=digest;
+const page=vm.runInContext(`
+const project={digest,available:true,name:"Repo",records:{candidate:2,active:3},pending_aliases:1,pending_verdicts:4,changed:1};
+state.projects=[project,{...project,digest:"blocked",available:false}];
+projectsView()`,context);
+const links=nodes(page).filter(n=>n.tag==="a"&&n.attrs["aria-label"]);
+assert.deepEqual(links.map(n=>n.attrs.href),["review","tasks?filter=needs","aliases"].map(path=>"#/"+digest+"/"+path));
+context.location.hash=links[1].attrs.href;
+vm.runInContext('state.preferences={taskFilter:"dismissed"}; restoreView(parseHash())',context);
+assert.equal(vm.runInContext("state.taskFilter",context),"needs");
+context.location.hash="#/"+digest+"/tasks";
+vm.runInContext("restoreView(parseHash())",context);
+assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
+""")
+
+    def test_inline_review_opens_the_first_pending_memory_and_advances_on_rejection(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+const field=textField;
+textField=(...args)=>{const entry=field(...args);entry.input.setSelectionRange=()=>{};return entry;};
+state.catalog={domains:[]};
+projectApi=async path=>{
+  if(path.startsWith("tasks/produced"))return [1,2,3,4].map(id=>({
+    id,status:id%2?"active":"candidate",preview:"Claim "+id
+  }));
+  if(path==="records/2/review")return {id:2,status:"candidate",kind:"fact",text:"Claim",preview:"Claim 2",scopes:"[]"};
+  if(path==="records/2/forget")return {id:2,status:"forgotten"};
+  throw Error(path);
+};`,context);
+const section=context.producedMemories("task");
+await new Promise(resolve=>setImmediate(resolve));
+const [first,next]=nodes(section).filter(n=>n.tag==="details");
+assert.equal(first.open,true);
+assert.ok(!next.open);
+await first.listeners.toggle();
+const reject=nodes(first).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
+await reject.attrs.onclick({currentTarget:reject});
+assert.equal(next.open,true);
+assert.match(text(section),/Proposed memories \(1\)/);
+""")
+
     def test_task_views_show_pending_current_and_dismissed_tasks(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
@@ -253,6 +299,13 @@ await nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested 
 assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
 assert.equal(dialog.closed,true);
 assert.equal(context.reloads,2);
+assert.match(text(differs),/Suggested:\s+Training/);
+const apply=nodes(differs).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested");
+let stopped=false;
+await apply.attrs.onclick({currentTarget:apply,stopPropagation(){stopped=true;}});
+assert.equal(stopped,true);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
+assert.equal(context.reloads,3);
 
 calls.length=0;
 await nodes(row("broken")).find(n=>n.tag==="button"&&text(n).trim()==="Check again").attrs.onclick({stopPropagation(){}});
@@ -542,7 +595,7 @@ const task=await vm.runInContext('tasksView("task")',context);
 await new Promise(resolve=>setImmediate(resolve));
 const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim()===label);
 const disclosure=nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #7"));
-disclosure.open=true;
+assert.equal(disclosure.open,true);
 await disclosure.listeners.toggle();
 await findButton("Ask Codex").attrs.onclick();
 assert.match(text(disclosure),/Review memory #7: Improved claim/);
@@ -573,6 +626,7 @@ assert.match(text(task),/Proposed memories \(1\)/);
 assert.match(text(task),/Memory #7\s+Verified\s+Improved claim/);
 assert.match(text(task),/Memory #9\s+Superseded/);
 assert.match(text(task),/Review memory #8: Leave this claim pending/);
+assert.equal(nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #8")).open,true);
 assert.match(text(task),/Task verdict\s+pass/);
 """)
 

@@ -247,7 +247,7 @@ tr.open td { background: var(--ours-soft); }
 tr.detail > td { background: var(--sheet); padding: 16px; }
 .detail-content { display: grid; gap: 14px; }
 .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-block-start: 4px; }
-.task-quick button { padding: 4px 8px; font-size: 0.85rem; }
+.task-quick button, .domain-result button { padding: 4px 8px; font-size: 0.85rem; }
 .task-proposal { max-width: 46ch; overflow-wrap: anywhere; }
 .task-proposal p { margin: 6px 0 0; font-size: 0.9rem; }
 .row-expand { padding: 2px 7px; color: var(--ours); font-size: 0.85rem; }
@@ -335,6 +335,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 }
 
 /* The project table of the Projects page. */
+.project-table a.count { min-width: 28px; line-height: 24px; text-decoration: none; }
+.project-table a.count:hover { text-decoration: underline; }
 .project-table td:first-child a { font-weight: 600; text-decoration: none; color: var(--ink); }
 .project-table td:first-child a:hover { text-decoration: underline; }
 .project-table code { display: block; font-size: 0.8rem; color: var(--muted); }

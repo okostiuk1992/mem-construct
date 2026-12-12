@@ -1,9 +1,12 @@
 """Describe the store folders on this machine for the web UI."""
 
+import json
 import sqlite3
 from pathlib import Path
-from typing import TypedDict
+from typing import TypedDict, cast
 
+from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
+from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_DIGEST,
@@ -12,9 +15,53 @@ from mem_construct.workspace.infrastructure.project import (
     store_digest,
 )
 from mem_construct.memory.domain.records import (
+    KINDS,
     STATUSES,
 )
 from mem_construct.memory.infrastructure.database import store_summary
+
+
+class ViewPreferences(TypedDict, total=False):
+    memoryTab: str
+    taskFilter: str
+    status: str
+    kind: str
+    domain: str
+    issue: str
+
+
+VIEW_OPTIONS = {
+    "memoryTab": ("active", "review", "archived", "all"),
+    "taskFilter": ("needs", "all", "dismissed"),
+    "status": ("", *STATUSES),
+    "kind": ("", *KINDS),
+    "issue": ("", "missing", "changed"),
+}
+
+
+def checked_preferences(data: object) -> ViewPreferences:
+    if not isinstance(data, dict):
+        raise ValueError("Supply the view preferences as an object.")
+    for key, value in data.items():
+        if key == "domain":
+            if not isinstance(value, str) or len(value) > DOMAIN_FIELD_LIMITS["id"]:
+                raise ValueError("Supply a valid domain ID or an empty string.")
+        elif key not in VIEW_OPTIONS or value not in VIEW_OPTIONS[key]:
+            raise ValueError("The view preferences contain an invalid option.")
+    return cast(ViewPreferences, data)
+
+
+def view_preferences(folder: Path, changes: dict | None) -> ViewPreferences:
+    """Read or update the operator's view preferences under the project store lock."""
+    path = folder / "ui-preferences.json"
+    try:
+        saved = checked_preferences(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        saved = ViewPreferences()
+    if changes is not None:
+        saved.update(checked_preferences(changes))
+        atomic(path, json.dumps(saved))
+    return saved
 
 
 class Project(TypedDict):

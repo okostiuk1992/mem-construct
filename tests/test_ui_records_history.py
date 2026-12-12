@@ -111,6 +111,7 @@ recordTable=(rows,reload,paint,onSaved)=>{
 `,context);
 const view=await vm.runInContext("recordsView()",context);
 view.isConnected=true;
+assert.match(text(view),/food \(removed\)/);
 context.onSaved({id:7,status:"active",scopes:'["food","training"]'},context.rows[0]);
 assert.equal(context.rows[0].scopes,'["food","training"]');
 context.onSaved({id:7,status:"active",scopes:'["training"]'},context.rows[0]);
@@ -202,6 +203,9 @@ nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclic
 assert.match(text(context.dialog),/Codex found no catalog domain for this memory\./);
 await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["records/2/domains/keep",{}]);
+const keep=nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Keep current");
+await keep.attrs.onclick({currentTarget:keep,stopPropagation(){}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),["records/2/domains/keep",{}]);
 """)
 
     def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
@@ -364,6 +368,35 @@ save=context.onSaved(saved,old);
 assert.equal(pending.length,5);
 pending[4]([saved]); await save; await flush();
 assert.equal(context.rows[0].scopes,saved.scopes);
+""")
+
+    def test_memory_view_remembers_explicit_choices_without_saving_search_text(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const writes=[];context.writes=writes;
+vm.runInContext(`
+state.preferences={};
+loadCatalog=async()=>({domains:[{id:"food",name:"Food"}],kinds:["fact"]});
+projectApi=async(path,options,digest)=>{
+  if(path==="preferences"){writes.push([digest,options.body]);return {};}
+  return [];
+};`,context);
+const view=await context.recordsView();
+const archived=nodes(view).find(n=>n.textContent==="Archived (0)");
+archived.attrs.onclick();
+const select=nodes(view).find(n=>n.tag==="label"&&text(n).trim().startsWith("Domain ")).children[1];
+select.value="food";select.listeners.change();
+const search=nodes(view).find(n=>n.attrs.type==="search");
+search.value="private";search.listeners.input();
+await vm.runInContext("preferenceWrites",context);
+assert.deepEqual(JSON.parse(JSON.stringify(writes)),[
+  ["project",{memoryTab:"archived",status:"",issue:""}],["project",{domain:"food"}]
+]);
+vm.runInContext('state.filters={};state.recordTab="active";restoreView({view:"memories"})',context);
+assert.equal(vm.runInContext("state.recordTab",context),"archived");
+assert.equal(vm.runInContext("state.filters.domain",context),"food");
+assert.equal(vm.runInContext("state.filters.q",context),"private");
 """)
 
     def test_memory_tabs_counts_and_related_memory_navigation(self) -> None:

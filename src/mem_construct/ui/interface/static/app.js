@@ -21,6 +21,7 @@ const state = {
   recordTab: "active",
   openTask: null,
   taskFilter: "needs",
+  preferences: null,
   // issue: show only the records with this domain issue, "missing" or "changed".
   filters: { status: "", kind: "", domain: "", q: "", issue: null },
   renderCount: 0,
@@ -467,6 +468,32 @@ function updateChrome() {
   state.repaintMemoryTabs?.();
 }
 
+// Save explicit choices in order. Links can temporarily override them.
+let preferenceWrites = Promise.resolve();
+const searches = new Map();
+
+function rememberView(changes) {
+  if (!state.preferences) { return; }
+  const digest = state.digest;
+  Object.assign(state.preferences, changes);
+  preferenceWrites = preferenceWrites.then(() => projectApi("preferences", { body: changes }, digest))
+    .catch(error => {
+      if (state.digest === digest) { say(`Could not save your view. ${error.message}`, true); }
+    });
+}
+
+function restoreView(route) {
+  const saved = state.preferences || {};
+  if (route.view === "tasks") {
+    state.taskFilter = route.needs ? "needs" : saved.taskFilter || "needs";
+  }
+  if (route.view === "memories" || route.view === "records") {
+    state.recordTab = saved.memoryTab && saved.memoryTab !== "review" ? saved.memoryTab : "active";
+    state.filters = { status: saved.status || "", kind: saved.kind || "", domain: saved.domain || "",
+      q: searches.get(state.digest) || "", issue: saved.issue || null };
+  }
+}
+
 function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?", 2);
   const parts = path.split("/").filter(Boolean);
@@ -476,7 +503,7 @@ function parseHash() {
     const task = view === "tasks" ? params.get("task") : null;
     const recordId = view === "records" || view === "review" ? params.get("record") : null;
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
-    return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
+    return { digest: parts[0], view, task, needs: params.get("filter") === "needs", record: Number.isSafeInteger(record) ? record : null };
   }
   return { digest: null, view: "projects" };
 }
@@ -500,6 +527,7 @@ async function render(focus, live = false) {
     state.catalog = null;
     // The judge agent, Codex or Claude, comes from MEMORY_JUDGE_PROVIDER in the project settings.
     state.judge = null;
+    state.preferences = null;
     state.skipped = new Set();
     state.openRecord = null;
     state.openTask = null;
@@ -515,9 +543,24 @@ async function render(focus, live = false) {
     // The page shows this data. A poll can replace state.projects before the page paints.
     const projects = state.projects;
     const project = currentProject();
+    if (project?.available && state.view !== "projects" && !live) {
+      if (!state.preferences) {
+        await preferenceWrites;
+        if (run !== state.renderCount) { return; }
+        try {
+          const saved = await projectApi("preferences");
+          if (run !== state.renderCount) { return; }
+          state.preferences = saved;
+        } catch (error) {
+          if (run !== state.renderCount) { return; }
+          say(`Could not load your view. ${error.message}`, true);
+        }
+      }
+      restoreView(route);
+    }
     if (state.view === "memories" && project?.available) {
-      state.view = project.records.candidate ? "review" : "records";
-      state.recordTab = "active";
+      const tab = state.preferences?.memoryTab || (project.records.candidate ? "review" : "active");
+      state.view = tab === "review" ? "review" : "records";
       window.history.replaceState(window.history.state, "", `#/${state.digest}/${state.view}`);
     }
     updateChrome();
@@ -697,8 +740,11 @@ async function refreshChrome() {
 
 // Projects.
 
-function workCount(n, kind, label) {
-  return h("span", { class: `count ${kind}${n ? "" : " zero"}`, title: label }, String(n));
+function workCount(project, view, n, kind, label) {
+  const attrs = { class: `count ${kind}${n ? "" : " zero"}`, title: label };
+  if (!project.available || !n) { return h("span", attrs, String(n)); }
+  return h("a", { ...attrs, href: `#/${project.digest}/${view}`,
+    "aria-label": `${projectLabel(project)} · ${label} (${n})` }, String(n));
 }
 
 function projectsView() {
@@ -715,9 +761,9 @@ function projectsView() {
         p.available ? h("a", { href: `#/${p.digest}/memories` }, projectLabel(p)) : h("strong", {}, p.name || "Store without a project"),
         h("code", {}, p.root || p.digest),
         p.problem ? h("p", { class: "muted" }, p.problem) : null),
-      h("td", { "data-label": "To review" }, workCount(p.records.candidate, "to-review", "Candidate memories to review")),
-      h("td", { "data-label": "Task verdicts" }, workCount(p.pending_verdicts, "to-judge", "Tasks that need a verdict")),
-      h("td", { "data-label": "Aliases" }, workCount(p.pending_aliases, "to-approve", "Alias proposals to approve")),
+      h("td", { "data-label": "To review" }, workCount(p, "review", p.records.candidate, "to-review", "Candidate memories to review")),
+      h("td", { "data-label": "Task verdicts" }, workCount(p, "tasks?filter=needs", p.pending_verdicts, "to-judge", "Tasks that need a verdict")),
+      h("td", { "data-label": "Aliases" }, workCount(p, "aliases", p.pending_aliases, "to-approve", "Alias proposals to approve")),
       h("td", { "data-label": "Active", class: "n" }, String(p.records.active)),
       h("td", { "data-label": "Changed", class: "n" }, changedLabel(p.changed))))))));
   return section;
@@ -752,7 +798,11 @@ function inMemoryTab(status, tab) {
 }
 
 function memoryTabs(select) {
-  const buttons = MEMORY_TABS.map(([tab]) => h("button", { type: "button", onclick: () => select(tab) }));
+  const buttons = MEMORY_TABS.map(([tab]) => h("button", { type: "button", onclick: () => {
+    select(tab);
+    rememberView(tab === "review" ? { memoryTab: tab }
+      : { memoryTab: tab, status: state.filters.status, issue: state.filters.issue || "" });
+  } }));
   return {
     node: h("div", { class: "record-views", role: "group", "aria-label": "Memory views" }, buttons),
     paint(current, count) {
@@ -1273,10 +1323,19 @@ async function recordsView(linkedRecord) {
     statusSelect.replaceChildren(h("option", { value: "" }, "All statuses"), ...statuses.map(status => h("option", { value: status }, recordStatusLabel(status))));
     statusSelect.value = state.filters.status;
   };
-  statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; paintRows(); });
+  statusSelect.addEventListener("change", () => {
+    state.filters.status = statusSelect.value;
+    rememberView({ status: statusSelect.value });
+    paintRows();
+  });
   const issueSelect = h("select", {});
   const issueFilter = h("label", { hidden: true }, h("span", {}, "Domain status"), issueSelect);
-  issueSelect.addEventListener("change", () => { state.filters.issue = issueSelect.value || null; paintRows(); });
+  function filterIssue(issue) {
+    state.filters.issue = issue || null;
+    rememberView({ issue: issue || "" });
+    paintRows();
+  }
+  issueSelect.addEventListener("change", () => filterIssue(issueSelect.value));
   // The options count the shown rows of each issue. An option stays while it is selected.
   const updateIssueOptions = (current) => {
     const options = DOMAIN_ISSUES.map(([issue, label]) => [issue, label, current.filter((record) => recordDomainIssue(record) === issue).length])
@@ -1300,7 +1359,11 @@ async function recordsView(linkedRecord) {
   const select = (label, key, options) => {
     const node = h("select", {}, h("option", { value: "" }, "All"), options.map(([value, text]) => h("option", { value }, text)));
     node.value = state.filters[key];
-    node.addEventListener("change", () => { state.filters[key] = node.value; loadTable(); });
+    node.addEventListener("change", () => {
+      state.filters[key] = node.value;
+      rememberView({ [key]: node.value });
+      loadTable();
+    });
     return h("label", {}, h("span", {}, label), node);
   };
   const search = h("input", { type: "search", placeholder: "Claim, evidence, proof, or example" });
@@ -1309,6 +1372,7 @@ async function recordsView(linkedRecord) {
   search.addEventListener("input", () => {
     // Keep the query at once, so a repaint before the request keeps it too.
     state.filters.q = search.value.trim();
+    searches.set(state.digest, state.filters.q);
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!search.isConnected) { return; }
@@ -1316,6 +1380,9 @@ async function recordsView(linkedRecord) {
     }, 250);
   });
   const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
+  if (state.filters.domain && !domainOptions.some(([id]) => id === state.filters.domain)) {
+    domainOptions.push([state.filters.domain, `${state.filters.domain} (removed)`]);
+  }
   section.append(tabs.node,
     h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search"), search),
@@ -1412,14 +1479,14 @@ async function recordsView(linkedRecord) {
           ? `Showing ${counted(shown.length, "memory that names", "memories that name")} a removed domain.`
           : `Showing ${counted(shown.length, "memory", "memories")} with domains from an older catalog.`),
         h("div", { class: "actions" }, revalidateNowButton(RECORD_DOMAINS, shown, revalidate, loadTable),
-          h("button", { type: "button", class: "quiet", onclick: () => { state.filters.issue = null; paintRows(); } }, "Clear filter")));
+          h("button", { type: "button", class: "quiet", onclick: () => filterIssue(null) }, "Clear filter")));
     }
     const missing = withIssue("missing");
     // A removed domain stays counted, because it breaks recall. A judge failure leaves the older catalog uncounted, as on Tasks.
     const changed = withIssue("changed").filter((record) => !codexFailed(record));
     if (!missing.length && !changed.length) { return null; }
     const line = (issue, message) => h("div", { class: "actions" }, h("span", {}, message),
-      h("button", { type: "button", class: "quiet", onclick: () => { state.filters.issue = issue; paintRows(); } }, "Show them"));
+      h("button", { type: "button", class: "quiet", onclick: () => filterIssue(issue) }, "Show them"));
     return h("div", { class: "card inset" },
       missing.length ? line("missing", `${counted(missing.length, "memory names", "memories name")} a domain that the catalog no longer has. `
         + "A lookup of the new domains does not recall them.") : null,
@@ -2023,6 +2090,10 @@ async function tasksView(linkedTask) {
   const revalidate = new Set();
   const buttons = filters.map(([key, label]) => h("button", { type: "button", onclick: () => {
     state.taskFilter = key;
+    if (location.hash.includes("?") && parseHash().view === "tasks") {
+      window.history.replaceState(window.history.state, "", `#/${state.digest}/tasks`);
+    }
+    rememberView({ taskFilter: key });
     state.openTask = null;
     selected.clear();
     revalidate.clear();
@@ -2434,11 +2505,37 @@ function revalidationResult(subject, item, reload) {
       } }, "Check again"));
   }
   if (review?.status === "differs") {
-    return h("div", { class: "row-meta" }, tag(`${state.judge} suggests other domains`, "candidate"),
-      h("button", { type: "button", onclick: (event) => {
+    const digest = state.digest;
+    const suggested = review.suggestions.map(({ id }) => id);
+    const decide = (save, message) => event => {
+      event.stopPropagation();
+      return act(event.currentTarget, async () => {
+        for (const button of buttons) { button.disabled = true; }
+        try {
+          await save();
+          if (state.digest === digest) {
+            say(message);
+            await reload();
+          }
+        } finally {
+          for (const button of buttons) { button.disabled = false; }
+        }
+      });
+    };
+    const buttons = [
+      h("button", { type: "button", class: "primary",
+        onclick: decide(() => subject.apply(digest, item, suggested), "The suggested domains were saved.") }, "Apply suggested"),
+      h("button", { type: "button",
+        onclick: decide(() => subject.keep(digest, item), "The current domains were kept.") }, "Keep current"),
+      h("button", { type: "button", class: "quiet", onclick: (event) => {
         event.stopPropagation();
         domainSuggestionDialog(subject, item, reload, event.currentTarget);
-      } }, "Review"));
+      } }, "Review"),
+    ];
+    return h("div", { class: "domain-result" },
+      h("div", { class: "row-meta" }, tag(`${state.judge} suggests other domains`, "candidate")),
+      h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
+      h("div", { class: "row-meta" }, buttons));
   }
   return job?.agrees.has(item.id) ? h("div", { class: "row-meta muted" }, `${state.judge} agrees`) : null;
 }
@@ -2538,6 +2635,12 @@ function producedMemories(task) {
     };
     updateHeading();
     const rows = new Map();
+    const disclosures = new Map();
+    const openNext = (after = -1) => {
+      const next = records.find((record, index) => index > after && record.status === "candidate")
+        || records.find(record => record.status === "candidate");
+      if (next) { disclosures.get(next.id).open = true; }
+    };
     const resolved = (current) => {
       updateHeading();
       const source = records.find(record => record.id === current.revision_of);
@@ -2545,11 +2648,19 @@ function producedMemories(task) {
         source.status = "superseded";
         rows.get(source.id).replaceChildren(...producedMemoryLink(source));
       }
+      openNext(records.findIndex(record => record.id === current.id));
     };
     for (const record of records) {
-      rows.set(record.id, h("li", {}, record.status === "candidate" ? inlineCandidate(record, resolved) : producedMemoryLink(record)));
+      if (record.status === "candidate") {
+        const details = h("details", {});
+        disclosures.set(record.id, details);
+        rows.set(record.id, h("li", {}, inlineCandidate(record, resolved, details)));
+      } else {
+        rows.set(record.id, h("li", {}, producedMemoryLink(record)));
+      }
     }
     body.replaceChildren(h("ul", { class: "summary-list task-memories" }, [...rows.values()]));
+    openNext();
   }).catch(error => {
     body.replaceChildren(h("p", { role: "status" }, error.message));
   });
@@ -2561,11 +2672,11 @@ function producedMemoryLink(record) {
   return [recordReference(record.id), " ", tag(status, record.status), h("p", { class: "muted" }, record.preview)];
 }
 
-function inlineCandidate(record, resolved) {
+function inlineCandidate(record, resolved, details = h("details", {})) {
   const digest = state.digest;
   const summary = h("summary", {}, `Review memory #${record.id}: ${record.preview}`);
   const body = h("div", { class: "disclosure-body" });
-  const details = h("details", {}, summary, body);
+  details.append(summary, body);
   const row = h("div", {}, details);
   let loaded = false;
   const update = (current) => {

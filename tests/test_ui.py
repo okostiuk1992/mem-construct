@@ -835,6 +835,24 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         )
         self.assertEqual(blocked.status, 409)
 
+    def test_view_preferences_are_scoped_to_the_project(self) -> None:
+        self.assertEqual(self.api("GET", "preferences").json(), {})
+        memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}
+        self.assertEqual(self.api("POST", "preferences", memory).json(), memory)
+        self.assertEqual(
+            self.api("POST", "preferences", {"taskFilter": "all"}).status, 200
+        )
+        for bad in [{"q": "private text"}, {"domain": []}, {"memoryTab": "wrong"}]:
+            self.assertEqual(self.api("POST", "preferences", bad).status, 400)
+        self.assertEqual(
+            self.api("GET", "preferences").json(), {**memory, "taskFilter": "all"}
+        )
+        other = self.repo("other")
+        with closing(Store(other)) as store:
+            store.start("task", "Check the report.")
+        path = f"api/projects/{store_folder(other).name}/preferences"
+        self.assertEqual(self.request("GET", path).json(), {})
+
     def test_an_unknown_project_is_not_found(self):
         self.assertEqual(
             self.request("GET", f"api/projects/{'0' * 64}/records").status, 404

@@ -65,7 +65,11 @@ from mem_construct.memory.application.store_verdicts import (
 
 from typing import TYPE_CHECKING
 from mem_construct.ui.infrastructure.check_runs import run_command
-from mem_construct.ui.infrastructure.projects import Project, list_projects
+from mem_construct.ui.infrastructure.projects import (
+    Project,
+    list_projects,
+    view_preferences,
+)
 from mem_construct.ui.interface.requests import (
     HTTPProblem,
     choice_value,
@@ -244,6 +248,11 @@ class Handler(BaseHTTPRequestHandler):
         self, method: str, digest: str, parts: list[str], query: dict[str, str]
     ) -> None:
         get = method == "GET"
+        if parts == ["preferences"]:
+            changes = None if get else self.body()
+            with self.server.open_store(digest, vectors=False) as store:
+                preferences = view_preferences(store.folder, changes)
+            return self.send_json(HTTPStatus.OK, preferences)
         if parts == ["judge"] and get:
             return self.send_json(HTTPStatus.OK, self.judge_agent(digest))
         if parts == ["catalog"] and get:

@@ -2,7 +2,9 @@
 
 import json
 import os
+import select
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -10,7 +12,7 @@ import sys
 import threading
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
@@ -29,7 +31,8 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.application.store import Store
 from mem_construct.ui.infrastructure.projects import describe_project, list_projects
-from mem_construct.ui.interface.server import UIServer
+from mem_construct.ui.interface import server as server_module
+from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
 
 PASS = [sys.executable, "-c", "print('1 passed')"]
 FAIL = [sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"]
@@ -2862,26 +2865,87 @@ class CommandTests(ProjectFixture):
         self.assertEqual(Response(reply).status, 200)
         self.assertIn(b"<title>MemConstruct</title>", reply)
 
-    def test_memc_ui_stops_when_its_stdin_closes(self) -> None:
-        # The menu bar app keeps this pipe open. The kernel closes it when the app exits.
+    def start_with_a_lifeline(
+        self, stdin: int = subprocess.PIPE, path: str | None = None
+    ) -> subprocess.Popen[bytes]:
+        """Start memc ui as the menu bar app does: --no-browser and --stop-with-stdin."""
+        environment = dict(os.environ)
+        if path is not None:
+            environment["PATH"] = path
         process = subprocess.Popen(
             [sys.executable, "-m", "mem_construct.cli", "--project", str(self.root)]
             + ["ui", "--no-browser", "--stop-with-stdin"],
-            stdin=subprocess.PIPE,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            env=environment,
         )
-        assert process.stdin is not None and process.stdout is not None
+        assert process.stdout is not None and process.stderr is not None
         self.addCleanup(process.stderr.close)
         self.addCleanup(process.stdout.close)
-        self.addCleanup(process.stdin.close)
+        if process.stdin is not None:
+            self.addCleanup(process.stdin.close)
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
-        self.assertIn("http://127.0.0.1:", process.stdout.readline())
+        return process
+
+    def read_address(self, process: subprocess.Popen[bytes]) -> bytes:
+        """Read the address line, and fail after 30 s rather than wait forever."""
+        assert process.stdout is not None
+        ready, _, _ = select.select([process.stdout], [], [], 30)
+        self.assertTrue(ready, "memc ui printed no address")
+        return process.stdout.readline()
+
+    def test_memc_ui_stops_when_its_stdin_closes(self) -> None:
+        # The menu bar app keeps this pipe open. The kernel closes it when the app exits.
+        process = self.start_with_a_lifeline()
+        assert process.stdin is not None
+        self.assertIn(b"http://127.0.0.1:", self.read_address(process))
         self.assertIsNone(process.poll())
         process.stdin.close()
         self.assertEqual(process.wait(timeout=30), 0)
+
+    def test_memc_ui_with_a_lifeline_makes_no_git_call_at_start(self) -> None:
+        # A Git call that hangs would keep memc ui from its server and its stdin watcher.
+        fake = self.base / "fake-bin"
+        fake.mkdir()
+        called = self.base / "git-called"
+        (fake / "git").write_text(
+            f'#!/bin/sh\necho called > "{called}"\nexec sleep 30\n'
+        )
+        (fake / "git").chmod(0o755)
+        process = self.start_with_a_lifeline(
+            path=f"{fake}{os.pathsep}{os.environ['PATH']}"
+        )
+        assert process.stdin is not None
+        address = self.read_address(process)
+        self.assertTrue(
+            address.rstrip().endswith(b"#/projects") or b"#/" not in address
+        )
+        self.assertFalse(called.exists())
+        process.stdin.close()
+        self.assertEqual(process.wait(timeout=30), 0)
+
+    def test_memc_ui_with_a_lifeline_still_stops_on_sigterm(self) -> None:
+        # The menu bar app stops its server with SIGTERM when the user quits it.
+        process = self.start_with_a_lifeline()
+        self.assertIn(b"http://127.0.0.1:", self.read_address(process))
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(process.wait(timeout=10), -signal.SIGTERM)
+
+    def test_a_stdin_read_error_marks_the_failure_and_stops_the_server(self) -> None:
+        stopped = []
+        failed = threading.Event()
+
+        class Server:
+            def shutdown(self) -> None:
+                stopped.append(True)
+
+        with patch.object(server_module.os, "read", side_effect=OSError("read failed")):
+            with self.assertRaises(OSError):
+                stop_at_end_of_stdin(cast(UIServer, Server()), failed)
+        self.assertTrue(failed.is_set(), "serve returns status 1")
+        self.assertEqual(stopped, [True])
 
     def test_memc_ui_refuses_a_missing_report(self):
         run = subprocess.run(

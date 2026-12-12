@@ -231,7 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Stop when standard input closes. Use it with a pipe from a parent "
         "process, which keeps the pipe open while it runs. The server then stops "
-        "with the parent, also after a crash.",
+        "with the parent, also after a crash. The page opens on the project list.",
     )
 
     sub.add_parser(
@@ -434,14 +434,20 @@ def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     report = a.benchmark_report
     if report is not None and not report.expanduser().is_file():
         parser.error(f"The benchmark report {report} does not exist.")
-    try:
-        folder = store_folder(a.project)
-    except (OSError, subprocess.CalledProcessError):
-        folder = None
+    if a.stop_with_stdin and os.isatty(0):
+        parser.error("Use --stop-with-stdin with a pipe from a parent process.")
+    # A parent process, such as the menu bar app, starts the UI for all projects. It skips
+    # the Git call, which could hang before the server watches stdin.
+    folder = None
+    if not a.stop_with_stdin:
+        try:
+            folder = store_folder(a.project)
+        except (OSError, subprocess.CalledProcessError):
+            pass
     # Outside a repository with a store, the UI opens on the project list.
     digest = folder.name if folder and folder.is_dir() else None
 
-    serve(
+    status = serve(
         state_root(),
         port=a.port,
         open_browser=not a.no_browser,
@@ -449,6 +455,8 @@ def run_ui(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         digest=digest,
         stop_with_stdin=a.stop_with_stdin,
     )
+    if status:
+        sys.exit(status)
 
 
 def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:

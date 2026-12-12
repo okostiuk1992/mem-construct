@@ -325,18 +325,22 @@ class UIServer(ThreadingHTTPServer):
         return found
 
 
-def stop_at_end_of_stdin(server: UIServer) -> None:
+def stop_at_end_of_stdin(server: UIServer, failed: threading.Event) -> None:
     """Stop the server at the end of stdin.
 
-    The parent holds the write end of the stdin pipe. When the parent exits, also after
-    a crash, the kernel closes that end, and this read gets the end of the input.
+    The parent holds the write end of the stdin pipe. When the parent exits, the kernel
+    closes that end, also after a crash. Then the read gets the end of the input.
 
     An unbuffered read holds no lock of sys.stdin, so the interpreter can exit while
-    the read waits. A read error also stops the server, and its traceback shows.
+    the read waits. A read error also stops the server. The thread reports its
+    traceback, and serve returns status 1.
     """
     try:
         while os.read(0, STDIN_READ_SIZE):
             pass
+    except OSError:
+        failed.set()
+        raise
     finally:
         server.shutdown()
 
@@ -349,12 +353,17 @@ def serve(
     benchmark_report: Path | None = None,
     digest: str | None = None,
     stop_with_stdin: bool = False,
-) -> None:
-    """Serve the UI until the user stops it with Ctrl+C, or until stdin closes."""
+) -> int:
+    """Serve the UI until the user stops it with Ctrl+C, or until stdin closes.
+
+    Return the exit status: 1 after a read error of stdin, otherwise 0.
+    """
     server = UIServer(state, port=port, benchmark_report=benchmark_report)
+    # A shutdown() before serve_forever() makes it return at once.
+    stdin_failed = threading.Event()
     if stop_with_stdin:
         threading.Thread(
-            target=stop_at_end_of_stdin, args=(server,), daemon=True
+            target=stop_at_end_of_stdin, args=(server, stdin_failed), daemon=True
         ).start()
     url = server.url(digest)
     # The menu bar app in macos/MemConstructTray.swift reads the address from this line.
@@ -368,3 +377,4 @@ def serve(
         pass
     finally:
         server.server_close()
+    return 1 if stdin_failed.is_set() else 0

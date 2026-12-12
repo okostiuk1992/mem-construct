@@ -334,6 +334,7 @@ def serve(
     """Serve the UI until the user stops it with Ctrl+C."""
     server = UIServer(state, port=port, benchmark_report=benchmark_report)
     url = server.url(digest)
+    # The menu bar app in macos/MemConstructTray.swift reads the address from this line.
     print(f"MemConstruct UI: {url}", flush=True)
     print("The address holds the session token. Press Ctrl+C to stop.", flush=True)
     if open_browser:

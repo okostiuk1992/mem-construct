@@ -305,6 +305,10 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.
 
+### Menu bar app
+
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser` in the background and shows an icon in the menu bar. Next to the icon, a colored count shows each kind of work that waits, in the colors of the Projects page. The menu lists the projects with work. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.

@@ -8,7 +8,7 @@ EXTRAS ?=
 CONTAINER_RUN = HARNESS_UID=$$(id -u) HARNESS_GID=$$(id -g) docker compose run --build --rm harness
 
 .DEFAULT_GOAL := test
-.PHONY: setup venv lock lint typecheck pre-commit install-hooks test_unit test build dist docker-test
+.PHONY: setup venv lock lint typecheck pre-commit install-hooks test_unit test build dist docker-test tray
 
 setup: venv
 
@@ -42,6 +42,10 @@ build: dist
 
 dist:
 	$(POETRY) build
+
+# Build the menu bar app in /Applications, and start it now and at each login.
+tray:
+	macos/install.sh
 
 docker-test:
 	$(CONTAINER_RUN)

@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 from test_store import ProjectFixture
 
@@ -26,6 +27,7 @@ class SkillTests(ProjectFixture):
             env=env,
             capture_output=True,
             text=True,
+            timeout=60,
         )
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout.strip()
@@ -37,3 +39,31 @@ class SkillTests(ProjectFixture):
         result = json.loads(self.shell(submit.replace("TASK_ID", task)))
         self.assertEqual(result["status"], "candidate")
         self.assertEqual(self.s.inspect(result["id"])["task"], task)
+
+    def test_setup_keeps_the_worker_out_of_the_install_block(self) -> None:
+        skill = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
+        install = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)[0]
+        self.assertNotIn("mem-construct worker", install)
+
+    def test_recall_uses_the_started_task_and_stops_on_failure(self) -> None:
+        skill = (SKILLS / "mem-construct-recall" / "SKILL.md").read_text()
+        (script,) = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        output = self.shell(script + '\nprintf "%s\\n" "$task"').splitlines()
+        result = json.loads(output[-2])
+        self.assertEqual(result["task"], output[-1])
+        self.assertIsInstance(result["records"], list)
+        failure = 'set +e\nmemc() { echo "$1"; return 1; }\n'
+        self.assertEqual(self.shell(failure + script + "\ntrue"), "start")
+
+    def test_packages_contain_only_the_requested_skill(self) -> None:
+        (self.root / "skills").symlink_to(SKILLS)
+        for filename in ("Makefile", ".python-version"):
+            (self.root / filename).symlink_to(SKILLS.parent / filename)
+        self.shell("make agensi-skills PYTHON=python3")
+        for action in ("setup", "recall", "learn"):
+            name = f"mem-construct-{action}"
+            with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
+                self.assertEqual(archive.namelist(), ["SKILL.md"])
+                self.assertEqual(
+                    archive.read("SKILL.md"), (SKILLS / name / "SKILL.md").read_bytes()
+                )

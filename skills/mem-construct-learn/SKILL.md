@@ -24,7 +24,7 @@ Include `example` for a rule. Pass a proposed test as an argument list in `check
 Omit `scopes` to use the task domains.
 
 For CLI access, run `memc` in the target repository.
-Only start a task when no current task ID exists. Use a unique ID and a sanitized description.
+Only start a task when no current task ID exists. Use a unique ID. Replace the sample task description with a sanitized description of the current task.
 
 ```sh
 task=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')

@@ -17,20 +17,25 @@ Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the targe
 For diagnosis alone, report the findings or the missing CLI. Stop before cloning, installing, or changing configuration.
 Reuse a working installation.
 
+Check the user's authorization before cloning, installing dependencies, or downloading the model.
 If the CLI is missing, use an existing [MemConstruct checkout](https://github.com/okostiuk1992/mem-construct) or clone it into a new directory.
-Check the user's authorization before installing dependencies or downloading the model.
 The source build requires Git, Make, Poetry 2.5.1 and Python 3.15.2 with SQLite FTS5 and extension loading.
 On macOS, use Homebrew Python.
 
 Run these commands in the MemConstruct checkout for a fresh installation.
 
 ```sh
-make setup EXTRAS=embeddings
+make setup EXTRAS=embeddings &&
 poetry run mem-construct download-model
+```
+
+Reuse an existing healthy worker. Otherwise, start the worker in a separate terminal in the MemConstruct checkout.
+Keep that terminal open. The worker runs in the foreground.
+
+```sh
 poetry run mem-construct worker
 ```
 
-Keep the worker running in a separate terminal. Reuse an existing healthy worker.
 Use the absolute path to the checkout's `.venv/bin/memc` when `memc` is outside the shell's search path.
 Run subsequent commands in the target repository.
 

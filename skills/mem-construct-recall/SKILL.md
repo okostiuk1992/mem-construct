@@ -21,7 +21,7 @@ For example, run these commands together for a new task.
 
 ```sh
 task=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
-memc start "$task" 'Investigate refund rounding'
+memc start "$task" 'Investigate refund rounding' &&
 memc recall "$task" 'How do refunds round fractional cents?'
 ```
 

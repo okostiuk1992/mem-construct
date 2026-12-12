@@ -135,6 +135,8 @@ Select **Revalidate** in the toolbar to check up to 20 memories with domain issu
 To choose memories yourself, select up to 20 rows. Then select **Revalidate selected**.
 If a filter hides a memory, the app removes it from the selection.
 The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
+After you fix a judge error, select **Retry failed** to retry up to 20 visible failures.
+Select **Check again** to retry one row.
 Compare the suggested domains with the current domains on the row. Select **Review** to see the reasons.
 Select **Apply suggested** to change the domains that lookups use for the record.
 **Keep current** confirms the existing domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.

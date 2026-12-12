@@ -2569,11 +2569,20 @@ function revalidationToolbar(subject, shown, selection, reload, paint, issues = 
     return toolbar();
   }
   const differ = shown.filter((item) => item.domain_review?.status === "differs").length;
-  const failed = shown.length - checkable.length;
+  const failures = shown.filter(codexFailed);
+  const failed = failures.length;
+  if (failed) {
+    const retry = failures.slice(0, REVALIDATE_MAX);
+    parts.push(h("button", { type: "button", onclick: () =>
+      startRevalidation(subject, retry, reload, true),
+    }, failed > retry.length ? `Retry first ${retry.length} failed` : `Retry failed (${failed})`));
+  }
   const notes = [
     issues?.missing ? "Lookups for new domains cannot recall memories that use a removed domain." : "",
     differ ? `${state.judge} suggests other domains for ${many(differ)}. Select Review on a row.` : "",
-    failed ? `${state.judge} failed for ${many(failed)}. A revalidation skips them.` : "",
+    failures.some(nodeMissing)
+      ? `${state.judge} could not find Node.js. After you fix the search path, select Retry failed.`
+      : failed ? `${state.judge} failed for ${many(failed)}. A revalidation skips them.` : "",
     job?.skipped ? `The last run skipped ${many(job.skipped)}.` : "",
   ].filter(Boolean);
   if (notes.length) { parts.push(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
@@ -2638,11 +2647,15 @@ function revalidationJob(subject) {
   return job?.digest === state.digest ? job : null;
 }
 
+function nodeMissing(item) {
+  return item.domain_review?.error?.includes("env: node: No such file or directory");
+}
+
 // The domain revalidation runs the judge for one item at a time in the background.
 // The store keeps each failure and each difference, so they stay after a reload.
-async function startRevalidation(subject, chosen, reload) {
+async function startRevalidation(subject, chosen, reload, retry = false) {
   const digest = state.digest;
-  const items = chosen.filter((item) => !codexFailed(item));
+  const items = chosen.filter(item => codexFailed(item) === retry);
   const job = {
     digest, total: items.length, done: 0, stopped: false, skipped: chosen.length - items.length,
     // The items that wait or run, and the items where the judge agrees in this run.
@@ -2666,6 +2679,10 @@ async function startRevalidation(subject, chosen, reload) {
     }
     job.steps.delete(item.id);
     job.done++;
+    if (nodeMissing(item)) {
+      job.skipped += items.length - job.done;
+      break;
+    }
     repaint();
   }
   job.steps.clear();
@@ -2686,11 +2703,10 @@ function revalidationResult(subject, item, reload) {
   if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this ${subject.noun}`); }
   const review = item.domain_review;
   if (review?.status === "failed") {
-    return h("div", { class: "row-meta" }, tag(`${state.judge} failed`, "forgotten"), " ", review.error,
+    return h("div", { class: "row-meta" }, tag(`${state.judge} failed`, "forgotten"), " ", nodeMissing(item) ? "Node.js unavailable" : review.error,
       h("button", { type: "button", disabled: Boolean(job && !job.finished), onclick: (event) => {
         event.stopPropagation();
-        item.domain_review = null;
-        startRevalidation(subject, [item], reload);
+        return startRevalidation(subject, [item], reload, true);
       } }, "Check again"));
   }
   if (review?.status === "differs") {

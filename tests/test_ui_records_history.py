@@ -183,6 +183,41 @@ button("Revalidate selected (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.ids),[1]);
 """)
 
+    def test_retry_visible_failures_stops_when_node_is_missing(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.filters.issue="changed";
+loadCatalog=async()=>({domains:[],kinds:[]});
+const failure={status:"failed",error:"Codex exited with status 127: env: node: No such file or directory"};
+const rows=Array.from({length:24},(_,id)=>({
+  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==0,
+  domain_review:id===1?null:failure
+}));
+projectApi=async()=>rows;
+globalThis.missing=true;
+RECORD_DOMAINS.revalidate=async(digest,item)=>{
+  calls.push(item.id);
+  return {review:missing?failure:{status:"agrees"}};
+};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+const retry=()=>nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Retry"));
+assert.match(text(view),/could not find Node.js/);
+assert.match(text(retry()),/Retry first 20 failed/);
+await retry().attrs.onclick();
+assert.deepEqual(calls,[2]);
+assert.match(text(view),/skipped 19 memories/);
+context.missing=false;
+calls.length=0;
+await retry().attrs.onclick();
+assert.deepEqual(calls,Array.from({length:20},(_,i)=>i+2));
+assert.match(text(retry()),/Retry failed \(2\)/);
+await retry().attrs.onclick();
+assert.deepEqual(calls.slice(-2),[22,23]);
+assert.ok(!retry());
+""")
+
     def test_records_page_revalidates_records_with_domain_issues(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

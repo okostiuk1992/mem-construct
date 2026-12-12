@@ -21,7 +21,8 @@ const state = {
   recordTab: "active",
   openTask: null,
   taskFilter: "needs",
-  filters: { status: "", kind: "", domain: "", q: "" },
+  // issue: show only the records with this domain issue, "missing" or "changed".
+  filters: { status: "", kind: "", domain: "", q: "", issue: null },
   renderCount: 0,
   // The domain revalidation of each subject, "task" or "record". It keeps running when the page repaints.
   revalidations: {},
@@ -29,6 +30,13 @@ const state = {
   repaintDomains: {},
   // Repaint the counts of the memory tabs after the project counts change.
   repaintMemoryTabs: null,
+  // Live updates wait while an action runs or while the page holds input or toggles of the user.
+  actions: 0,
+  touched: new Set(),
+  // Why the last live render failed, or null.
+  liveError: null,
+  // The projects signature of the last painted page.
+  painted: "",
   // The project switcher lists all projects after the user selects "More projects".
   allProjects: false,
 };
@@ -93,12 +101,14 @@ function say(message, error = false) {
 // Disable the button while the request runs. Show a refusal of the server.
 async function act(button, work) {
   button.disabled = true;
+  state.actions += 1;
   try {
     return await work();
   } catch (error) {
     say(error.message, true);
     return undefined;
   } finally {
+    state.actions -= 1;
     button.disabled = false;
   }
 }
@@ -244,9 +254,11 @@ function newDomainEditor(item, picker, actions, onCreate) {
     if (create.disabled) { return; }
     for (const button of buttons) { button.disabled = true; }
     for (const input of fields) { input.readOnly = true; }
+    state.actions += 1;
     try {
       await work();
     } finally {
+      state.actions -= 1;
       for (const button of buttons) { button.disabled = false; }
       for (const input of fields) { input.readOnly = false; }
     }
@@ -469,11 +481,19 @@ function parseHash() {
   return { digest: null, view: "projects" };
 }
 
-async function render(focus) {
-  const run = ++state.renderCount;
+// A live render repaints the page after a store changed. It keeps the focus and shows no busy state.
+async function render(focus, live = false) {
+  // A live render that does not paint gives the shown page its hooks back.
+  const hooks = live ? pageHooks() : null;
+  // A live render that loaded with older filters or an older link does not paint.
+  const filters = JSON.stringify(state.filters);
+  const hash = location.hash;
+  let painted = false;
+  // A live render keeps the render number of the shown page, so the loads of that page stay valid.
+  const run = live ? state.renderCount : ++state.renderCount;
   const route = parseHash();
   const view = $("#view");
-  view.inert = true;
+  view.inert = !live;
   if (route.digest && route.digest !== state.digest) {
     state.digest = route.digest;
     state.catalog = null;
@@ -482,15 +502,17 @@ async function render(focus) {
     state.skipped = new Set();
     state.openRecord = null;
     state.openTask = null;
-    state.filters = { status: "", kind: "", domain: "", q: "" };
+    state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
     state.recordTab = "active";
     state.taskFilter = "needs";
   }
   state.view = route.view;
-  view.setAttribute("aria-busy", "true");
+  if (!live) { view.setAttribute("aria-busy", "true"); }
   try {
     await loadProjects();
     if (run !== state.renderCount) return;
+    // The page shows this data. A poll can replace state.projects before the page paints.
+    const projects = state.projects;
     const project = currentProject();
     if (state.view === "memories" && project?.available) {
       state.view = project.records.candidate ? "review" : "records";
@@ -499,8 +521,10 @@ async function render(focus) {
     }
     updateChrome();
     if (state.view !== "projects" && (!project || !project.available)) {
-      view.replaceChildren(empty(project ? project.problem : "This project does not exist.",
-        h("a", { href: "#/projects" }, "Show the projects")));
+      if (live && !canRepaint()) { return; }
+      paintView(empty(project ? project.problem : "This project does not exist.",
+        h("a", { href: "#/projects" }, "Show the projects")), live, projects);
+      painted = true;
       return;
     }
     if (state.view !== "projects" && state.judge === null) {
@@ -508,32 +532,154 @@ async function render(focus) {
       if (run !== state.renderCount) return;
       state.judge = agent;
     }
-    const content = await RENDERERS[state.view](route.task ?? route.record);
-    if (run === state.renderCount) {
-      view.replaceChildren(content);
-      view.inert = false;
-      const heading = $("h1", content);
-      const title = heading?.textContent;
-      document.title = [title, route.digest ? projectLabel(project) : null, "MemConstruct"].filter(Boolean).join(" · ");
-      const detail = route.task ? "task" : route.record && route.view === "records" ? "record" : null;
-      if (focus || route.record || detail) {
-        const selector = detail
-          ? `button[aria-controls^="${detail}-detail-"][aria-expanded="true"]`
-          : route.record ? "#candidate-claim" : focus;
-        const target = $(selector, content) || heading;
-        if (target && target === heading) { target.tabIndex = -1; }
-        target?.focus();
-      }
+    // A linked record or task opens once. A live render keeps what the user did after that.
+    // The review page removes its link itself when the user acts on the linked candidate.
+    const linked = live && state.view !== "review" ? null : route.task ?? route.record;
+    const content = await RENDERERS[state.view](linked);
+    if (run !== state.renderCount) { return; }
+    // The user can start to type, filter, or act while a live render loads its data.
+    // A page that could not load its table keeps the shown table, and the next poll tries again.
+    const loadError = live ? content.querySelector(".load-error") : null;
+    if (loadError) { state.liveError = loadError.textContent; }
+    if (live && (!canRepaint() || JSON.stringify(state.filters) !== filters || location.hash !== hash || loadError)) {
+      return;
+    }
+    paintView(content, live, projects);
+    painted = true;
+    const heading = $("h1", content);
+    const title = heading?.textContent;
+    document.title = [title, route.digest ? projectLabel(project) : null, "MemConstruct"].filter(Boolean).join(" · ");
+    const detail = route.task ? "task" : route.record && route.view === "records" ? "record" : null;
+    if (!live && (focus || route.record || detail)) {
+      const selector = detail
+        ? `button[aria-controls^="${detail}-detail-"][aria-expanded="true"]`
+        : route.record ? "#candidate-claim" : focus;
+      const target = $(selector, content) || heading;
+      if (target && target === heading) { target.tabIndex = -1; }
+      target?.focus();
     }
   } catch (error) {
-    if (run === state.renderCount) {
+    // A failed live render keeps the page and marks the Live label. The next poll tries again.
+    if (live) { state.liveError = error.message; }
+    if (run === state.renderCount && !live) {
       view.replaceChildren(h("div", { class: "callout" }, h("strong", {}, "The page could not load."), h("p", {}, error.message)));
     }
   } finally {
+    if (live && !painted && run === state.renderCount) { restorePageHooks(hooks); }
     if (run === state.renderCount) {
       view.inert = false;
       view.removeAttribute("aria-busy");
     }
+  }
+}
+
+// Live updates. The hooks and the agents change the stores while the page is open.
+const LIVE_SECONDS = 3;
+
+// On a project page, only a change of that project repaints the page. The header counts follow every project.
+function liveSignature(projects) {
+  const shown = state.view === "projects" ? projects : projects.filter((p) => p.digest === state.digest);
+  return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
+    p.pending_aliases, p.pending_verdicts]));
+}
+
+// Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
+function markTouched(event) {
+  if (event.type === "click") {
+    const section = event.target.closest("summary")?.parentElement;
+    if (section) { state.touched.add(section); }
+    return;
+  }
+  if (!event.target.closest(".filters") && !event.target.matches(SELECTION_BOX)) { state.touched.add(event.target); }
+}
+
+// A touched control holds input while it shows. A touched section holds the user's view while it is open.
+function holdsInput() {
+  return [...state.touched].some((node) => node.isConnected && (node.tagName !== "DETAILS" || node.open));
+}
+
+// The row checkboxes show the selection of a table. A selection repaints the rows, so the touched box is gone.
+const SELECTION_BOX = 'input[type="checkbox"][aria-label^="Select "]';
+const SELECTED_ROWS = `${SELECTION_BOX}:checked`;
+
+// Repaint only when the user is not in the middle of an edit, an action, a selection, a result, a text selection,
+// or a confirmation.
+function canRepaint() {
+  const active = document.activeElement;
+  const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
+  return !editing && !holdsInput() && !state.actions && !$("#view").inert && !$("#view tr.detail:not([hidden])")
+    && !$(`#view :is(.spinner, .results:not(:empty), ${SELECTED_ROWS})`)
+    && document.getSelection().isCollapsed && !document.querySelector("dialog[open]");
+}
+
+// The renderer of a page sets these hooks. A live render that does not paint gives the shown page its hooks back.
+function pageHooks() {
+  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: { ...state.repaintDomains } };
+}
+
+function restorePageHooks(hooks) {
+  state.repaintMemoryTabs = hooks.repaintMemoryTabs;
+  state.repaintDomains = hooks.repaintDomains;
+}
+
+function paintView(content, live, projects) {
+  const view = $("#view");
+  const focus = live ? focusedPlace(view) : null;
+  view.replaceChildren(content);
+  state.touched.clear();
+  state.painted = liveSignature(projects);
+  state.liveError = null;
+  if (focus) { refocus(content, focus); }
+}
+
+// Only a stable key finds a control again. Text such as "Reject" can name the same control of another record.
+function focusKey(node) {
+  return node.id || node.getAttribute("aria-controls") || node.getAttribute("href");
+}
+
+// The focused control as its tag, its key, and its position among the controls with that key.
+function focusedPlace(view) {
+  const active = document.activeElement;
+  if (!active || active === view || !view.contains(active)) { return null; }
+  const key = focusKey(active);
+  if (!key) { return { tag: active.tagName, key: null, index: -1 }; }
+  const same = [...view.querySelectorAll(active.tagName)].filter((node) => focusKey(node) === key);
+  return { tag: active.tagName, key, index: same.indexOf(active) };
+}
+
+function refocus(content, { tag, key, index }) {
+  const target = key ? [...content.querySelectorAll(tag)].filter((node) => focusKey(node) === key)[index] : null;
+  const heading = $("h1", content);
+  if (!target && heading) { heading.tabIndex = -1; }
+  (target || heading)?.focus({ preventScroll: true });
+}
+
+// The Live label turns red with the reason when the page cannot update.
+function showLive(problem) {
+  const label = $(".live");
+  label.classList.toggle("off", Boolean(problem));
+  label.title = problem ? `The page cannot update: ${problem}` : "The tables update when a store changes.";
+}
+
+async function pollProjects() {
+  try {
+    if (document.visibilityState !== "visible") { return; }
+    let projects;
+    try {
+      projects = (await api("projects")).sort((a, b) => b.changed - a.changed);
+    } catch (error) {
+      showLive(error.message);
+      return;
+    }
+    state.projects = projects;
+    updateChrome();
+    if (liveSignature(projects) !== state.painted && canRepaint()) {
+      await render(undefined, true);
+    }
+    showLive(state.liveError);
+  } finally {
+    // The next poll starts after this one ends, so polls do not pile up.
+    setTimeout(pollProjects, LIVE_SECONDS * 1000);
   }
 }
 
@@ -1110,7 +1256,7 @@ function recordReference(id, label = `Memory #${id}`) {
 async function recordsView(linkedRecord) {
   if (linkedRecord) {
     state.recordTab = "all";
-    state.filters = { status: "", kind: "", domain: "", q: "" };
+    state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
     state.openRecord = linkedRecord;
   }
   const catalog = await loadCatalog();
@@ -1128,14 +1274,14 @@ async function recordsView(linkedRecord) {
   statusSelect.addEventListener("change", () => { state.filters.status = statusSelect.value; paintRows(); });
   const issueSelect = h("select", {});
   const issueFilter = h("label", { hidden: true }, h("span", {}, "Domain status"), issueSelect);
-  issueSelect.addEventListener("change", () => { domainIssue = issueSelect.value || null; paintRows(); });
+  issueSelect.addEventListener("change", () => { state.filters.issue = issueSelect.value || null; paintRows(); });
   // The options count the shown rows of each issue. An option stays while it is selected.
   const updateIssueOptions = (current) => {
     const options = DOMAIN_ISSUES.map(([issue, label]) => [issue, label, current.filter((record) => recordDomainIssue(record) === issue).length])
-      .filter(([issue, , n]) => n || issue === domainIssue);
+      .filter(([issue, , n]) => n || issue === state.filters.issue);
     issueFilter.hidden = !options.length;
     issueSelect.replaceChildren(h("option", { value: "" }, "All"), ...options.map(([issue, label, n]) => h("option", { value: issue }, `${label} (${n})`)));
-    issueSelect.value = domainIssue || "";
+    issueSelect.value = state.filters.issue || "";
   };
   const tabs = memoryTabs((tab) => {
     if (tab === "review") {
@@ -1145,7 +1291,7 @@ async function recordsView(linkedRecord) {
     state.recordTab = tab;
     state.filters.status = "";
     state.openRecord = null;
-    domainIssue = null;
+    state.filters.issue = null;
     revalidate.clear();
     paint();
   });
@@ -1159,10 +1305,11 @@ async function recordsView(linkedRecord) {
   search.value = state.filters.q;
   let timer;
   search.addEventListener("input", () => {
+    // Keep the query at once, so a repaint before the request keeps it too.
+    state.filters.q = search.value.trim();
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (!search.isConnected) { return; }
-      state.filters.q = search.value.trim();
       loadTable();
     }, 250);
   });
@@ -1175,8 +1322,6 @@ async function recordsView(linkedRecord) {
     table);
 
   let records = null;
-  // Show only the records with this domain issue: "missing" or "changed".
-  let domainIssue = null;
   // The records that you selected for a domain revalidation.
   const revalidate = new Set();
   let loadedDomain = "";
@@ -1186,7 +1331,8 @@ async function recordsView(linkedRecord) {
     const load = ++loadNumber;
     const params = new URLSearchParams({ visibility: "all" });
     for (const [key, value] of Object.entries(state.filters)) {
-      if (key !== "status" && value) { params.set(key, value); }
+      // The server filters by kind, domain, and text. The page filters by status and domain issue.
+      if (!["status", "issue"].includes(key) && value) { params.set(key, value); }
     }
     let fetched;
     try {
@@ -1196,7 +1342,7 @@ async function recordsView(linkedRecord) {
         settledLoad = load;
         records = null;
         updateStatusOptions();
-        table.replaceChildren(h("div", { class: "callout" }, h("p", {}, error.message)));
+        table.replaceChildren(h("div", { class: "callout load-error" }, h("p", {}, error.message)));
       }
       return;
     }
@@ -1245,7 +1391,7 @@ async function recordsView(linkedRecord) {
       return;
     }
     const current = visible.filter(isCurrentRecord);
-    const shown = domainIssue ? current.filter((record) => recordDomainIssue(record) === domainIssue) : visible;
+    const shown = state.filters.issue ? current.filter((record) => recordDomainIssue(record) === state.filters.issue) : visible;
     const present = new Set(current.map((record) => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
     updateIssueOptions(current);
@@ -1257,21 +1403,21 @@ async function recordsView(linkedRecord) {
   // Record domains decide recall. A removed domain or a catalog edit can make them wrong.
   function domainIssuePrompt(current) {
     const withIssue = (issue) => current.filter((record) => recordDomainIssue(record) === issue);
-    if (domainIssue) {
-      const shown = withIssue(domainIssue);
+    if (state.filters.issue) {
+      const shown = withIssue(state.filters.issue);
       return h("div", { class: "card inset" },
-        h("p", {}, domainIssue === "missing"
+        h("p", {}, state.filters.issue === "missing"
           ? `Showing ${counted(shown.length, "memory that names", "memories that name")} a removed domain.`
           : `Showing ${counted(shown.length, "memory", "memories")} with domains from an older catalog.`),
         h("div", { class: "actions" }, revalidateNowButton(RECORD_DOMAINS, shown, revalidate, loadTable),
-          h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = null; paintRows(); } }, "Clear filter")));
+          h("button", { type: "button", class: "quiet", onclick: () => { state.filters.issue = null; paintRows(); } }, "Clear filter")));
     }
     const missing = withIssue("missing");
     // A removed domain stays counted, because it breaks recall. A judge failure leaves the older catalog uncounted, as on Tasks.
     const changed = withIssue("changed").filter((record) => !codexFailed(record));
     if (!missing.length && !changed.length) { return null; }
     const line = (issue, message) => h("div", { class: "actions" }, h("span", {}, message),
-      h("button", { type: "button", class: "quiet", onclick: () => { domainIssue = issue; paintRows(); } }, "Show them"));
+      h("button", { type: "button", class: "quiet", onclick: () => { state.filters.issue = issue; paintRows(); } }, "Show them"));
     return h("div", { class: "card inset" },
       missing.length ? line("missing", `${counted(missing.length, "memory names", "memories name")} a domain that the catalog no longer has. `
         + "A lookup of the new domains does not recall them.") : null,
@@ -1777,7 +1923,7 @@ async function aliasesView() {
   }
   const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
     "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
-  const all = h("input", { type: "checkbox", id: "select-aliases", onchange: () => {
+  const all = h("input", { type: "checkbox", id: "select-aliases", "aria-label": "Select all alias proposals", onchange: () => {
     for (const box of boxes) { box.checked = all.checked; }
     updateSelection();
   } });
@@ -2936,5 +3082,7 @@ document.addEventListener("DOMContentLoaded", () => {
     location.hash = digest ? `#/${digest}/${state.view === "projects" ? "memories" : currentPage()}` : "#/projects";
   });
   window.addEventListener("hashchange", () => render("h1"));
+  for (const type of ["input", "change", "click"]) { $("#view").addEventListener(type, markTouched, true); }
   render();
+  setTimeout(pollProjects, LIVE_SECONDS * 1000);
 });

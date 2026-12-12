@@ -66,6 +66,9 @@ code { overflow-wrap: anywhere; }
 }
 .brand { font: 700 1.375rem/1.2 var(--display); color: var(--ink); text-decoration: none; }
 .header-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
+.live { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.86rem; }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--add); box-shadow: 0 0 6px var(--add); }
+.live.off::before { background: var(--del); box-shadow: none; }
 :is(.switcher, .theme) { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; min-width: 0; }
 .header-controls label { color: var(--muted); flex: none; }
 .switcher select { width: min(240px, 45vw); text-overflow: ellipsis; }

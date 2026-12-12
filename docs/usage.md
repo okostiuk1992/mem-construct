@@ -92,7 +92,7 @@ Read each proposed check before you press `c`. It runs with your permissions.
 memc ui
 ```
 
-`memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`.
+`memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`. The tables update when a store changes.
 
 1. Select a project on the **Projects** page or in the header.
 2. On **Memories**, select **To review** and decide on each candidate. Accept it with a proof, with the recommendation of the judge, or with its proposed check. You can also reject it or skip it.

@@ -303,7 +303,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
 
-The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them.
+The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

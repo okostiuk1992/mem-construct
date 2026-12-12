@@ -325,6 +325,46 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .record-claim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .record-views { display: flex; flex-wrap: wrap; gap: 6px; }
 .record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
+.memories .filters input::placeholder { color: var(--muted); opacity: 1; }
+.memory-toolbar { margin-bottom: 6px; padding-block: 10px; border-block: 1px solid var(--rule); }
+.memory-count { margin-inline-end: auto; gap: 6px 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.memory-count strong { color: var(--ink); font-weight: 600; }
+.memory-toolbar > .row-meta:not(:has(.spinner)) { flex-basis: 100%; color: var(--muted); }
+.memory-link, .memory-table .row-expand { border: 0; padding: 3px 0; color: var(--ours); }
+.memory-link:hover, .memory-table .row-expand:hover { text-decoration: underline; text-underline-offset: 3px; }
+.memory-table .task-select input { accent-color: var(--ours); width: 16px; height: 16px; margin: 3px 0 0; }
+.memory-table tr:has(.task-select input:checked) > td { background: var(--ours-soft); }
+.memory-table .record-claim, .memory-table td[data-label="Domains"] .tag { overflow-wrap: anywhere; white-space: normal; }
+.memory-table td[data-label="Check"] { color: var(--muted); font-size: 0.875rem; }
+@media (min-width: 761px) {
+  .memories .filters {
+    grid-auto-flow: column; grid-template-columns: minmax(0, 2fr); grid-auto-columns: minmax(min-content, 1fr);
+  }
+  .memories .filters > :last-child { min-width: 12rem; }
+  .memory-table td[data-label="Domains"] { width: 25%; overflow-wrap: anywhere; }
+  .memory-table td[data-label="Check"] { width: 11rem; }
+}
+@media (max-width: 760px) {
+  .memories .filters > :first-child, .memories .filters:has(label:nth-child(2)[hidden]) > :last-child { grid-column: 1 / -1; }
+  .memory-count { flex-basis: 100%; }
+  .memory-toolbar > button.primary { flex-grow: 1; }
+}
+@media (max-width: 700px) {
+  table.memory-table td[data-label] { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); }
+  table.memory-table td[data-label] > * { grid-column: 2; }
+  .memory-table tr.selectable:has(.task-select input) { position: relative; padding-inline-start: 32px; }
+  .memory-table tr.selectable td.task-select { position: absolute; inset: 8px auto auto 0; width: auto; padding-inline: 6px; }
+}
+@media (min-height: 640px) {
+  .memory-table :focus { scroll-margin-block-start: 10rem; }
+  .memory-toolbar:has(.primary):not(:has(.row-meta)) {
+    position: sticky; top: 0; z-index: 1; background: var(--paper);
+  }
+}
+@media (max-width: 520px) {
+  .memories .record-views { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .memory-toolbar > button { padding-inline: 8px; }
+}
 .bulk-review { display: grid; gap: 12px; min-width: 0; }
 .bulk-review .command { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bulk-review .proposal-diff { margin-top: 12px; }

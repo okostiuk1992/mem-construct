@@ -128,10 +128,12 @@ On **Memories**, **Active** shows the records that agents can recall. **Archived
 **Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
-Select **Show them** next to an issue, or select the issue in the **Domain status** filter, to show only those records.
+Select **Removed domain** or **Catalog changed** beside the memory count to filter the list.
+You can also use the **Domain status** filter.
 Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.
-Select **Revalidate** in the notice to revalidate up to 20 of those records at once.
-To choose the records yourself, select up to 20 records with the row checkboxes. Then select **Revalidate domains**.
+Select **Revalidate** in the toolbar to check up to 20 memories with domain issues.
+To choose memories yourself, select up to 20 rows. Then select **Revalidate selected**.
+If a filter hides a memory, the app removes it from the selection.
 The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
 Compare the suggested domains with the current domains on the row. Select **Review** to see the reasons.
 Select **Apply suggested** to change the domains that lookups use for the record.

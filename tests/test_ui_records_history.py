@@ -133,23 +133,54 @@ projectApi=async()=>[
 recordTable=(rows)=>{globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
-assert.match(text(view),/1 memory names a domain that the catalog no longer has\./);
-assert.match(text(view),/The domain catalog changed after the domains of 1 memory were set\./);
+assert.match(text(view),/Lookups for new domains cannot recall/);
+assert.ok(nodes(view).some(n=>n.tag==="button"&&text(n).trim()==="Catalog changed (1)"));
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 const filter=nodes(view).find(n=>n.tag==="label"&&text(n).includes("Domain status"));
 const issue=filter.children[1];
 assert.equal(Boolean(filter.hidden),false);
 assert.deepEqual(issue.children.map(o=>text(o).trim()),["All","Removed domain (1)","Catalog changed (1)"]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Show them").attrs.onclick();
+nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Removed domain (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
 assert.equal(issue.value,"missing");
-assert.match(text(view),/Showing 1 memory that names a removed domain\./);
+assert.match(text(view),/1 memory\s+Removed domain/);
 issue.value="changed";issue.listeners.change();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
-assert.match(text(view),/Showing 1 memory with domains from an older catalog\./);
+assert.match(text(view),/1 memory\s+Older catalog/);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Clear filter").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 assert.equal(issue.value,"");
+""")
+
+    def test_memory_toolbar_revalidates_only_visible_selected_rows(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+state.filters.issue="changed";
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async()=>Array.from({length:24},(_,id)=>({
+  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==23,
+  domain_review:id===22?{status:"failed",error:"Timeout"}:null
+}));
+startRevalidation=(subject,chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+const box=id=>nodes(view).find(n=>n.attrs.id==="record-select-"+id);
+const select=id=>box(id).attrs.onchange({currentTarget:{checked:true}});
+assert.ok(button("Revalidate first 20 memories"));
+assert.ok(box(22).disabled);
+button("Select first 20").attrs.onclick();
+assert.ok(box(20).disabled);
+assert.ok(button("Revalidate selected (20)"));
+assert.ok(!button("Revalidate first 20 memories"));
+button("Clear selection").attrs.onclick();
+button("Clear filter").attrs.onclick();
+select(23);select(1);
+button("Catalog changed (22)").attrs.onclick();
+assert.ok(!box(23));
+button("Revalidate selected (1)").attrs.onclick();
+assert.deepEqual(Array.from(context.ids),[1]);
 """)
 
     def test_records_page_revalidates_records_with_domain_issues(self) -> None:
@@ -178,7 +209,7 @@ projectApi=(path,options)=>api("projects/d/"+path,options);
 recordTable=(rows,reload,paint,onSaved,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext('state.recordTab="all";recordsView()',context);
-assert.match(text(view),/Revalidate domains \(0\)/);
+assert.doesNotMatch(text(view),/Revalidate domains \(0\)/);
 assert.match(text(view),/Codex failed for 1 memory\. A revalidation skips them\./);
 calls.length=0;
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 2 memories").attrs.onclick();

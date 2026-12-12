@@ -4,6 +4,8 @@ The store applies these rules before it writes a record. This module uses only t
 standard library, so a test or an adapter can check a value without a store.
 """
 
+import hashlib
+import json
 from typing import NotRequired, TypedDict
 
 
@@ -21,6 +23,24 @@ class RecordSnapshot(TypedDict):
     proposed_check: list[str] | None
     kind: str
     scopes: str
+
+
+class SharedRecord(TypedDict):
+    """Keep only the fields that a team can exchange."""
+
+    text: str
+    evidence: str
+    kind: str
+    scopes: list[str]
+    example: str | None
+
+
+def record_digest(record: SharedRecord) -> str:
+    """Identify the shared content independently of the local store."""
+    content = json.dumps(
+        record, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+    )
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 class RecordImprovement(TypedDict):
@@ -61,6 +81,13 @@ def check_submission(text: str, evidence: str, kind: str, example: str | None) -
         raise ValueError(
             f"Use a concrete example of at most {EXAMPLE_MAX_CHARS} characters."
         )
+
+
+def check_shared_record(record: SharedRecord) -> None:
+    text, example = record["text"], record["example"]
+    check_submission(text, record["evidence"], record["kind"], example)
+    if text != text.strip() or (example is not None and example != example.strip()):
+        raise ValueError("Remove surrounding whitespace from the claim and example.")
 
 
 def checked_command(command: object) -> list[str]:

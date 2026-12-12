@@ -55,6 +55,7 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.interface.exchange import format_record, parse_records
 from mem_construct.memory.interface.review import (
     RECENT_TASKS,
     catalog_labels,
@@ -256,6 +257,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("task")
     p.add_argument("query")
     p.add_argument("--stuck", action="store_true")
+
+    p = sub.add_parser(
+        "export-jsonl", help="Print selected active memories as JSON Lines."
+    )
+    p.add_argument("memory", type=int, nargs="+")
+
+    p = sub.add_parser(
+        "import-jsonl", help="Import shared memories as candidates for local review."
+    )
+    p.add_argument("file", type=Path)
 
     p = sub.add_parser("submit")
     for name in ("task", "text", "evidence"):
@@ -530,6 +541,24 @@ DIRECT_COMMANDS: dict[
 def run_start(c: StoreCommand) -> object:
     a = c.args
     return c.store.start(a.task, a.prompt, scopes=a.scope)
+
+
+def run_export_jsonl(c: StoreCommand) -> None:
+    try:
+        records = c.store.export_records(c.args.memory)
+    except (ValueError, OverflowError) as exc:
+        c.parser.error(str(exc))
+    for record in records:
+        print(format_record(record))
+
+
+def run_import_jsonl(c: StoreCommand) -> object:
+    try:
+        with c.args.file.open("rb") as source:
+            records = parse_records(source)
+        return c.store.import_records(records)
+    except (OSError, ValueError) as exc:
+        c.parser.error(str(exc))
 
 
 def run_submit(c: StoreCommand) -> object:
@@ -810,6 +839,8 @@ def run_edit(c: StoreCommand) -> object:
 # Each handler returns the result to print as JSON, or None when it printed its output.
 STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "start": run_start,
+    "export-jsonl": run_export_jsonl,
+    "import-jsonl": run_import_jsonl,
     "submit": run_submit,
     "recall": run_recall,
     "list": run_list,

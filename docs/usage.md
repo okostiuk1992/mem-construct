@@ -186,6 +186,42 @@ memc verify 4 'Confirmed with the billing team.'
 - `verify` records your own verdict. Add `--replaces OLD_ID` to replace an older record.
 - For a rule, give the example that you checked: `memc check --example '18 refund cents settle to 17 cents.' 4 -- python -m unittest tests.test_refund_boundary`.
 
+## Share selected memories with a teammate
+
+Run these commands in the source repository. Replace the sample IDs with active record IDs.
+Use a new file each time. The shell can truncate an existing file before the export starts.
+
+```sh
+memc list
+memc inspect 4
+memc inspect 9
+(set -C; memc export-jsonl 4 9 > memories.jsonl)
+```
+
+Check the claims, evidence, domains, and verified examples for private information before you share the file.
+The export excludes task history, verification proofs, commands, and local record IDs.
+Use UTF-8 without a byte order mark. Omit blank lines.
+Keep the exported claims and examples free of leading and trailing whitespace.
+Each JSON line contains the format version, a content ID, the claim, evidence, kind, domains, and an example or `null`.
+The ID detects changes to the content. It does not authenticate the sender.
+
+Give the file to your teammate for the same project.
+Use the same domain IDs in both repositories.
+In the receiving repository, run these commands.
+
+```sh
+memc import-jsonl memories.jsonl
+memc review
+```
+
+The import reports new local IDs in `imported` and the number of duplicates in `skipped`.
+An invalid line or an unknown domain stops the entire import.
+New records remain candidates until local verification. Review each example as a proposal.
+An exact match with a local record counts as a duplicate, including a revision or a rejected candidate.
+A repeat import preserves local edits and rejections. Permanent deletion also removes the import history for that record.
+Changed content has a new ID and can create a separate candidate.
+Removing a line from the file leaves the local record unchanged.
+
 ## Correct the knowledge
 
 | Command | Effect |

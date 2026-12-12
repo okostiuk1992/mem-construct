@@ -37,6 +37,7 @@ Bounded contexts in `src/mem_construct`:
 Layers and structure:
 
 - `<context>/domain`: rules without I/O. Use only the standard library and other domain modules.
+  Domain code can use `json` and `hashlib` to compute shared record IDs in memory.
 - `<context>/application`: use cases. They apply domain rules and own transactions.
 - `<context>/infrastructure`: adapters to SQLite, Git, files, settings, and the embedding worker.
 - `<context>/interface`: adapters that parse input from people, agents, and hosts, and format output.

@@ -21,11 +21,14 @@ from mem_construct.memory.domain.tasks import (
 )
 from mem_construct.memory.domain.records import (
     RecordImprovement,
+    SharedRecord,
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
+    check_shared_record,
     check_submission,
     checked_command,
+    record_digest,
     usable_example,
 )
 from mem_construct.memory.domain.sources import (
@@ -102,6 +105,11 @@ def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
     if _record_version(snapshot) != version:
         raise ValueError("The assessed record snapshot does not match its version.")
     return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
+
+
+class ImportResult(TypedDict):
+    imported: list[int]
+    skipped: int
 
 
 class ProposedReview(TypedDict):
@@ -421,6 +429,102 @@ class RecordStore(TaskStore):
         )
         return int(memory)
 
+    def export_records(self, memories: list[int]) -> list[SharedRecord]:
+        """Read the selected active records from one snapshot."""
+        records: list[SharedRecord] = []
+        with self.db:
+            self.db.execute("BEGIN")
+            for memory in dict.fromkeys(memories):
+                row = self.inspect(memory)
+                if row["status"] != "active":
+                    raise ValueError(f"Record {memory} is not active.")
+                records.append(
+                    SharedRecord(
+                        text=row["text"],
+                        evidence=row["evidence"],
+                        kind=row["kind"],
+                        scopes=json.loads(row["scopes"]),
+                        example=row["example"],
+                    )
+                )
+        return records
+
+    def import_records(self, records: list[SharedRecord]) -> ImportResult:
+        """Import each new claim as a candidate without a local task."""
+        unique: dict[str, SharedRecord] = {}
+        for line, record in enumerate(records, 1):
+            try:
+                check_shared_record(record)
+                if record["scopes"] != scope_ids(self.nodes, record["scopes"]):
+                    raise ValueError("Supply unique scope IDs in sorted order.")
+            except ValueError as exc:
+                raise ValueError(f"Line {line}: {exc}") from exc
+            unique[record_digest(record)] = record
+
+        revision = self.head()
+        imported = []
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for digest, record in unique.items():
+                if self.db.execute(
+                    "SELECT 1 FROM record_imports WHERE digest=?", (digest,)
+                ).fetchone():
+                    continue
+
+                memory = self._matching_record(record)
+                if memory is None:
+                    memory = self._insert_shared_candidate(record, revision)
+                    imported.append(memory)
+                # Record exact local matches too. A retry must respect later edits and rejections.
+                self.db.execute(
+                    "INSERT INTO record_imports(digest,memory) VALUES(?,?)",
+                    (digest, memory),
+                )
+        return ImportResult(imported=imported, skipped=len(records) - len(imported))
+
+    def _matching_record(self, record: SharedRecord) -> int | None:
+        row = self.db.execute(
+            """SELECT m.id FROM memories m LEFT JOIN examples x ON x.memory=m.id
+            WHERE m.text=? AND m.evidence=? AND m.kind=? AND m.scopes=?
+            AND CASE WHEN m.status='candidate' OR (m.status='forgotten' AND m.previous='candidate')
+                THEN x.proposed ELSE x.verified END IS ?
+            ORDER BY m.id LIMIT 1""",
+            (
+                record["text"],
+                record["evidence"],
+                record["kind"],
+                json.dumps(record["scopes"]),
+                record["example"],
+            ),
+        ).fetchone()
+        return row["id"] if row else None
+
+    def _insert_shared_candidate(self, record: SharedRecord, revision: str) -> int:
+        memory = self._allocate_record_id()
+        self.db.execute(
+            """INSERT INTO memories(id,text,evidence,revision,scopes,kind)
+            VALUES(?,?,?,?,?,?)""",
+            (
+                memory,
+                record["text"],
+                record["evidence"],
+                revision,
+                json.dumps(record["scopes"]),
+                record["kind"],
+            ),
+        )
+        self._index_candidate(memory, record["text"], record["example"])
+        return memory
+
+    def _index_candidate(self, memory: int, text: str, example: str | None) -> None:
+        self.db.execute("INSERT INTO search(rowid,text) VALUES(?,?)", (memory, text))
+        self._stamp_record_scopes(memory)
+        if example is not None:
+            self.db.execute(
+                "INSERT INTO examples(memory,proposed) VALUES(?,?)",
+                (memory, example.strip()),
+            )
+
     def submit(
         self,
         task: str,
@@ -470,16 +574,7 @@ class RecordStore(TaskStore):
                 ),
             )
             if cur.rowcount:
-                self.db.execute(
-                    "INSERT INTO search(rowid,text) VALUES(?,?)",
-                    (cur.lastrowid, text.strip()),
-                )
-                self._stamp_record_scopes(allocated)
-                if example is not None:
-                    self.db.execute(
-                        "INSERT INTO examples(memory,proposed) VALUES(?,?)",
-                        (cur.lastrowid, example.strip()),
-                    )
+                self._index_candidate(allocated, text.strip(), example)
 
             row = self.one(
                 "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
@@ -592,15 +687,7 @@ class RecordStore(TaskStore):
             )
             candidate = inserted.lastrowid
             assert candidate is not None
-            self.db.execute(
-                "INSERT INTO search(rowid,text) VALUES(?,?)", (candidate, text.strip())
-            )
-            self._stamp_record_scopes(candidate)
-            if example is not None:
-                self.db.execute(
-                    "INSERT INTO examples(memory,proposed) VALUES(?,?)",
-                    (candidate, example.strip()),
-                )
+            self._index_candidate(candidate, text.strip(), example)
             if command is not None:
                 self.db.execute(
                     "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",

@@ -42,24 +42,32 @@ class SkillTests(ProjectFixture):
 
     def test_setup_keeps_the_worker_out_of_the_install_block(self) -> None:
         skill = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
-        install = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)[0]
-        self.assertNotIn("mem-construct worker", install)
+        commands = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        for command in commands:
+            self.assertNotIn("mem-construct worker", command)
 
     def test_recall_uses_the_started_task_and_stops_on_failure(self) -> None:
         skill = (SKILLS / "mem-construct-recall" / "SKILL.md").read_text()
         (script,) = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
-        output = self.shell(script + '\nprintf "%s\\n" "$task"').splitlines()
-        result = json.loads(output[-2])
-        self.assertEqual(result["task"], output[-1])
+        output = self.shell(script).splitlines()
+        result = json.loads(output[-1])
+        self.assertEqual(result["task"], output[-2])
         self.assertIsInstance(result["records"], list)
         failure = 'set +e\nmemc() { echo "$1"; return 1; }\n'
         self.assertEqual(self.shell(failure + script + "\ntrue"), "start")
+
+    def test_failed_recall_leaves_the_task_id_for_retry(self) -> None:
+        skill = (SKILLS / "mem-construct-recall" / "SKILL.md").read_text()
+        (script,) = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        stub = 'set +e\nmemc() { test "$1" = start && command memc "$@"; }\n'
+        task = self.shell(stub + script + "\ntrue").splitlines()[-1]
+        self.assertTrue(self.s.has_task(task))
 
     def test_packages_contain_only_the_requested_skill(self) -> None:
         (self.root / "skills").symlink_to(SKILLS)
         for filename in ("Makefile", ".python-version"):
             (self.root / filename).symlink_to(SKILLS.parent / filename)
-        self.shell("make agensi-skills PYTHON=python3")
+        self.shell("make agensi-skills")
         for action in ("setup", "recall", "learn"):
             name = f"mem-construct-{action}"
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:

@@ -29,12 +29,10 @@ make setup EXTRAS=embeddings &&
 poetry run mem-construct download-model
 ```
 
-Reuse an existing healthy worker. Otherwise, start the worker in a separate terminal in the MemConstruct checkout.
-Keep that terminal open. The worker runs in the foreground.
-
-```sh
-poetry run mem-construct worker
-```
+Reuse an existing healthy worker.
+Otherwise, run `poetry run mem-construct worker` in a separate persistent terminal in the MemConstruct checkout.
+The worker runs in the foreground. Keep it out of the shell that runs the setup commands.
+If no persistent terminal is available, ask the user to start the worker in a separate terminal.
 
 Use the absolute path to the checkout's `.venv/bin/memc` when `memc` is outside the shell's search path.
 Run subsequent commands in the target repository.

@@ -22,12 +22,13 @@ For example, run these commands together for a new task.
 ```sh
 task=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
 memc start "$task" 'Investigate refund rounding' &&
+printf '%s\n' "$task" &&
 memc recall "$task" 'How do refunds round fractional cents?'
 ```
 
 Replace the example text with the actual task and query.
 For an existing task, use its ID directly with `memc recall`. Add `--stuck` when blocked.
-Keep the returned `task` ID for later submissions.
+Keep the printed task ID for retries and later submissions.
 If neither interface works, report the failure and refer to the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md).
 
 ## Use the results

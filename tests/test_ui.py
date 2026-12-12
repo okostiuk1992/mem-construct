@@ -737,6 +737,34 @@ class HandlerTests(ProjectFixture):
         self.assertTrue(self.server.url().startswith(f"http://127.0.0.1:{self.port}/"))
         self.assertIn(self.server.token, self.server.url())
 
+    def test_team_transfer_checks_the_reviewed_selection(self) -> None:
+        memory = self.record("Retain this claim.", "r")
+        status = self.api("GET", "sharing").json()
+        self.assertEqual(status["exports"][0]["memory"], memory)
+        options = {"ids": [memory], "redact": False}
+        self.assertEqual(
+            self.api("POST", "sharing/inspect", {"ids": [True]}).status, 400
+        )
+        prepared = self.api("POST", "sharing/inspect", options).json()
+        self.assertEqual(self.s.team_activity(), [])
+        request = {**options, "destination": "download", "token": prepared["token"]}
+        self.s.edit(memory, "scope", scopes=["s"])
+        self.assertEqual(self.api("POST", "sharing/export", request).status, 400)
+        self.s.edit(memory, "scope", scopes=["r"])
+        reply = self.api("POST", "sharing/export", request).json()
+        self.assertEqual(reply["data"], prepared["data"])
+        preview = self.api("POST", "sharing/preview", reply).json()
+        self.assertEqual(preview["items"][0]["status"], "unchanged")
+        self.assertEqual(
+            self.api("POST", "sharing/apply", {**reply, "token": "stale"}).status, 400
+        )
+        self.assertEqual(
+            self.api(
+                "POST", "sharing/apply", {**reply, "token": preview["token"]}
+            ).json()["skipped"],
+            1,
+        )
+
     def test_static_files(self):
         for name, kind in (
             ("app.js", "text/javascript"),

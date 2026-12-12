@@ -773,6 +773,47 @@ class RecordStore(TaskStore):
             )
             return self.inspect(memory)
 
+    def _advance_team_head(self, memory: int, replaces: int | None) -> None:
+        """Continue the shared lineage only after local verification."""
+        pending = self.db.execute(
+            "SELECT * FROM team_events WHERE memory=? AND action='candidate' ORDER BY seq DESC LIMIT 1",
+            (memory,),
+        ).fetchone()
+        if pending:
+            current = self.db.execute(
+                "SELECT memory FROM team_heads WHERE lineage=?", (pending["lineage"],)
+            ).fetchone()
+            if (
+                current
+                and current["memory"] != replaces
+                and self.inspect(current["memory"])["status"] == "active"
+            ):
+                raise RecordChangedError(
+                    "A different revision is active. Review the team file again."
+                )
+            self.db.execute(
+                """INSERT INTO team_heads(lineage,memory,revision,parent,digest,local_digest)
+                VALUES(?,?,?,?,?,?) ON CONFLICT(lineage) DO UPDATE SET memory=excluded.memory,
+                revision=excluded.revision,parent=excluded.parent,digest=excluded.digest,local_digest=excluded.local_digest""",
+                (
+                    pending["lineage"],
+                    memory,
+                    pending["revision"],
+                    pending["parent"],
+                    pending["digest"],
+                    pending["digest"],
+                ),
+            )
+            self.db.execute(
+                "UPDATE team_events SET action='verified' WHERE seq=?",
+                (pending["seq"],),
+            )
+        elif replaces is not None:
+            self.db.execute(
+                "UPDATE team_heads SET memory=? WHERE memory=? AND NOT EXISTS (SELECT 1 FROM team_heads WHERE memory=?)",
+                (memory, replaces, memory),
+            )
+
     def edit(
         self,
         memory: int,
@@ -861,6 +902,8 @@ class RecordStore(TaskStore):
                     "UPDATE memories SET status='active',proof=? WHERE id=?",
                     (proof, memory),
                 )
+                if row["status"] == "candidate" or replaces is not None:
+                    self._advance_team_head(memory, replaces)
             elif operation == "scope":
                 self.db.execute(
                     "UPDATE memories SET scopes=? WHERE id=?",

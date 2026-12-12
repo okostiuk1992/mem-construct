@@ -44,6 +44,7 @@ STORE_MODULES = {
         "store_catalog",
         "store_tasks",
         "store_records",
+        "store_sharing",
         "store_reports",
         "store_summaries",
         "store_verdicts",

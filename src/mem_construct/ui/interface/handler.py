@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from mem_construct.ui.interface.sharing import sharing_request
+from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
 from mem_construct.memory.application.checks import accept_check
 from mem_construct.memory.domain.records import (
     KINDS,
@@ -256,6 +258,17 @@ class Handler(BaseHTTPRequestHandler):
         self, method: str, digest: str, parts: list[str], query: dict[str, str]
     ) -> None:
         get = method == "GET"
+        if (parts == ["sharing"] and get) or (
+            len(parts) == 2 and parts[0] == "sharing" and method == "POST"
+        ):
+            operation = "status" if get else parts[1]
+            payload = {} if get else self.body(MAX_TEAM_BYTES * 2)
+            response = sharing_request(
+                lambda: self.server.open_store(digest, vectors=operation == "apply"),
+                operation,
+                payload,
+            )
+            return self.send_json(HTTPStatus.OK, response)
         if parts == ["preferences"]:
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:
@@ -435,7 +448,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
         raise HTTPProblem(HTTPStatus.NOT_FOUND, "This address does not exist.")
 
-    def body(self) -> dict:
+    def body(self, limit: int = BODY_MAX_BYTES) -> dict:
         """Read a JSON object. Validate each field where the handler reads it."""
         if self.headers.get_content_type() != "application/json":
             raise HTTPProblem(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "Send JSON.")
@@ -446,7 +459,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(
                 HTTPStatus.LENGTH_REQUIRED, "Send a Content-Length."
             ) from None
-        if not 0 <= length <= BODY_MAX_BYTES:
+        if not 0 <= length <= limit:
             # Read a bounded part of the body before the reply. If unread data stays in
             # the socket at close, the client can get a reset instead of this reply.
             self.rfile.read(min(max(length, 0), DRAIN_MAX_BYTES))
@@ -457,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raise HTTPProblem(
                 HTTPStatus.BAD_REQUEST, "The request is not valid JSON."
             ) from None

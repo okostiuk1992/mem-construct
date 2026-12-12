@@ -33,6 +33,15 @@ CREATE TABLE IF NOT EXISTS record_id_sequence(singleton INTEGER PRIMARY KEY CHEC
 CREATE TABLE IF NOT EXISTS record_imports(digest TEXT PRIMARY KEY,
  memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE);
 CREATE INDEX IF NOT EXISTS record_imports_memory ON record_imports(memory);
+CREATE TABLE IF NOT EXISTS team_heads(
+ lineage TEXT PRIMARY KEY, memory INTEGER UNIQUE NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ revision TEXT NOT NULL, parent TEXT, digest TEXT, local_digest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_events(
+ seq INTEGER PRIMARY KEY, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ action TEXT NOT NULL, lineage TEXT NOT NULL, revision TEXT NOT NULL,
+ memory INTEGER REFERENCES memories(id) ON DELETE CASCADE, parent TEXT, digest TEXT);
+CREATE INDEX IF NOT EXISTS team_history ON team_events(lineage,revision);
+CREATE INDEX IF NOT EXISTS team_event_memory ON team_events(memory);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  state TEXT NOT NULL, action TEXT NOT NULL, records TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(task,event));

@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "memories", "review", "records", "aliases", "tasks", "metrics"];
+const VIEWS = ["projects", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -459,6 +459,7 @@ function updateChrome() {
     memories: project ? project.records.candidate : 0,
     aliases: project ? project.pending_aliases : 0,
     tasks: project ? project.pending_verdicts : 0,
+    sharing: teamCounts.get(project.digest),
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const key = badge.dataset.count;
@@ -649,6 +650,7 @@ const SELECTED_ROWS = `${SELECTION_BOX}:checked`;
 // Repaint only when the user is not in the middle of an edit, an action, a selection, a result, a text selection,
 // or a confirmation.
 function canRepaint() {
+  if (state.view === "sharing") { return false; }
   const active = document.activeElement;
   const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
@@ -3468,6 +3470,7 @@ const RENDERERS = {
   aliases: aliasesView,
   tasks: tasksView,
   metrics: metricsView,
+  sharing: sharingView,
 };
 
 // The theme follows the system setting until the user selects one.
@@ -3505,3 +3508,245 @@ document.addEventListener("DOMContentLoaded", () => {
   render();
   setTimeout(pollProjects, LIVE_SECONDS * 1000);
 });
+
+// Keep the reviewed file, export selection, and draft decisions inside one project view.
+const teamCounts = new Map();
+
+async function sharingView() {
+  const digest = state.digest;
+  const request = (path, body) => projectApi("sharing" + path, { body }, digest);
+  let [model] = await Promise.all([request(""), loadCatalog()]);
+  let tab = "Sync", destination = "pr", domain = "", all = false, redact = false;
+  let plan = null, source = {}, decisions = {}, resolved = true, notice = "", history = [];
+  const selection = new Set();
+  const section = h("section", { class: "team" });
+  const row = (...parts) => h("div", { class: "actions" }, ...parts);
+  const note = (text) => h("p", { class: "muted" }, text);
+  const action = (label, work, kind = "", disabled = false) => h("button", {
+    type: "button", class: kind, disabled, onclick: event => {
+      const button = event.currentTarget;
+      return act(button, async () => {
+        button.setAttribute("aria-busy", "true");
+        try { await work(); } finally { button.removeAttribute("aria-busy"); }
+      });
+    }
+  }, label);
+  const choose = (label, options, value, update) => h("label", { class: "team-field" }, label,
+    h("select", { onchange: event => { update(event.target.value); paint(); } },
+      options.map(([key, text]) => h("option", { value: key, selected: key === value }, text))));
+  const check = (label, checked, update) => h("label", { class: "team-check" },
+    h("input", { type: "checkbox", checked, onchange: event => { update(event.target.checked); paint(); } }), label);
+  const destinations = [["pr", "Draft pull request"], ["download", "Download JSONL"],
+    ["stage", "Stage the team file"], ["direct", "Push directly to main"]];
+  const strategy = () => choose("Export destination", destinations, destination, value => { destination = value; });
+  const localChanges = () => model.exports.filter(x => x.status !== "unchanged");
+  const incoming = () => plan?.items || [];
+  const conflicts = () => incoming().filter(x => ["conflict", "overlap", "retracted"].includes(x.status));
+  const open = () => conflicts().filter(x => !decisions[x.change.lineage]);
+  const go = name => { tab = name; paint(); };
+  const nav = (label, name) => action(label, () => go(name));
+  const overview = (items) => row(...Object.entries(items).map(([label, count]) =>
+    h("span", { class: "team-stat" }, h("strong", {}, count), " ", label)));
+
+  async function reload(message) {
+    notice = message;
+    model = await request("");
+    selection.clear();
+    plan = null;
+    decisions = {};
+    source = {};
+    go("Sync");
+    if (digest === state.digest) { refreshChrome(); }
+  }
+
+  async function preview(input) {
+    const next = await request("/preview", input);
+    plan = next;
+    if (next.commit) { history = next.history; }
+    source = input;
+    decisions = {};
+    notice = "";
+    go("Pull preview");
+  }
+
+  function sources() {
+    const file = h("input", { type: "file", accept: ".jsonl,.ndjson", hidden: true,
+      onchange: () => act(file, async () => {
+        const selected = file.files[0];
+        if (!selected) { return; }
+        if (selected.size > 4000000) { throw new Error("Choose a JSONL file of at most 4 MB."); }
+        const data = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(await selected.arrayBuffer());
+        file.value = "";
+        await preview({ data });
+      }) });
+    return row(action("Pull & dry-run", () => preview({}), "primary"),
+      action("Import .jsonl file", () => file.click()), file);
+  }
+
+  function activity(line) {
+    const [commit, ...description] = line.split("  ");
+    const diff = h("div", {});
+    const inspect = action("Inspect changes", async () => {
+      const result = await request("/diff", { commit });
+      diff.replaceChildren(h("pre", {}, result.diff || "No changes to the team file."));
+    });
+    return h("div", { class: "team-commit" },
+      row(h("code", {}, commit.slice(0, 10)), description.join(" · "), inspect), diff);
+  }
+
+  function sync() {
+    const events = model.activity;
+    return [
+      h("div", { class: "team-sheet team-source" },
+        h("div", {}, h("h2", {}, ".memory/team.jsonl"),
+          row(tag(model.branch), h("code", {}, "origin/main"), plan?.commit && tag(plan.commit.slice(0, 10))),
+          note(plan ? "All incoming domains exist in this project." : "A preview checks the incoming domain IDs.")),
+        strategy(), sources()),
+      note({
+        pr: "Git pushes a new memc/sync- branch. GitHub CLI opens a draft pull request against main.",
+        stage: "Git stages only .memory/team.jsonl. Review the staged file before committing it.",
+        download: "The download includes the selected revisions. Share the file with a teammate.",
+        direct: "This option pushes directly to origin/main. The next step requires confirmation."
+      }[destination]),
+      overview({ "incoming": plan ? incoming().filter(x => ["new", "revised"].includes(x.status)).length : "—",
+        "local changes": localChanges().length, "unresolved": plan ? open().length : "—" }),
+      events.length && note("Last recorded transfer · " + events[0].created + " UTC"),
+      row(nav("Compose incremental export", "Export"), nav("Review conflicts", "Conflicts"),
+        action("Refresh local changes", () => reload("The local list is up to date."))),
+      h("div", { class: "team-columns" },
+        h("section", {}, h("h2", {}, "Team activity"),
+          history.map(activity),
+          events.length ? events.map(event => h("div", { class: "team-line" },
+            h("time", {}, event.created + " UTC"), tag(event.action),
+            event.memory && "#" + event.memory, h("code", {}, event.revision.slice(0, 10)))) :
+            note("No local transfers yet. Pull a preview to see the Git history.")),
+        h("section", { class: "team-sheet" }, h("h2", {}, "What leaves this project"),
+          note("Each shared revision includes the claim, evidence, kind, domains and verified example. A retraction contains only revision metadata."),
+          h("h3", {}, "What stays private"),
+          note("Tasks, proofs, commands, local IDs and review history stay here. Check the content for sensitive information before sharing."),
+          h("code", {}, "memc sync pull --dry-run")))];
+  }
+
+  function details(record) {
+    if (!record) { return note("This revision retracts the memory."); }
+    return h("div", { class: "team-copy" }, h("strong", {}, record.text),
+      row(tag(record.kind), record.scopes.map(id => tag(domainName(id)))),
+      h("p", {}, "Evidence · ", record.evidence), record.example && h("p", {}, "Example · ", record.example));
+  }
+
+  function compose() {
+    const domains = [...new Set(model.exports.flatMap(x => x.change.record?.scopes || []))].sort();
+    const shown = model.exports.filter(x => (all || x.status !== "unchanged") &&
+      (!domain || x.change.record?.scopes.includes(domain)));
+    const chosen = model.exports.filter(x => selection.has(x.memory));
+    const flagged = chosen.filter(x => x.private);
+    const output = h("section", { "aria-live": "polite" });
+    const options = { ids: [...selection], redact };
+    async function inspect() {
+      const result = await request("/inspect", options);
+      async function send() {
+        const direct = destination === "direct";
+        if (direct && !window.confirm("Push these revisions directly to origin/main without a pull request?")) { return; }
+        const reply = await request("/export", { ...options, token: result.token, destination, confirm: direct });
+        if (reply.data) {
+          const url = URL.createObjectURL(new Blob([reply.data], { type: "application/x-ndjson" }));
+          const link = h("a", { href: url, download: "team-delta.jsonl" });
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
+        await reload(reply.message || "The browser started the JSONL download.");
+      }
+      output.replaceChildren(h("h3", {}, "Selected revisions"), h("pre", {}, result.data),
+        row(action(destinations.find(pair => pair[0] === destination)[1], send, destination === "direct" ? "danger" : "primary")));
+    }
+    return [row(choose("Include", [["delta", "Since last export"], ["all", "All available memories"]], all ? "all" : "delta",
+      value => { all = value === "all"; selection.clear(); }),
+      choose("Domain", [["", "All domains"], ...domains.map(id => [id, domainName(id)])], domain, value => { domain = value; selection.clear(); }),
+      strategy()),
+      row(action("Select visible", () => { shown.forEach(x => selection.add(x.memory)); paint(); }),
+        action("Clear selection", () => { selection.clear(); paint(); }), note(selection.size + " selected")),
+      shown.length ? h("div", { class: "team-sheet" }, shown.map(item =>
+        h("div", { class: "team-line" },
+          check("#" + item.memory, selection.has(item.memory), on => on ? selection.add(item.memory) : selection.delete(item.memory)),
+          tag(item.status), item.private && tag("Privacy check", "candidate"), details(item.change.record)))) :
+        empty("No memories match this filter."),
+      flagged.length ? check("Redact potential secrets and local paths in the export copy (" + flagged.length + ")", redact,
+        value => { redact = value; }) : null,
+      note("Inspect the selected revisions for sensitive content. Only a completed export updates this list."),
+      row(action("Inspect JSONL", inspect, "primary", !selection.size || (flagged.length > 0 && !redact)),
+        h("code", {}, destination === "pr" || destination === "direct"
+          ? "memc sync push" + (destination === "direct" ? " --direct" : "") + (redact ? " --redact" : "") + (selection.size ? " " + [...selection].join(" ") : "")
+          : "memc export-jsonl " + (selection.size ? [...selection].join(" ") : "--since-last") + (redact ? " --redact" : "") + " --out team-delta.jsonl")), output];
+  }
+
+  function comparison(entry) {
+    const { lineage, record } = entry.change;
+    const draft = h("section", {});
+    function select(action, merged) {
+      decisions[lineage] = { action, record: merged };
+      paint();
+    }
+    function edit() {
+      const inputs = ["text", "evidence", "example"].map(key => h("textarea", { rows: 3, value: record[key] || "" }));
+      draft.replaceChildren(...inputs.map((input, i) => h("label", {}, ["Claim", "Evidence", "Example"][i], input)),
+        row(action("Use merged candidate", () => select("merge", { ...record, text: inputs[0].value,
+          evidence: inputs[1].value, example: inputs[2].value || null })), action("Cancel", () => draft.replaceChildren())));
+    }
+    const choice = decisions[lineage];
+    return h("section", { class: "team-sheet" }, row(tag(entry.status), entry.reason),
+      h("div", { class: "team-pair" },
+        h("div", {}, h("h3", {}, "Local #" + entry.memory), details(entry.local)),
+        h("div", {}, h("h3", {}, "Incoming"), details(record))),
+      choice ? row(tag("Decision · " + choice.action), action("Undo", () => { delete decisions[lineage]; paint(); })) :
+        row(action("Keep local", () => select("keep")),
+          record ? action("Accept as candidate", () => select("accept")) : action("Forget locally", () => select("forget"), "danger"),
+          record && action("Merge", edit), entry.status === "overlap" && action("Keep both", () => select("both"))),
+      choice?.record && details(choice.record), draft);
+  }
+
+  function resolve() {
+    const items = conflicts();
+    return [row(h("h2", {}, (items.length - open().length) + " of " + items.length + " resolved"),
+      check("Show resolved", resolved, value => { resolved = value; }), nav("Review import", "Pull preview")),
+      note("You can undo decisions until you apply the import. Each accepted or merged memory still needs verification."),
+      items.length ? (resolved ? items : open()).map(comparison) : empty("No conflicts need a decision."),
+      !plan && sources()];
+  }
+
+  function pull() {
+    if (!plan) { return [note("Preview a shared file before importing memories. Your branch and index stay unchanged."), sources()]; }
+    async function apply() {
+      const count = Object.values(decisions).filter(choice => choice.action === "forget").length;
+      if (count && !window.confirm("Forget " + count + " local memories? This removes them from recall.")) { return; }
+      const reply = await request("/apply", { ...source, commit: plan.commit, token: plan.token, decisions });
+      await reload("Import complete. Candidates for review · " + reply.imported.length + " · Forgotten memories · " + reply.forgotten.length);
+    }
+    const groups = ["new", "revised", "matched", "conflict", "overlap", "retracted", "pending", "unchanged"]
+      .map(key => [key, incoming().filter(item => item.status === key)]).filter(pair => pair[1].length);
+    return [row(h("h2", {}, plan.commit ? "origin/main · " + plan.commit.slice(0, 10) : "Local JSONL file"), tag("Preview only")),
+      groups.length ? overview(Object.fromEntries(groups.map(([key, list]) => [key, list.length]))) : empty("The team file has no memories."),
+      note("Applying this preview adds candidates to local review. Verification controls which memories enter recall."),
+      row(open().length ? nav(open().length === 1 ? "Resolve 1 conflict" : "Resolve " + open().length + " conflicts", "Conflicts") :
+        action("Apply to local review queue", apply, "primary", !incoming().some(x => !["unchanged", "pending"].includes(x.status))),
+        nav("Back to sync", "Sync")),
+      groups.map(([key, list]) => h("details", { open: key !== "unchanged", class: "team-sheet" },
+        h("summary", {}, key + " · " + list.length), list.map(item => h("div", { class: "team-line" },
+          item.memory && tag("Local #" + item.memory), details(item.change.record), note(item.reason),
+          decisions[item.change.lineage] && tag(decisions[item.change.lineage].action),
+          decisions[item.change.lineage]?.record && details(decisions[item.change.lineage].record)))))];
+  }
+
+  function paint() {
+    const pages = { Sync: sync, Export: compose, Conflicts: resolve, "Pull preview": pull };
+    teamCounts.set(digest, localChanges().length + open().length);
+    section.replaceChildren(h("div", { class: "page-intro" }, h("h1", {}, "Team sharing"),
+      note("Share verified project memories through Git or a JSONL file. Review incoming memories locally.")),
+      h("div", { class: "actions record-views", role: "group", "aria-label": "Team sharing views" },
+        Object.keys(pages).map(name => h("button", { "aria-pressed": String(tab === name), onclick: () => go(name) },
+          name, name === "Export" ? " (" + localChanges().length + ")" : name === "Conflicts" ? " (" + open().length + ")" : ""))),
+      ...(notice ? [row(h("strong", { role: "status" }, notice), h("a", { href: "#/" + digest + "/review" }, "Open review queue"))] : []),
+      ...pages[tab]().flat().filter(part => part instanceof Node));
+  }
+  paint();
+  return section;
+}

@@ -222,6 +222,72 @@ A repeat import preserves local edits and rejections. Permanent deletion also re
 Changed content has a new ID and can create a separate candidate.
 Removing a line from the file leaves the local record unchanged.
 
+### Review team revisions in the UI
+
+Run `memc ui`. Open **Team sharing** for the project.
+Choose **Pull & dry-run** to read `origin/main:.memory/team.jsonl`.
+Alternatively, choose **Import .jsonl file** to preview a local file.
+The preview does not change your index, working files, or memories.
+The UI accepts files up to 4 MB.
+If a domain ID is missing, update the local domain catalog first.
+
+Open **Conflicts** to compare claims, evidence, and examples.
+Choose **Keep local** to decline the incoming revision.
+Choose **Accept as candidate** or **Merge** to prepare a revision for verification.
+Similar claims in the same domain can overlap without sharing a revision history.
+Choose **Keep both** when both claims apply.
+Undo any decision before you apply the preview.
+
+Return to **Pull preview**. Choose **Apply to local review queue**.
+An exact match can link an active memory to the team revision without creating another candidate.
+A verified revision replaces its linked original only if the original still matches the reviewed version.
+An explicit retraction requires a separate decision and confirmation before the UI removes a memory from recall.
+A missing line never retracts a memory.
+
+### Export selected changes
+
+Open **Export**. Select the memories to share. Choose **Inspect JSONL**.
+Review the selected content before sending it.
+The privacy check detects common local paths and credential patterns. It can miss sensitive data.
+Redaction changes only the exported copy.
+
+The default destination creates a branch under `memc/sync-` and opens a draft pull request against `main`.
+Use a GitHub origin and sign in to the GitHub CLI (`gh`) first.
+Git builds the commit from the remote snapshot and preserves unrelated team memories.
+Your working branch and index stay unchanged.
+If Git pushes the branch but GitHub cannot open the pull request, check the reported branch before retrying.
+The export remains pending after this failure.
+
+Choose **Download JSONL** for a file transfer.
+Choose **Stage the team file** to update and stage only `.memory/team.jsonl` in your checkout.
+Commit any existing changes to that file first.
+**Push directly to main** bypasses pull request review and requires confirmation.
+
+### Use the CLI for team revisions
+
+The original ID-based export produces version 1. The following commands use version 2.
+
+```sh
+memc export-jsonl --v2 4 9
+memc export-jsonl --since-last --out team-delta.jsonl
+memc import-jsonl --dry-run team-delta.jsonl
+memc import-jsonl team-delta.jsonl
+memc sync pull --dry-run
+memc sync pull
+memc review
+memc sync push --branch memc/sync-refunds 4 9
+```
+
+Each version 2 line has a stable lineage, a parent revision, a revision hash, and a record.
+A null record retracts a previous revision. Hashes identify revisions but cannot authenticate their authors.
+The local store tracks each exported memory separately across all destinations.
+Successful output marks only the selected revisions as exported, even for a download or draft pull request.
+Use explicit IDs to send them again. Use a new filename with `--out`.
+Add `--redact` to remove detected private values from the exported copy.
+Without IDs, `memc sync push` sends all pending changes, including retractions.
+Use `--direct` only if you intend to push to `origin/main` without review.
+Resolve conflicts and confirm retractions in the UI before you retry a blocked import.
+
 ## Correct the knowledge
 
 | Command | Effect |

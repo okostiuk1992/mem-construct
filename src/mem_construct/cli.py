@@ -12,6 +12,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,7 +56,10 @@ from mem_construct.workspace.infrastructure.project import (
 )
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 from mem_construct.memory.application.checks import run_check
-from mem_construct.memory.interface.exchange import format_record, parse_records
+from mem_construct.memory.interface.exchange import format_record, parse_exchange
+from mem_construct.memory.domain.sharing import encode_changes
+from mem_construct.memory.infrastructure.team_git import snapshot
+from mem_construct.memory.interface.team import send_export, team_file
 from mem_construct.memory.interface.review import (
     RECENT_TASKS,
     catalog_labels,
@@ -261,12 +265,44 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "export-jsonl", help="Print selected active memories as JSON Lines."
     )
-    p.add_argument("memory", type=int, nargs="+")
+    p.add_argument("memory", type=int, nargs="*")
+    p.add_argument(
+        "--since-last",
+        action="store_true",
+        help="Export pending revisions and retractions.",
+    )
+    p.add_argument(
+        "--v2",
+        action="store_true",
+        help="Include revision history for selected memories.",
+    )
+    p.add_argument("--redact", action="store_true")
+    p.add_argument("--out", type=Path)
 
     p = sub.add_parser(
         "import-jsonl", help="Import shared memories as candidates for local review."
     )
     p.add_argument("file", type=Path)
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview changes without importing memories.",
+    )
+
+    sync = sub.add_parser(
+        "sync", help="Exchange team memories through origin/main."
+    ).add_subparsers(dest="direction", required=True)
+    pull = sync.add_parser("pull")
+    pull.add_argument("--dry-run", action="store_true")
+    push = sync.add_parser("push")
+    push.add_argument("memory", type=int, nargs="*")
+    push.add_argument("--branch")
+    push.add_argument(
+        "--direct",
+        action="store_true",
+        help="Push directly to main without a draft pull request.",
+    )
+    push.add_argument("--redact", action="store_true")
 
     p = sub.add_parser("submit")
     for name in ("task", "text", "evidence"):
@@ -544,19 +580,62 @@ def run_start(c: StoreCommand) -> object:
 
 
 def run_export_jsonl(c: StoreCommand) -> None:
+    a = c.args
     try:
-        records = c.store.export_records(c.args.memory)
-    except (ValueError, OverflowError) as exc:
+        if not a.memory and not a.since_last:
+            raise ValueError("Select memories or use --since-last.")
+        if a.since_last and a.memory:
+            raise ValueError("Use --since-last without memory IDs.")
+        if a.since_last or a.v2 or a.redact or a.out:
+            items = c.store.prepare_export(a.memory or None, a.redact)
+            data = encode_changes([item["change"] for item in items])
+            if a.out:
+                with a.out.open("x", encoding="utf-8") as target:
+                    target.write(data)
+            else:
+                print(data, end="", flush=True)
+            c.store.finish_export(items)
+        else:
+            for record in c.store.export_records(a.memory):
+                print(format_record(record))
+    except (OSError, ValueError, OverflowError) as exc:
         c.parser.error(str(exc))
-    for record in records:
-        print(format_record(record))
 
 
 def run_import_jsonl(c: StoreCommand) -> object:
     try:
         with c.args.file.open("rb") as source:
-            records = parse_records(source)
-        return c.store.import_records(records)
+            exchange = parse_exchange(source)
+        changes = exchange.changes
+        if c.args.dry_run:
+            return c.store.preview_team(changes)
+        if exchange.legacy:
+            return c.store.import_records(
+                [item["record"] for item in changes if item["record"]]
+            )
+        plan = c.store.preview_team(changes)
+        return c.store.apply_team(changes, plan["token"], {})
+    except (OSError, ValueError) as exc:
+        c.parser.error(str(exc))
+
+
+def run_sync(c: StoreCommand) -> object:
+    a = c.args
+    try:
+        if a.direction == "push":
+            items = c.store.prepare_export(a.memory or None, a.redact)
+            return send_export(
+                lambda: nullcontext(c.store),
+                items,
+                "direct" if a.direct else "pr",
+                a.branch,
+            )
+        source = snapshot(c.store.root)
+        changes = team_file(source["data"])
+        plan = c.store.preview_team(changes)
+        if a.dry_run:
+            return {"commit": source["commit"], **plan}
+        return c.store.apply_team(changes, plan["token"], {})
     except (OSError, ValueError) as exc:
         c.parser.error(str(exc))
 
@@ -840,6 +919,7 @@ def run_edit(c: StoreCommand) -> object:
 STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "start": run_start,
     "export-jsonl": run_export_jsonl,
+    "sync": run_sync,
     "import-jsonl": run_import_jsonl,
     "submit": run_submit,
     "recall": run_recall,

@@ -40,6 +40,29 @@ class RecordExchangeTests(ProjectFixture):
             main()
         return out.getvalue()
 
+    def test_incremental_file_and_preview(self) -> None:
+        first = self.record("First.", "r")
+        self.record("Second.", "s")
+        self.run_cli(self.root, "export-jsonl", "--v2", str(first))
+        args = ("export-jsonl", "--since-last", "--out", str(self.path))
+        self.path.write_text("Keep this.")
+        self.run_cli(self.root, *args, error=True)
+        self.assertEqual(self.path.read_text(), "Keep this.")
+        self.path.unlink()
+        self.run_cli(self.root, *args)
+        self.assertEqual(json.loads(self.path.read_text())["record"]["text"], "Second.")
+        command = ("import-jsonl", str(self.path))
+        self.assertEqual(
+            json.loads(self.run_cli(self.target, *command, "--dry-run"))["items"][0][
+                "status"
+            ],
+            "new",
+        )
+        self.assertEqual(Store(self.target).records(), [])
+        self.assertEqual(
+            json.loads(self.run_cli(self.target, *command))["imported"], [1]
+        )
+
     def test_only_selected_content_crosses_stores_and_requires_local_verification(
         self,
     ) -> None:

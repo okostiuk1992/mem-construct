@@ -14,14 +14,14 @@ from mem_construct.memory.domain.labels import (
 from mem_construct.memory.domain.records import (
     STATUSES,
 )
-from mem_construct.memory.application.store_records import RecordStore
+from mem_construct.memory.application.store_sharing import SharingStore
 
 
 # The trace command prints these tables.
 TRACE_TABLES = ("tasks", "events", "outcomes", "policy", "costs")
 
 
-class ReportStore(RecordStore):
+class ReportStore(SharingStore):
     def trace_tables(self) -> dict[str, list[dict]]:
         """Return the rows of the tables that record tasks, lookups, and verdicts."""
         return {

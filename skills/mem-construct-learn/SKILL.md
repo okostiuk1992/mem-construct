@@ -1,0 +1,49 @@
+---
+name: mem-construct-learn
+description: Submit a reusable project fact, business rule, or failure cause to MemConstruct for review. Use this skill when the user requests learning or a hook requests evidence.
+---
+
+# Submit project knowledge for review
+
+Use the target Git repository and its local MemConstruct store.
+Submit only a new, reusable claim that concrete evidence supports.
+Skip routine changes, known rules, and speculation. Exclude credentials, private transcripts, and unrelated personal data.
+
+## Prepare one candidate
+
+- State the claim in `text`. In `evidence`, identify the relevant test or file and the observed result.
+- Choose `fact` for project behavior or `pitfall` for a demonstrated failure cause.
+- For a business rule, choose `rule`. Include one concrete input and expected result in `example`.
+- If a test proves the claim, propose its exact command. Use individual arguments without shell operators.
+
+## Submit through one interface
+
+Reuse the task ID from the prompt hook or a previous CLI lookup.
+With the project's `mem-construct` MCP server, call `submit` with `task`, `text`, `evidence`, and `kind`.
+Include `example` for a rule. Pass a proposed test as an argument list in `check`.
+Omit `scopes` to use the task domains.
+
+For CLI access, run `memc` in the target repository.
+Only start a task when no current task ID exists. Use a unique ID and a sanitized description.
+
+```sh
+task=$(python3 -c 'import uuid; print(uuid.uuid4().hex)')
+memc start "$task" 'Check refund rounding' && printf '%s\n' "$task"
+```
+
+Replace `TASK_ID` with the printed ID or the existing task ID, even in a new shell.
+Replace the sample claim, evidence, example, and command with actual project data.
+Omit `--check-command` if no test proves the claim.
+
+```sh
+task='TASK_ID'
+memc submit "$task" 'Refunds round down to whole cents.' \
+  'The boundary test returned 17 cents for 17.9 cents.' \
+  --kind rule --example '17.9 cents yields 17 cents.' \
+  --check-command 'python -m unittest tests.test_refund_boundary'
+```
+
+If neither interface works, report the failure and refer to the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md).
+Report the returned `id`, `status`, and any `possible_duplicate`.
+A candidate stays outside recall until a verifier or the user confirms it.
+Leave verification to the reviewer. The user can inspect the proposed command in `memc review` before running it.

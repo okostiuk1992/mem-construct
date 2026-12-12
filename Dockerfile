@@ -21,6 +21,7 @@ RUN poetry install --only-root
 
 COPY Makefile ./
 COPY tests/ tests/
+COPY skills/ skills/
 
 ENV PATH="/app/.venv/bin:$PATH" \
     HOME=/tmp \

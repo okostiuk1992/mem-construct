@@ -181,3 +181,18 @@ The installer does not approve these items for you.
 
 - To update, pull MemConstruct, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
 - To remove the integration, run `memc uninstall --link-command`. It also removes the Git reminder hooks. The store and its settings file stay.
+
+## Package skills for Agensi
+
+Run `make agensi-skills` in the MemConstruct checkout.
+The target creates three independent ZIP files in `dist/`.
+Each archive contains one `SKILL.md` at its root.
+For separate submissions, follow the [Agensi creator guide](https://www.agensi.io/learn/how-to-sell-skills-on-agensi).
+
+| Archive | Purpose | Requirements |
+|---|---|---|
+| `mem-construct-setup.zip` | Install or diagnose project memory. | Local shell access and the build requirements above. |
+| `mem-construct-recall.zip` | Retrieve verified project knowledge. | The local CLI or the project's MCP server with a current task ID. |
+| `mem-construct-learn.zip` | Submit a candidate for review. | The local CLI or the project's MCP server with a current task ID. |
+
+The archives contain instructions only. Installing a skill does not install MemConstruct or enable automatic hooks.

@@ -4,6 +4,8 @@
 !pyproject.toml
 !poetry.lock
 !poetry.toml
+!skills/
+!skills/**
 !src/
 !src/**
 !tests/

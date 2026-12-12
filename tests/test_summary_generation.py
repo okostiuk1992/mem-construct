@@ -108,6 +108,48 @@ class SummaryGenerationTests(ProjectFixture):
                 )
         self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
+    def test_draft_retries_once_with_new_summary_and_turn(self):
+        run = self.s.claim_summary_draft("new")
+        prompts = []
+
+        def generate(judge: JudgeAgent, prompt: str) -> dict:
+            prompts.append(prompt)
+            if len(prompts) == 1:
+                self.s.record_host_turn("new", "session", "latest", None)
+                self.s.update_task_summary("new", {**SUMMARY, "goal": "Updated goal."})
+            return {**SUMMARY, "title": f"Attempt {len(prompts)}"}
+
+        module = "mem_construct.agents.application.summarize_task"
+        with (
+            patch(f"{module}.run_summary_generation", side_effect=generate),
+            patch(f"{module}.suggest_summary_domains", return_value=[]),
+        ):
+            draft_summary(self.s, "new", self.judge, run)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("Updated goal.", prompts[1])
+        self.assertFalse(self.s.summary_draft("new")["stale"])
+        saved = self.s.apply_summary_draft("new", run)
+        self.assertEqual(
+            (saved["title"], saved["covered_turn"]), ("Attempt 2", "latest")
+        )
+
+    def test_a_replaced_run_skips_the_domain_call(self):
+        run = self.s.claim_summary_draft("new")
+
+        def replace(judge: JudgeAgent, prompt: str) -> dict:
+            self.s.record_summary_push("new")
+            self.s.claim_summary_draft("new", push_from="new")
+            return SUMMARY
+
+        module = "mem_construct.agents.application.summarize_task"
+        with (
+            patch(f"{module}.run_summary_generation", side_effect=replace),
+            patch(f"{module}.suggest_summary_domains") as domains,
+        ):
+            draft_summary(self.s, "new", self.judge, run)
+        domains.assert_not_called()
+        self.assertEqual(self.s.summary_draft("new")["status"], "running")
+
     def test_preparation_captures_revision_and_latest_turn(self):
         self.s.update_task_summary("new", SUMMARY, "turn-1")
         self.s.record_host_turn("new", "session", "turn-2", None)

@@ -187,10 +187,39 @@ class TaskSummaryTests(ProjectFixture):
         self.assertEqual(self.s.latest_review_task("old"), "new")
         self.s.pin_summary_push("old", "new")
         self.assertEqual(self.s.pushed_review("old"), "old")
-        self.s.clear_summary_push("old")
-        # A push without a pinned review goes to the latest review.
+        # A new push belongs to the latest review.
         self.s.record_summary_push("old")
         self.assertEqual(self.s.pushed_review("old"), "new")
+
+    def test_a_push_replaces_a_run_once_even_in_the_same_clock_tick(self):
+        with patch.object(store_summaries.time, "time", return_value=123.0):
+            old = self.s.claim_summary_draft("old")
+            self.s.record_summary_push("old")
+            new = self.s.claim_summary_draft("old", push_from="old")
+            self.assertGreater(new, old)
+            self.assertIsNone(self.s.claim_summary_draft("old", push_from="old"))
+        self.s.save_summary_draft("old", old, summary(), 0, None, [])
+        self.assertTrue(self.s.summary_draft_running("old", new))
+
+    def test_a_new_turn_invalidates_a_draft_but_respects_pinned_reviews(self):
+        self.s.record_host_turn("old", "session", "first", None)
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, summary(), 0, "first", [])
+        self.s.record_host_turn("old", "session", "second", None)
+        self.assertTrue(self.s.summary_draft("old")["stale"])
+        with self.assertRaises(SummaryChangedError):
+            self.s.outcome("old", True, "Checked.", draft_started=run)
+        self.assertIsNone(self.s.task_summary("old"))
+        self.assertEqual(self.s.report()["outcomes"]["passed"], 0)
+        with self.s.db:
+            self.s.db.execute(
+                """INSERT INTO change_reviews(task,source_task,tree,turn_revision)
+                SELECT 'old','old','tree',rowid FROM host_turns WHERE turn='first'"""
+            )
+        self.assertFalse(self.s.summary_draft("old")["stale"])
+        self.assertEqual(
+            self.s.apply_summary_draft("old", run)["covered_turn"], "first"
+        )
 
     def test_older_summary_pushes_get_a_review_column(self):
         self.s.db.executescript(

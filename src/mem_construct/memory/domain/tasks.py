@@ -75,7 +75,7 @@ class SummaryDraft(TypedDict):
     # Catalog domains that the judge suggests for the task. The user confirms them.
     domain_suggestions: list[DomainSuggestion] | None
     error: str | None
-    # A ready draft is stale when the task summary changed after its run started.
+    # A ready draft is stale if the summary or the covered turn changed.
     stale: bool
 
 

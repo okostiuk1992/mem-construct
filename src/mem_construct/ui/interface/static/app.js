@@ -487,6 +487,7 @@ async function render(focus, live = false) {
   const hooks = live ? pageHooks() : null;
   // A live render that loaded with older filters or an older link does not paint.
   const filters = JSON.stringify(state.filters);
+  const openTask = state.openTask;
   const hash = location.hash;
   let painted = false;
   // A live render keeps the render number of the shown page, so the loads of that page stay valid.
@@ -541,7 +542,7 @@ async function render(focus, live = false) {
     // A page that could not load its table keeps the shown table, and the next poll tries again.
     const loadError = live ? content.querySelector(".load-error") : null;
     if (loadError) { state.liveError = loadError.textContent; }
-    if (live && (!canRepaint() || JSON.stringify(state.filters) !== filters || location.hash !== hash || loadError)) {
+    if (live && (!canRepaint() || state.openTask !== openTask || JSON.stringify(state.filters) !== filters || location.hash !== hash || loadError)) {
       return;
     }
     paintView(content, live, projects);
@@ -607,7 +608,8 @@ const SELECTED_ROWS = `${SELECTION_BOX}:checked`;
 function canRepaint() {
   const active = document.activeElement;
   const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
-  return !editing && !holdsInput() && !state.actions && !$("#view").inert && !$("#view tr.detail:not([hidden])")
+  return !editing && !holdsInput() && !state.actions && !$("#view").inert
+    && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
     && !$(`#view :is(.spinner, .results:not(:empty), ${SELECTED_ROWS})`)
     && document.getSelection().isCollapsed && !document.querySelector("dialog[open]");
 }
@@ -2664,9 +2666,8 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
     try {
       await projectApi("tasks/summary/draft", { body });
     } catch (error) {
-      // The summary changed after the page loaded. Reload to show the stale draft.
       if (error.recover !== "regenerate") { throw error; }
-      say("The task summary changed after this draft. Discard the draft.", true);
+      say(error.message, true);
       reload();
       return;
     }
@@ -2679,7 +2680,7 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
   if (draft.status === "running") {
     return h("div", { class: "card inset" },
       h("div", { class: "card-head" }, h("h3", {}, `${state.judge} is drafting a summary`), tag("running", "candidate")),
-      h("p", { class: "muted" }, `A push started this draft at ${started}. Reload the page in a few minutes.`));
+      h("p", { class: "muted" }, `A push started this draft at ${started}. The page updates when the draft is ready and you finish editing.`));
   }
   if (draft.status === "failed") {
     return h("div", { class: "card inset" },
@@ -2701,7 +2702,7 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
   if (draft.stale) {
     return h("div", { class: "card inset" },
       h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("stale", "forgotten")),
-      h("p", {}, `The task summary changed after ${state.judge} drafted this summary at ${started}. `
+      h("p", {}, `The task changed after ${state.judge} drafted this summary at ${started}. `
         + (suggestions ? "To keep the suggested domains, save them in Edit domains first. " : "") + "Discard the draft."),
       suggestions,
       h("div", { class: "actions" }, discard));

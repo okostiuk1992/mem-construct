@@ -287,14 +287,16 @@ The judge agent receives the same task evidence and transcripts as **Update summ
 It receives no additional context. A session without a task starts no draft.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
-If a draft of the review still runs when the turn ends, the push waits. The next turn end starts a new draft.
+A new push replaces an earlier run for the same review when the turn ends. The store ignores late results from older runs.
+If the summary or the covered turn changes during generation, the judge retries once with the latest evidence.
+An open task can receive the draft automatically. The page waits while you edit fields or select domains.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
 The same run asks the judge for the catalog domains of the task, as **Suggest with Codex** or **Suggest with Claude** does.
 The draft lists the suggested domains and their reasons. Select the domains that apply to the task. Use **Select all** to select all suggestions.
 **Apply draft** replaces the task domains with your selection. If you select none, it keeps the current domains.
 **Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
 If one of the two judge calls fails, the draft fails.
-If the summary changes after the draft starts, the task shows the draft as stale with only **Discard draft**.
+If the summary or the covered turn changes after generation, the app marks the draft as stale and blocks application.
 Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.
 Run `memc summary-draft TASK` to start a draft yourself.

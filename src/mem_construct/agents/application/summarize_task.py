@@ -17,6 +17,7 @@ from mem_construct.agents.infrastructure.summary import (
     start_summary_draft,
 )
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_summaries import SUMMARY_DRAFT_ATTEMPTS
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
@@ -104,30 +105,19 @@ def suggest_summary_domains(
     return suggest_domains(judge, prepared.domain_prompt, set(prepared.domain_ids))
 
 
-def start_summary_draft_run(store: Store, project: str, task: str) -> float | None:
-    """Claim a summary draft run and start it in the background. Return the run.
-
-    Return None when another run of the task is active.
-    """
-    run = store.claim_summary_draft(task)
-    if run is not None:
-        start_summary_draft(project, task, run)
-    return run
-
-
 def start_pushed_summary_draft(store: Store, project: str, task: str) -> float | None:
-    """Start the summary draft of a conversation that pushed, and return its run.
-
-    The draft goes to the review of the turn that pushed, where the user decides
-    the verdict. The push stays recorded while another draft run is active, so a
-    later turn end starts it.
-    """
+    """Start a new run for the review of the turn that pushed."""
     review = store.pushed_review(task)
     if review is None:
         return None
-    run = start_summary_draft_run(store, project, review)
-    if run is not None:
-        store.clear_summary_push(task)
+    run = store.claim_summary_draft(review, push_from=task)
+    if run is None:
+        return None
+    try:
+        start_summary_draft(project, review, run)
+    except OSError as exc:
+        store.fail_summary_draft(review, run, str(exc))
+        raise
     return run
 
 
@@ -138,9 +128,18 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
     outside the store lock. A failure is saved with the draft and raised again.
     """
     try:
-        prepared = prepare_summary(store, task)
-        proposal = run_summary_generation(judge, prepared.prompt)
-        domains = suggest_summary_domains(judge, prepared)
+        for attempt in range(SUMMARY_DRAFT_ATTEMPTS):
+            if not store.summary_draft_running(task, run):
+                return
+            prepared = prepare_summary(store, task)
+            proposal = run_summary_generation(judge, prepared.prompt)
+            if not store.summary_draft_running(task, run):
+                return
+            domains = suggest_summary_domains(judge, prepared)
+            if attempt + 1 == SUMMARY_DRAFT_ATTEMPTS or not store.summary_draft_stale(
+                task, prepared.base_revision, prepared.covered_turn
+            ):
+                break
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         store.fail_summary_draft(task, run, str(exc))
         raise

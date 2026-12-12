@@ -1,6 +1,7 @@
 """Keep the summaries, the milestones, the assessment context, and the code snapshots of tasks."""
 
 import json
+import math
 import subprocess
 import time
 from contextlib import nullcontext
@@ -30,9 +31,9 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.memory.application.store_reports import ReportStore
 
 
-# A draft run that takes longer than this stopped. A run calls the judge twice,
-# for the summary and for the domains. The judge timeout is 600 seconds.
-SUMMARY_DRAFT_TIMEOUT_SECONDS = 1500
+# Each attempt can make two judge calls of up to 600 seconds each.
+SUMMARY_DRAFT_ATTEMPTS = 2
+SUMMARY_DRAFT_TIMEOUT_SECONDS = SUMMARY_DRAFT_ATTEMPTS * 1200 + 300
 SUMMARY_DRAFT_STOPPED = (
     "The draft run stopped without a result. Push again or use Update summary."
 )
@@ -327,30 +328,65 @@ class SummaryStore(ReportStore):
                 )
         return current
 
-    def claim_summary_draft(self, task: str) -> float | None:
-        """Start a summary draft run of a task, and return its start time.
+    def _evidence_turn(self, task: str) -> str | None:
+        """Use the pinned review turn or the latest turn of an ordinary task."""
+        row = self.db.execute(
+            """SELECT h.turn FROM tasks t
+            LEFT JOIN change_reviews r ON r.task=t.id
+            JOIN host_turns h ON h.task=coalesce(r.source_task,t.id)
+            AND (r.source_task IS NULL OR h.rowid=r.turn_revision)
+            WHERE t.id=? ORDER BY h.rowid DESC LIMIT 1""",
+            (task,),
+        ).fetchone()
+        return row["turn"] if row else None
 
-        The start time identifies the run. Return None while another run is active.
-        """
-        now = time.time()
+    def summary_draft_stale(
+        self, task: str, base_revision: int, covered_turn: str | None
+    ) -> bool:
+        current = self.task_summary(task)
+        if base_revision != (current["revision"] if current else 0):
+            return True
+        turn = self._evidence_turn(task)
+        return turn is not None and turn != covered_turn
+
+    def claim_summary_draft(
+        self, task: str, *, push_from: str | None = None
+    ) -> float | None:
+        """Consume a push and replace any older run. Manual runs wait for active runs."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            if not self.db.execute(
-                "SELECT 1 FROM tasks WHERE id=?", (task,)
-            ).fetchone():
+            if not self.has_task(task):
                 raise ValueError(f"Task {task} does not exist.")
-            active = self.db.execute(
-                "SELECT 1 FROM summary_drafts WHERE task=? AND status='running' AND started>?",
-                (task, now - SUMMARY_DRAFT_TIMEOUT_SECONDS),
+            now = time.time()
+            previous = self.db.execute(
+                "SELECT started,status FROM summary_drafts WHERE task=?", (task,)
             ).fetchone()
-            if active:
-                return None
+            if push_from is not None:
+                if self.pushed_review(push_from) != task:
+                    return None
+                self.db.execute("DELETE FROM summary_pushes WHERE task=?", (push_from,))
+            elif previous and previous["status"] == "running":
+                if previous["started"] > now - SUMMARY_DRAFT_TIMEOUT_SECONDS:
+                    return None
+
+            # Two starts can share a clock tick. Each run needs a distinct ID.
+            if previous and now <= previous["started"]:
+                now = math.nextafter(previous["started"], math.inf)
             self.db.execute(
                 """INSERT OR REPLACE INTO summary_drafts(task,status,started)
                 VALUES(?,'running',?)""",
                 (task, now),
             )
         return now
+
+    def summary_draft_running(self, task: str, run: float) -> bool:
+        return (
+            self.db.execute(
+                "SELECT 1 FROM summary_drafts WHERE task=? AND started=? AND status='running'",
+                (task, run),
+            ).fetchone()
+            is not None
+        )
 
     def save_summary_draft(
         self,
@@ -401,10 +437,9 @@ class SummaryStore(ReportStore):
             and row["started"] <= time.time() - SUMMARY_DRAFT_TIMEOUT_SECONDS
         ):
             status, error = "failed", SUMMARY_DRAFT_STOPPED
-        stale = False
-        if status == "ready":
-            current = self.task_summary(task)
-            stale = row["base_revision"] != (current["revision"] if current else 0)
+        stale = status == "ready" and self.summary_draft_stale(
+            task, row["base_revision"], row["covered_turn"]
+        )
         return SummaryDraft(
             status=status,
             started=row["started"],
@@ -420,7 +455,9 @@ class SummaryStore(ReportStore):
         """Remember that a conversation pushed, so its turn end starts a draft."""
         with self.db:
             self.db.execute(
-                "INSERT OR IGNORE INTO summary_pushes(task) VALUES(?)", (task,)
+                """INSERT INTO summary_pushes(task) VALUES(?)
+                ON CONFLICT(task) DO UPDATE SET review=NULL""",
+                (task,),
             )
 
     def pin_summary_push(self, task: str, review: str) -> None:
@@ -443,10 +480,6 @@ class SummaryStore(ReportStore):
             return None
         return row["review"] or self.latest_review_task(task)
 
-    def clear_summary_push(self, task: str) -> None:
-        with self.db:
-            self.db.execute("DELETE FROM summary_pushes WHERE task=?", (task,))
-
     def apply_summary_draft(
         self, task: str, run: float, domains: list[str] | None = None
     ) -> TaskSummary:
@@ -467,9 +500,11 @@ class SummaryStore(ReportStore):
             (task, run),
         ).fetchone()
         if row is None:
-            raise ValueError(
+            raise SummaryChangedError(
                 "This summary draft is no longer current. Review the current draft."
             )
+        if self.summary_draft_stale(task, row["base_revision"], row["covered_turn"]):
+            raise SummaryChangedError("The task changed. Generate a new summary draft.")
         summary = self._write_task_summary(
             task,
             json.loads(row["proposal"]),

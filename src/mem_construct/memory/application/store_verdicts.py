@@ -265,10 +265,7 @@ class VerdictStore(SummaryStore):
     def _task_evidence(
         self, task: str, labels: dict[str, Any], summary: TaskSummary | None
     ) -> dict[str, Any]:
-        turn = self.db.execute(
-            "SELECT turn FROM host_turns WHERE task=? ORDER BY rowid DESC LIMIT 1",
-            (task,),
-        ).fetchone()
+        turn = self._evidence_turn(task)
         queries = [
             row[0]
             for row in self.db.execute(
@@ -277,33 +274,25 @@ class VerdictStore(SummaryStore):
             )
         ]
         source = self.db.execute(
-            "SELECT source_task,turn_revision,commit_hash FROM change_reviews WHERE task=?",
+            "SELECT source_task,commit_hash FROM change_reviews WHERE task=?",
             (task,),
         ).fetchone()
         transcript_task = task
         if source and source["source_task"]:
             transcript_task = source["source_task"]
-            turn = self.db.execute(
-                "SELECT turn FROM host_turns WHERE task=? AND rowid=?",
-                (transcript_task, source["turn_revision"]),
-            ).fetchone()
             if turn:
                 queries = [
                     row[0]
                     for row in self.db.execute(
                         "SELECT json_extract(result,'$.query') FROM events WHERE task=? AND event=?",
-                        (transcript_task, turn["turn"]),
+                        (transcript_task, turn),
                     )
                 ]
         return {
             "task": task,
             "summary": summary,
             "worktree_root": str(self._task_worktree(task)),
-            "covered_turn": turn["turn"]
-            if turn
-            else summary["covered_turn"]
-            if summary
-            else None,
+            "covered_turn": turn or (summary["covered_turn"] if summary else None),
             "milestones": self.task_milestones(task),
             "labels": labels,
             "queries": queries,

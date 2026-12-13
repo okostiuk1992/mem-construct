@@ -441,6 +441,14 @@ class MemoryTests(ProjectFixture):
         self.assertIsNone(reopened.inspect(mid)["example"])
         self.assertEqual(reopened.recall("new", "refund", "old-turn"), first)
         self.assertIn("Legacy refund record", context(first))
+        # An older store holds actions that no lookup selects now. Their replay stays.
+        for retired in ("recall1", "recall2", "procedure", "consolidate", "forget"):
+            saved = {**first, "action": retired}
+            with reopened.db:
+                reopened.db.execute(
+                    "UPDATE events SET action=?,result=?", (retired, json.dumps(saved))
+                )
+            self.assertEqual(reopened.recall("new", "refund", "old-turn"), saved)
 
     def test_host_cost_only_uses_completed_turns_in_this_task(self):
         home = self.base / "codex"

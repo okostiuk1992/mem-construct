@@ -3922,7 +3922,9 @@ async function sharingView() {
   const redactions = new Set(), expandedRows = new Set();
   let plan = null, source = {}, decisions = {}, resolved = true, notice = "", history = [], showQueue = false;
   const requested = exportSelections.get(digest);
-  const selection = new Set(model.exports.filter(item => requested?.has(item.memory) && !item.blocked).map(item => item.memory));
+  const selection = new Set(model.exports.filter(item =>
+    requested?.has(item.memory) && !item.blocked && item.status !== "retracted").map(item => item.memory));
+  let excluded = requested ? [...requested].filter(id => !selection.has(id)) : [];
   if (requested) {
     exportSelections.delete(digest);
     tab = "Export memories";
@@ -3966,6 +3968,7 @@ async function sharingView() {
   const conflicts = () => incoming().filter(x => ["conflict", "overlap", "retracted"].includes(x.status));
   const open = () => conflicts().filter(x => !decisions[x.change.lineage]);
   function go(name) {
+    if (name === "Overview") { excluded = []; }
     tab = name;
     paint();
     section.querySelector("h1")?.focus();
@@ -4325,7 +4328,9 @@ async function sharingView() {
       review = { result, options, selected, destination };
       go("Review export");
     }
-    return [filters, toolbar, table,
+    const warning = excluded.length ? h("p", { class: "callout", role: "status" },
+      "MemConstruct skipped blocked or unavailable memories " + excluded.map(id => "#" + id).join(", ") + ".") : null;
+    return [warning, filters, toolbar, table,
       h("div", { class: "export-bar" },
         h("div", { class: "export-totals", "aria-live": "polite" },
           row(h("strong", {}, selection.size + " selected"), hidden > 0 && tag(hidden + " hidden by filters")),

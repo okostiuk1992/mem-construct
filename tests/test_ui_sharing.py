@@ -70,6 +70,23 @@ assert.equal(button("Apply import").disabled,true);
 assert.deepEqual(requests,["sharing","sharing/preview","sharing/preview","sharing/preview"]);
 """)
 
+    def test_export_reports_selections_that_are_no_longer_eligible(self) -> None:
+        self.run_frontend(r"""
+const record={text:"Refund policy",kind:"fact",scopes:[],evidence:"Handbook"};
+const safe={memory:1,status:"new",local:record,change:{record}};
+context.request=()=>({branch:"main",activity:[],exports:[
+  safe,{...safe,memory:2,blocked:true},{...safe,memory:3,status:"retracted"}
+]});
+vm.runInContext(`
+teamIcon=()=>h("svg");loadCatalog=async()=>{};projectApi=request;state.catalog={domains:[]};
+exportSelections.set(state.digest,new Set([1,2,3,4]));
+`,context);
+const page=await context.sharingView();
+assert.match(text(page),/skipped blocked or unavailable memories #2, #3, #4/);
+assert.match(text(page),/1 selected/);
+assert.match(text(page),/Refund policy/);
+""")
+
     def test_selection_survives_filters_and_redaction_requires_review(self) -> None:
         self.run_frontend(r"""
 const record={text:"Refund policy",kind:"fact",scopes:["r"],evidence:"Handbook"};

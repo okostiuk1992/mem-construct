@@ -6,9 +6,29 @@ build-backend = "poetry.core.masonry.api"
 name = "mem-construct"
 version = "0.1.0"
 description = "Verified project memory for coding agents"
+readme = "docs/pypi.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Oleksandr Kostiuk" }]
+keywords = ["coding-agents", "project-memory", "mcp", "sqlite", "developer-tools"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Topic :: Software Development",
+]
 requires-python = ">=3.11"
 # The store keeps a sqlite-vec index. It needs a Python that loads SQLite extensions.
 dependencies = ["mcp>=1.12,<2", "sqlite-vec>=0.1.9,<0.2", "tomlkit>=0.15.2,<1"]
+
+[project.urls]
+Homepage = "https://okostiuk1992.github.io/mem-construct/"
+Documentation = "https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md"
+Repository = "https://github.com/okostiuk1992/mem-construct"
+Issues = "https://github.com/okostiuk1992/mem-construct/issues"
+Changelog = "https://github.com/okostiuk1992/mem-construct/releases"
 
 [project.optional-dependencies]
 # The worker computes the embeddings of the frozen configuration.

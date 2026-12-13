@@ -45,7 +45,8 @@ const state = {
 const $ = (selector, root = document) => root.querySelector(selector);
 
 function h(tag, attrs, ...children) {
-  const node = document.createElement(tag);
+  const node = tag === "svg" || tag === "path"
+    ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
   for (const [key, value] of Object.entries(attrs || {})) {
     if (value === null || value === undefined || value === false) continue;
     if (key === "class") node.className = value;
@@ -637,14 +638,15 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = state.view === "projects" ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.pending_verdicts]));
+    p.pending_aliases, p.pending_verdicts, p.failed_checks, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
 function markTouched(event) {
   if (event.type === "click") {
     const section = event.target.closest("summary")?.parentElement;
-    if (section) { state.touched.add(section); }
+    // The connection link replaces its instructions when Agent Sessions starts.
+    if (section && !section.matches(".sessions-help")) { state.touched.add(section); }
     return;
   }
   if (!event.target.closest(".filters") && !event.target.matches(SELECTION_BOX)) { state.touched.add(event.target); }
@@ -735,6 +737,12 @@ async function pollProjects() {
     if (liveSignature(projects) !== state.painted && canRepaint()) {
       await render(undefined, true);
     }
+    if (state.view === "projects") {
+      for (const time of document.querySelectorAll(".project-table time")) {
+        const age = changeAge(Number(time.dataset.changed));
+        if (time.textContent !== age) { time.textContent = age; }
+      }
+    }
     showLive(state.liveError);
   } finally {
     // The next poll starts after this one ends, so polls do not pile up.
@@ -756,40 +764,175 @@ async function refreshChrome() {
 
 function workCount(project, view, n, kind, label) {
   const attrs = { class: `count ${kind}${n ? "" : " zero"}`, title: label };
-  if (!project.available || !n) { return h("span", attrs, String(n)); }
+  if (!n) { return h("span", attrs, "0"); }
   return h("a", { ...attrs, href: `#/${project.digest}/${view}`,
     "aria-label": `${projectLabel(project)} · ${label} (${n})` }, String(n));
 }
 
+const projectQueues = [
+  { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
+    count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
+  { id: "tasks", name: "Task verdicts", column: "Verdicts", path: "tasks?filter=needs", kind: "to-judge",
+    count: p => p.pending_verdicts, icon: "M3 6l2 2 3-4m3 2h10M3 13l2 2 3-4m3 2h10M3 20h18" },
+  { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
+    count: p => p.pending_aliases, icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
+];
+
+function projectIcon(d) {
+  return h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d }));
+}
+
+function projectHealth(p) {
+  if (p.problem) {
+    return h("span", { class: "project-health problem", title: p.problem }, "Store issue");
+  }
+  if (p.failed_checks) {
+    return h("a", { class: "project-health problem", href: "#/" + p.digest + "/records?health=failed" },
+      counted(p.failed_checks, "failed check", "failed checks"));
+  }
+  if (projectQueues.some(queue => queue.count(p))) {
+    return h("span", { class: "project-health pending" }, "Needs review");
+  }
+  return p.records.active ? h("span", { class: "project-health clear",
+    title: "No pending reviews, verdicts, alias proposals or failed memory checks." }, "All clear")
+    : h("span", { class: "project-health" }, "No active memories");
+}
+
+function projectPath(p, peers) {
+  const full = p.root || p.digest;
+  const parts = full.split("/").filter(Boolean);
+  const tail = "/" + parts.slice(-2).join("/");
+  const duplicate = peers.some(other => other !== p && other.root?.endsWith(tail));
+  let short = full;
+  if (p.root && parts.length > 2 && !duplicate) { short = "…" + tail; }
+  return h("code", { title: full, "aria-label": full }, short);
+}
+
+function changeAge(seconds) {
+  const minutes = Math.floor((Date.now() / 1000 - seconds) / 60);
+  if (minutes < 1) { return "Just now"; }
+  if (minutes < 60) { return minutes + " min ago"; }
+  if (minutes < 1440) { return Math.floor(minutes / 60) + " hr ago"; }
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function projectRow(p, peers) {
+  const route = "#/" + p.digest + "/";
+  const date = new Date(p.changed * 1000);
+  return h("tr", {},
+    h("td", {}, h("div", { class: "project-identity" },
+      projectIcon("M3 5h7l2 2h9v13H3zM3 10h18"),
+      h("div", {}, h("a", { href: route + "overview" }, projectLabel(p)), projectPath(p, peers)))),
+    h("td", {}, projectHealth(p)),
+    ...projectQueues.map(queue => h("td", { "data-label": queue.column },
+      workCount(p, queue.path, queue.count(p), queue.kind, queue.name))),
+    h("td", { "data-label": "Active" }, h("a", { href: route + "records?health=active", "aria-label": projectLabel(p) + " · Active memories (" + p.records.active + ")" }, String(p.records.active))),
+    h("td", { "data-label": "Last change" }, p.changed ?
+      h("a", { href: route + "activity", "aria-label": projectLabel(p) + " · View activity · " + date.toLocaleString(), title: date.toLocaleString() },
+        h("time", { datetime: date.toISOString(), "data-changed": p.changed }, changeAge(p.changed))) : "—"));
+}
+
+function projectSessions(projects) {
+  const linked = projects.find(p => p.linked_sessions);
+  if (linked) {
+    return h("a", { class: "sessions-launch", href: "api/projects/" + linked.digest + "/sessions/open",
+      target: "_blank", rel: "noopener noreferrer", title: "Authorize a new tab to view linked chats and memory queues." },
+      h("span", {}, h("span", { class: "verb" }, "Open "), "Agent Sessions"), projectIcon("M14 4h6v6M20 4L10 14M10 5H4v15h15v-6"));
+  }
+  return h("details", { class: "sessions-help", open: projectList.helpOpen,
+    ontoggle: event => { projectList.helpOpen = event.currentTarget.open; } },
+    h("summary", {}, "Agent Sessions"),
+    h("p", {}, "Start Agent Sessions under the same account. A link appears here when a project has a chat from the last 24 hours."));
+}
+
+// Keep the list controls when live updates replace the page or the user returns from a queue.
+const projectList = { query: "", sort: "recent", queue: null, helpOpen: false };
+
 function projectsView() {
-  const section = h("section", {}, h("h1", {}, "Projects"));
+  const projects = state.projects.filter(p => p.available);
+  const offline = state.projects.filter(p => !p.available);
+  const section = h("section", { class: "projects-home" },
+    h("header", { class: "projects-title" }, h("div", {}, h("h1", {}, "All projects"),
+      h("p", { class: "muted" }, counted(projects.length, "project", "projects") + " · " +
+        counted(projects.reduce((n, p) => n + p.records.active, 0), "active memory", "active memories"))),
+    projectSessions(projects)));
   if (!state.projects.length) {
     section.append(empty("The state folder has no stores. Install MemConstruct in a repository, and start a task."));
     return section;
   }
-  section.append(h("div", { class: "table-wrap" }, h("table", { class: "project-table stack" },
-    h("thead", {}, h("tr", {},
-      ...["Project", "To review", "Task verdicts", "Aliases", "Active", "Changed"].map((t) => h("th", { scope: "col" }, t)))),
-    h("tbody", {}, state.projects.map((p) => h("tr", {},
-      h("td", { "data-label": "Project" },
-        p.available ? h("a", { href: `#/${p.digest}/overview` }, projectLabel(p)) : h("strong", {}, p.name || "Store without a project"),
-        h("code", {}, p.root || p.digest),
-        p.problem ? h("p", { class: "muted" }, p.problem) : null),
-      h("td", { "data-label": "To review" }, workCount(p, "review", p.records.candidate, "to-review", "Candidate memories to review")),
-      h("td", { "data-label": "Task verdicts" }, workCount(p, "tasks?filter=needs", p.pending_verdicts, "to-judge", "Tasks that need a verdict")),
-      h("td", { "data-label": "Aliases" }, workCount(p, "aliases", p.pending_aliases, "to-approve", "Alias proposals to approve")),
-      h("td", { "data-label": "Active", class: "n" }, String(p.records.active)),
-      h("td", { "data-label": "Changed", class: "n" }, changedLabel(p.changed))))))));
-  return section;
-}
 
-// A time, not "5 min ago": the table repaints only when a store changes.
-function changedLabel(seconds) {
-  if (!seconds) { return "—"; }
-  const changed = new Date(seconds * 1000);
-  return changed.toDateString() === new Date().toDateString()
-    ? changed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : changed.toLocaleDateString();
+  if (!projects.length) { projectList.queue = null; }
+  const search = h("input", { type: "search", placeholder: "Name or path", "aria-label": "Search projects by name or path",
+    value: projectList.query, oninput: () => { projectList.query = search.value; paint(); } });
+  const sort = h("select", { "aria-label": "Sort projects", onchange: () => { projectList.sort = sort.value; paint(); } },
+    h("option", { value: "recent" }, "Recent first"), h("option", { value: "name" }, "Name A–Z"),
+    h("option", { value: "pending" }, "Most pending"), h("option", { value: "active" }, "Active count"));
+  sort.value = projectList.sort;
+  const total = p => projectQueues.reduce((n, queue) => n + queue.count(p), 0);
+  const order = {
+    recent: (a, b) => b.changed - a.changed,
+    name: (a, b) => projectLabel(a).localeCompare(projectLabel(b), undefined, { numeric: true }),
+    pending: (a, b) => total(b) - total(a),
+    active: (a, b) => b.records.active - a.records.active
+  };
+  const cards = projectQueues.map(queue => {
+    const waiting = projects.filter(queue.count);
+    const count = waiting.reduce((n, p) => n + queue.count(p), 0);
+    return h("button", { class: "queue-card " + queue.kind, id: "filter-" + queue.id,
+      title: "Filter projects by " + queue.name.toLowerCase(), onclick: () => {
+        projectList.queue = projectList.queue === queue ? null : queue;
+        paint();
+      } },
+    h("span", { class: "queue-symbol" }, projectIcon(queue.icon)),
+    h("span", { class: "queue-title" }, queue.name),
+    h("span", { class: "queue-total" }, String(count)),
+    h("span", { class: "queue-meta" }, count ? "In " + counted(waiting.length, "project", "projects") : "Nothing pending"));
+  });
+  const results = h("div", { class: "project-results" });
+  const status = h("span", { class: "muted", role: "status" });
+  const reset = h("button", { id: "clear-projects", onclick: () => {
+    projectList.query = search.value = "";
+    projectList.queue = null;
+    paint();
+    search.focus();
+  } }, "Clear filters");
+
+  function paint() {
+    const query = projectList.query.trim().toLowerCase();
+    const matches = p => [projectLabel(p), p.root, p.digest].some(value => value?.toLowerCase().includes(query));
+    const shown = projects.filter(p => matches(p) && (!projectList.queue || projectList.queue.count(p)));
+    shown.sort(order[projectList.sort]);
+    cards.forEach((card, i) => card.setAttribute("aria-pressed", String(projectQueues[i] === projectList.queue)));
+    reset.hidden = !query && !projectList.queue;
+    status.textContent = reset.hidden ? "" : shown.length + " of " + projects.length + " projects";
+    results.replaceChildren();
+    if (shown.length) {
+      results.append(h("table", { class: "project-table", "aria-label": "Projects" },
+        h("thead", {}, h("tr", {},
+          ["Project", "Health", ...projectQueues.map(queue => queue.column), "Active", "Last change"]
+            .map(label => h("th", { scope: "col" }, label)))),
+        h("tbody", {}, shown.map(p => projectRow(p, projects)))));
+    }
+    const unavailable = projectList.queue && projects.length ? [] : offline.filter(matches);
+    if (unavailable.length) {
+      results.append(h("details", { class: "disconnected", open: Boolean(query) || !projects.length },
+        h("summary", {}, "Disconnected stores (" + unavailable.length + ")"),
+        unavailable.map(p => h("div", {}, h("strong", {}, p.name || "Store without a project record"), projectPath(p, offline),
+          h("p", {}, p.problem), (p.records.active || total(p)) ?
+            h("span", { class: "muted" }, p.records.active + " active · " +
+            p.records.candidate + " to review · " + p.pending_verdicts + " verdicts · " + p.pending_aliases + " aliases") : null))));
+    } else if (!shown.length) {
+      results.append(empty(projects.length ? "No projects match these filters." : "No stores match this search."));
+    }
+  }
+
+  if (projects.length) { section.append(h("div", { class: "project-queues" }, cards)); }
+  sort.hidden = !projects.length;
+  section.append(h("div", { class: "filters project-controls" },
+    h("label", {}, projectIcon("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"), search),
+    status, reset, sort), results);
+  paint();
+  return section;
 }
 
 function reviewSuggested(record) {

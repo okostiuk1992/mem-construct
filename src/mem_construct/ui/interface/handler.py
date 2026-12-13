@@ -497,7 +497,12 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def projects(self) -> list[Project]:
-        return list_projects(self.server.state)
+        projects = list_projects(self.server.state)
+        for project in projects:
+            project["linked_sessions"] = project["available"] and bool(
+                self.server.companion.project(project["digest"]).get("sessions")
+            )
+        return projects
 
     def catalog(self, digest: str) -> dict:
         with self.server.open_store(digest, vectors=False) as store:

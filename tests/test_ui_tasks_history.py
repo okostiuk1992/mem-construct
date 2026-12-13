@@ -18,7 +18,8 @@ const page=vm.runInContext(`
 const project={digest,available:true,name:"Repo",records:{candidate:2,active:3},pending_aliases:1,pending_verdicts:4,changed:1};
 state.projects=[project,{...project,digest:"blocked",available:false}];
 projectsView()`,context);
-const links=nodes(page).filter(n=>n.tag==="a"&&n.attrs["aria-label"]);
+const links=nodes(page).filter(n=>n.tag==="a"&&n.attrs.class?.startsWith("count "));
+assert.ok(links.every(n=>n.attrs["aria-label"]));
 assert.deepEqual(links.map(n=>n.attrs.href),["review","tasks?filter=needs","aliases"].map(path=>"#/"+digest+"/"+path));
 context.location.hash=links[1].attrs.href;
 vm.runInContext('state.preferences={taskFilter:"dismissed"}; taskSelections.set(state.digest,{q:"old query"}); restoreView(parseHash())',context);
@@ -27,6 +28,58 @@ assert.equal(vm.runInContext("taskSelections.has(state.digest)",context),false);
 context.location.hash="#/"+digest+"/tasks";
 vm.runInContext("restoreView(parseHash())",context);
 assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
+""")
+
+    def test_project_dashboard_filters_and_links_only_available_projects(self) -> None:
+        self.run_frontend(r"""
+const page=vm.runInContext(`
+const first={name:"Zulu",digest:"one",root:"/Users/sam/work/Zulu",changed:23,available:true,
+ records:{candidate:2,active:7},pending_aliases:0,pending_verdicts:0};
+state.projects=[first,{...first,name:"Alpha",digest:"two",root:"/srv/alpha",changed:8,
+ records:{candidate:0,active:2},pending_verdicts:3,failed_checks:1,linked_sessions:true},
+ {...first,available:false,digest:"off",name:null,problem:"Missing folder",linked_sessions:true}];
+projectsView()`,context);
+const byId=id=>nodes(page).find(n=>n.attrs.id===id);
+const links=()=>nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href);
+const order=()=>links().filter(href=>href.endsWith("/overview"));
+assert.deepEqual(order(),["#/one/overview","#/two/overview"]);
+assert.match(text(page),/9 active memories/);
+assert.match(text(page),/Missing folder/);
+const find=nodes(page).find(n=>n.tag==="input");
+find.value="off";
+find.attrs.oninput();
+assert.doesNotMatch(text(page),/No projects match/);
+byId("clear-projects").attrs.onclick();
+assert.ok(links().includes("api/projects/two/sessions/open"));
+assert.ok(links().includes("#/two/records?health=failed"));
+assert.ok(links().includes("#/one/activity"));
+assert.ok(!links().some(href=>href.includes("off/")));
+assert.match(text(byId("filter-review")),/2.*1 project/);
+assert.match(text(page),/…\/work\/Zulu/);
+const sort=nodes(page).find(n=>n.tag==="select");
+for(const [key,expected] of [["name","two"],["pending","two"],["active","one"],["recent","one"]]){
+  sort.value=key;
+  sort.attrs.onchange();
+  assert.equal(order()[0],"#/"+expected+"/overview");
+}
+byId("filter-tasks").attrs.onclick();
+assert.deepEqual(order(),["#/two/overview"]);
+const input=nodes(page).find(n=>n.tag==="input");
+input.value="SAM";
+input.attrs.oninput();
+assert.match(text(page),/No projects match/);
+byId("filter-tasks").attrs.onclick();
+assert.deepEqual(order(),["#/one/overview"]);
+assert.equal(nodes(context.projectsView()).find(n=>n.tag==="input").value,"SAM");
+byId("clear-projects").attrs.onclick();
+assert.equal(order().length,2);
+const offline=vm.runInContext("state.projects=[state.projects[2]];projectsView()",context);
+assert.ok(!nodes(offline).some(n=>n.tag==="table"||n.tag==="a"));
+assert.match(text(offline),/Disconnected stores/);
+const broken=vm.runInContext(`
+state.projects=[{...first,available:false,problem:"Cannot read the store",records:{active:0,candidate:0}}];
+projectsView()`,context);
+assert.doesNotMatch(text(nodes(broken).find(n=>n.attrs.class==="disconnected")),/0 active/);
 """)
 
     def test_inline_review_opens_the_first_pending_memory_and_advances_on_rejection(

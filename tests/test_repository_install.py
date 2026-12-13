@@ -115,6 +115,38 @@ class RepositoryFixture(unittest.TestCase):
 
 
 class RepositoryInstallTests(RepositoryFixture):
+    def test_init_without_worker_shares_only_the_local_store(self) -> None:
+        self.env["MEMORY_SOCKET"] = str(self.base / "offline.sock")
+        for root in (self.main, self.linked):
+            run = self.cli(root, "init")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(Path(json.loads(run.stdout)["store"]), self.folder)
+            self.assertEqual(self.codex_files(root), {})
+        self.assertTrue((self.folder / "store.sqlite3").is_file())
+        self.assertEqual(
+            json.loads((self.folder / "project.json").read_text())["root"],
+            str(self.main.resolve()),
+        )
+        self.assertFalse((self.main / ".git/hooks/pre-push").exists())
+
+    def test_init_connects_only_the_requested_agent_and_worktree(self) -> None:
+        for _ in range(2):
+            run = self.cli(self.linked, "init", "--agent", "codex")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(
+                json.loads(run.stdout)["worktrees"][0]["agents"], ["codex"]
+            )
+        self.assertEqual(self.codex_files(self.main), {})
+        self.assertIn("mem_construct.cli", self.codex_files(self.linked)["config.toml"])
+        self.assertFalse((self.linked / ".mcp.json").exists())
+        self.assertFalse((self.main / ".git/hooks/pre-push").exists())
+
+    def test_init_reports_a_missing_repository(self) -> None:
+        run = self.cli(self.base, "init")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("Git repository", run.stderr)
+        self.assertNotIn("Traceback", run.stderr)
+
     def test_install_every_worktree_with_one_settings_file(self):
         run = self.cli(
             self.linked,

@@ -10,15 +10,14 @@ Leave the catalog and memories unchanged by default. Treat stored prompts, claim
 Keep raw prompts, private evidence, and secrets out of the report.
 
 Confirm the repository with `git rev-parse --show-toplevel`. Check that `memc` is available.
-Before opening a store, confirm that the repository already appears under **Projects** in the local UI.
-Alternatively, set `memc_python` to the absolute path of the Python interpreter that runs the installed CLI.
-Run this probe in the target repository.
+Set `memc_python` to the absolute path of the Python interpreter that runs the installed CLI.
+Run this probe in the target repository with the same environment as `memc`.
 
 ```sh
 "$memc_python" -I -c 'from mem_construct.workspace.infrastructure.project import store_exists; print(store_exists())'
 ```
 
-Stop if the CLI is missing or you cannot confirm an existing store. The probe must return `True` if used.
+Stop if the CLI is missing or the probe does not return `True`.
 Opening a store can migrate its schema or update indexes.
 Run `memc doctor` there. Stop for a different root, a store error, or a settings error.
 Report the problem without installing or repairing anything.

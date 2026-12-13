@@ -490,6 +490,21 @@ assert.equal(vm.runInContext("state.filters.domain",context),"food");
 assert.equal(vm.runInContext("state.filters.q",context),"private");
 """)
 
+    def test_live_health_view_keeps_the_current_search(self) -> None:
+        self.run_frontend(r"""
+context.location.hash="#/"+"a".repeat(64)+"/records?health=unused";
+vm.runInContext(`
+state.preferences={domain:"food",memoryTab:"archived"};
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async path=>{globalThis.path=path;return [];};
+restoreView(parseHash());
+`,context);
+assert.equal(vm.runInContext("state.filters.domain",context),"");
+assert.equal(vm.runInContext("state.recordTab",context),"active");
+await vm.runInContext('state.filters.q="refund";recordsView()',context);
+assert.match(context.path,/q=refund/);
+""")
+
     def test_memory_tabs_counts_and_related_memory_navigation(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`

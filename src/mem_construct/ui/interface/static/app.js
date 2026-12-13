@@ -490,9 +490,15 @@ function rememberView(changes) {
 function restoreView(route) {
   const saved = state.preferences || {};
   if (route.view === "tasks") {
+    if (route.needs) { taskSelections.delete(state.digest); }
     state.taskFilter = route.needs ? "needs" : saved.taskFilter || "needs";
   }
   if (route.view === "memories" || route.view === "records") {
+    if (linkedHealth()) {
+      state.recordTab = "active";
+      state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
+      return;
+    }
     state.recordTab = saved.memoryTab && saved.memoryTab !== "review" ? saved.memoryTab : "active";
     state.filters = { status: saved.status || "", kind: saved.kind || "", domain: saved.domain || "",
       q: searches.get(state.digest) || "", issue: saved.issue || null };
@@ -798,6 +804,11 @@ const memoryHealth = [
   ["unused", "Never recalled", record => record.deliveries === 0, ""],
   ["shared", "Shared revision", record => Boolean(record.shared), "pinned"]
 ];
+
+function linkedHealth() {
+  const key = new URLSearchParams(location.hash.split("?")[1]).get("health");
+  return memoryHealth.find(([id]) => id === key);
+}
 
 function healthTags(record) {
   return h("div", { class: "tags" }, memoryHealth.filter(([, , matches]) => matches(record))
@@ -1425,12 +1436,7 @@ async function recordsView(linkedRecord) {
     state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
     state.openRecord = linkedRecord;
   }
-  const healthKey = new URLSearchParams(location.hash.split("?")[1]).get("health");
-  const health = memoryHealth.find(([id]) => id === healthKey);
-  if (health) {
-    state.recordTab = "active";
-    state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
-  }
+  const health = linkedHealth();
   const catalog = await loadCatalog();
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
@@ -1477,7 +1483,6 @@ async function recordsView(linkedRecord) {
     state.filters.status = "";
     state.openRecord = null;
     state.filters.issue = null;
-    if (health) { location.hash = `#/${state.digest}/records`; return; }
     revalidate.clear();
     paint();
   });
@@ -1508,8 +1513,8 @@ async function recordsView(linkedRecord) {
   if (state.filters.domain && !domainOptions.some(([id]) => id === state.filters.domain)) {
     domainOptions.push([state.filters.domain, `${state.filters.domain} (removed)`]);
   }
-  section.append(tabs.node,
-    ...(health ? [h("div", { class: "actions" }, tag(health[1]), h("a", { href: `#/${state.digest}/records` }, "Clear health filter"))] : []),
+  section.append(health ? h("div", { class: "actions" }, tag(health[1]),
+    h("a", { href: `#/${state.digest}/records` }, "Clear health filter")) : tabs.node,
     h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search"), search),
       statusFilter,
@@ -1539,7 +1544,9 @@ async function recordsView(linkedRecord) {
       if (!label || saved.some(x => x.name === label)) { say("Enter a unique filter name.", true); return; }
       if (saved.length >= 20) { say("Remove a saved filter before adding another.", true); return; }
       update([...saved, { ...state.filters, issue: state.filters.issue || "", name: label, memorySort: sort.value, memoryTab: state.recordTab }]);
-    } }, "Save current filter")), h("p", { class: "muted" }, "This saves the search text and filters in this project’s local preferences."));
+    } }, "Save current filter")), h("p", { class: "muted" },
+      "This saves the search text and filters in this project’s local preferences.",
+      health ? " The health filter applies only to this page." : ""));
     return panel;
   }
 
@@ -1579,6 +1586,7 @@ async function recordsView(linkedRecord) {
     if (!section.isConnected) { return; }
     const index = records?.indexOf(previous) ?? -1;
     if (settledLoad !== loadNumber || index < 0) { return loadTable(); }
+    if (health) { return loadTable(); }
     if (!loadedDomain || domains(saved).includes(loadedDomain)) {
       records[index] = saved;
     } else {

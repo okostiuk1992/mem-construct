@@ -3,9 +3,23 @@
 **Verified project memory for coding agents.** MemConstruct keeps project rules, examples, and failure causes across tasks. An agent can propose a claim. Only a passing check or a person can confirm it for recall.
 
 [![Free skills on Agensi](https://img.shields.io/badge/Agensi-4_free_skills-0b6e63)](https://agensi.io/creators/oleksandr-kostiuk)
-[![Install from source](https://img.shields.io/badge/Install-from_source-132029)](docs/install.md)
+[![PyPI version](https://img.shields.io/pypi/v/mem-construct)](https://pypi.org/project/mem-construct/)
 
-[Explore the examples](https://okostiuk1992.github.io/mem-construct/) · [Install from GitHub](docs/install.md) · [Share memories with a teammate](docs/usage.md#share-selected-memories-with-a-teammate)
+[Explore the examples](https://okostiuk1992.github.io/mem-construct/) · [Install guide](docs/install.md#quick-install) · [Share memories with a teammate](docs/usage.md#share-selected-memories-with-a-teammate)
+
+## Quick install
+
+Install the CLI on macOS or Linux with [uv](https://docs.astral.sh/uv/).
+
+```sh
+uv tool install mem-construct
+```
+
+You can also use `pipx install mem-construct`. In your Git repository, run `memc init` to prepare local memory.
+Run `memc ui` to open the dashboard.
+
+To connect an agent during setup, use `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
+The [install guide](docs/install.md#quick-install) explains agent settings, Python requirements, and optional vector search.
 
 ## Free skills on Agensi
 
@@ -26,6 +40,8 @@ For a short path, read the [install guide](docs/install.md) and the [usage guide
 [How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](https://okostiuk1992.github.io/mem-construct/frozen-diff.html) shows what changed.
 
 ## Install
+
+Use the [quick install](#quick-install) for the published CLI. The following instructions build MemConstruct from source.
 
 Use Python 3.15.2 from `.python-version` and Poetry 2.5.1. The interpreter must support SQLite FTS5 and load SQLite extensions. On macOS, use Homebrew Python. The python.org and pyenv builds cannot load SQLite extensions, so the sqlite-vec index fails there.
 If Poetry is absent, install it with `pipx install 'poetry==2.5.1'`.

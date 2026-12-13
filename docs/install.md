@@ -3,6 +3,65 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Quick install
+
+Use Git on macOS or Linux. Use Python 3.11 or later with SQLite FTS5 and extension loading.
+Install the [PyPI package](https://pypi.org/project/mem-construct/) with [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/).
+
+```sh
+uv tool install mem-construct
+```
+
+For pipx, use `pipx install mem-construct`. Both tools provide `memc` and `mem-construct`.
+If your Python cannot load SQLite extensions, use `uv tool install --managed-python --python 3.14 mem-construct`.
+
+Run these commands in your Git repository.
+
+```sh
+memc --version
+memc init
+memc ui
+```
+
+`memc init` prepares the local store and registers the project in the dashboard.
+It leaves your agent configuration and Git hooks unchanged.
+`memc ui` opens the dashboard.
+
+### Connect an agent
+
+You can initialize the store and connect one agent in a single command.
+Choose the command for your agent.
+
+| Agent | Command |
+| --- | --- |
+| Codex | `memc init --agent codex` |
+| Claude Code | `memc init --agent claude` |
+| Antigravity | `memc init --agent antigravity` |
+
+This command updates the agent configuration in the current worktree and the local Git exclusions.
+It skips Git reminder hooks. Restart the agent. Review its project trust settings.
+
+### Optional vector search
+
+The base package uses full-text search without a model download.
+`memc doctor` reports an unavailable worker in this configuration.
+For vector search, include the `embeddings` extra when you install the CLI.
+For example, use `uv tool install 'mem-construct[embeddings]'` for a new installation.
+
+```sh
+memc download-model
+memc worker
+```
+
+Keep the worker running while you use vector search. Start the worker before you install a profile with `memc install --profile guarded`.
+
+### Update or remove the PyPI package
+
+Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
+Before removal, disconnect each agent you configured in each worktree.
+For example, run `memc uninstall --agent codex --no-git-hooks` for Codex.
+Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. The local stores remain on disk.
+
 ## Components
 
 | Component | What it does |
@@ -48,6 +107,8 @@ flowchart LR
 ```
 
 ## Requirements
+
+The remaining steps apply to installation from source.
 
 - macOS or Linux with Git.
 - Python 3.15.2. The interpreter must support SQLite FTS5 and load SQLite extensions. On macOS, use Homebrew Python.
@@ -178,6 +239,8 @@ Make sure that `problems` is empty. Each worktree must show `codex`, `claude`, a
 The installer does not approve these items for you.
 
 ## Update or remove
+
+For a PyPI installation, see [Update or remove the PyPI package](#update-or-remove-the-pypi-package).
 
 - To update, pull MemConstruct, run `make setup EXTRAS=embeddings`, and run the step 5 command again. Restart the worker.
 - To remove the integration, run `memc uninstall --link-command`. It also removes the Git reminder hooks. The store and its settings file stay.

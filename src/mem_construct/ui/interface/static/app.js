@@ -816,11 +816,12 @@ function healthTags(record) {
 }
 
 function activityRows(entries, records) {
-  const claims = new Map(records.map(record => [record.id, record.text]));
+  const claims = new Map(records.map(record => [record.id, record]));
   return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
     h("li", {}, h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"), tag(event.action),
       event.task ? h("a", { href: `#/${state.digest}/tasks?task=${encodeURIComponent(event.task)}` }, "Task " + event.task) :
-      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory) || "Memory")) : "Team transfer")))
+      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory)?.text || "Memory")) : "Team transfer",
+      sessionSlot(event.task || claims.get(event.memory)?.task))))
     : empty("No activity yet. Submit or import a memory to start the review process.");
 }
 
@@ -905,7 +906,7 @@ function sourceTaskFact(record) {
   if (!record.task) { return null; }
   const query = new URLSearchParams({ task: record.task });
   const link = h("a", { href: `#/${state.digest}/tasks?${query}` }, "Open task ", h("code", {}, record.task));
-  return ["Source task", link];
+  return ["Source task", h("span", {}, link, sessionSlot(record.task))];
 }
 
 const verificationDrafts = new Map();
@@ -919,7 +920,7 @@ function revisionComparison(record) {
       return;
     }
     const fields = [["text", "Claim"], ["evidence", "Evidence"], ["kind", "Kind"], ["scopes", "Domains"], ["example", "Example"]];
-    box.replaceChildren(proposalComparison({ ...source, scopes: domains(source) },
+    box.replaceChildren(source.task !== record.task ? sessionSlot(source.task) || "" : "", proposalComparison({ ...source, scopes: domains(source) },
       { ...record, scopes: domains(record), example: record.proposed_example }, fields).node);
   }).catch(error => { box.textContent = error.message; });
   return box;

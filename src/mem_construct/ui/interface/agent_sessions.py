@@ -30,6 +30,7 @@ LOG = logging.getLogger(__name__)
 
 
 class Session(TypedDict):
+    parent: str
     status: str
     key: str
 
@@ -54,7 +55,22 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
         status = row.get("status", "idle")
         if status not in ("waiting", "active", "stalled", "review", "idle", "archived"):
             raise ValueError("Invalid session status.")
-        groups.setdefault(digest, {})[key] = Session(key=key, status=status)
+        parent = row.get("parent", "")
+        if (
+            not isinstance(parent, str)
+            or len(parent) > 512
+            or (
+                parent
+                and (
+                    parent.partition(":")[0] not in ("codex", "claude", "agy")
+                    or not parent.partition(":")[2]
+                )
+            )
+        ):
+            raise ValueError("Invalid parent ID.")
+        groups.setdefault(digest, {})[key] = Session(
+            key=key, status=status, parent=parent
+        )
     return groups
 
 

@@ -1619,6 +1619,12 @@ class AliasProposalTests(RepositoryFixture):
                 "update_task_summary",
                 "get_task_summary",
                 "record_milestone",
+                "memory_health",
+                "analyze_domains",
+                "simulate_domains",
+                "review_stale",
+                "preview_import",
+                "preview_export",
             },
         )
 

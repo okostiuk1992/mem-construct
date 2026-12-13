@@ -71,7 +71,9 @@ For Claude Code, append `--agent claude` to each command. For example, run `memc
 Claude Code uses `.claude/skills`. Git can track these directories.
 Review the changes before committing them. Restart the agent to load the skills.
 
-The installer refuses to overwrite modified or unmanaged directories. Move your custom copy outside the destination before reinstalling.
+The installer refuses to overwrite modified or unmanaged directories.
+Extra files, including `.DS_Store` on macOS, make a skill appear modified.
+Move your custom copy outside the destination before reinstalling.
 Use `memc skills list` after an interrupted operation. If the installer reports a backup, inspect it before restoring the directory to the displayed destination.
 Check for hidden `.mem-construct-*` directories inside the skills folder after an interruption.
 Keep these temporary directories out of Git. Recover any needed files before removing them.

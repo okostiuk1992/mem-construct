@@ -660,7 +660,12 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                     except EOFError:
                         answer = ""
                     if answer.strip().lower() in ("y", "yes"):
-                        print(json.dumps(manage_skills(root, agent, "install", None)))
+                        try:
+                            installed = manage_skills(root, agent, "install", None)
+                        except (OSError, ValueError) as exc:
+                            print(f"Setup is complete. Skill installation stopped. {exc}")
+                        else:
+                            print(json.dumps(installed))
                 print("Run memc ui to open the local dashboard.")
                 return
     except (EOFError, KeyboardInterrupt):

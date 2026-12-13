@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 
@@ -52,7 +53,10 @@ class DistributionTests(ProjectFixture):
         stamp = {"SKILL.md": hashlib.sha256(guide.read_bytes()).hexdigest()}
         (folder / ".memc-sha256").write_text(json.dumps(stamp))
         failure = self.command("skills", "install", "--all", error=True)
-        self.assertIn("memc skills update", failure)
+        self.assertIn(
+            f"memc --project {shlex.quote(str(self.root.resolve()))} skills update --agent codex",
+            failure,
+        )
         extra = folder / "local.md"
         extra.write_text("custom")
         self.command("skills", "update", error=True)
@@ -97,6 +101,14 @@ class DistributionTests(ProjectFixture):
             self.command("init", "--interactive", answers=f"claude\n\n{answer}\n")
             self.assertEqual(folder.exists(), answer == "y")
         self.assertEqual(len(list(folder.iterdir())), 6)
+
+    def test_wizard_reports_optional_install_failure(self) -> None:
+        folder = self.root / ".claude/skills/mem-construct-setup"
+        folder.mkdir(parents=True)
+        output = self.command("init", "--interactive", answers="claude\n\ny\n")
+        self.assertIn("unmanaged", output)
+        self.assertIn("Run memc ui", output)
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_mcp_previews_do_not_mutate_memory(self) -> None:
         mid = self.record("Round a refund down.", "r")

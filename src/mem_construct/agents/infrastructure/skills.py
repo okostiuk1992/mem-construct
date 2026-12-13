@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import json
 import os
+import shlex
 import shutil
 from pathlib import Path
 from tempfile import mkdtemp
@@ -114,7 +115,8 @@ def manage_skills(
         for key, state in states.items():
             if action == "install" and state == "outdated":
                 raise ValueError(
-                    f"{key} is outdated. Run memc skills update --agent {agent} first."
+                    f"{key} is outdated. Run memc --project {shlex.quote(str(root))} "
+                    f"skills update --agent {agent} first."
                 )
             if state in ("modified", "unmanaged"):
                 raise ValueError(f"{key} is {state}. Review it before changing skills.")

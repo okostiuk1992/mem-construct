@@ -331,21 +331,65 @@ Ask [MemConstruct Maintain](../skills/mem-construct-maintain/SKILL.md) to “rev
 The skill requires explicit approval for each catalog, alias, or memory change.
 The skill also requests permission before it sends catalog details and counts to the configured judge.
 
-On **Metrics**, select **Analyze skew** beside **Active memories by domain**.
-The heat map counts saved assignments. The analysis checks which domains the current catalog matches together.
-It uses the first prompt from up to 50 recent hook tasks and the claims of active and candidate memories.
-The analysis uses the same sample for all date filters.
+### Review domains in the CLI
 
-Analysis needs at least five matching texts. A domain must match alongside another foreground domain at least twice.
-The judge receives catalog details and aggregate counts. Prompts and claims stay local.
-For each suggestion, MemConstruct replays the recent task prompts with only that domain set to background.
-The table compares the current and proposed matches. The average includes tasks with no matching domain.
+Run `memc domain-health` in a repository with an existing store. The default report stays local.
+Use `--recent 10`, `--recent 50` (default), or `--recent 200` to select the task window.
+The JSON report lists the judge, current priorities, and usage statistics for every catalog domain.
+
+For recommendations, run `memc domain-health --analyze codex` or `memc domain-health --analyze claude`.
+Use the configured judge. This option sends catalog details and aggregate counts to that judge.
+
+Preview one or more changes locally. Replace these example IDs with IDs from `domains`.
+
+```sh
+memc domain-health --background extension --foreground scheduling
+```
+
+Compare `impact.current` with `impact.background`. The latter contains the proposed result for the entire selection, including foreground changes.
+Check `impact.examples` for the affected task IDs, domain changes, and original deliveries.
+To save the reviewed changes, repeat the preview command with `--apply` and the returned `preview_token`.
+If the token no longer matches, preview the changes again. Existing memories keep their saved domains.
+
+### Review domains in the UI
+
+Open **Domain Health** in the project sidebar or select **Review domain health** on **Metrics**.
+Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
+Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
+
+Select **Analyze with Codex** or **Analyze with Claude** for recommendations.
+The judge receives catalog details and aggregate counts for all foreground and background domains.
+Prompts and memory claims stay local.
+
+The browser tab keeps the latest review for each project. Return to the same task window to see it again.
+If the catalog or sample changes, run the analysis again before you change priorities.
+Hidden matches show how many additional tasks would match a background domain if you restored it alone.
+
+The heat map counts saved assignments. The review counts the first hook lookup for each sampled task.
+Each domain in a lookup gets credit for a delivery if the lookup returned any memory.
+These counts cannot show which domain caused the delivery or whether the memory helped.
+
+The review also checks automatic matches on first prompts and active and candidate memory claims.
+A background recommendation requires at least five matching texts and two matches alongside other domains.
+The judge can also recommend restoring a foreground priority, refining aliases, splitting a domain, or keeping the current settings.
+Alias changes and domain splits require manual catalog edits.
+
+The preview compares current and proposed matches for recent task prompts. The average includes tasks with no matching domain.
+Expand **Affected tasks** to compare the replay with the domains and memories from the original lookup.
 The replay honors explicit domain tags and excludes memory claims.
 It skips prompts with invalid tags or saved text that reaches the 2,000-character limit.
 The table reports the number of skipped prompts.
 
-Review each reason. To accept a suggestion, select **Mark as background**. Confirm the catalog change.
-Future prompts match that domain automatically only when no specific domain matches. Memories keep their saved domains.
+For background recommendations, confidence estimates how strongly the replay supports fewer overlapping matches. It does not measure recall quality.
+Moderate confidence requires at least five matching tasks, fewer matches for the domain, and fewer domains per task on average.
+High confidence also requires at least ten matching tasks and a reduction of at least half the matches for that domain.
+If any task loses all matches, confidence is low. Without matching tasks, the replay provides insufficient evidence.
+
+Review each reason. Select **Keep current** to dismiss one suggestion for this review.
+Select the checkbox beside each priority change you want to test.
+Select **Preview changes**. Check the combined impact before you select **Apply selected changes**.
+Confirm the changes to save them together.
+A background domain matches automatically only when no foreground domain matches. Memories keep their saved domains.
 
 ```mermaid
 flowchart LR

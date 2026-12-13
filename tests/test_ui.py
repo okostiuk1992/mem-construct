@@ -680,6 +680,190 @@ class HandlerTests(ProjectFixture):
             self.assertEqual(response.json()["suggestions"], [])
             agent.assert_not_called()
 
+    def test_domain_health_rejects_lookup_during_format(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        original = path.read_bytes()
+        report = self.api("POST", "catalog/domains/health", {}).json()
+
+        def lookup(root: Path, path: Path, text: str, command: str) -> str:
+            other = type(self.s)(root)
+            try:
+                other.record_host_turn("old", "session", "turn", None)
+                other.recall("old", "Shipping and billing", "turn")
+            finally:
+                other.close()
+            return text
+
+        with patch(
+            "mem_construct.memory.application.store_catalog.format_catalog", lookup
+        ):
+            response = self.api(
+                "POST",
+                "catalog/domains/priorities",
+                {
+                    "version": report["version"],
+                    "sample": report["sample"],
+                    "changes": {"s": True},
+                    "operation": "apply",
+                },
+            )
+        self.assertEqual(response.status, 400, response.body)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_domain_health_rejects_a_changed_judge_before_sending(self) -> None:
+        self.addCleanup(self.s.close)
+        with self.summary_domains() as agent:
+            response = self.api(
+                "POST", "catalog/domains/analyze", {"recent": 10, "agent": "Claude"}
+            )
+            agent.assert_not_called()
+        self.assertEqual(response.status, 400)
+
+    def test_domain_health_includes_large_inactive_catalog(self) -> None:
+        self.addCleanup(self.s.close)
+        domains = [{"id": f"d{i}", "name": f"Area {i}"} for i in range(450)]
+        path = self.s.catalog_path()
+        path.write_text(
+            json.dumps({**json.loads(path.read_text()), "domains": domains})
+        )
+        with self.summary_domains() as agent:
+            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
+        self.assertEqual(response.status, 200, response.body)
+        self.assertEqual(len(response.json()["usage"]), len(domains))
+        self.assertIn('"d449"', agent.call_args.args[1])
+
+    def test_domain_health_checks_hidden_parent_independently(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        catalog["domains"].extend(
+            [
+                {"id": "account", "name": "Account", "background": True},
+                {
+                    "id": "settings",
+                    "name": "Account settings",
+                    "parent": "account",
+                    "background": True,
+                },
+            ]
+        )
+        path.write_text(json.dumps(catalog))
+        prompt = "Account settings and billing"
+        self.s.start("parent", prompt)
+        self.s.record_host_turn("parent", "parent", "turn", None)
+        self.s.recall("parent", prompt, "turn")
+        # A separate lookup explicitly requests the background child.
+        self.s.nodes = {node["id"]: node for node in catalog["domains"]}
+        self.s.start("child", "@domain(settings)")
+        self.s.record_host_turn("child", "child", "child-turn", None)
+        self.s.recall("child", "@domain(settings)", "child-turn")
+        with self.summary_domains():
+            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
+        self.assertEqual(response.status, 200, response.body)
+        usage = response.json()["usage"]
+        self.assertEqual(usage["account"]["hidden"], 1)
+        self.assertTrue(usage["settings"]["last_lookup"])
+        self.assertIsNone(usage["account"]["last_lookup"])
+
+    def test_domain_health_uses_real_lookups_and_previews_priorities_together(
+        self,
+    ) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        catalog["domains"].extend(
+            [
+                {"id": "app", "name": "App", "background": True},
+                {"id": "export", "name": "Export", "aliases": ["shipping export"]},
+            ]
+        )
+        path.write_text(json.dumps(catalog))
+        memory = self.record("Billing and shipping use cents.", "s")
+        for index in range(11):
+            task = f"example-{index}"
+            prompt = "Private shipping and billing in the app."
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, task, "turn", None)
+            self.s.recall(task, prompt, "turn")
+        original = path.read_bytes()
+        actions = {
+            "s": "background",
+            "app": "foreground",
+            "b": "split",
+            "export": "aliases",
+            "r": "keep",
+        }
+        replies = [
+            {"id": key, "action": action, "reason": "Review the evidence."}
+            for key, action in actions.items()
+        ]
+        with self.summary_domains(replies) as agent:
+            local = self.api("POST", "catalog/domains/health", {"recent": 10}).json()
+            agent.assert_not_called()
+            self.assertNotIn("Private", json.dumps(local))
+            self.assertEqual(local["tasks"], 10)
+            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
+        self.assertEqual(response.status, 200, response.body)
+        report = response.json()
+        for key in ("agent", "sample", "version", "usage"):
+            self.assertEqual(local[key], report[key])
+        self.assertEqual(
+            report["version"], self.api("GET", "catalog").json()["version"]
+        )
+        self.assertNotIn("Private", agent.call_args.args[1])
+        self.assertNotIn("example-", agent.call_args.args[1])
+        self.assertEqual(report["usage"]["app"]["hidden"], 10)
+        self.assertEqual(report["usage"]["s"]["hits"], 10)
+        self.assertEqual(report["usage"]["s"]["active"], 1)
+        self.assertEqual(
+            report["suggestions"][0]["overlap_confidence"]["level"], "High"
+        )
+        self.assertTrue(report["usage"]["export"]["overlaps"])
+        self.assertEqual(
+            {row["id"]: row["action"] for row in report["suggestions"]}, actions
+        )
+        self.assertEqual(
+            report["suggestions"][1]["impact"]["background"]["matching_tasks"], 10
+        )
+
+        route = "catalog/domains/priorities"
+        request = {
+            "recent": 10,
+            "version": report["version"],
+            "sample": report["sample"],
+            "agent": report["agent"],
+            "operation": "preview",
+            "changes": {"s": True, "app": False},
+        }
+        impact = self.api("POST", route, request).json()["impact"]
+        self.assertEqual(impact["changed"], 10)
+        example = impact["examples"][0]
+        self.assertEqual(example["task"], "example-10")
+        self.assertEqual(example["current"], ["b", "s"])
+        self.assertEqual(example["proposed"], ["app", "b"])
+        self.assertIn(memory, example["delivered"])
+        self.assertEqual(
+            self.api("POST", route, {**request, "sample": "old"}).status, 400
+        )
+        request["operation"] = "apply"
+        for invalid in (
+            {"agent": "Claude"},
+            {"sample": "old"},
+            {"recent": 3},
+            {"changes": {"s": 1}},
+            {"changes": {"s": True, "missing": False}},
+            {"version": "old"},
+        ):
+            self.assertEqual(
+                self.api("POST", route, {**request, **invalid}).status, 400
+            )
+        self.assertEqual(path.read_bytes(), original)
+        for _ in range(2):
+            self.assertEqual(self.api("POST", route, request).status, 200)
+        updated = self.api("GET", "catalog").json()["domains"]
+        self.assertEqual([row["id"] for row in updated if row["background"]], ["s"])
+
     def test_domain_skew_replays_each_change_independently(self) -> None:
         self.addCleanup(self.s.close)
         original = self.s.catalog_path().read_bytes()

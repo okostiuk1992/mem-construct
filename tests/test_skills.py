@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
+from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 from mem_construct.workspace.infrastructure.project import record_project, store_folder
 
@@ -148,7 +149,11 @@ class SkillTests(ProjectFixture):
         prompt = "Check a user's refund with $(echo example) and `date`."
         for name in ("setup", "maintain"):
             skill = (SKILLS / f"mem-construct-{name}" / "SKILL.md").read_text()
-            script = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)[-1]
+            script = next(
+                block
+                for block in re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+                if "catalog-check --prompt" in block
+            )
             report = json.loads(self.shell(script, task_prompt=prompt))
             self.assertEqual(report["prompts"][0]["prompt"], prompt)
             self.assertIn("r", report["prompts"][0]["scopes"])
@@ -156,6 +161,145 @@ class SkillTests(ProjectFixture):
         self.assertEqual(catalog.read_bytes(), original)
         self.assertEqual(self.s.record_summaries(), records)
         self.assertEqual(self.s.trace_tables(), history)
+
+    def test_maintain_reviews_and_previews_before_applying(self) -> None:
+        self.addCleanup(self.s.close)
+        skill = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
+        local, analyze, preview, apply = [
+            block
+            for block in re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+            if block.startswith("memc domain-health")
+        ]
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        catalog["domains"].append({"id": "app", "name": "App", "background": True})
+        path.write_text(json.dumps(catalog))
+        original = path.read_bytes()
+        for index in range(5):
+            task = f"example-{index}"
+            prompt = "Private shipping and billing in the app."
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, task, "turn", None)
+            self.s.recall(task, prompt, "turn")
+        history = self.s.trace_tables()
+        log = self.base / "judge.log"
+        judge = self.base / "judge"
+        judge.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
+        judge.chmod(0o700)
+        env = {
+            "MEMORY_JUDGE_CODEX": str(judge),
+            "FAKE_CODEX_DOMAINS": json.dumps(
+                {
+                    "suggestions": [
+                        {"id": "s", "action": "background", "reason": "Shared layer."},
+                        {
+                            "id": "app",
+                            "action": "foreground",
+                            "reason": "Hidden feature.",
+                        },
+                    ]
+                }
+            ),
+            "recent": "10",
+            "judge": "codex",
+            "broad": "s",
+            "specific": "app",
+        }
+        stats = json.loads(self.shell(local, **env))
+        self.assertFalse(log.exists())
+        self.assertEqual(set(stats["domains"]), {"app", "s", "r", "b"})
+        self.assertTrue(stats["domains"]["app"]["background"])
+        self.assertEqual(stats["usage"]["app"]["hidden"], 5)
+        report = json.loads(self.shell(analyze, **env))
+        self.assertEqual(report["usage"], stats["usage"])
+        self.assertNotIn("Private", log.read_text())
+        self.assertNotIn("example-", log.read_text())
+        self.assertEqual(len(report["suggestions"]), 2)
+        confidence = report["suggestions"][0]["overlap_confidence"]
+        self.assertEqual(confidence["level"], "Moderate")
+        self.assertIn("5 of 5", confidence["reason"])
+        log.unlink()
+        result = json.loads(self.shell(preview, **env))
+        self.assertEqual(result["sample"], report["sample"])
+        self.assertEqual(result["impact"]["changed"], 5)
+        example = result["impact"]["examples"][0]
+        self.assertEqual(example["current"], ["b", "s"])
+        self.assertEqual(example["proposed"], ["app", "b"])
+        self.assertNotIn("Private", json.dumps(result))
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(self.s.trace_tables(), history)
+        applied = json.loads(self.shell(apply, token=result["preview_token"], **env))
+        self.assertEqual(applied["applied"], {"s": "background", "app": "foreground"})
+        self.assertFalse(log.exists())
+        after = json.loads(self.shell(local, **env))
+        self.assertTrue(after["domains"]["s"]["background"])
+        self.assertFalse(after["domains"]["app"]["background"])
+
+    def test_domain_health_local_preview_with_invalid_judge(self) -> None:
+        self.addCleanup(self.s.close)
+        result = json.loads(
+            self.shell("memc domain-health --background s", MEMORY_JUDGE_CODEX="")
+        )
+        self.assertIsNone(result["agent"])
+        self.assertIn("MEMORY_JUDGE_CODEX", result["judge_error"])
+        self.assertIn("preview_token", result)
+
+    def test_domain_health_binds_approval_to_catalog_target(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        original = path.read_bytes()
+        first = self.root / "first.json"
+        second = self.root / "second.json"
+        path.rename(first)
+        second.write_bytes(original)
+        path.symlink_to(first)
+        preview = json.loads(self.shell("memc domain-health --background s"))
+        path.unlink()
+        path.symlink_to(second)
+        result = self.shell(
+            'if memc domain-health --background s --apply "$token"; then echo saved; else echo refused; fi',
+            token=preview["preview_token"],
+        )
+        self.assertEqual(result, "refused")
+        self.assertEqual(second.read_bytes(), original)
+
+    def test_domain_health_rejects_stale_and_mismatched_changes(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        original = path.read_bytes()
+        preview = json.loads(self.shell("memc domain-health --background s"))
+        token = preview["preview_token"]
+
+        def refused(*args: str, root: Path = self.root) -> None:
+            result = subprocess.run(
+                [sys.executable, "-m", "mem_construct.cli", "domain-health", *args],
+                cwd=root,
+                text=True,
+                capture_output=True,
+                timeout=30,
+                env={
+                    **os.environ,
+                    "MEMORY_JUDGE_PROVIDER": "codex",
+                    "MEMORY_JUDGE_CODEX": str(self.base / "missing"),
+                },
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("Traceback", result.stderr)
+            self.assertEqual(path.read_bytes(), original)
+
+        fresh = self.repo("fresh")
+        refused(root=fresh)
+        self.assertFalse(store_folder(fresh).exists())
+        refused("--recent", "0")
+        refused("--analyze", "claude")
+        refused("--analyze", "codex", "--background", "s")
+        refused("--background", "s", "--foreground", "s")
+        refused("--background", "missing")
+        refused("--apply", token)
+        refused("--background", "b", "--apply", token)
+        refused("--background", "s", "--recent", "10", "--apply", token)
+        self.record("Shipping is free.", "s")
+        refused("--background", "s", "--apply", token)
 
     def test_packages_contain_only_the_requested_skill(self) -> None:
         (self.root / "skills").symlink_to(SKILLS)

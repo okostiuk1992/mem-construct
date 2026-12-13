@@ -8,6 +8,74 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
+    def test_domain_health_distinguishes_older_reports_from_insufficient_evidence(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const item = {id: "app", name: "App", action: "background", impact: {tasks: 0}};
+const card = () => context.domainRecommendation(item, {labeled: 5}, new Map(), "project", null, null);
+assert.doesNotMatch(text(card()), /Insufficient replay evidence/);
+item.overlap_confidence = {level: null, reason: "No task in the replay matched this domain."};
+assert.match(text(card()), /Insufficient replay evidence/);
+item.overlap_confidence = {level: "High", reason: "The replay removed this domain from 10 of 10 matching tasks."};
+assert.match(text(card()), /High confidence in fewer overlapping matches/);
+assert.match(text(card()), /10 of 10/);
+""")
+
+    def test_domain_health_reuses_reports_and_requires_a_preview(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.view = "domain-health";
+globalThis.calls = [];
+globalThis.window = {confirm: () => true};
+const impact = {tasks: 0, current: {matching_tasks: 0}, background: {matching_tasks: 0}};
+const local = {agent: "Claude", version: "v1", sample: "s1", tasks: 0, usage: {app: {active: 1, overlaps: []}}};
+projectApi = async (path, options) => {
+  calls.push(path);
+  if (path === "catalog") { return {version: "v1", domains: [{id: "app", name: "App"}]}; }
+  if (path === "tasks") { return []; }
+  if (path.endsWith("/health")) { return local; }
+  if (path.endsWith("/priorities")) {
+    if (options.body.operation === "preview") { return {impact}; }
+    return new Promise((resolve, reject) => { globalThis.fail = reject; });
+  }
+  globalThis.expectedAgent = options.body.agent;
+  return {...local, labeled: 5, suggestions: [{action: "background", id: "app", name: "App", matched: 4, shared: 3, impact}]};
+};
+`, context);
+let page = await context.domainHealthView();
+const button = label => nodes(page).find(n => n.tag === "button" && text(n).trim().startsWith(label));
+const check = () => nodes(page).find(n => n.attrs["aria-label"] === "Select App");
+assert.ok(!context.calls.some(path=>path.endsWith("/analyze")));
+button("Alias overlaps").attrs.onclick();
+page = await context.domainHealthView();
+assert.equal(button("Alias overlaps").attrs["aria-pressed"], "true");
+await button("Analyze with Claude").onclick();
+assert.equal(context.expectedAgent, "Claude");
+page = await context.domainHealthView();
+assert.equal(context.calls.filter(path=>path.endsWith("/analyze")).length, 1);
+check().checked = true;
+check().attrs.onchange();
+await button("Preview changes").onclick();
+assert.equal(context.calls.filter(path=>path.endsWith("/priorities")).length, 1);
+const apply = button("Apply selected changes");
+const back = button("← Back");
+const saving = apply.onclick();
+assert.ok(apply.disabled && back.disabled);
+context.fail(new Error("The catalog changed."));
+await saving;
+assert.ok(!apply.disabled && !back.disabled);
+back.attrs.onclick();
+assert.ok(check().checked);
+vm.runInContext('local.sample = "s2"', context);
+page = await context.domainHealthView();
+assert.match(text(page), /out of date/);
+assert.ok(!check());
+vm.runInContext('state.digest = "other"', context);
+page = await context.domainHealthView();
+assert.doesNotMatch(text(page), /Last review by/);
+""")
+
     def test_inspector_keeps_the_list_and_links_related_memories(self) -> None:
         self.run_frontend(r"""
 const page=vm.runInContext(`

@@ -113,7 +113,7 @@ memc catalog-check --prompt "$task_prompt"
 Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
 A frequent domain can be useful. A background domain matches automatically only when no foreground domain matches.
 
-If available, show the user **Metrics → Analyze skew** in the project view of `memc ui`.
+If available, show the user **Domain Health** in the project view of `memc ui`.
 Obtain permission before sending catalog details and aggregate counts to the configured judge.
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.

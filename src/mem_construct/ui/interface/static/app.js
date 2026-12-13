@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "domain-health", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -767,6 +767,7 @@ function canRepaint() {
   const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
     && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
+    && (state.view !== "domain-health" || !$("#view .domain-bar:not([hidden])"))
     && !$(`#view :is(.spinner, .results:not(:empty), ${SELECTED_ROWS})`)
     && document.getSelection().isCollapsed && !document.querySelector("dialog[open]");
 }
@@ -4262,7 +4263,7 @@ function chartCounts(events, keys) {
   return [...counts].sort((a,b) => b[1] - a[1]);
 }
 
-function domainImpact(name, { tasks, skipped, current, background, changed, lost }) {
+function domainImpact(name, { tasks, skipped, current, background, changed, lost }, target, combined = false) {
   const skippedNote = skipped
     ? h("p", { class: "muted" }, `The replay skipped ${counted(skipped, "prompt", "prompts")} with invalid tags or potentially incomplete text.`)
     : null;
@@ -4277,67 +4278,323 @@ function domainImpact(name, { tasks, skipped, current, background, changed, lost
     : "Every task would keep its current domains.";
   return h("div", { class: "domain-impact" },
     h("table", {},
-      h("caption", { class: "visually-hidden" }, `Effect of marking ${name} as background`),
-      h("thead", {}, h("tr", {}, ["Recent tasks", "Current", "Background"].map(label => h("th", { scope: "col" }, label)))),
+      h("caption", { class: "visually-hidden" }, `Effect of changing ${name}`),
+      h("thead", {}, h("tr", {}, ["Recent tasks", "Current", target].map(label => h("th", { scope: "col" }, label)))),
       h("tbody", {},
-        row("Tasks matching this domain", entry => `${entry.matching_tasks} / ${tasks}`),
+        row(combined ? "Tasks matching any selected domain" : "Tasks matching this domain", entry => `${entry.matching_tasks} / ${tasks}`),
         row("Average domains per task", entry => entry.average_domains.toFixed(2)),
         row("Tasks without a domain", entry => entry.unmatched_tasks))),
     h("p", {}, changes), skippedNote);
 }
 
-function domainSkew(digest) {
-  const judge = state.judge;
-  const results = h("div", { class: "results", role: "status" });
-  const analyze = h("button", { type: "button", id: "analyze-skew",
-    title: `${judge} receives catalog details and counts of domain matches.` }, `Analyze skew with ${judge}`);
-  const close = h("button", { type: "button", onclick: () => {
-    results.replaceChildren();
-    analyze.focus();
-  } }, "Dismiss");
+// A report belongs to one project and one browser tab. Keep task text out of storage.
+const domainReports = new Map();
+const domainWindows = new Map();
+const domainViews = new Map();
+const domainRuns = new Set();
 
-  function proposal({ id, name, matched, shared, reason, impact }, { labeled, version }) {
-    const apply = h("button", { type: "button", "aria-label": `Mark as background — ${name}` }, "Mark as background");
-    apply.onclick = () => act(apply, async () => {
-      if (!window.confirm(`Mark ${name} (${id}) as background in the project catalog?\n\n`
-        + "Future prompts will match it automatically only when no specific domain matches. Memories keep their saved domains.")) {
-        return;
-      }
-      await projectApi("catalog/domains/background", { body: { id, version } }, digest);
-      if (state.digest !== digest) { return; }
-      state.catalog = null;
-      if (!results.isConnected || state.view !== "metrics") { return; }
-      await render("#analyze-skew");
-      say(`${name} is now a background domain.`);
-    });
-    return h("div", { class: "result" },
-      h("div", { class: "grid2" },
-        h("section", { class: "domain-reason" },
-          h("div", { class: "actions" }, h("h3", {}, name), h("code", {}, id)),
-          h("p", {}, reason),
-          h("p", { class: "muted" }, `This domain matched ${matched} of ${labeled} texts (${percent(matched / labeled)}). `
-            + `Other domains also matched ${shared} of them.`)),
-        domainImpact(name, impact)),
-      h("div", { class: "actions" }, apply));
+function lastDomainReport(digest) {
+  if (!domainReports.has(digest) && typeof window !== "undefined") {
+    try {
+      const saved = window.sessionStorage?.getItem("memc-domain-health-" + digest);
+      if (saved) { domainReports.set(digest, JSON.parse(saved)); }
+    } catch (error) {
+      say("Could not read the previous domain analysis. " + error.message, true);
+    }
+  }
+  return domainReports.get(digest);
+}
+
+function rememberDomainReport(digest, report) {
+  domainReports.set(digest, report);
+  try {
+    window.sessionStorage?.setItem("memc-domain-health-" + digest, JSON.stringify(report));
+  } catch (error) {
+    say("This report is available until you reload the page. " + error.message, true);
+  }
+}
+
+function domainSummary(digest, catalog, background) {
+  const report = lastDomainReport(digest);
+  const summary = [counted(catalog.domains.length, "domain", "domains"), background + " background"];
+  if (report && report.version === catalog.version) {
+    summary.push(counted(report.suggestions.length, "recommendation", "recommendations") + " in the last review");
+  }
+  return h("div", { class: "card-head" },
+    h("div", {}, h("h2", {}, "Active memories by domain"), h("p", { class: "muted" }, summary.join(" · "))),
+    h("a", { href: "#/" + digest + "/domain-health" }, "Review domain health →"));
+}
+
+function domainHistory(usage, catalog, digest) {
+  const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
+  return h("section", { class: "card" },
+    h("h2", {}, "Domain activity"),
+    h("p", { class: "muted" }, "Each first lookup counts for every domain it included. A delivery means the lookup returned at least one memory."),
+    h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
+      h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col" }, label)))),
+      h("tbody", {}, catalog.domains.map(({ id, name, background }) => {
+        const row = usage[id];
+        return h("tr", {},
+          h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name)),
+          h("td", {}, background ? tag("Background", "pinned") : "Foreground"),
+          [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: "n", "data-label": measures[i] }, n)));
+      })))),
+    h("p", { class: "muted" }, "Hidden matches count extra tasks that would match each background domain if only that domain had foreground priority."));
+}
+
+function overlapTable(overlaps, digest) {
+  if (!overlaps.length) { return empty("No names or aliases match unrelated domains."); }
+  return h("section", { class: "card" },
+    h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases"),
+      h("a", { href: "#/" + digest + "/aliases" }, "Domains & aliases →")),
+    h("p", { class: "muted" }, "Each term below can match two unrelated domains. Check whether a more specific term would help."),
+    h("div", { class: "table-wrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Term", "Domain", "Also matches"].map(label => h("th", { scope: "col" }, label)))),
+      h("tbody", {}, overlaps.map(row => h("tr", {}, h("th", { scope: "row" }, row.alias),
+        h("td", {}, domainName(row.domain)), h("td", {}, domainName(row.also_labels))))))));
+}
+
+function affectedTasks(examples, tasks, digest) {
+  if (!examples?.length) { return null; }
+  const names = ids => ids.map(domainName).join(", ") || "No domain";
+  return h("details", { class: "section-disclosure" },
+    h("summary", {}, "Affected tasks (" + examples.length + ")"),
+    examples.map(row => {
+      const task = tasks.get(row.task);
+      const title = task?.summary?.title || task?.first_query?.slice(0, 140) || row.task;
+      return h("section", { class: "domain-example" },
+        h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(row.task) }, title),
+        h("p", {}, names(row.current) + " → " + names(row.proposed)),
+        h("div", { class: "actions muted" }, "Original lookup · " + names(row.historical),
+          row.delivered.length ? row.delivered.map(id => recordReference(id)) : "No delivery"));
+    }));
+}
+
+const domainActions = {
+  background: ["Move to background", "pinned"],
+  foreground: ["Restore to foreground", "active"],
+  aliases: ["Refine aliases", "candidate"],
+  split: ["Split domain", "superseded"],
+  keep: ["Keep current", ""],
+};
+
+function domainRecommendation(item, report, tasks, digest, check, keep) {
+  const { id, name, matched, shared, reason, impact, action } = item;
+  const [label, color] = domainActions[action];
+  const background = action === "background";
+  const { level, reason: evidence } = item.overlap_confidence || {};
+  const explanation = {
+    background: "MemConstruct will match this domain automatically only when no foreground domain matches.",
+    foreground: "MemConstruct can match this domain alongside other foreground domains. This can add memories to mixed tasks.",
+    aliases: "Review the overlapping terms before you edit aliases in the catalog.",
+    split: "Review the proposed boundaries before you split this domain in the catalog.",
+    keep: "The judge recommends keeping the current settings.",
+  };
+  return h("article", { class: "card domain-proposal" },
+    h("div", { class: "card-head" },
+      h("div", { class: "actions" }, check, h("h2", {}, name), tag(label, color)),
+      keep),
+    h("div", { class: impact ? "grid2" : "" },
+      h("div", { class: "domain-reason" },
+        h("p", {}, reason),
+        item.overlap_confidence && h("strong", { class: "muted" },
+          level ? level + " confidence in fewer overlapping matches" : "Insufficient replay evidence"),
+        h("details", {}, h("summary", {}, "Why this recommendation?"),
+          h("p", {}, "This domain matched " + matched + " of " + report.labeled + " matching texts. Other domains also matched " + shared + " of them."),
+          evidence && h("p", {}, evidence), h("code", {}, id)),
+        h("details", {}, h("summary", {}, "What changes?"),
+          h("p", {}, explanation[action], impact ? " Existing memories keep their saved domains." : "")),
+        !impact && action !== "keep" && h("p", { class: "muted" }, "This change requires a manual catalog edit. ",
+          h("a", { href: "#/" + digest + "/aliases" }, "Domains & aliases →"))),
+      impact && domainImpact(name, impact, background ? "Background" : "Foreground")),
+    impact && affectedTasks(impact.examples, tasks, digest));
+}
+
+async function domainHealthView() {
+  const digest = state.digest;
+  const saved = lastDomainReport(digest);
+  const recent = domainWindows.get(digest) || saved?.recent || 50;
+  const report = saved?.recent === recent ? saved : null;
+  const [catalog, local, rows] = await Promise.all([
+    loadCatalog(true), projectApi("catalog/domains/health", { body: { recent } }, digest),
+    report?.suggestions.some(item => item.impact) ? projectApi("tasks") : []]);
+  if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload Domain Health."); }
+  const judge = local.agent;
+  const tasks = new Map(rows.map(task => [task.id, task]));
+  const stale = report && (report.version !== local.version || report.sample !== local.sample || report.judge !== judge);
+  const overlaps = Object.values(local.usage).flatMap(row => row.overlaps);
+  const selected = new Map();
+  const running = domainRuns.has(digest);
+  const section = h("section", { class: "domain-health" });
+  const windowSize = h("select", { "aria-label": "Recent tasks", disabled: running, onchange: () => {
+    domainWindows.set(digest, Number(windowSize.value));
+    render("#domain-analyze");
+  } }, [10, 50, 200].map(n => h("option", { value: n, selected: n === recent }, "Last " + n + " tasks")));
+  const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
+    "Analyze with " + judge);
+  const status = h("div", { role: "status", class: "actions muted" });
+  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domain health views" });
+  const content = h("section", { class: "domain-content" });
+  const toolbar = h("div", { class: "card-head" }, h("h1", {}, "Domain Health"), h("div", { class: "actions" }, windowSize, analyze));
+  const controls = h("section", {}, toolbar,
+    h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + "."),
+    status, tabs);
+  section.append(controls, content);
+
+  const isCurrent = () => state.digest === digest && state.view === "domain-health";
+  function busy(message) {
+    controls.inert = true;
+    content.inert = true;
+    status.replaceChildren(spinner(), message);
+  }
+  function failed(error) {
+    controls.inert = false;
+    content.inert = false;
+    status.replaceChildren(h("p", { class: "domain-warning" }, error.message));
+    status.scrollIntoView?.({ block: "nearest" });
+  }
+  analyze.onclick = () => act(analyze, async () => {
+    if (domainRuns.has(digest)) { return; }
+    domainRuns.add(digest);
+    busy(judge + " is reviewing domain matches…");
+    try {
+      const result = await projectApi("catalog/domains/analyze", { body: { recent, agent: judge } }, digest);
+      if (!result.sample) { throw new Error("Restart MemConstruct to use Domain Health."); }
+      rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
+        labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
+      domainViews.set(digest, "Recommendations");
+    } catch (error) {
+      if (section.isConnected) { failed(error); return; }
+      if (isCurrent()) { say(error.message, true); }
+    } finally {
+      domainRuns.delete(digest);
+    }
+    if (isCurrent()) { await render("#domain-analyze"); }
+  });
+
+  function request(operation, changes) {
+    return projectApi("catalog/domains/priorities", { body: {
+      operation, changes, version: report.version, sample: report.sample, agent: report.judge, recent,
+    } }, digest);
   }
 
-  analyze.onclick = () => act(analyze, async () => {
-    results.replaceChildren(h("div", { class: "actions" }, spinner(), `${judge} is checking domain usage…`));
-    try {
-      const report = await projectApi("catalog/domains/analyze", { body: {} }, digest);
-      results.replaceChildren(
-        h("div", { class: "actions" }, h("strong", {}, report.message), close),
-        h("p", { class: "muted" }, `The catalog matched ${report.labeled} recent task prompts and memory claims.`),
-        ...report.suggestions.map(item => proposal(item, report)));
-    } catch (error) {
-      results.replaceChildren(h("div", { class: "actions" }, h("p", {}, error.message), close));
+  function showPreview(changes, impact) {
+    const list = Object.entries(changes).map(([id, flag]) =>
+      domainName(id) + " (" + id + ") → " + (flag ? "Background" : "Foreground"));
+    const back = h("button", { onclick: () => {
+      controls.hidden = false;
+      show("Recommendations");
+      analyze.focus();
+    } }, "← Back to recommendations");
+    const apply = h("button", { class: "primary" }, "Apply selected changes");
+    const warning = h("p", { role: "alert", class: "domain-warning" });
+    apply.onclick = () => act(apply, async () => {
+      if (!window.confirm("Apply these catalog changes?\n\n" + list.join("\n") + "\n\nExisting memories keep their saved domains.")) { return; }
+      back.disabled = true;
+      content.inert = true;
+      try {
+        await request("apply", changes);
+        domainViews.set(digest, "All domains");
+        if (state.digest === digest) { state.catalog = null; }
+        if (isCurrent()) {
+          await render("#domain-analyze");
+          say("The catalog priorities were saved.");
+        }
+      } catch (error) {
+        warning.textContent = error.message;
+      } finally {
+        back.disabled = false;
+        content.inert = false;
+      }
+    });
+    controls.hidden = true;
+    content.replaceChildren(h("div", { class: "actions" }, back), h("h1", {}, "Preview changes"),
+      h("section", { class: "card current" }, h("h2", {}, "Selected priorities"),
+        h("ul", {}, list.map(line => h("li", {}, line))),
+        h("p", { class: "muted" }, "Existing memories keep their saved domains. Nothing has been saved yet.")),
+      h("section", { class: "card" }, h("h2", {}, list.length > 1 ? "Combined impact" : "Impact on recent tasks"),
+        domainImpact("selected domains", impact, "Proposed", list.length > 1),
+        impact.changed > 0 && h("p", { class: "domain-warning" }, "Check affected tasks for useful domains that would disappear. Fewer matches do not guarantee better recall."),
+        affectedTasks(impact.examples, tasks, digest)),
+      warning, h("div", { class: "domain-bar actions" }, h("strong", {}, counted(list.length, "change", "changes")), apply));
+    back.focus();
+  }
+
+  function recommendations() {
+    if (!report) {
+      return empty("No analysis for this task window yet. Select Analyze with " + judge + " to review the catalog.");
     }
-  });
-  return [
-    h("div", { class: "card-head" }, h("h2", {}, "Active memories by domain"), analyze),
-    h("p", { class: "muted" }, "Each memory counts in every assigned domain. Stronger colors indicate more memories."),
-    results,
-  ];
+    if (!report.suggestions.length) { return empty("No recommendations remain for this review."); }
+    const list = h("section", {});
+    const count = h("strong", { role: "status" });
+    const preview = h("button", { class: "primary" }, "Preview changes →");
+    const bar = h("div", { class: "domain-bar actions" }, count, preview);
+    function selectionChanged() {
+      count.textContent = counted(selected.size, "change", "changes") + " selected";
+      bar.hidden = !selected.size;
+    }
+    preview.onclick = () => act(preview, async () => {
+      const changes = Object.fromEntries(selected);
+      busy("Replaying the selected changes…");
+      try {
+        const { impact } = await request("preview", changes);
+        controls.inert = false;
+        content.inert = false;
+        status.replaceChildren(...reviewStatus());
+        showPreview(changes, impact);
+      } catch (error) { failed(error); }
+    });
+    if (!stale && report.suggestions.some(item => item.impact)) {
+      list.append(h("p", { class: "muted" }, "Select one or more changes to preview their effect on recent tasks before saving."));
+    }
+    for (const item of report.suggestions) {
+      const check = item.impact && !stale ? h("input", { type: "checkbox", checked: selected.has(item.id),
+        "aria-label": "Select " + item.name, onchange: () => {
+          if (check.checked) { selected.set(item.id, item.action === "background"); }
+          else { selected.delete(item.id); }
+          selectionChanged();
+        } }) : null;
+      const keep = !stale && h("button", { "aria-label": "Dismiss recommendation for " + item.name, onclick: () => {
+        selected.delete(item.id);
+        report.suggestions = report.suggestions.filter(other => other !== item);
+        rememberDomainReport(digest, report);
+        show("Recommendations");
+        say("Kept the current settings for " + item.name + ".");
+      } }, item.action === "keep" ? "Dismiss" : "Keep current");
+      list.append(domainRecommendation(item, report, tasks, digest, check, keep));
+    }
+    selectionChanged();
+    list.append(bar);
+    return list;
+  }
+
+  function reviewStatus() {
+    if (running) { return [spinner(), judge + " is reviewing domain matches…"]; }
+    const parts = [counted(local.tasks, "recent task", "recent tasks") + " · " +
+      counted(catalog.domains.filter(d => d.background).length, "background domain", "background domains")];
+    if (report) { parts.push(" · Last review by " + report.judge + " · " + new Date(report.date).toLocaleString()); }
+    if (stale) {
+      parts.push(h("p", { class: "domain-warning" }, "This report is out of date. Run the analysis again before changing priorities."));
+    }
+    return parts;
+  }
+
+  function show(view) {
+    const views = [["Recommendations", report?.suggestions.length], ["All domains", catalog.domains.length], ["Alias overlaps", overlaps.length]];
+    tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
+      onclick: () => {
+        domainViews.set(digest, label);
+        show(label);
+        tabs.querySelector('[aria-pressed="true"]')?.focus();
+      } }, label, count !== undefined && tag(String(count)))));
+    if (view === "All domains") { content.replaceChildren(domainHistory(local.usage, catalog, digest)); }
+    else if (view === "Alias overlaps") { content.replaceChildren(overlapTable(overlaps, digest)); }
+    else { content.replaceChildren(recommendations()); }
+  }
+  status.replaceChildren(...reviewStatus());
+  show(domainViews.get(digest) || (report && !stale ? "Recommendations" : "All domains"));
+  if (running) { content.inert = true; }
+  return section;
 }
 
 function metricCharts(events, memories, days, catalog) {
@@ -4402,7 +4659,7 @@ function metricCharts(events, memories, days, catalog) {
       bars("Most recalled memories", chartCounts(lookups, e => e.ids).slice(0, 5), id => "#" + id + " · " + (titles.get(id) || "Memory"),
         memory => ({ memory, action: "delivery" })),
       bars("Lookups by agent", chartCounts(lookups, e => [e.agent]), agent => agent, agent => ({ agent, series: "Lookups" }))),
-    domainSkew(digest),
+    domainSummary(digest, catalog, background.size),
     h("div", { class: "heat-map" }, [...coverage].map(([id, count]) =>
       h("a", { class: "heat-" + (count === 0 ? 0 : count < 3 ? 1 : count < 10 ? 2 : 3),
         href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) },
@@ -4714,6 +4971,7 @@ const RENDERERS = {
   aliases: aliasesView,
   tasks: tasksView,
   metrics: metricsView,
+  "domain-health": domainHealthView,
   sharing: sharingView,
 };
 

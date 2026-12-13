@@ -188,6 +188,7 @@ When an agent pushes, the agent sees the `pre-push` output, but you do not. For 
 
 Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review project memory health” for a report.
 The agent needs explicit approval for each catalog, alias, or memory change.
+Run [`memc domain-health`](docs/usage.md#review-domains-in-the-cli) to inspect all domains and preview priority changes locally.
 
 For a manual review, use the following steps when you change modules or receive a reminder.
 
@@ -376,6 +377,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, with the recommendation of the judge, or with its proposed check. You can also edit the example or the domains, reject the candidate, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page remembers your tab and filters for each project. By default, it opens **To review** if candidates wait, or **Active** otherwise. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
 | Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
+| [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
 
 The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.

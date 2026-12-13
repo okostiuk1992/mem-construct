@@ -5,6 +5,7 @@ adapter, and returns the result to print.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import shlex
@@ -18,6 +19,12 @@ from pathlib import Path
 
 from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.application.summarize_task import draft_summary
+from mem_construct.agents.application.suggest_task_domains import (
+    analyze_domain_skew,
+    domain_usage,
+    preview_priorities,
+    replay_tasks,
+)
 from mem_construct.classification.domain.catalog import catalog_overlaps, classify
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
@@ -67,15 +74,19 @@ from mem_construct.memory.domain.sharing import encode_changes
 from mem_construct.memory.infrastructure.team_git import snapshot
 from mem_construct.memory.interface.team import send_export, team_file
 from mem_construct.memory.interface.review import (
+    DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_labels,
+    catalog_sample,
     catalog_scope_problems,
     reminder,
     review,
+    sample_fingerprint,
     visible,
 )
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
+    JUDGE_PROVIDERS,
     PROFILE_SETTINGS,
     PROFILES,
     SETTINGS_FILE,
@@ -263,6 +274,34 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=RECENT_TASKS,
         help="The number of recent tasks to label.",
+    )
+
+    p = sub.add_parser(
+        "domain-health",
+        allow_abbrev=False,
+        help="Review domain activity and preview priority changes.",
+        description="Show local domain activity as JSON. Only --analyze calls the configured judge.",
+    )
+    p.add_argument(
+        "--recent", type=int, choices=DOMAIN_HEALTH_WINDOWS, default=RECENT_TASKS
+    )
+    p.add_argument(
+        "--analyze",
+        choices=JUDGE_PROVIDERS,
+        help="Send catalog details and aggregate counts to this configured judge.",
+    )
+    for priority in ("background", "foreground"):
+        p.add_argument(
+            f"--{priority}",
+            action="append",
+            default=[],
+            metavar="ID",
+            help=f"Preview {priority} priority for a domain. Repeat for more domains.",
+        )
+    p.add_argument(
+        "--apply",
+        metavar="TOKEN",
+        help="Save the approved priorities. Repeat the preview arguments with its token.",
     )
 
     p = sub.add_parser(
@@ -904,6 +943,106 @@ def run_catalog_check(c: StoreCommand) -> object:
     }
 
 
+def run_domain_health(c: StoreCommand) -> object:
+    a, store = c.args, c.store
+    changes = {key: True for key in a.background}
+    changes.update({key: False for key in a.foreground})
+    if len(changes) != len(a.background) + len(a.foreground):
+        c.parser.error("Specify each domain only once.")
+    if a.analyze and (changes or a.apply is not None):
+        c.parser.error("Run --analyze separately from a priority preview or save.")
+    if a.apply is not None and not changes:
+        c.parser.error("Repeat the priority changes from the preview with --apply.")
+    if changes.keys() - store.nodes.keys():
+        c.parser.error("Select existing catalog domains.")
+
+    try:
+        return domain_health_result(store, a, changes)
+    except (
+        ValueError,
+        RuntimeError,
+        OSError,
+        sqlite3.Error,
+        subprocess.SubprocessError,
+    ) as exc:
+        c.parser.exit(1, f"mem-construct domain-health: {exc}\n")
+
+
+def domain_health_result(
+    store: Store, a: argparse.Namespace, changes: dict[str, bool]
+) -> object:
+    judge_error = None
+    try:
+        judge = judge_agent_setting()
+    except ValueError as exc:
+        if a.analyze:
+            raise
+        judge, judge_error = None, str(exc)
+    if a.analyze and judge and a.analyze != judge.provider:
+        raise ValueError(
+            f"The configured judge is {judge.name}. Check the project settings."
+        )
+
+    data_version = store.store_data_version()
+    sample = catalog_sample(store, a.recent)
+    lookups = sample["lookups"]
+    version = store.current_catalog_version()
+    context = {
+        "agent": judge.name if judge else None,
+        "judge_error": judge_error,
+        "recent": a.recent,
+        "tasks": len(lookups),
+        "version": version,
+        "sample": sample_fingerprint(sample),
+    }
+    if changes:
+        target = store.catalog_path().resolve()
+        impact = preview_priorities(store.nodes, changes, lookups)
+        preview = {
+            **context,
+            "catalog": str(target),
+            "changes": {
+                key: "background" if flag else "foreground"
+                for key, flag in changes.items()
+            },
+            "impact": impact,
+        }
+        # Bind approval to the worktree, store, formatter, and exact preview.
+        inputs = [
+            str(store.root),
+            str(store.folder),
+            str(store.catalog_path()),
+            catalog_formatter_setting(),
+            preview,
+        ]
+        token = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+        if a.apply is None:
+            return {**preview, "preview_token": token}
+        if a.apply != token:
+            raise ValueError("The preview does not match. Preview the changes again.")
+        store.set_domain_priorities(
+            changes, version, data_version=data_version, expected_target=target
+        )
+        return {
+            "applied": preview["changes"],
+            "version": store.current_catalog_version(),
+        }
+
+    domains = {
+        key: {"name": node["name"], "background": bool(node.get("background"))}
+        for key, node in store.nodes.items()
+    }
+    if a.analyze and judge:
+        report = analyze_domain_skew(
+            judge, store.nodes, sample["labels"], lookups, sample["active"]
+        )
+        return {**context, "domains": domains, **report}
+    usage = domain_usage(
+        store.nodes, lookups, sample["active"], replay_tasks(store.nodes, lookups)
+    )
+    return {**context, "domains": domains, "usage": usage}
+
+
 def run_aliases(c: StoreCommand) -> object:
     a = c.args
     if a.action == "list":
@@ -1104,6 +1243,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "recheck": run_recheck,
     "review": run_review,
     "catalog-check": run_catalog_check,
+    "domain-health": run_domain_health,
     "aliases": run_aliases,
     "stats": run_stats,
     "report": run_report,
@@ -1134,7 +1274,11 @@ def open_store_command(
         applied, settings_error = {}, str(exc)
 
     try:
-        store = Store(a.project)
+        if a.op == "domain-health" and not store_exists(a.project):
+            parser.exit(
+                1, "mem-construct domain-health: This project has no memory store.\n"
+            )
+        store = Store(a.project, vectors=a.op != "domain-health")
     except ValueError as exc:
         # A bad catalog or setting stops the store. Name it instead of a traceback.
         if a.op == "doctor":

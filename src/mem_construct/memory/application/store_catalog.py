@@ -4,7 +4,7 @@ import json
 import time
 from pathlib import Path
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
     checked_catalog,
@@ -49,6 +49,15 @@ GENERIC_ALIAS_WORDS = frozenset(
 )
 
 
+class TaskLookup(TypedDict):
+    task: str
+    prompt: str
+    domains: list[str]
+    delivered: list[int]
+    # The UTC date of the lookup. A lookup of an older store has none.
+    created: str | None
+
+
 class CatalogStore(StoreConnection):
     def create_domain(
         self, domain: str, name: str, description: str | None = None
@@ -78,36 +87,68 @@ class CatalogStore(StoreConnection):
                 return entry
 
     def mark_domain_background(self, domain: str, expected_version: str) -> None:
-        """Apply one reviewed change to the catalog that the judge analyzed."""
+        self.set_domain_priorities({domain: True}, expected_version)
+
+    def store_data_version(self) -> int:
+        """Detect commits from other connections during a catalog update."""
+        return int(self.db.execute("PRAGMA data_version").fetchone()[0])
+
+    def set_domain_priorities(
+        self,
+        changes: dict[str, bool],
+        expected_version: str,
+        *,
+        data_version: int | None = None,
+        expected_target: Path | None = None,
+    ) -> None:
+        """Save the reviewed priorities together or reject the entire change."""
         path = self.catalog_path()
-        previous = catalog_text(path)
-        changed = "The catalog changed. Analyze domain skew again."
+        target = path.resolve()
+        changed = "The catalog changed. Analyze domain health again."
+        if expected_target is not None and target != expected_target:
+            raise ValueError(changed)
+        previous = catalog_text(target)
         if previous is None:
             raise ValueError(changed)
         data = json.loads(previous)
         nodes = checked_catalog(data)
-        if domain not in nodes:
+        if not changes or changes.keys() - nodes.keys():
             raise ValueError("Select an existing catalog domain.")
-        if nodes[domain].get("background"):
+        if all(
+            nodes[key].get("background", False) == flag for key, flag in changes.items()
+        ):
             self.nodes = nodes
             return
         if catalog_version(nodes) != expected_version:
             raise ValueError(changed)
-        nodes[domain]["background"] = True
-        if not self._save_catalog(path, previous, data):
+        for key, flag in changes.items():
+            nodes[key]["background"] = flag
+        if not self._save_catalog(path, previous, data, data_version, target):
             raise ValueError(changed)
 
     def _save_catalog(
-        self, path: Path, previous: str | None, data: dict[str, Any]
+        self,
+        path: Path,
+        previous: str | None,
+        data: dict[str, Any],
+        data_version: int | None = None,
+        target: Path | None = None,
     ) -> bool:
         """Format outside the lock. Save only if the file still matches the input."""
+        target = target or path.resolve()
         nodes = checked_catalog(data)
         text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
         text = format_catalog(self.root, path, text, catalog_formatter_setting())
-        with catalog_write_lock(self.folder):
-            if catalog_text(path) != previous:
+        with catalog_write_lock(self.folder), self.db:
+            if path.resolve() != target or catalog_text(target) != previous:
                 return False
-            atomic(path.resolve(), text)
+            if data_version is not None:
+                self.db.execute("BEGIN IMMEDIATE")
+                if self.store_data_version() != data_version:
+                    raise ValueError(
+                        "The store changed during the save. Preview the changes again."
+                    )
+            atomic(target, text)
             self.nodes = nodes
             return True
 
@@ -262,25 +303,39 @@ class CatalogStore(StoreConnection):
 
     def recent_prompts(self, limit: int) -> list[str]:
         """Return the first prompt of each recent task, newest first."""
+        return [row["prompt"] for row in self.recent_task_lookups(limit)]
+
+    def recent_task_lookups(self, limit: int) -> list[TaskLookup]:
+        """Read the first hook lookup for each recent task."""
         # Only the hook writes host_turns, and its event ID is the turn. An MCP search
         # can come first, and its query is the wording of the agent.
         rows = self.db.execute(
-            """SELECT e.result FROM events e JOIN (
+            """SELECT e.task,e.result,e.records,d.created FROM events e JOIN (
                 SELECT e2.task, min(e2.seq) AS seq FROM events e2
                 JOIN host_turns h ON h.task=e2.task AND h.turn=e2.event GROUP BY e2.task
-            ) f ON e.seq=f.seq ORDER BY e.seq DESC LIMIT ?""",
+            ) f ON e.seq=f.seq LEFT JOIN lookup_dates d ON d.lookup=e.seq
+            ORDER BY e.seq DESC LIMIT ?""",
             (limit,),
         )
 
-        prompts = []
-        for (result,) in rows:
-            query = json.loads(result).get("query")
+        lookups = []
+        for task, result, records, created in rows:
+            lookup = json.loads(result)
+            query = lookup.get("query")
             if isinstance(query, str) and query.strip():
                 # The hook can add a matching rule or an example reference to the query.
                 for suffix in PROMPT_SUFFIXES:
                     query = query.split(suffix)[0]
-                prompts.append(query)
-        return prompts
+                lookups.append(
+                    TaskLookup(
+                        task=task,
+                        prompt=query,
+                        domains=lookup.get("scopes") or [],
+                        delivered=json.loads(records),
+                        created=created,
+                    )
+                )
+        return lookups
 
     def propose_aliases(self, task: str, domain: str, aliases: list[str]) -> dict:
         """Record aliases for a catalog domain. They change no retrieval until accepted."""

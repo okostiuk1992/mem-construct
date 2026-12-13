@@ -1,6 +1,7 @@
 """Generate catalog domain suggestions from task evidence."""
 
 import json
+from copy import deepcopy
 from typing import Any, TypedDict, cast
 
 from mem_construct.agents.infrastructure.judge import run_agent
@@ -38,7 +39,7 @@ RECORD_INSTRUCTIONS = (
     "Do not run commands or change files. " + DOMAIN_PRIORITY
 )
 
-SCHEMA = {
+SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
         "suggestions": {
@@ -54,6 +55,49 @@ SCHEMA = {
     "required": ["suggestions"],
     "additionalProperties": False,
 }
+
+
+HEALTH_ACTIONS = ("background", "foreground", "aliases", "split", "keep")
+HEALTH_SCHEMA = deepcopy(SCHEMA)
+health_item = HEALTH_SCHEMA["properties"]["suggestions"]["items"]
+health_item["properties"]["action"] = {"type": "string", "enum": list(HEALTH_ACTIONS)}
+health_item["required"].append("action")
+
+
+class HealthSuggestion(DomainSuggestion):
+    action: str
+
+
+def suggest_domain_health(
+    judge: JudgeAgent, prompt: str, nodes: dict[str, dict[str, Any]]
+) -> list[HealthSuggestion]:
+    try:
+        reply = json.loads(run_agent(judge, prompt, HEALTH_SCHEMA))
+    except json.JSONDecodeError:
+        raise RuntimeError("The judge returned invalid domain health data.") from None
+    if not isinstance(reply, dict) or not isinstance(reply.get("suggestions"), list):
+        raise RuntimeError("The judge did not return domain recommendations.")
+    valid: dict[str, HealthSuggestion] = {}
+    for item in reply["suggestions"]:
+        if not isinstance(item, dict):
+            continue
+        key, action, reason = item.get("id"), item.get("action"), item.get("reason")
+        if not isinstance(key, str) or key not in nodes or key in valid:
+            continue
+        if (
+            action not in HEALTH_ACTIONS
+            or not isinstance(reason, str)
+            or not 0 < len(reason.strip()) <= 500
+        ):
+            continue
+        if action in ("foreground", "background") and (action == "background") == bool(
+            nodes[key].get("background")
+        ):
+            continue
+        valid[key] = HealthSuggestion(id=key, action=action, reason=reason.strip())
+    if reply["suggestions"] and not valid:
+        raise RuntimeError("The judge returned no valid domain recommendations.")
+    return list(valid.values())
 
 
 def suggest_domains(

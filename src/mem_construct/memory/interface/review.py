@@ -4,6 +4,7 @@ A record enters retrieval only when the user accepts it with a proof, or when a 
 that the user chose to run passes. A proposed command never runs without a key press.
 """
 
+import hashlib
 import json
 import re
 import shlex
@@ -24,10 +25,12 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_catalog import TaskLookup
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
 RECENT_TASKS = 50
+DOMAIN_HEALTH_WINDOWS = (10, RECENT_TASKS, 200)
 
 ACTIONS = {
     "c": "run the proposed check",
@@ -184,9 +187,15 @@ class CatalogScopeProblems(TypedDict):
 
 
 class CatalogSample(TypedDict):
-    prompts: list[str]
+    lookups: list[TaskLookup]
+    active: list[list[str]]
     labels: list[list[str]]
     stored: list[tuple[int, list[str]]]
+
+
+def sample_fingerprint(sample: CatalogSample) -> str:
+    """Identify changes to the evidence without returning prompts or claims."""
+    return hashlib.sha256(json.dumps(sample, sort_keys=True).encode()).hexdigest()
 
 
 def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
@@ -195,12 +204,16 @@ def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
     records = [
         r for r in store.record_summaries() if r["status"] in VERIFIABLE_STATUSES
     ]
-    prompts = store.recent_prompts(recent)
-    texts = [*prompts, *(r["text"] for r in records)]
+    lookups = store.recent_task_lookups(recent)
+    texts = [row["prompt"] for row in lookups] + [r["text"] for r in records]
+    stored = [(int(r["id"]), list(json.loads(r["scopes"]))) for r in records]
     return {
-        "prompts": prompts,
+        "lookups": lookups,
+        "active": [
+            scopes for r, (_, scopes) in zip(records, stored) if r["status"] == "active"
+        ],
         "labels": [catalog_labels(store, text) for text in texts],
-        "stored": [(int(r["id"]), list(json.loads(r["scopes"]))) for r in records],
+        "stored": stored,
     }
 
 

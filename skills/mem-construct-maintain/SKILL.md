@@ -1,6 +1,6 @@
 ---
 name: mem-construct-maintain
-description: Use when asked to review project memory health, diagnose recurring irrelevant MemConstruct results, or investigate stale memories and domain coverage.
+description: Use for MemConstruct memory health reviews, irrelevant recall, stale memories, domain analysis, and previews of foreground or background priority changes.
 ---
 
 # Review project memory health
@@ -22,6 +22,8 @@ Opening a store can migrate its schema or update indexes.
 Run `memc doctor` there. Stop for a different root, a store error, or a settings error.
 Report the problem without installing or repairing anything.
 
+For a domain priority review, start with **Review domain health**. Include the other checks for a full memory review.
+
 ## Check domain coverage
 
 Pass a sanitized prompt from the affected task as the environment variable `task_prompt`.
@@ -42,18 +44,52 @@ memc catalog-check --prompt "$task_prompt"
 - Inspect IDs in `background_scoped_records`. Catalog edits leave saved scopes unchanged.
   Check each claim before proposing a narrower scope.
 
-## Preview a background domain
+## Review domain health
 
-A background domain matches automatically only when no foreground domain matches.
-If available, guide the user to the target project in `memc ui` under **Metrics → Analyze skew**.
-Explain that the configured judge receives catalog details and aggregate counts.
-Obtain permission for that transfer before starting the analysis.
+Set `recent` to 10, 50, or 200 tasks. Use 50 by default. Keep the same window throughout the review.
 
-Compare **Current** and **Background** for each suggestion separately.
+```sh
+memc domain-health --recent "$recent"
+```
+
+Check every entry in `domains` against its `usage` by ID, including background domains and domains with no activity.
+Compare active memory counts, first hook lookups, deliveries (`hits`), hidden matches, and overlapping aliases.
+Each domain in a lookup gets credit for any delivery. These counts cannot establish relevance.
+If the CLI lacks this command, use the coverage checks. Report unavailable evidence and leave priorities unchanged.
+
+For model recommendations, name the configured `agent` and explain that it receives catalog details and aggregate counts.
+If `judge_error` reports a configuration problem, explain it and continue locally.
+Obtain permission for that transfer. Without permission, continue locally.
+Set `judge` to the approved provider in lowercase, `codex` or `claude`.
+
+```sh
+memc domain-health --recent "$recent" --analyze "$judge"
+```
+
+Evaluate each suggestion against the evidence. Distinguish your local assessment from the judge's recommendations.
+
+- **Background** suits a shared layer that repeatedly matches unrelated features. It matches automatically only when no foreground domain matches.
+  Report `overlap_confidence.level` and its reason. A null level means insufficient evidence. Confidence concerns fewer overlaps, not recall quality.
+- **Foreground** can restore a distinct feature that other matches hide. Check `hidden` and inspect the affected tasks.
+- **Aliases** can narrow an ambiguous term. Give an example of a narrower phrase.
+- **Split** can separate distinct responsibilities. Identify specific boundaries. Size alone is insufficient.
+- **Keep** the current configuration when the evidence is weak or frequent matches reflect useful work.
+
+### Preview priorities locally
+
+Use the exact catalog IDs. For example, set `broad` and `specific` to the two proposed domain IDs.
+Omit unused flags. Repeat a flag for additional domains. Preview all proposed changes together.
+
+```sh
+memc domain-health --recent "$recent" --background="$broad" --foreground="$specific"
+```
+
+Compare `impact.current` with `impact.background`. The latter contains the proposed result for either direction.
 Report matching tasks, average domains per task, unmatched tasks, and skipped prompts.
-Flag any task that loses all matches. Check whether a useful domain would disappear from a mixed task.
-Fewer matches alone cannot establish better recall.
-If the simulation is unavailable or evidence is insufficient, report the limitation. Never edit the catalog to simulate a change.
+Use `impact.examples` to show task IDs, current and proposed domains, and original deliveries without quoting prompts.
+Flag lost matches and useful domains that would disappear. Fewer matches alone cannot establish better recall.
+If the version, sample, or judge differs from the review, refresh the evidence before recommending changes.
+Never edit the catalog to simulate a change.
 
 ## Check recall and verification
 
@@ -81,3 +117,17 @@ Stop after the report unless the user explicitly approves specific actions.
   If the check changes, request a new review. Without the UI, leave execution to the user.
   A failed recheck records the result and leaves verification unchanged.
 - After approved edits, repeat the same catalog checks or inspect the affected IDs. Report any regressions and remaining uncertainty.
+
+### Apply approved priorities
+
+Use only the exact priority changes that the user approved together. A preview token does not grant permission.
+If the selection changes, preview the new combination and obtain approval for its impact.
+Set `token` to the reviewed `preview_token`. Repeat the preview command with `--apply`.
+
+```sh
+memc domain-health --recent "$recent" --background="$broad" --foreground="$specific" --apply "$token"
+```
+
+If the preview no longer matches, stop the save. Show a fresh preview for approval.
+Verify the saved priorities with the local report. Existing memories keep their saved domains.
+Review alias edits and domain splits separately. This command only changes priorities.

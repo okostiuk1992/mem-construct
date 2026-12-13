@@ -866,6 +866,35 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .heat-map strong { flex: none; font-variant-numeric: tabular-nums; }
 .heat-map small { display: block; font-weight: 500; }
 .domain-reason, .domain-impact { display: grid; align-content: start; gap: 8px; }
+.domain-health .card-head { align-items: center; }
+.domain-health select { width: auto; }
+.domain-health .domain-warning { color: var(--gate); background: var(--gate-soft); padding: 10px 12px; border-radius: 8px; max-width: none; }
+.domain-warning:empty { display: none; }
+.domain-health .empty { background: var(--sheet); border: 1px dashed var(--rule); border-radius: 12px; }
+.domain-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--rule); }
+.domain-tabs button { display: flex; gap: 7px; align-items: center; border: 0; border-radius: 0; background: transparent; padding: 10px; color: var(--muted); }
+.domain-tabs button[aria-pressed="true"] { box-shadow: inset 0 -2px var(--ours); color: var(--ours); font-weight: 600; }
+.domain-tabs button[aria-pressed="true"] .tag { color: var(--ours); background: var(--ours-soft); border-color: transparent; }
+.domain-proposal:has(input:checked) { border-color: var(--ours); box-shadow: inset 3px 0 var(--ours); }
+.domain-proposal input { margin: 0 4px 0 0; width: 18px; height: 18px; accent-color: var(--ours); cursor: pointer; }
+.domain-proposal details > p { margin-top: 6px; }
+.domain-health ul { margin: 0; padding-left: 20px; }
+.domain-bar { position: sticky; bottom: 12px; background: var(--sheet); padding: 12px 16px; border: 1px solid var(--ours); border-radius: 12px; justify-content: space-between; box-shadow: 0 4px 22px rgb(0 0 0 / 0.12); }
+.domain-health .domain-impact table { font-variant-numeric: tabular-nums; }
+.domain-health .domain-impact td:last-child { color: var(--ours); font-weight: 600; }
+.domain-health .domain-impact p { font-size: .82rem; }
+.domain-health .domain-impact { align-self: start; }
+@media (max-width: 700px) {
+  table.domain-history tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  table.domain-history tbody th { align-self: center; white-space: normal; overflow-wrap: anywhere; border: 0; padding: 3px 12px; }
+}
+@media (max-width: 580px) {
+  .domain-tabs { display: grid; grid-template-columns: 1.4fr 1fr 1fr; }
+  .domain-tabs button { flex-direction: column; font-size: .8rem; padding: 8px 0; gap: 4px; min-width: 0; }
+  .domain-tabs .tag { margin-top: auto; }
+  .domain-bar { padding: 10px; bottom: 4px; }
+}
+.domain-example { padding-block: 10px; gap: 4px; border-bottom: 1px solid var(--rule); }
 .domain-impact { min-width: 0; overflow-x: auto; }
 .domain-impact th, .domain-impact td { padding: 6px; text-align: right; }
 .domain-impact th:first-child { text-align: left; white-space: normal; }

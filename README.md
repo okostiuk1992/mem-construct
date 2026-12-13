@@ -15,12 +15,14 @@ Install the CLI on macOS or Linux with [uv](https://docs.astral.sh/uv/).
 uv tool install mem-construct
 ```
 
-You can also use `pipx install mem-construct`. In your Git repository, run `memc init` to prepare local memory.
-Run `memc ui` to open the dashboard.
+You can also use `pipx install mem-construct`.
 
-**Try it first.** The [source build](#install) includes `memc demo` and an interactive `memc init` wizard.
-The demo checks a shipping rule in a temporary project. A second task recalls the rule only after the check passes.
+**Try it first.** Run `memc demo` from any directory. The demo checks a shipping rule in a temporary project.
+A second task recalls the rule only after the check passes.
+
+In your Git repository, run `memc init` in a terminal.
 The wizard detects coding agents and guides you through your first verified memory.
+Run `memc ui` to open the dashboard.
 
 To connect an agent during setup, use `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
 The [install guide](docs/install.md#quick-install) explains agent settings, Python requirements, and optional vector search.

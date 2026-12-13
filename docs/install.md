@@ -29,7 +29,7 @@ By default, it keeps your current agent settings and Git hooks.
 
 ### Try the demo and setup wizard
 
-The source build includes the demo and wizard. PyPI version 0.1.0 does not include them.
+The demo and wizard require MemConstruct 0.2.0 or later. Run `memc --version` to check your installation.
 Run `memc demo` from any directory. It creates a temporary Git repository and a separate memory store.
 The first lookup cannot recall the proposed shipping rule.
 A local Python check tests orders below and at the free shipping threshold.

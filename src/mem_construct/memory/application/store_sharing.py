@@ -1,6 +1,7 @@
 """Plan team transfers. Check the reviewed snapshot again before each write."""
 
 import json
+from collections.abc import Iterator
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import missing_domains, scope_ids
@@ -12,9 +13,12 @@ from mem_construct.memory.domain.records import (
 )
 from mem_construct.memory.domain.sharing import (
     Change,
+    Finding,
+    blocks_export,
     change,
     fingerprint,
     overlaps,
+    privacy_findings,
     redact,
 )
 
@@ -25,6 +29,21 @@ class ExportItem(TypedDict):
     private: bool
     local_digest: str
     change: Change
+
+
+class ExportView(ExportItem):
+    local: SharedRecord
+    previous: SharedRecord | None
+    clean: SharedRecord | None
+    findings: list[Finding]
+    blocked: bool
+    history: list[dict[str, Any]]
+
+
+class LastExport(TypedDict):
+    created: str
+    destination: str
+    total: int
 
 
 class Incoming(TypedDict):
@@ -74,6 +93,75 @@ class SharingStore(RecordStore):
             )
         ]
 
+    def last_team_export(self) -> LastExport | None:
+        row = self.db.execute(
+            "SELECT created,destination,total FROM team_last_export"
+        ).fetchone()
+        if not row:
+            return None
+        return LastExport(
+            created=row["created"], destination=row["destination"], total=row["total"]
+        )
+
+    def export_views(self) -> list[ExportView]:
+        """Keep local evidence and privacy findings outside the exchange format."""
+        with self.db:
+            self.db.execute("BEGIN")
+            result: list[ExportView] = []
+            for entry, local in self._exports(False):
+                item = entry["change"]
+                lineage = item["lineage"]
+                history = [
+                    dict(row)
+                    for row in self.db.execute(
+                        "SELECT created,action,revision FROM team_events WHERE lineage=? ORDER BY seq DESC",
+                        (lineage,),
+                    )
+                ]
+                record = item["record"]
+                clean = redact(local) if entry["private"] else None
+                result.append(
+                    ExportView(
+                        **entry,
+                        local=local,
+                        previous=self._previous_export(item)
+                        if entry["status"] in ("revised", "retracted")
+                        else None,
+                        clean=clean,
+                        findings=privacy_findings(local) if record else [],
+                        blocked=bool(
+                            record
+                            and (
+                                blocks_export(local)
+                                or (clean and clean != redact(clean))
+                            )
+                        ),
+                        history=history,
+                    )
+                )
+            return result
+
+    def _previous_export(self, item: Change) -> SharedRecord | None:
+        key = (item["lineage"], item["parent"])
+        copy = self.db.execute(
+            "SELECT content FROM team_export_copies WHERE lineage=? AND revision=?", key
+        ).fetchone()
+        if copy:
+            previous: SharedRecord = json.loads(copy["content"])
+            return previous
+        # Older stores can still have the exact superseded or verified record.
+        old = self.db.execute(
+            """SELECT memory,digest FROM team_events WHERE lineage=? AND revision=?
+            AND memory IS NOT NULL ORDER BY seq DESC LIMIT 1""",
+            key,
+        ).fetchone()
+        if old:
+            prior = content(self.inspect(old["memory"]))
+            for version in (prior, redact(prior)):
+                if record_digest(version) == old["digest"]:
+                    return version
+        return None
+
     def _check_content(self, record: SharedRecord) -> None:
         check_shared_record(record)
         missing = missing_domains(self.nodes, record["scopes"])
@@ -84,8 +172,7 @@ class SharingStore(RecordStore):
         if scope_ids(self.nodes, record["scopes"]) != record["scopes"]:
             raise ValueError("Supply unique scope IDs in sorted order.")
 
-    def _exports(self, redacted: bool) -> list[ExportItem]:
-        result: list[ExportItem] = []
+    def _exports(self, redacted: bool) -> Iterator[tuple[ExportItem, SharedRecord]]:
         rows = self.db.execute("""SELECT m.id,m.status,h.* FROM memories m LEFT JOIN team_heads h ON h.memory=m.id
             WHERE m.status='active' OR (m.status='forgotten' AND h.digest IS NOT NULL) ORDER BY m.id""")
         for row in rows:
@@ -119,51 +206,48 @@ class SharingStore(RecordStore):
                 lineage,
                 row["parent"] if status == "unchanged" else row["revision"],
             )
-            result.append(
+            yield (
                 ExportItem(
                     memory=memory,
                     status=status,
                     private=private,
                     local_digest=digest,
                     change=item,
-                )
+                ),
+                original,
             )
-        return result
 
     def team_exports(self) -> list[ExportItem]:
         with self.db:
             self.db.execute("BEGIN")
-            return self._exports(False)
+            return [entry for entry, _ in self._exports(False)]
 
     def prepare_export(
         self, ids: list[int] | None, redacted: bool = False
     ) -> list[ExportItem]:
         with self.db:
             self.db.execute("BEGIN")
-            options = self._exports(redacted)
-            selected = [
-                item
-                for item in options
-                if (
-                    item["status"] != "unchanged"
-                    if ids is None
-                    else item["memory"] in ids
-                )
-            ]
+            selected: list[ExportItem] = []
+            wanted = set(ids) if ids is not None else None
+            for item, original in self._exports(redacted):
+                if wanted is None and item["status"] == "unchanged":
+                    continue
+                if wanted is not None and item["memory"] not in wanted:
+                    continue
+                record = item["change"]["record"]
+                if record:
+                    self._check_content(record)
+                    if redact(record) != record or blocks_export(original):
+                        raise ValueError(
+                            "Remove private content or redact the selected memories."
+                        )
+                selected.append(item)
             if ids is not None and len(selected) != len(ids):
                 raise ValueError("Select each available record only once.")
             if not selected:
                 raise ValueError("No memories match this export.")
             if len({item["change"]["lineage"] for item in selected}) != len(selected):
                 raise ValueError("Select one memory per lineage.")
-            for item in selected:
-                record = item["change"]["record"]
-                if record:
-                    self._check_content(record)
-                    if redact(record) != record or "-----BEGIN " in json.dumps(record):
-                        raise ValueError(
-                            "Remove private content or redact the selected memories."
-                        )
             return selected
 
     def _event(self, action: str, item: Change, memory: int | None) -> None:
@@ -206,6 +290,11 @@ class SharingStore(RecordStore):
                     (item["lineage"], memory),
                 ).fetchone()
                 if head and head["revision"] == item["revision"]:
+                    if head["memory"] != memory:
+                        raise ValueError(
+                            "The export baseline changed. Review the export again."
+                        )
+                    self._remember_export(item, memory)
                     continue
                 if (head["revision"] if head else None) != item["parent"] or (
                     head and head["memory"] != memory
@@ -223,6 +312,23 @@ class SharingStore(RecordStore):
                     )
                 self._save_head(item, memory, entry["local_digest"])
                 self._event(action, item, memory)
+                self._remember_export(item, memory)
+            self.db.execute(
+                "INSERT OR REPLACE INTO team_last_export(singleton,destination,total) VALUES(1,?,?)",
+                (action, len(items)),
+            )
+
+    def _remember_export(self, item: Change, memory: int) -> None:
+        if item["record"] is None:
+            self.db.execute(
+                "DELETE FROM team_export_copies WHERE lineage=?", (item["lineage"],)
+            )
+            return
+        self.db.execute(
+            """INSERT OR REPLACE INTO team_export_copies(lineage,memory,revision,content)
+            VALUES(?,?,?,?)""",
+            (item["lineage"], memory, item["revision"], json.dumps(item["record"])),
+        )
 
     def team_ancestor(self, item: Change, revision: str) -> bool:
         """Allow intermediate file exports only on the same chain of revisions."""

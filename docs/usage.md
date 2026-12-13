@@ -225,20 +225,20 @@ Removing a line from the file leaves the local record unchanged.
 ### Review team revisions in the UI
 
 Run `memc ui`. Open **Team sharing** for the project.
-Choose **Pull & dry-run** to read `origin/main:.memory/team.jsonl`.
-Alternatively, choose **Import .jsonl file** to preview a local file.
+Choose **Preview from Git** to read `origin/main:.memory/team.jsonl`.
+Alternatively, select **Choose file** to preview a local file.
 The preview does not change your index, working files, or memories.
 The UI accepts files up to 4 MB.
 If a domain ID is missing, update the local domain catalog first.
 
-Open **Conflicts** to compare claims, evidence, and examples.
+If the preview shows conflicts, compare the claims, evidence, and examples.
 Choose **Keep local** to decline the incoming revision.
 Choose **Accept as candidate** or **Merge** to prepare a revision for verification.
 Similar claims in the same domain can overlap without sharing a revision history.
 Choose **Keep both** when both claims apply.
 Undo any decision before you apply the preview.
 
-Return to **Pull preview**. Choose **Apply to local review queue**.
+Choose **Apply import** after you resolve all conflicts.
 An exact match can link an active memory to the team revision without creating another candidate.
 A verified revision replaces its linked original only if the original still matches the reviewed version.
 An explicit retraction requires a separate decision and confirmation before the UI removes a memory from recall.
@@ -246,10 +246,21 @@ A missing line never retracts a memory.
 
 ### Export selected changes
 
-Open **Export**. Select the memories to share. Choose **Inspect JSONL**.
-Review the selected content before sending it.
+Open **Choose memories** under **Export memories**.
+The list shows changes since your last export. Use **Change** to include previously shared memories.
+Expand a memory to check its evidence, example, and revision history.
+**Select all safe memories** selects only visible memories with no privacy warnings.
+Filters preserve your selection. Choose **Show selected** to check hidden selections.
+
 The privacy check detects common local paths and credential patterns. It can miss sensitive data.
-Redaction changes only the exported copy.
+Expand each warning to compare the original with the redaction preview.
+Choose **Redact and select** to change only the exported copy.
+Exclude any memory that still contains sensitive information.
+
+Select the destination. Choose **Review export** to compare the selected revisions before you send them.
+Expand **Raw JSONL** to check the exact revisions.
+After a successful export, MemConstruct keeps the latest exported copy of each memory locally for comparison.
+A successful retraction removes that copy. Older exports can lack the previous content.
 
 The default destination creates a branch under `memc/sync-` and opens a draft pull request against `main`.
 Use a GitHub origin and sign in to the GitHub CLI (`gh`) first.
@@ -259,7 +270,7 @@ If Git pushes the branch but GitHub cannot open the pull request, check the repo
 The export remains pending after this failure.
 
 Choose **Download JSONL** for a file transfer.
-Choose **Stage the team file** to update and stage only `.memory/team.jsonl` in your checkout.
+Choose **Stage team file** to update and stage only `.memory/team.jsonl` in your checkout.
 Commit any existing changes to that file first.
 **Push directly to main** bypasses pull request review and requires confirmation.
 

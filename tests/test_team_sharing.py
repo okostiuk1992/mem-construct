@@ -45,6 +45,42 @@ class SharingTests(ProjectFixture):
         )
         return self.other.apply_team(changes, preview["token"], decisions)
 
+    def test_review_uses_the_last_exported_copy_until_retraction(self) -> None:
+        memory = self.record("See /Users/demo/local.", "r")
+        self.assertIsNone(self.s.last_team_export())
+        items = self.s.prepare_export([memory], True)
+        self.s.finish_export(items, "download")
+        self.assertEqual(self.s.last_team_export()["total"], 1)
+        self.s.edit(memory, "scope", scopes=["s"])
+        view = self.s.export_views()[0]
+        self.assertEqual(view["previous"], items[0]["change"]["record"])
+        self.assertEqual(view["previous"]["scopes"], ["r"])
+        self.assertNotIn("/Users/", view["previous"]["text"])
+        self.assertEqual(view["history"][0]["action"], "download")
+        self.assertIn("/Users/", view["local"]["text"])
+        self.s.edit(memory, "forget")
+        view = self.s.export_views()[0]
+        self.assertEqual(view["previous"], items[0]["change"]["record"])
+        self.assertIsNone(view["change"]["record"])
+        self.assertFalse(view["findings"])
+        self.transfer(memory)
+        self.assertFalse(self.s.export_views())
+        self.assertFalse(
+            self.s.db.execute("SELECT * FROM team_export_copies").fetchall()
+        )
+
+    def test_review_of_older_exports_requires_an_exact_match(self) -> None:
+        memory = self.record("Check refunds.", "r")
+        initial = self.transfer(memory)[0]
+        with self.s.db:
+            self.s.db.execute("DELETE FROM team_export_copies")
+        self.s.edit(memory, "scope", scopes=["s"])
+        self.assertIsNone(self.s.export_views()[0]["previous"])
+        self.s.edit(memory, "scope", scopes=["r"])
+        replacement = self.record("Check monthly refunds.", "r")
+        self.s.edit(replacement, "verify", "Revised.", replaces=memory)
+        self.assertEqual(self.s.export_views()[0]["previous"], initial["record"])
+
     def test_revision_requires_verification_and_retraction_requires_confirmation(
         self,
     ) -> None:

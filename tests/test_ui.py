@@ -737,6 +737,34 @@ class HandlerTests(ProjectFixture):
         self.assertTrue(self.server.url().startswith(f"http://127.0.0.1:{self.port}/"))
         self.assertIn(self.server.token, self.server.url())
 
+    def test_export_checks_each_redaction_before_review(self) -> None:
+        first = self.record("Use /Users/demo/data.", "r")
+        second = self.record("Remove token=abc123 from logs.", "s")
+        blocked = self.record("secret=-----BEGIN PRIVATE KEY-----", "s")
+        entries = self.api("GET", "sharing").json()["exports"]
+        self.assertEqual(entries[0]["findings"][0]["label"], "Local path")
+        self.assertEqual(entries[1]["findings"][0]["label"], "Possible credential")
+        self.assertTrue(entries[2]["blocked"])
+        inspect = "sharing/inspect"
+        for ids, redactions in (
+            ([first, second], [first]),
+            ([first], [second]),
+            ([blocked], [blocked]),
+        ):
+            request = {"ids": ids, "redact_ids": redactions}
+            self.assertEqual(self.api("POST", inspect, request).status, 400)
+        options = {"ids": [first, second], "redact_ids": [first, second]}
+        checked = self.api("POST", inspect, options).json()
+        self.assertNotIn("/Users/", str(checked))
+        self.assertNotIn("abc123", str(checked))
+        self.assertIn("[redacted]", checked["data"])
+        request = {**options, "token": checked["token"], "destination": "download"}
+        self.assertEqual(
+            self.api("POST", "sharing/export", request).json()["data"], checked["data"]
+        )
+        self.assertEqual(self.api("GET", "sharing").json()["last_export"]["total"], 2)
+        self.assertIn("/Users/", self.s.inspect(first)["text"])
+
     def test_team_transfer_checks_the_reviewed_selection(self) -> None:
         memory = self.record("Retain this claim.", "r")
         status = self.api("GET", "sharing").json()

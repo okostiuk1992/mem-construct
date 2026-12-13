@@ -36,6 +36,13 @@ CREATE INDEX IF NOT EXISTS record_imports_memory ON record_imports(memory);
 CREATE TABLE IF NOT EXISTS team_heads(
  lineage TEXT PRIMARY KEY, memory INTEGER UNIQUE NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  revision TEXT NOT NULL, parent TEXT, digest TEXT, local_digest TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS team_export_copies(
+ lineage TEXT PRIMARY KEY REFERENCES team_heads(lineage) ON DELETE CASCADE,
+ memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE, revision TEXT NOT NULL, content TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS team_export_memory ON team_export_copies(memory);
+CREATE TABLE IF NOT EXISTS team_last_export(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1), created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ destination TEXT NOT NULL, total INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS team_events(
  seq INTEGER PRIMARY KEY, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  action TEXT NOT NULL, lineage TEXT NOT NULL, revision TEXT NOT NULL,

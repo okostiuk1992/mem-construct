@@ -36,11 +36,48 @@ def encode_changes(changes: list[Change]) -> str:
 
 
 PRIVATE = re.compile(
-    r"(?i)(?:/(?:Users|home|private|var/folders|tmp)/|[a-z]:[\\/]Users[\\/]|~/)[^\s,;]+"
+    r"(?i)(?P<path>(?:/(?:Users|home|private|var/folders|tmp)/|[a-z]:[\\/]Users[\\/]|~/)[^\s,;]+)"
     r"|(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"
     r"|(?:gh[pousr]_|github_pat_|sk-|AKIA)[\w-]{12,}|Bearer\s+\S+"
     r"|\b[a-z]+://[^/\s@]+@"
 )
+
+
+class Finding(TypedDict):
+    field: str
+    start: int
+    end: int
+    label: str
+
+
+KEY_HEADER = "-----BEGIN "
+
+
+def privacy_findings(record: SharedRecord) -> list[Finding]:
+    findings: list[Finding] = []
+    for field in ("text", "evidence", "example"):
+        value = record[field] or ""
+        for match in PRIVATE.finditer(value):
+            findings.append(
+                Finding(
+                    field=field,
+                    start=match.start(),
+                    end=match.end(),
+                    label="Local path"
+                    if match.lastgroup == "path"
+                    else "Possible credential",
+                )
+            )
+        if KEY_HEADER in value:
+            start = value.index(KEY_HEADER)
+            findings.append(
+                Finding(field=field, start=start, end=len(value), label="Key header")
+            )
+    return findings
+
+
+def blocks_export(record: SharedRecord) -> bool:
+    return KEY_HEADER in json.dumps(record)
 
 
 def redact(record: SharedRecord) -> SharedRecord:

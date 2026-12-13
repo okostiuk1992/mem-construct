@@ -42,7 +42,8 @@ def sharing_request(
     if operation == "status":
         with open_store() as store:
             return {
-                "exports": store.team_exports(),
+                "exports": store.export_views(),
+                "last_export": store.last_team_export(),
                 "activity": store.team_activity(),
                 "branch": team_branch(store.root),
             }
@@ -86,16 +87,30 @@ def sharing_request(
             or type(redacted) is not bool
         ):
             raise ValueError("Select memories and a redaction option.")
+        redactions = body.get("redact_ids")
+        if "redact_ids" in body:
+            if (
+                redacted
+                or not isinstance(redactions, list)
+                or not all(type(key) is int and key in ids for key in redactions)
+            ):
+                raise ValueError("Select redactions only for memories in this export.")
+            redacted = bool(redactions)
         with open_store() as store:
             items = store.prepare_export(ids, redacted)
+        if redactions is not None and set(redactions) != {
+            item["memory"] for item in items if item["private"]
+        }:
+            raise ValueError("Review each flagged memory before exporting.")
         token = fingerprint(items)
         if operation == "inspect":
             return {
                 "token": token,
+                "items": items,
                 "data": encode_changes([item["change"] for item in items]),
             }
         if token != body.get("token"):
-            raise ValueError("The selection changed. Inspect the JSONL file again.")
+            raise ValueError("The selection changed. Review the export again.")
         destination = body.get("destination")
         if not isinstance(destination, str) or (
             destination == "direct" and body.get("confirm") is not True

@@ -81,3 +81,10 @@ class CompanionTests(ProjectFixture):
             ),
         )
         self.assertNotIn("Round the charge", json.dumps(project))
+
+    def test_attention(self) -> None:
+        self.s.submit("old", "A memory.", "Evidence.", ["s"])
+        self.row["status"] = "waiting"
+        project = self.link.exchange(self.request)["projects"][self.digest]
+        self.assertEqual(project["sessions"]["codex:sid"]["status"], "waiting")
+        self.assertEqual([item["count"] for item in project["attention"]], [1, 2])

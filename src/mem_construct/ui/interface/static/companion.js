@@ -18,8 +18,14 @@
     const keys = Object.keys(data.sessions || {}).filter(key => !task || data.tasks[key]?.includes(task));
     if (!keys.length) { slot.hidden = true; slot.replaceChildren(); return; }
     slot.hidden = false;
-    const children = keys.map(conversation);
-    if (!task) children.unshift(h("strong", {}, "Agent Sessions"));
+    const children = task ? keys.map(conversation) : [h("strong", {}, "Agent Sessions · Last 24 hours")];
+    if (!task) {
+      for (const [status, label] of Object.entries({waiting:"Waiting", stalled:"Stalled", review:"Ready for review", active:"Active", idle:"Idle", archived:"Archived"})) {
+        const group = keys.filter(key => data.sessions[key].status === status);
+        if (group.length) children.push(h("details", {}, h("summary", {}, label + " (" + group.length + ")"),
+          group.map(key => h("div", {}, conversation(key)))));
+      }
+    }
     slot.replaceChildren(...children);
   }
 

@@ -634,3 +634,21 @@ def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
         ):
             result[task]["verdict"] = "pass" if success else "fail"
     return result
+
+
+def failed_memory_checks(folder: Path) -> int:
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='memory_activity'"
+        ).fetchone():
+            return 0
+        return int(
+            db.execute("""SELECT count(*) FROM memories m WHERE status='active'
+            AND (SELECT action FROM memory_activity WHERE memory=m.id
+            AND action IN ('check failed','check saved','check passed')
+            ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
+        )

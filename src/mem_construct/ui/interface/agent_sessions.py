@@ -21,6 +21,7 @@ from mem_construct.memory.infrastructure.database import (
     task_memory,
     TaskMemory,
 )
+from mem_construct.memory.infrastructure.database import failed_memory_checks
 from mem_construct.ui.infrastructure.projects import describe_project
 from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 
@@ -29,6 +30,7 @@ LOG = logging.getLogger(__name__)
 
 
 class Session(TypedDict):
+    status: str
     key: str
 
 
@@ -49,7 +51,10 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
             or not key.partition(":")[2]
         ):
             raise ValueError("Invalid session ID.")
-        groups.setdefault(digest, {})[key] = Session(key=key)
+        status = row.get("status", "idle")
+        if status not in ("waiting", "active", "stalled", "review", "idle", "archived"):
+            raise ValueError("Invalid session status.")
+        groups.setdefault(digest, {})[key] = Session(key=key, status=status)
     return groups
 
 
@@ -111,6 +116,7 @@ class Companion:
             if not project["available"]:
                 continue
             try:
+                failed = failed_memory_checks(folder)
                 tasks = session_tasks(folder, set(rows))
                 memory = task_memory(
                     folder, {t for group in tasks.values() for t in group}
@@ -127,6 +133,27 @@ class Companion:
                 "tasks": tasks,
                 "sessions": rows,
                 "links": links,
+                "attention": [
+                    {
+                        "label": label,
+                        "count": count,
+                        "link": target(digest + "/" + route),
+                    }
+                    for label, count, route in (
+                        (
+                            "Memories to verify",
+                            project["records"]["candidate"],
+                            "review",
+                        ),
+                        (
+                            "Tasks awaiting a verdict",
+                            project["pending_verdicts"],
+                            "tasks?filter=needs",
+                        ),
+                        ("Failed memory checks", failed, "records?health=failed"),
+                    )
+                    if count
+                ],
                 "indicators": {
                     key: indicators([memory[t] for t in group])
                     for key, group in tasks.items()

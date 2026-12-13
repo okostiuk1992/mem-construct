@@ -3,15 +3,16 @@
   let digest, project, loading;
   const painted = new WeakMap();
 
+  function browserLink(key) {
+    return "api/projects/" + state.digest + "/sessions/open?" + new URLSearchParams({ key });
+  }
+
   function conversation(key, data) {
     const split = key.indexOf(":");
     const id = key.slice(split + 1);
     const tool = key.slice(0, split);
     const parent = data.sessions[key].parent;
-    const url = new URL(parent ? "/agent" : "/s", "http://127.0.0.1:7340");
-    url.search = new URLSearchParams(parent ? { tool: parent.split(":")[0],
-      id: parent.slice(parent.indexOf(":") + 1), agent: id } : { tool, id });
-    return h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer", title: id },
+    return h("a", { href: browserLink(key), target: "_blank", rel: "noopener noreferrer", title: id },
       "Open " + tool + (parent ? " sub-agent · " : " chat · ") + id.slice(0, 8) + " ↗");
   }
 
@@ -38,6 +39,7 @@
     slot.hidden = false;
     const children = task ? keys.map(key => conversation(key, data)) : [h("strong", {}, "Agent Sessions · Last 24 hours")];
     if (!task) {
+      children.push(h("a", { href: browserLink(""), target: "_blank", rel: "noopener noreferrer" }, "Connect Agent Sessions ↗"));
       for (const [status, label] of Object.entries({waiting:"Waiting", stalled:"Stalled", review:"Ready for review", active:"Active", idle:"Idle", archived:"Archived"})) {
         const group = keys.filter(key => data.sessions[key].status === status);
         if (group.length) children.push(h("details", {}, h("summary", {}, label + " (" + group.length + ")"),

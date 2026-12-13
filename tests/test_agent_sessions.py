@@ -219,3 +219,21 @@ class CompanionTests(ProjectFixture):
             (usage[0]["agent"], usage[0]["tokens"], usage[0]["pass_rate"]),
             ("codex", 19, 100),
         )
+
+    def test_browser_link_expires_and_can_only_be_used_once(self) -> None:
+        self.link.exchange(self.request)
+        url = self.link.browser_link(self.digest, "codex:sid")
+        self.assertTrue(
+            url.startswith("http://127.0.0.1:7340/s?tool=codex&id=sid#memc=")
+        )
+        ticket = url.split("#memc=")[1]
+        request = {"version": 1, "redeem": ticket}
+        self.assertTrue(self.link.exchange(request)["accepted"])
+        self.assertFalse(self.link.exchange(request)["accepted"])
+        with self.assertRaises(ValueError):
+            self.link.browser_link(self.digest, "codex:missing")
+        ticket = self.link.browser_link(self.digest, "").split("#memc=")[1]
+        with patch("time.monotonic", return_value=float("inf")):
+            self.assertFalse(
+                self.link.exchange({"version": 1, "redeem": ticket})["accepted"]
+            )

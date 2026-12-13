@@ -529,6 +529,9 @@ Archiving a candidate does not accept or reject a task verdict.
 
 Run `memc ui` and Agent Sessions under the same local account.
 Open **Overview** to see chats from the last 24 hours.
+Select **Connect Agent Sessions** or open a linked chat to authorize the new browser tab.
+The link carries a single-use ticket that expires after 60 seconds. Agent Sessions checks it through the private socket.
+Reconnect after you restart Agent Sessions or close the tab.
 MemConstruct matches the Git common directory, agent and recorded session ID. Linked worktrees share the same repository.
 A task without a matching host turn has no conversation link.
 

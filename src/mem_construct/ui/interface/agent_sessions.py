@@ -14,7 +14,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from mem_construct.classification.domain.catalog import path_scopes
 from mem_construct.classification.infrastructure.catalog_files import read_catalog
@@ -33,6 +33,7 @@ from mem_construct.workspace.infrastructure.settings import (
     read_settings,
 )
 
+TICKET_SECONDS = 60
 LIMIT = 2_000_000
 LOG = logging.getLogger(__name__)
 
@@ -198,15 +199,47 @@ class Companion:
         self.catalog = catalog_override()
         self.url = url
         self.routes: dict[str, str] = {}
+        self.tickets: dict[str, float] = {}
+        self.ticket_lock = threading.Lock()
         self.snapshot: tuple[float, dict[str, Any]] = (0, {})
 
     def project(self, digest: str) -> dict[str, Any]:
         expires, projects = self.snapshot
         return projects.get(digest, {}) if time.monotonic() < expires else {}
 
+    def browser_link(self, digest: str, key: str) -> str:
+        """Only the authenticated UI can issue a ticket for the local browser."""
+        rows = self.project(digest).get("sessions", {})
+        if not rows or (key and key not in rows):
+            raise ValueError("Refresh the session list and try again.")
+        path = "/"
+        if key:
+            parent = rows[key]["parent"]
+            tool, _, sid = (parent or key).partition(":")
+            params = {"tool": tool, "id": sid}
+            if parent:
+                params["agent"] = key.partition(":")[2]
+            path = ("/agent?" if parent else "/s?") + urlencode(params)
+        ticket = secrets.token_hex(32)
+        now = time.monotonic()
+        with self.ticket_lock:
+            self.tickets = {
+                t: until for t, until in self.tickets.items() if until > now
+            }
+            self.tickets[ticket] = now + TICKET_SECONDS
+        return "http://127.0.0.1:7340" + path + "#memc=" + ticket
+
     def exchange(self, request: object) -> dict[str, Any]:
         if not isinstance(request, dict) or request.get("version") != 1:
             raise ValueError("Unsupported protocol.")
+        if "redeem" in request:
+            ticket = request["redeem"]
+            with self.ticket_lock:
+                accepted = (
+                    isinstance(ticket, str)
+                    and self.tickets.pop(ticket, 0) > time.monotonic()
+                )
+            return {"version": 1, "accepted": accepted}
         if "open" in request:
             key = request["open"]
             route = self.routes.get(key) if isinstance(key, str) else None

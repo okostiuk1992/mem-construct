@@ -259,6 +259,9 @@ class Handler(BaseHTTPRequestHandler):
         self, method: str, digest: str, parts: list[str], query: dict[str, str]
     ) -> None:
         get = method == "GET"
+        if get and parts == ["sessions", "open"]:
+            location = self.server.companion.browser_link(digest, query.get("key", ""))
+            return self.send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=location)
         if get and parts == ["sessions"]:
             return self.send_json(HTTPStatus.OK, self.server.companion.project(digest))
         if (parts == ["sharing"] and get) or (

@@ -13,7 +13,7 @@ import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 from urllib.parse import quote, urlencode
 
 from mem_construct.classification.domain.catalog import path_scopes
@@ -100,27 +100,26 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
     return groups
 
 
-# Older Agent Sessions clients require the verdict fields. No task has a verdict.
 class Indicators(TypedDict):
     delivered: int
     created: int
     verified: int
     candidates: int
-    passed: int
-    failed: int
-    unjudged: int
+    passed: NotRequired[int]
+    failed: NotRequired[int]
+    unjudged: NotRequired[int]
 
 
-def indicators(tasks: list[TaskMemory]) -> Indicators:
-    return Indicators(
+def indicators(tasks: list[TaskMemory], legacy: bool) -> Indicators:
+    stats = Indicators(
         delivered=len({mid for task in tasks for mid in task["delivered"]}),
         created=sum(len(task["created"]) for task in tasks),
         verified=sum(len(task["verified"]) for task in tasks),
         candidates=sum(len(task["candidates"]) for task in tasks),
-        passed=0,
-        failed=0,
-        unjudged=len(tasks),
     )
+    if legacy:
+        stats.update({"passed": 0, "failed": 0, "unjudged": len(tasks)})
+    return stats
 
 
 class Usage(TypedDict):
@@ -128,11 +127,14 @@ class Usage(TypedDict):
     sessions: int
     tokens: int
     stats: Indicators
-    pass_rate: int | None
+    pass_rate: NotRequired[None]
 
 
 def usage(
-    rows: dict[str, Session], tasks: dict[str, list[str]], memory: dict[str, TaskMemory]
+    rows: dict[str, Session],
+    tasks: dict[str, list[str]],
+    memory: dict[str, TaskMemory],
+    legacy: bool,
 ) -> list[Usage]:
     """Group a child with its parent only when both belong to this repository."""
     groups: dict[str, set[str]] = {}
@@ -146,16 +148,16 @@ def usage(
         linked.setdefault(agent, set()).update(ids)
     result = []
     for agent, keys in sorted(groups.items()):
-        stats = indicators([memory[t] for t in linked[agent]])
-        result.append(
-            Usage(
-                agent=agent,
-                sessions=len(keys),
-                tokens=sum(rows[k]["tokens"] for k in keys),
-                stats=stats,
-                pass_rate=None,
-            )
+        stats = indicators([memory[t] for t in linked[agent]], legacy)
+        item = Usage(
+            agent=agent,
+            sessions=len(keys),
+            tokens=sum(rows[k]["tokens"] for k in keys),
+            stats=stats,
         )
+        if legacy:
+            item["pass_rate"] = None
+        result.append(item)
     return result
 
 
@@ -249,6 +251,8 @@ class Companion:
                 "version": PROTOCOL,
                 "opened": webbrowser.open(self.url + "#/" + route),
             }
+        # Version 2 clients read verdict keys directly. Both formats use the same tickets.
+        legacy = request.get("project_version", 2) == 2
         routes: dict[str, str] = {}
 
         def target(route: str) -> str:
@@ -283,7 +287,7 @@ class Companion:
                     item["link"] = target(digest + "/records?record=" + str(item["id"]))
             projects[digest] = {
                 "related": related,
-                "usage": usage(rows, tasks, memory),
+                "usage": usage(rows, tasks, memory, legacy),
                 "tasks": tasks,
                 "sessions": rows,
                 "links": links,
@@ -308,10 +312,9 @@ class Companion:
                     if count
                 ],
                 "indicators": {
-                    key: indicators([memory[t] for t in group])
+                    key: indicators([memory[t] for t in group], legacy)
                     for key, group in tasks.items()
                 },
-                "verdicts": {t: "unjudged" for t in memory},
                 "review": {
                     task: [
                         {
@@ -325,6 +328,8 @@ class Companion:
                 "sharing": target(digest + "/sharing"),
                 "overview": target(digest + "/overview"),
             }
+            if legacy:
+                projects[digest]["verdicts"] = dict.fromkeys(memory, "unjudged")
         self.routes = routes
         self.snapshot = (time.monotonic() + 35, projects)
         return {"version": PROTOCOL, "projects": projects}

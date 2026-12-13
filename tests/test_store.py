@@ -31,6 +31,14 @@ LABELING_COUNTS = (
 )
 
 
+class ProjectCatalogTests(unittest.TestCase):
+    def test_generic_verbs_do_not_select_the_cli(self):
+        path = Path(__file__).resolve().parents[1] / ".memory/domains.json"
+        nodes = checked_catalog(json.loads(path.read_text()))
+        self.assertEqual(rule_labels("Update the README", nodes)[1], ["unknown"])
+        self.assertEqual(rule_labels("Update the retrieval tests", nodes)[1], ["memory"])
+
+
 class ProjectFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

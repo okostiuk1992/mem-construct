@@ -24,6 +24,7 @@ RUN poetry install --only-root
 
 COPY Makefile ./
 COPY tests/ tests/
+COPY .memory/domains.json .memory/
 COPY macos/ macos/
 
 ENV PATH="/app/.venv/bin:$PATH" \

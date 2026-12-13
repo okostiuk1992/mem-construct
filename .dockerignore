@@ -1,6 +1,7 @@
 **
 !.python-version
 !Makefile
+!.memory/domains.json
 !docs/pypi.md
 !LICENSE
 !macos/*.swift

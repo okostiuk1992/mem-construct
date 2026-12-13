@@ -44,7 +44,7 @@
     },
     {
       "id": "ui",
-      "name": "Ui",
+      "name": "UI",
       "aliases": [
         "MemConstructTray",
         "make_icon",
@@ -53,11 +53,7 @@
     },
     {
       "id": "cli",
-      "name": "Cli",
-      "aliases": [
-        "install",
-        "update"
-      ]
+      "name": "CLI"
     },
     {
       "id": "architecture",
@@ -68,6 +64,8 @@
     }
   ],
   "shared_modules": [
-    "shared"
+    "shared",
+    "update",
+    "install"
   ]
 }

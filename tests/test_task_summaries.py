@@ -356,6 +356,16 @@ class TaskSummaryTests(ProjectFixture):
             )
         self.s.update_task_summary("new", summary(), expected_revision=0)
 
+    def test_migration_generation_invalidates_a_stable_schema(self):
+        with closing(Store(self.root, vectors=False)):
+            pass
+        self.s.db.execute("UPDATE schema_checks SET generation=0")
+        self.s.db.commit()
+        with patch("mem_construct.memory.application.store_connection.remove_task_verdicts",
+                   wraps=remove_task_verdicts) as migrate:
+            with closing(Store(self.root, vectors=False)):
+                migrate.assert_called_once()
+
     def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
         with closing(Store(self.root, vectors=False)):
             pass

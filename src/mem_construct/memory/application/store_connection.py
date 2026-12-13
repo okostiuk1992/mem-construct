@@ -69,6 +69,10 @@ def pack(vector: list[float]) -> bytes:
     return array.array("f", (x / norm for x in vector)).tobytes()
 
 
+# Increment this generation when the cached migration steps change.
+MIGRATION_GENERATION = 1
+
+
 class StoreConnection:
     def __init__(
         self,
@@ -97,7 +101,9 @@ class StoreConnection:
         self.db.executescript(SCHEMA)
         # An older writer can recreate retired tables. Any DDL invalidates this check.
         cookie = self.db.execute("PRAGMA schema_version").fetchone()[0]
-        checked = self.db.execute("SELECT cookie FROM schema_checks WHERE id=1").fetchone()
+        checked = self.db.execute(
+            "SELECT cookie FROM schema_checks WHERE generation=?", (MIGRATION_GENERATION,)
+        ).fetchone()
         if checked is None or checked[0] != cookie:
             remove_task_verdicts(self.db)
             migrate_summary_pushes(self.db)
@@ -113,7 +119,8 @@ class StoreConnection:
             # Cache only a stable schema. Retry after concurrent DDL or a migration.
             with self.db:
                 self.db.execute(
-                    "INSERT OR REPLACE INTO schema_checks(id,cookie) VALUES(1,?)", (cookie,)
+                    "INSERT OR REPLACE INTO schema_checks(generation,cookie) VALUES(?,?)",
+                    (MIGRATION_GENERATION, cookie),
                 )
         migrate_record_ids(self.db)
 

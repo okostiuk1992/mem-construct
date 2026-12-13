@@ -146,6 +146,32 @@ class RetrievalTests(ProjectFixture):
         self.assertEqual(self.ids("handoff", "quasar"), [general])
         self.assertEqual(self.ids("handoff", "@domain(s) xylophone"), [ship])
 
+    def test_a_single_domain_tag_keeps_the_records_within_the_margin(self):
+        east = self.record("Use the east transit entrance.", "s")
+        west = self.record("Use the west transit entrance.", "s")
+        self.record("Use the transit pass.", "r")
+        # A tag on the first lookup and on a follow-up search sends both tied records.
+        self.begin("first", ["r"])
+        self.assertEqual(
+            set(self.ids("first", "@domain(s) transit entrance")), {east, west}
+        )
+        self.begin("later", ["r"])
+        self.ids("later", "transit pass")
+        self.assertEqual(
+            set(self.ids("later", "@domain(s) transit entrance")), {east, west}
+        )
+
+    def test_a_stuck_search_with_one_domain_tag_sends_two_unseen_records(self):
+        ids = [
+            self.record(f"Use the {side} transit entrance.", "s") for side in "abcde"
+        ]
+        self.begin("stuck", ["r"])
+        first = self.ids("stuck", "@domain(s) transit entrance")
+        # The first lookup sends three records. The retry sends the two other records.
+        second = self.ids("stuck", "@domain(s) transit entrance", stuck=True)
+        self.assertEqual(len(second), 2)
+        self.assertEqual(set(second), set(ids) - set(first))
+
     def test_followup_can_request_both_domains_after_a_single_domain_start(self):
         a = self.record("A separate cancellation contract.", "r")
         b = self.record("Reserve a parcel slot.", "s")

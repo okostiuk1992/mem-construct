@@ -421,6 +421,11 @@ class Store(VerdictStore):
             return selected, covered
 
         selected, covered = select_scopes(candidates)
+        if selected and len(cover) == 1:
+            # One domain has no other domain to cover. Its other records fill the
+            # remaining slots. The margin step of a lookup then trims them.
+            rest = [item[0] for item in candidates if item[0] is not selected[0]]
+            return fit(selected + rest, count)
         if selected and len(covered) < len(cover):
             # A long first rule can crowd out another domain. Try a smaller complete set.
             compact = sorted(candidates, key=lambda item: item[3] / len(item[2]))

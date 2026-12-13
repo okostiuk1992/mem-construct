@@ -45,6 +45,24 @@ assert.match(text(page),/Work/);
 assert.match(text(page),/Include hidden/);
 """)
 
+    def test_inbox_scopes_and_advances_review_links(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1},pending_verdicts:1}));projectApi=async(path,options,digest)=>path==="overview"?{activity:[]}:path.startsWith("records")?[{status:"candidate",id:4,text:digest}]:[{id:"a&b"}]',context);
+vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
+const links=nodes(await context.inboxView()).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
+assert.equal(links.length,4);
+assert.ok(links[1].includes("a%26b"));
+context.location.hash=links[1];
+assert.equal(context.advanceInbox(links[0]),false);
+assert.equal(context.advanceInbox(links[1]),true);
+assert.equal(context.location.hash,links[2]);
+assert.ok(links[2].startsWith("#/b/review?record=4"));
+vm.runInContext('projectApi=async()=>[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
+await context.reviewView(4);
+context.skip();
+assert.equal(context.location.hash,links[3]);
+""")
+
     def test_project_badges_open_the_corresponding_queues(self) -> None:
         self.run_frontend(r"""
 const digest="a".repeat(64);

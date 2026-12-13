@@ -812,3 +812,9 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .project-identity .organize { font-size: .79rem; padding: 2px 6px; color: var(--ours); }
 .project-controls select + select { margin-left: 0; }
 .project-identity .tag { overflow-wrap: anywhere; white-space: normal; }
+
+.inbox-link { font-weight: 600; text-decoration: none; }
+.inbox h2 { overflow-wrap: anywhere; margin-top: 24px; }
+.inbox-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 6px; border-bottom: 1px solid var(--rule); text-decoration: none; color: var(--ink); overflow-wrap: anywhere; }
+.inbox-row > span:nth-child(2) { flex: 1 1 20rem; }
+.inbox-row:is(:hover, :focus-visible) { background: var(--ours-soft); }

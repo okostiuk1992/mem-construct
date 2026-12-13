@@ -12,16 +12,19 @@ RUN apt-get update \
     && python -m pip install --no-cache-dir poetry==2.5.1
 
 COPY .python-version pyproject.toml poetry.toml poetry.lock ./
+COPY docs/pypi.md docs/
 RUN test "$(python -c 'from platform import python_version; print(python_version())')" = "$(cat .python-version)" \
     && poetry check --lock \
     && poetry sync --with dev --no-root
 
+COPY LICENSE ./
+COPY skills/ skills/
 COPY src/ src/
 RUN poetry install --only-root
 
 COPY Makefile ./
 COPY tests/ tests/
-COPY skills/ skills/
+COPY macos/ macos/
 
 ENV PATH="/app/.venv/bin:$PATH" \
     HOME=/tmp \

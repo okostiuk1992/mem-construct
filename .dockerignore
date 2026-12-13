@@ -1,6 +1,10 @@
 **
 !.python-version
 !Makefile
+!docs/pypi.md
+!LICENSE
+!macos/*.swift
+!macos/*.sh
 !pyproject.toml
 !poetry.lock
 !poetry.toml

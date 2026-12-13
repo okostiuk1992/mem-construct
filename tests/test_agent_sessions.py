@@ -1,4 +1,5 @@
 import json
+from unittest.mock import patch
 import socket
 
 from test_store import ProjectFixture
@@ -9,6 +10,7 @@ from mem_construct.workspace.infrastructure.project import store_folder
 class CompanionTests(ProjectFixture):
     def setUp(self) -> None:
         super().setUp()
+        self.addCleanup(self.s.db.close)
         self.s.record_host_turn("old", "sid", "turn", None, agent="codex")
         folder = store_folder(self.root)
         self.link = Companion(folder.parent)
@@ -42,3 +44,19 @@ class CompanionTests(ProjectFixture):
                 project = json.loads(stream.readline())["projects"][self.digest]
             self.assertEqual(project["tasks"], {"codex:sid": ["old"]})
         self.assertFalse(list(directory.iterdir()))
+
+    def test_only_known_routes_open(self) -> None:
+        self.link.url = "http://localhost/private/"
+        response = self.link.exchange(self.request)
+        self.assertNotIn("private", json.dumps(response))
+        key = response["projects"][self.digest]["links"]["old"]
+        with patch("webbrowser.open", return_value=True) as launch:
+            self.assertFalse(
+                self.link.exchange({"version": 1, "open": "https://example.org"})[
+                    "opened"
+                ]
+            )
+            self.link.exchange({"version": 1, "open": key})
+            launch.assert_called_once_with(
+                self.link.url + "#/" + self.digest + "/tasks?task=old"
+            )

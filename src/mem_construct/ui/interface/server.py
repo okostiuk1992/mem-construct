@@ -61,8 +61,8 @@ class UIServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(("127.0.0.1", port), Handler)
         self.state = state
-        self.companion = Companion(state)
         self.token = secrets.token_urlsafe(32)
+        self.companion = Companion(state, self.url())
         self.benchmark_report = benchmark_report
         self.quiet = quiet
         # Repository settings go into the process environment while a store is open.

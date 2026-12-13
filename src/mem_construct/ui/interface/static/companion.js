@@ -1,0 +1,50 @@
+(() => {
+  const view = document.getElementById("view");
+  let digest, project, loading;
+  const painted = new WeakMap();
+
+  function conversation(key) {
+    const split = key.indexOf(":");
+    const id = key.slice(split + 1);
+    const tool = key.slice(0, split);
+    const url = new URL("http://127.0.0.1:7340/s");
+    url.search = new URLSearchParams({ tool, id });
+    return h("a", { href: url.href, target: "_blank", rel: "noopener noreferrer", title: id },
+      "Open " + tool + " chat · " + id.slice(0, 8) + " ↗");
+  }
+
+  function render(slot, data) {
+    const task = slot.dataset.sessions;
+    const keys = Object.keys(data.sessions || {}).filter(key => !task || data.tasks[key]?.includes(task));
+    if (!keys.length) { slot.hidden = true; slot.replaceChildren(); return; }
+    slot.hidden = false;
+    const children = keys.map(conversation);
+    if (!task) children.unshift(h("strong", {}, "Agent Sessions"));
+    slot.replaceChildren(...children);
+  }
+
+  async function update(force = false) {
+    const current = state.digest;
+    if (!current || !view.querySelector("[data-sessions]")) return;
+    if ((force || digest !== current) && loading !== current) {
+      loading = current;
+      let next;
+      try { next = await projectApi("sessions", {}, current); }
+      catch { next = {}; }
+      if (loading === current) loading = null;
+      if (current !== state.digest) return;
+      if (digest !== current || JSON.stringify(project) !== JSON.stringify(next)) project = next;
+      digest = current;
+    }
+    if (digest !== current) return;
+    for (const slot of view.querySelectorAll("[data-sessions]")) {
+      if (painted.get(slot) === project) continue;
+      painted.set(slot, project);
+      render(slot, project);
+    }
+  }
+
+  new MutationObserver(() => update()).observe(view, { childList: true, subtree: true });
+  setInterval(() => update(true), 12000);
+  update();
+})();

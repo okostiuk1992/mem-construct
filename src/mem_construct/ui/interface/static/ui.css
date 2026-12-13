@@ -657,3 +657,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .live { position: absolute; right: 16px; top: 14px; }
   .tabs a { font-size: .82rem; }
 }
+
+[data-sessions]:not([hidden]) { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; font-size:13px; overflow-wrap:anywhere }
+section[data-sessions]:not([hidden]) { background:var(--sheet); border:1px solid var(--rule); border-radius:12px; padding:14px 18px; margin-bottom:16px }
+[data-sessions] a { color:var(--ours) }

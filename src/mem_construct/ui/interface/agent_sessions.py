@@ -1,6 +1,9 @@
 """Exchange repository metadata with Agent Sessions on the same user account."""
 
+import hashlib
 import json
+import webbrowser
+from urllib.parse import quote
 import logging
 import os
 import secrets
@@ -47,8 +50,10 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
 
 
 class Companion:
-    def __init__(self, state: Path) -> None:
+    def __init__(self, state: Path, url: str = "") -> None:
         self.state = state
+        self.url = url
+        self.routes: dict[str, str] = {}
         self.snapshot: tuple[float, dict[str, Any]] = (0, {})
 
     def project(self, digest: str) -> dict[str, Any]:
@@ -58,6 +63,19 @@ class Companion:
     def exchange(self, request: object) -> dict[str, Any]:
         if not isinstance(request, dict) or request.get("version") != 1:
             raise ValueError("Unsupported protocol.")
+        if "open" in request:
+            key = request["open"]
+            route = self.routes.get(key) if isinstance(key, str) else None
+            if not route or not self.project(route.split("/")[0]) or not self.url:
+                return {"version": 1, "opened": False}
+            return {"version": 1, "opened": webbrowser.open(self.url + "#/" + route)}
+        routes: dict[str, str] = {}
+
+        def target(route: str) -> str:
+            key = hashlib.sha256(route.encode()).hexdigest()
+            routes[key] = route
+            return key
+
         projects: dict[str, Any] = {}
         for digest, rows in group_sessions(request.get("sessions")).items():
             folder = self.state / digest
@@ -71,7 +89,18 @@ class Companion:
             except sqlite3.Error as exc:
                 LOG.warning("Cannot match sessions for %s: %s", digest, exc)
                 continue
-            projects[digest] = {"tasks": tasks, "sessions": rows}
+            links = {
+                task: target(digest + "/tasks?task=" + quote(task, safe=""))
+                for values in tasks.values()
+                for task in values
+            }
+            projects[digest] = {
+                "tasks": tasks,
+                "sessions": rows,
+                "links": links,
+                "overview": target(digest + "/overview"),
+            }
+        self.routes = routes
         self.snapshot = (time.monotonic() + 35, projects)
         return {"version": 1, "projects": projects}
 

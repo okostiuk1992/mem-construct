@@ -838,6 +838,7 @@ async function overviewView() {
   return h("section", { class: "overview" },
     h("header", { class: "page-intro" }, h("h1", {}, projectLabel(project)),
       h("code", { class: "muted" }, project.root)),
+    h("section", { "data-sessions": "", hidden: true }),
     h("div", { class: "overview-grid" },
       h("section", {}, h("h2", {}, "Needs attention"),
         actions.length ? h("div", { class: "attention-list" }, actions.map(([label, count, path, title]) =>
@@ -3031,6 +3032,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
     needsVerdict(task) && !proposal && !hasReadyDraft(task) ? verdict : null,
+    sessionSlot(task.id),
     taskSummary(task),
     summaryDraft(task, reload, choices),
     taskActions(task, reload),
@@ -4526,4 +4528,8 @@ function teamIcon(name) {
   path.setAttribute("d", paths[name]);
   svg.append(path);
   return svg;
+}
+
+function sessionSlot(task) {
+  return task ? h("span", { "data-sessions": task, hidden: true }) : null;
 }

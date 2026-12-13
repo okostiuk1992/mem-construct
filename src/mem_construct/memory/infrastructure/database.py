@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS examples(memory INTEGER PRIMARY KEY REFERENCES memori
 CREATE TABLE IF NOT EXISTS costs(task TEXT PRIMARY KEY REFERENCES tasks(id), uncached INTEGER NOT NULL CHECK(uncached>=0));
 CREATE TABLE IF NOT EXISTS checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL, revision TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,
+CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,agent TEXT,
  PRIMARY KEY(session,turn));
 CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL);
@@ -393,6 +393,19 @@ def migrate_task_summaries(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE task_summaries DROP COLUMN head")
 
 
+def migrate_host_agents(db: sqlite3.Connection) -> None:
+    """Keep the original row IDs. Only infer the agent for a single legacy session."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if "agent" not in {
+            row[1] for row in db.execute("PRAGMA table_info(host_turns)")
+        }:
+            db.execute("ALTER TABLE host_turns ADD COLUMN agent TEXT")
+            db.execute("""UPDATE host_turns SET agent=(SELECT agent FROM task_origin o
+                WHERE o.task=host_turns.task) WHERE task IN
+                (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)""")
+
+
 def migrate_review_turns(db: sqlite3.Connection) -> None:
     """Add the contents without the domain catalog and the summary revision.
 
@@ -573,12 +586,16 @@ def session_tasks(folder: Path, sessions: set[str]) -> dict[str, list[str]]:
         }
         if not {"host_turns", "task_origin"} <= tables:
             return {}
-        sql = """SELECT h.session,o.agent,h.task FROM host_turns h
-                 JOIN task_origin o ON o.task=h.task"""
+        if "agent" in {r[1] for r in db.execute("PRAGMA table_info(host_turns)")}:
+            turns = "SELECT rowid AS revision,session,agent,task FROM host_turns"
+        else:
+            turns = """SELECT h.rowid AS revision,h.session,o.agent,h.task FROM host_turns h
+                JOIN task_origin o ON o.task=h.task WHERE h.task IN
+                (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)"""
+        sql = f"WITH turns AS ({turns}) SELECT session,agent,task FROM turns"
         if "change_reviews" in tables:
-            sql += """ UNION SELECT h.session,o.agent,c.task FROM change_reviews c
-                JOIN host_turns h ON h.rowid=c.turn_revision AND h.task=c.source_task
-                JOIN task_origin o ON o.task=h.task"""
+            sql += """ UNION SELECT h.session,h.agent,c.task FROM change_reviews c
+                JOIN turns h ON h.revision=c.turn_revision AND h.task=c.source_task"""
         result: dict[str, list[str]] = {}
         for sid, agent, task in db.execute(sql + " ORDER BY 3"):
             key = f"{'agy' if agent == 'antigravity' else agent}:{sid}"

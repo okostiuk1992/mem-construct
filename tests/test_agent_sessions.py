@@ -3,6 +3,7 @@ import socket
 from unittest.mock import patch
 
 from test_store import ProjectFixture
+from mem_construct.memory.application.store import Store
 
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.server import UIServer
@@ -162,3 +163,38 @@ class CompanionTests(ProjectFixture):
             self.assertNotIn(
                 server.token, json.dumps(server.companion.exchange(self.request))
             )
+
+    def test_grouped_task_uses_the_agent_of_each_turn(self) -> None:
+        self.s.record_host_turn("old", "second", "two", None, agent="claude")
+        self.s.record_host_turn("old", "second", "two", None, agent="codex")
+        rows = [
+            self.row,
+            dict(self.row, key="claude:second"),
+            dict(self.row, key="codex:second"),
+        ]
+        self.link.exchange({"version": 1, "sessions": rows})
+        self.assertEqual(
+            self.link.project(self.digest)["tasks"],
+            {"codex:sid": ["old"], "claude:second": ["old"]},
+        )
+
+    def test_legacy_turns_do_not_guess_grouped_agents(self) -> None:
+        with self.s.db:
+            self.s.db.execute("ALTER TABLE host_turns DROP COLUMN agent")
+        self.link.exchange(self.request)
+        self.assertEqual(
+            self.link.project(self.digest)["tasks"], {"codex:sid": ["old"]}
+        )
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO host_turns(task,session,turn) VALUES('old','another','two')"
+            )
+        self.link.exchange(self.request)
+        self.assertFalse(self.link.project(self.digest)["tasks"])
+        migrated = Store(self.root)
+        self.addCleanup(migrated.close)
+        migrated.record_host_turn("old", "sid", "turn", None, agent="codex")
+        self.link.exchange(self.request)
+        self.assertEqual(
+            self.link.project(self.digest)["tasks"], {"codex:sid": ["old"]}
+        )

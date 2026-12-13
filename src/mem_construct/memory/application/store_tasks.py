@@ -122,9 +122,11 @@ class TaskStore(CatalogStore):
         """Record the prompt turn of a host session. A retried turn writes nothing."""
         with self.db:
             self.db.execute(
-                """INSERT OR IGNORE INTO host_turns(task,session,turn,transcript)
-                VALUES(?,?,?,?)""",
-                (task, session, turn, transcript),
+                """INSERT INTO host_turns(task,session,turn,transcript,agent)
+                VALUES(?,?,?,?,?) ON CONFLICT(session,turn) DO UPDATE SET agent=excluded.agent
+                WHERE host_turns.task=excluded.task AND host_turns.agent IS NULL
+                AND excluded.agent IS NOT NULL""",
+                (task, session, turn, transcript, agent),
             )
 
             if agent:

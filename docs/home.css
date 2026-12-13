@@ -54,6 +54,14 @@ h3 { font-size: clamp(1.6rem, 2.5vw, 2.25rem); letter-spacing: -.03em; }
 .example p { margin-bottom: 0; }
 q { font-size: 1.22rem; font-weight: 600; line-height: 1.4; display: block; }
 .details { grid-template-columns: 1fr 1.6fr; }
+#team-onboarding { scroll-margin-top: 40px; }
+#team-onboarding p { margin: 12px 0 16px; }
+#team-onboarding > div:first-child p { max-width: 39ch; }
+.handoff h3 { font-size: 1.35rem; letter-spacing: -.015em; }
+.handoff dl { margin: 24px 0 30px; border-bottom: 1px solid var(--rule); }
+.handoff dt { float: left; padding-top: 16px; color: var(--ours); font-weight: 700; }
+.handoff dd { margin: 0; padding: 16px 0 16px 7rem; border-top: 1px solid var(--rule); color: var(--muted); }
+.handoff b, #team-onboarding code { color: var(--ink); }
 details { border-top: 1px solid var(--rule); padding: 17px 0; }
 details[open] { padding-bottom: 22px; }
 summary { font: 700 1.2rem/1.5 var(--display); cursor: pointer; }
@@ -74,6 +82,8 @@ details p { margin: 10px 0; }
   figure { padding: 24px; }
 }
 @media (max-width: 540px) {
+  .handoff dt { float: none; border-top: 1px solid var(--rule); }
+  .handoff dd { padding: 4px 0 16px; border: 0; }
   .paths { font-size: .92rem; }
   .primary { width: 100%; justify-content: center; }
   .intro p { font-size: 1.05rem; }

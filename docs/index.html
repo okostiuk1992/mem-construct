@@ -32,7 +32,7 @@
         <div class="paths">
           <a class="primary" href="#skills">Explore free skills</a>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md">Install from GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-          <a href="#onboard">Join a team</a>
+          <a href="#team-onboarding">Team onboarding</a>
         </div>
       </div>
       <figure>
@@ -104,6 +104,26 @@
         </article>
       </div>
     </section>
+    <section class="details" id="team-onboarding" aria-labelledby="team-heading">
+      <div>
+        <h2 id="team-heading">Team onboarding</h2>
+        <p>Bring your team’s verified rules into a new checkout. Run <code>memc ui</code> in the project. Open <b>Team sharing</b>.</p>
+        <a href="https://agensi.io/skills/memconstruct-onboard">Get the Onboard skill <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="handoff">
+        <h3>Share selected memories</h3>
+        <p>Under <b>Export memories</b>, select verified records. Check the claims, examples, and evidence for sensitive information before sharing.</p>
+        <dl>
+          <dt>Git</dt>
+          <dd>By default, the GitHub CLI opens a draft pull request for <code>.memory/team.jsonl</code>. After the team merges it into <code>main</code>, choose <b>Preview from Git</b> in your checkout.</dd>
+          <dt>JSONL file</dt>
+          <dd>Select <b>Download JSONL</b> to save a file for a teammate. If you receive a file, confirm its source. Use <b>Choose file</b> to preview it.</dd>
+        </dl>
+        <h3>Verify in your checkout</h3>
+        <p>Resolve any conflicts in the preview. Select <b>Apply import</b>. New memories start as candidates. Check each claim against local code or tests before accepting it for recall.</p>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#share-selected-memories-with-a-teammate">Read the team sharing guide</a>
+      </div>
+    </section>
     <section class="details" aria-labelledby="use">
       <h2 id="use">Before you start</h2>
       <div>
@@ -117,11 +137,6 @@
           <p>MemConstruct keeps a local SQLite store outside the worktree. Linked worktrees share it. A separate clone has its own store. Your agent can receive recalled content in its prompt.</p>
           <a href="how-it-works.html">Explore retrieval and verification</a>
         </details>
-        <details>
-          <summary>How do I share a rule?</summary>
-          <p>Review the content for sensitive information before you export it. Share selected records through Git or a JSONL file. Each teammate verifies imported claims locally.</p>
-          <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#share-selected-memories-with-a-teammate">Read the team sharing guide</a>
-        </details>
       </div>
     </section>
   </main>
@@ -133,7 +148,8 @@
     const examples = document.querySelectorAll('.showcase article');
     const links = document.querySelectorAll('.showcase nav a');
     function showSkill() {
-      const current = Array.from(links).find(link => link.hash === location.hash) || links[0];
+      const skill = location.hash === '#team-onboarding' ? '#onboard' : location.hash;
+      const current = Array.from(links).find(link => link.hash === skill) || links[0];
       links.forEach(link => {
         if (link === current) {
           link.setAttribute('aria-current', 'location');
@@ -142,12 +158,14 @@
         }
       });
       examples.forEach(example => { example.hidden = '#' + example.id !== current.hash; });
-      if (current.hash === location.hash) {
+      if (location.hash === '#team-onboarding') {
+        document.getElementById('team-onboarding').scrollIntoView();
+      } else if (current.hash === location.hash) {
         document.querySelector('.showcase').scrollIntoView({block: 'nearest'});
       }
     }
     window.addEventListener('hashchange', showSkill);
-    showSkill();
+    window.addEventListener('pageshow', showSkill);
   </script>
 </body>
 </html>

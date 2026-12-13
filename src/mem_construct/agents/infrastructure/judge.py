@@ -300,6 +300,7 @@ def judge_environment(judge: JudgeAgent) -> dict[str, str]:
     env = {
         **os.environ,
         "MEMORY_SUBMIT_REMINDER": "off",
+        "MEMORY_TASK_SUMMARIES": "off",
         "MEMORY_AGENT_VERDICTS": "off",
     }
     if sys.platform == "darwin":

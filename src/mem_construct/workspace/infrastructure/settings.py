@@ -50,7 +50,7 @@ PROFILE_SETTINGS = (
     "MEMORY_LEARNED_WORDING",
     "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_SUBMIT_REMINDER",
-    "MEMORY_AGENT_VERDICTS",
+    "MEMORY_TASK_SUMMARIES",
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
@@ -73,12 +73,12 @@ MACHINE_SETTINGS = (
 PROFILES: dict[str, dict[str, str]] = {
     # The frozen configuration is always in effect. Each profile writes the stop hook
     # requests, so the settings file shows them and a user can turn them off there.
-    "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_AGENT_VERDICTS": "on"},
+    "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_TASK_SUMMARIES": "on"},
     # This profile also asks for aliases.
     "guarded": {
         "MEMORY_DOMAIN_PROPOSALS": "on",
         "MEMORY_SUBMIT_REMINDER": "on",
-        "MEMORY_AGENT_VERDICTS": "on",
+        "MEMORY_TASK_SUMMARIES": "on",
     },
 }
 
@@ -133,8 +133,7 @@ def domain_proposals_setting() -> bool:
 
 def change_reviews_setting() -> bool:
     """Return whether the hooks request summaries of committed changes."""
-    # On by default. The name stays, because settings files from earlier versions use it.
-    return switch_setting("MEMORY_AGENT_VERDICTS", "on")
+    return switch_setting("MEMORY_TASK_SUMMARIES", os.getenv("MEMORY_AGENT_VERDICTS", "on"))
 
 
 def summary_on_push_setting() -> bool:
@@ -242,6 +241,8 @@ def read_settings(folder: Path) -> RepositorySettings | None:
         raise ValueError(f"{path} is not a version 1 settings file.")
 
     settings = data["settings"]
+    if "MEMORY_AGENT_VERDICTS" in settings:
+        settings.setdefault("MEMORY_TASK_SUMMARIES", settings.pop("MEMORY_AGENT_VERDICTS"))
     for key, value in settings.items():
         if key not in PROFILE_SETTINGS or not isinstance(value, str):
             raise ValueError(f"{path} has an unsupported setting: {key}.")
@@ -271,6 +272,8 @@ def apply_settings(
     found = read_settings(store_folder(cwd, state))
     applied = {}
     for key, value in (found["settings"] if found else {}).items():
+        if key == "MEMORY_TASK_SUMMARIES" and "MEMORY_AGENT_VERDICTS" in os.environ:
+            continue
         if key not in os.environ:
             os.environ[key] = value
             applied[key] = value

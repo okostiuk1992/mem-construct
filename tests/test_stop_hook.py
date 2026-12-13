@@ -103,7 +103,7 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(self.stop().stdout, "")
 
     def test_no_reminder_for_a_chat_in_a_worktree_that_was_already_dirty(self):
-        env = {**self.on, "MEMORY_AGENT_VERDICTS": "on"}
+        env = {**self.on, "MEMORY_TASK_SUMMARIES": "on"}
         self.change()
         self.prompt(env=env)
         self.assertEqual(self.stop(env=env).stdout, "")

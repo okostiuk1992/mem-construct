@@ -159,8 +159,8 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 
 | Profile | Settings |
 |---|---|
-| `default` | `MEMORY_SUBMIT_REMINDER=on` and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
-| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`, `MEMORY_SUBMIT_REMINDER=on`, and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
+| `default` | `MEMORY_SUBMIT_REMINDER=on` and `MEMORY_TASK_SUMMARIES=on`. The frozen configuration applies. |
+| `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`, `MEMORY_SUBMIT_REMINDER=on`, and `MEMORY_TASK_SUMMARIES=on`. The frozen configuration applies. |
 
 A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values. The retired settings `MEMORY_ADAPTIVE_INITIAL`, `MEMORY_ADAPTIVE_POLICY` and `MEMORY_INITIAL_SKIP` load with any value and have no effect. `doctor` warns about a retired setting.
 
@@ -239,7 +239,7 @@ A submission is a candidate, so it waits for `review` like other candidates. The
 
 ### Task summaries and memory reviews
 
-With `MEMORY_AGENT_VERDICTS=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
+With `MEMORY_TASK_SUMMARIES=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
 
 A later commit updates the same review. For older conversations with several reviews, the hook continues the latest one. The hook skips the request if the agent saved the summary after the last commit of the turn.
 
@@ -251,7 +251,7 @@ To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default
 
 On **Memories**, select **To review** to request a recommendation for a candidate. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the task transcript excerpt. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
-The summary setting keeps its earlier name, `MEMORY_AGENT_VERDICTS`, so settings files from earlier versions still load. It is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
+MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and environment variables. Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. It is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_TASK_SUMMARIES": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
 
 After an agent push, the judge agent drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. The judge then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
 

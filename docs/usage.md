@@ -441,7 +441,7 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
-With `MEMORY_AGENT_VERDICTS=on`, the stop hook requests a summary after a turn that adds commits.
+With `MEMORY_TASK_SUMMARIES=on`, the stop hook requests a summary after a turn that adds commits.
 A turn that only pushes does not get this request.
 The Tasks page shows the latest summary and the milestone assessments.
 

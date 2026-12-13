@@ -301,7 +301,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(
             json.loads(run.stdout)["settings"],
             {
-                "MEMORY_AGENT_VERDICTS": "on",
+                "MEMORY_TASK_SUMMARIES": "on",
                 "MEMORY_DOMAIN_PROPOSALS": "on",
                 "MEMORY_SUBMIT_REMINDER": "on",
             },

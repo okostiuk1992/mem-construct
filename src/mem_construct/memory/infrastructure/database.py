@@ -1,6 +1,7 @@
 """Hold the SQLite schema of the memory store, and read a store without opening it."""
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import TypedDict
 
@@ -556,3 +557,30 @@ def migrate_record_ids(db: sqlite3.Connection) -> None:
         db.execute(
             "UPDATE record_id_sequence SET value=max(value,(SELECT coalesce(max(id),0) FROM memories)) WHERE singleton=1"
         )
+
+
+def session_tasks(folder: Path, sessions: set[str]) -> dict[str, list[str]]:
+    """Match recorded host turns, including tasks with a custom name."""
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        tables = {
+            r[0]
+            for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not {"host_turns", "task_origin"} <= tables:
+            return {}
+        sql = """SELECT h.session,o.agent,h.task FROM host_turns h
+                 JOIN task_origin o ON o.task=h.task"""
+        if "change_reviews" in tables:
+            sql += """ UNION SELECT h.session,o.agent,c.task FROM change_reviews c
+                JOIN host_turns h ON h.rowid=c.turn_revision AND h.task=c.source_task
+                JOIN task_origin o ON o.task=h.task"""
+        result: dict[str, list[str]] = {}
+        for sid, agent, task in db.execute(sql + " ORDER BY 3"):
+            key = f"{'agy' if agent == 'antigravity' else agent}:{sid}"
+            if key in sessions and task not in result.setdefault(key, []):
+                result[key].append(task)
+        return result

@@ -28,6 +28,7 @@ from mem_construct.memory.application.store import (
 
 from mem_construct.ui.infrastructure.projects import describe_project
 from mem_construct.ui.interface.handler import Handler
+from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.pending import (
     CONFIRMATION_SECONDS,
@@ -60,6 +61,7 @@ class UIServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(("127.0.0.1", port), Handler)
         self.state = state
+        self.companion = Companion(state)
         self.token = secrets.token_urlsafe(32)
         self.benchmark_report = benchmark_report
         self.quiet = quiet
@@ -379,7 +381,8 @@ def serve(
     if open_browser:
         webbrowser.open(url)
     try:
-        server.serve_forever()
+        with server.companion.running():
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:

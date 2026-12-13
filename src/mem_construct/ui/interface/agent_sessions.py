@@ -1,0 +1,136 @@
+"""Exchange repository metadata with Agent Sessions on the same user account."""
+
+import json
+import logging
+import os
+import secrets
+import socket
+import sqlite3
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, TypedDict
+
+from mem_construct.memory.infrastructure.database import session_tasks
+from mem_construct.ui.infrastructure.projects import describe_project
+from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
+
+LIMIT = 2_000_000
+LOG = logging.getLogger(__name__)
+
+
+class Session(TypedDict):
+    key: str
+
+
+def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
+    if not isinstance(rows, list) or len(rows) > 5000:
+        raise ValueError("Invalid session list.")
+    groups: dict[str, dict[str, Session]] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Invalid session.")
+        digest, key = row.get("project"), row.get("key")
+        if not isinstance(digest, str) or not STORE_DIGEST.fullmatch(digest):
+            raise ValueError("Invalid repository.")
+        if (
+            not isinstance(key, str)
+            or not 1 <= len(key) <= 512
+            or key.partition(":")[0] not in ("codex", "claude", "agy")
+            or not key.partition(":")[2]
+        ):
+            raise ValueError("Invalid session ID.")
+        groups.setdefault(digest, {})[key] = Session(key=key)
+    return groups
+
+
+class Companion:
+    def __init__(self, state: Path) -> None:
+        self.state = state
+        self.snapshot: tuple[float, dict[str, Any]] = (0, {})
+
+    def project(self, digest: str) -> dict[str, Any]:
+        expires, projects = self.snapshot
+        return projects.get(digest, {}) if time.monotonic() < expires else {}
+
+    def exchange(self, request: object) -> dict[str, Any]:
+        if not isinstance(request, dict) or request.get("version") != 1:
+            raise ValueError("Unsupported protocol.")
+        projects: dict[str, Any] = {}
+        for digest, rows in group_sessions(request.get("sessions")).items():
+            folder = self.state / digest
+            if not (folder / STORE_FILE).is_file():
+                continue
+            project = describe_project(folder)
+            if not project["available"]:
+                continue
+            try:
+                tasks = session_tasks(folder, set(rows))
+            except sqlite3.Error as exc:
+                LOG.warning("Cannot match sessions for %s: %s", digest, exc)
+                continue
+            projects[digest] = {"tasks": tasks, "sessions": rows}
+        self.snapshot = (time.monotonic() + 35, projects)
+        return {"version": 1, "projects": projects}
+
+    def listen(self, server: socket.socket, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                client, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            try:
+                with client, client.makefile("rb") as stream:
+                    client.settimeout(3)
+                    line = stream.readline(LIMIT + 1)
+                    if len(line) > LIMIT or not line.endswith(b"\n"):
+                        continue
+                    response = json.dumps(self.exchange(json.loads(line))).encode()
+                    if len(response) <= LIMIT:
+                        client.sendall(response + b"\n")
+            except (ValueError, RecursionError, OSError) as exc:
+                LOG.warning("Cannot exchange session metadata: %s", exc)
+
+    @contextmanager
+    def running(self, directory: Path | None = None) -> Iterator[None]:
+        if os.environ.get("MEMC_SESSION_LINK") == "0" or not hasattr(socket, "AF_UNIX"):
+            yield
+            return
+        directory = directory or Path.home() / ".memconstruct-links"
+        path = directory / ("mc-" + secrets.token_hex(6) + ".sock")
+        stop = threading.Event()
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+            info = directory.lstat()
+            if (
+                directory.is_symlink()
+                or info.st_uid != os.getuid()
+                or info.st_mode & 0o077
+            ):
+                raise PermissionError("The session directory must be private.")
+            server = socket.socket(socket.AF_UNIX)
+            try:
+                server.bind(str(path))
+                path.chmod(0o600)
+                server.listen(4)
+                server.settimeout(0.25)
+            except OSError:
+                server.close()
+                raise
+        except OSError as exc:
+            LOG.warning("Agent Sessions is unavailable: %s", exc)
+            yield
+            return
+        thread = threading.Thread(target=self.listen, args=(server, stop), daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            server.close()
+            thread.join(timeout=1)
+            path.unlink(missing_ok=True)

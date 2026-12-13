@@ -279,7 +279,7 @@ class TaskSummaryTests(ProjectFixture):
         self.assertEqual(self.s.task_milestones("old"), [first, second])
         self.assertEqual(self.s.task_milestones("new"), [])
         self.assertEqual(
-            self.s.db.execute("SELECT count(*) FROM policy").fetchone()[0], 0
+            self.s.db.execute("SELECT count(*) FROM sqlite_master WHERE name='policy'").fetchone()[0], 0
         )
         with self.assertRaises(ValueError):
             self.s.record_milestone("old", "UI", "Evidence.", "unknown")

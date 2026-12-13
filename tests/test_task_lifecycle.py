@@ -75,6 +75,11 @@ class TaskLifecycleTests(ProjectFixture):
             tuple(row)
             for row in self.s.db.execute("SELECT * FROM events WHERE task='old'")
         ]
+        self.s.db.executescript("""
+            CREATE TABLE policy(state TEXT, action TEXT, q REAL, PRIMARY KEY(state,action));
+            INSERT INTO policy VALUES('old','send',1);
+        """)
+        self.assertEqual(self.s.trace_tables()["policy"][0]["action"], "send")
         policy = [tuple(row) for row in self.s.db.execute("SELECT * FROM policy")]
         preview = self.s.task_deletion_preview("new")
         self.assertEqual(preview["title"], "refunds")

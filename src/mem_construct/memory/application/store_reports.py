@@ -18,7 +18,7 @@ from mem_construct.memory.application.store_sharing import SharingStore
 
 
 # The trace command prints these tables.
-TRACE_TABLES = ("tasks", "events", "policy")
+TRACE_TABLES = ("tasks", "events")
 
 
 class ReportStore(SharingStore):
@@ -70,10 +70,14 @@ class ReportStore(SharingStore):
 
     def trace_tables(self) -> dict[str, list[dict]]:
         """Return the rows that record tasks, lookups, and historical policy settings."""
-        return {
+        trace = {
             table: [dict(row) for row in self.db.execute("SELECT * FROM " + table)]
             for table in TRACE_TABLES
         }
+        trace["policy"] = []
+        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy'").fetchone():
+            trace["policy"] = [dict(row) for row in self.db.execute("SELECT * FROM policy")]
+        return trace
 
     def report(self) -> dict[str, dict[str, object]]:
         """Summarize how the agents used this store, from the first task to now."""

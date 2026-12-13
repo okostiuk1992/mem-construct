@@ -118,6 +118,28 @@ class MemoryTests(ProjectFixture):
         self.s.outcome("new", True, "corrected")
         self.assertTrue(self.s.one("SELECT success FROM outcomes")["success"])
 
+    def test_verdict_corrections_update_existing_and_undated_activity(self) -> None:
+        self.s.outcome("old", False, "Initial verdict")
+        self.s.db.executescript("""
+            DROP TRIGGER verdict_corrected;
+            CREATE TRIGGER verdict_updated AFTER UPDATE ON outcomes BEGIN
+                INSERT OR REPLACE INTO verdict_dates(outcome) VALUES(new.seq);
+            END;
+            DELETE FROM verdict_dates;
+        """)
+        self.s.close()
+        self.s = Store(self.root)
+        self.addCleanup(self.s.close)
+        self.assertIsNone(self.s.project_activity()[0]["created"])
+        self.s.outcome("old", True, "First correction")
+        self.assertIsNotNone(self.s.project_activity()[0]["created"])
+        with self.s.db:
+            self.s.db.execute("UPDATE verdict_dates SET created='2000-01-01'")
+        self.s.outcome("old", False, "Second correction")
+        (event,) = self.s.project_activity()
+        self.assertEqual(event["action"], "failed")
+        self.assertGreater(event["created"], "2000-01-01")
+
     def test_initial_coverage_and_budget(self):
         self.record("Refund shipping rule about packaging.", "r")
         ship = self.record("Shipping policy for packing.", "s")

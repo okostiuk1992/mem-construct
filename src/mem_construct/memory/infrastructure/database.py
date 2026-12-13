@@ -146,8 +146,10 @@ CREATE TABLE IF NOT EXISTS verdict_dates(
 CREATE TRIGGER IF NOT EXISTS verdict_recorded AFTER INSERT ON outcomes BEGIN
  INSERT INTO verdict_dates(outcome) VALUES(new.seq);
 END;
-CREATE TRIGGER IF NOT EXISTS verdict_updated AFTER UPDATE ON outcomes BEGIN
- INSERT OR REPLACE INTO verdict_dates(outcome) VALUES(new.seq);
+DROP TRIGGER IF EXISTS verdict_updated;
+CREATE TRIGGER IF NOT EXISTS verdict_corrected AFTER UPDATE ON outcomes BEGIN
+ INSERT INTO verdict_dates(outcome) VALUES(new.seq)
+ ON CONFLICT(outcome) DO UPDATE SET created=excluded.created;
 END;
 CREATE TABLE IF NOT EXISTS task_origin(
  task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, started TEXT, agent TEXT);

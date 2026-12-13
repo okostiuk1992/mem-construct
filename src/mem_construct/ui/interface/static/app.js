@@ -2736,7 +2736,7 @@ function verdictHelp() {
     list("Rate the end result of the chat, not each prompt.",
       "Pass: the task reached its goal, and a test, a check, or your review shows it.",
       "Fail: the task did not reach its goal, a check failed, or you abandoned the work.",
-      "Dismiss: you cannot tell the result, or the task was only a question. A dismissed task gets no new verdict.",
+      "Dismiss: you cannot tell the result, or the task was only a question. Dismissing a task moves it to Dismissed and keeps any existing verdict.",
       "Judge the result of the task, not its memories. A failed task can have correct memories.",
       "Write what you checked as the evidence."),
     h("p", {}, h("strong", {}, "When a verdict is optional")),

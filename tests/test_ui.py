@@ -995,6 +995,121 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertLess(rows[0]["last_verified"], rows[1]["last_verified"])
         self.assertGreater(rows[0]["last_update"], rows[1]["last_update"])
 
+    def test_project_organization_and_repair(self) -> None:
+        path = "api/workspace"
+        item = {"label": "Local", "group": "Team", "pinned": True, "hidden": False}
+        patch = {"display": {self.digest: item}, "query": "local", "sort": "opened"}
+        self.assertEqual(self.request("POST", path, patch).json(), patch)
+        self.assertEqual(
+            self.request("POST", path, {"display": {"bad": item}}).status, 400
+        )
+        self.assertEqual(self.request("GET", path).json(), patch)
+        record = self.s.folder / PROJECT_FILE
+        record.unlink(missing_ok=True)
+        other = self.base / "another"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.assertEqual(
+            self.api("POST", "reconnect", {"root": str(other)}).status, 400
+        )
+        self.assertFalse(record.exists())
+        root = {"root": str(self.root)}
+        self.assertTrue(self.api("POST", "reconnect", root).json()["available"])
+        self.assertEqual(self.api("POST", "reconnect", root).status, 400)
+
+    def test_preview_uses_real_recall_without_recording_lookups(self) -> None:
+        active = self.record("Refunds round to cents.", "r")
+        candidate = self.candidate("Refund claims need evidence.")
+        archived = self.candidate("Retired policy.")
+        self.s.edit(archived, "forget")
+        before = self.s.trace_tables()
+        result = self.api("POST", "recall-preview", {"prompt": "refund"}).json()
+        miss = self.api("POST", "recall-preview", {"prompt": "zqxvu"}).json()
+        self.assertEqual(miss["scopes"], ["unknown"])
+        self.assertEqual(self.s.trace_tables(), before)
+        self.assertEqual(result["delivery"], self.s.recall("old", "refund")["records"])
+        self.assertEqual(result["ranking"][0]["id"], active)
+        self.assertEqual(result["omitted"], 1)
+        self.assertNotIn(archived, [row["id"] for row in result["ranking"]])
+        self.assertFalse(
+            next(r for r in result["ranking"] if r["id"] == candidate)["selected"]
+        )
+        for bad in ("", " " * 44, 1, "a" * 2001):
+            self.assertEqual(
+                self.api("POST", "recall-preview", {"prompt": bad}).status, 400
+            )
+
+    def test_evidence_tracks_only_named_files(self) -> None:
+        file = self.root / "refunds.py"
+        file.write_text("before")
+        git = ["git", "-C", str(self.root)]
+        subprocess.run([*git, "add", "refunds.py"], check=True)
+        subprocess.run(
+            [
+                *git,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "base",
+            ],
+            check=True,
+        )
+        memory = self.candidate()
+        self.s.edit(memory, "verify", "Reviewed.")
+        self.assertEqual(
+            self.api("GET", "evidence").json(), {"changed": {}, "unknown": []}
+        )
+        file.write_text("after")
+        self.assertEqual(
+            self.api("GET", "evidence").json()["changed"], {str(memory): ["refunds.py"]}
+        )
+
+    def test_project_diagnostics(self) -> None:
+        with patch(
+            "mem_construct.ui.interface.handler.profile_problems",
+            return_value=["Worker offline."],
+        ):
+            result = self.api("POST", "diagnostics", {}).json()
+        self.assertEqual(result["integrity"], [])
+        self.assertEqual(result["problems"], ["Worker offline."])
+        self.assertIn("codex", result["agents"])
+        self.assertNotIn("settings", result)
+        self.assertEqual(
+            self.request(
+                "POST", "api/workspace", {"startup": "inbox", "theme": "dark"}
+            ).status,
+            200,
+        )
+        self.assertEqual(
+            self.request("POST", "api/workspace", {"startup": "untrusted"}).status, 400
+        )
+
+    def test_timeline_links_lookups_and_sources(self) -> None:
+        memory = self.record("Refunds round to cents.", "r")
+        self.s.record_host_turn("new", "one", "first", None, agent="codex")
+        self.s.recall("new", "refund", "first")
+        events = self.api("GET", "timeline").json()
+        delivery = next(e for e in events if e["action"] == "delivery")
+        self.assertEqual(delivery["session"], "one")
+        self.assertEqual(delivery["delivered"], [memory])
+        self.assertEqual(delivery["domains"], ["r"])
+        self.assertEqual(
+            next(e for e in events if e["memory"] == memory)["source_task"], "old"
+        )
+        self.assertNotIn("transcript", delivery)
+
+    def test_workspace_preferences(self) -> None:
+        path = "api/workspace"
+        self.assertEqual(self.request("GET", path).json(), {})
+        self.request("POST", path, {"last": self.digest})
+        saved = {"last": self.digest, "navWidth": 215, "recent": [self.digest]}
+        self.assertEqual(self.request("POST", path, {"navWidth": 215}).json(), saved)
+        for bad in ({"last": "../"}, {"detailWidth": 0}, {"path": "x"}):
+            self.assertEqual(self.request("POST", path, bad).status, 400)
+        self.assertEqual(self.request("GET", path).json(), saved)
+
     def test_view_preferences_are_scoped_to_the_project(self) -> None:
         self.assertEqual(self.api("GET", "preferences").json(), {})
         memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}
@@ -1708,7 +1823,8 @@ const table = context.recordTable([record], () => {});
 const button = walk(table).find(node => node.tag === "button");
 assert.equal(button.attrs.type, "button");
 assert.equal(button.attrs["aria-expanded"], "false");
-assert.equal(button.attrs["aria-controls"], "record-detail-1");
+assert.equal(button.attrs["aria-controls"], null, "A collapsed row has no inspector to control.");
+assert.equal(walk(table).some(node=>node.tag==="aside"),false);
 assert.match(button.attrs["aria-label"], /memory 1/);
 assert.equal(walk(table).some(node => node.attrs.class === "record-claim"), true);
 assert.match(text(table), /Refunds/);

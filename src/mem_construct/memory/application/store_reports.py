@@ -22,6 +22,12 @@ TRACE_TABLES = ("tasks", "events", "outcomes", "policy", "costs")
 
 
 class ReportStore(SharingStore):
+    def check_integrity(self) -> list[str]:
+        """Run the SQLite quick check without changing the store."""
+        return [
+            row[0] for row in self.db.execute("PRAGMA quick_check") if row[0] != "ok"
+        ]
+
     def project_activity(self) -> list[dict[str, Any]]:
         """List local memory changes and team transfers in reverse chronological order."""
         return [
@@ -35,6 +41,34 @@ class ReportStore(SharingStore):
             NULL,o.seq,o.task FROM outcomes o LEFT JOIN verdict_dates d ON d.outcome=o.seq
             ORDER BY created DESC,seq DESC""")
         ]
+
+    def timeline(self) -> list[dict[str, Any]]:
+        """Attach delivered IDs and unambiguous host sessions to local activity."""
+        with self.db:
+            self.db.execute("BEGIN")
+            events = self.project_activity()
+            sources = dict(self.db.execute("SELECT id,task FROM memories"))
+            sessions = dict(
+                self.db.execute("""
+                SELECT task,min(session) FROM host_turns GROUP BY task
+                HAVING count(DISTINCT session)=1""")
+            )
+            lookups = {
+                row["seq"]: row
+                for row in self.db.execute("""
+                    SELECT e.seq,e.records,json_extract(e.result,'$.scopes') AS scopes,h.session
+                    FROM events e LEFT JOIN (SELECT task,turn,min(session) AS session FROM host_turns GROUP BY task,turn HAVING count(*)=1) h ON h.task=e.task AND h.turn=e.event""")
+            }
+            for event in events:
+                task = event["task"] or sources.get(event["memory"])
+                event["source_task"] = task
+                event["session"] = sessions.get(task)
+                if event["action"] in ("delivery", "no delivery"):
+                    row = lookups[event["seq"]]
+                    event["session"] = row["session"] or sessions.get(task)
+                    event["delivered"] = json.loads(row["records"])
+                    event["domains"] = json.loads(row["scopes"] or "[]")
+            return events
 
     def trace_tables(self) -> dict[str, list[dict]]:
         """Return the rows of the tables that record tasks, lookups, and verdicts."""

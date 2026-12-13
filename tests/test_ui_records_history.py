@@ -8,6 +8,30 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
+    def test_inspector_keeps_the_list_and_links_related_memories(self) -> None:
+        self.run_frontend(r"""
+const page=vm.runInContext(`
+state.openRecord=2;state.catalog={domains:[]};
+globalThis.calls=0;projectApi=async()=>(calls++,{stats:[{id:2,tasks:1,passed:1,failed:0,unjudged:0}]});
+resizeHandle=()=>h("span");recordDetail=()=>h("div",{},"Evidence");
+const sample={status:"active",scopes:'["r"]',text:"Refund"};
+const rows=[{...sample,id:2},{...sample,id:3,text:"Related"},{...sample,id:4,scopes:'["s"]',text:"Unrelated"}];
+const outcomes={};
+const draw=()=>recordTable(rows,()=>{},undefined,undefined,null,outcomes);
+draw();draw()`,context);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(context.calls,1);
+const panel=nodes(page).find(n=>n.tag==="aside");
+assert.equal(panel.attrs.id,"record-detail-2");
+const toggle=nodes(page).find(n=>n.attrs.id==="record-toggle-2");
+assert.equal(toggle.attrs["aria-expanded"],"true");
+assert.equal(toggle.attrs["aria-controls"],panel.attrs.id);
+assert.match(text(panel),/Related/);
+assert.match(text(panel),/1 passed/);
+assert.doesNotMatch(text(panel),/Unrelated/);
+assert.equal(nodes(page).filter(n=>n.tag==="tr").length,4);
+""")
+
     def run_frontend(self, assertions: str) -> None:
         source = (
             Path(__file__).parents[1] / "src/mem_construct/ui/interface/static/app.js"

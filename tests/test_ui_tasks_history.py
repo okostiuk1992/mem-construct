@@ -10,6 +10,95 @@ import test_ui_records_history
 class TasksHistoryFrontendTests(unittest.TestCase):
     run_frontend = test_ui_records_history.RecordsHistoryFrontendTests.run_frontend
 
+    def test_palette_keeps_matching_commands_in_view(self) -> None:
+        self.run_frontend(r"""
+const rows=Array(50).fill(["Memory","Light"]);
+const actions=[["Action","Switch to light theme"]];
+const shown=context.paletteMatches(rows,actions,"light").slice(0,40);
+assert.equal(shown[0],rows[0]);
+assert.ok(shown.includes(actions[0]));
+assert.equal(context.paletteMatches([],actions,"").length,0);
+""")
+
+    def test_dismiss_undo_and_bulk_use_the_original_project(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+const status=h("div");
+document.querySelector=()=>status;
+globalThis.calls=[];
+projectApi=async(path,{body},digest)=>calls.push([body.dismissed,digest]);
+globalThis.dismiss=dismissButton({id:"one",dismissed:false},()=>{});
+globalThis.undo=()=>status.children[0].attrs.onclick({currentTarget:status.children[0]});
+`,context);
+await context.dismiss.attrs.onclick({currentTarget:context.dismiss});
+await context.undo();
+await context.executeTaskSelection("other","dismiss",[{id:"two"}]);
+assert.equal(JSON.stringify(context.calls),JSON.stringify([[true,"project"],[false,"project"],[true,"other"]]));
+""")
+
+    def test_project_organization(self) -> None:
+        self.run_frontend(r"""
+const page=vm.runInContext('state.workspace.display={b:{label:"Second",pinned:true,group:"Work"},c:{hidden:true}};state.projects=["a","b","c"].map(digest=>({digest,name:digest,available:true,records:{active:1,candidate:0}}));projectsView()',context);
+const links=nodes(page).filter(n=>n.attrs.href?.endsWith("overview"));
+assert.deepEqual(links.map(text).map(s=>s.trim()),["Second","a"]);
+assert.match(text(page),/Work/);
+assert.match(text(page),/Include hidden/);
+""")
+
+    def test_inbox_scopes_and_advances_review_links(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1},pending_verdicts:1}));projectApi=async(path,options,digest)=>path==="overview"?{activity:[]}:path.startsWith("records")?[{status:"candidate",id:4,text:digest}]:[{id:"a&b"}]',context);
+vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
+const links=nodes(await context.inboxView()).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
+assert.equal(links.length,4);
+assert.ok(links[1].includes("a%26b"));
+context.location.hash=links[1];
+assert.equal(context.advanceInbox(links[0]),false);
+assert.equal(context.advanceInbox(links[1]),true);
+assert.equal(context.location.hash,links[2]);
+assert.ok(links[2].startsWith("#/b/review?record=4"));
+vm.runInContext('projectApi=async()=>[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
+await context.reviewView(4);
+context.skip();
+assert.equal(context.location.hash,links[3]);
+""")
+
+    def test_activity_reset_with_no_hash_filters(self) -> None:
+        self.run_frontend(r"""
+context.location.hash="#/project/activity";
+vm.runInContext('projectApi=async()=>[];globalThis.redraws=0;render=()=>redraws++;',context);
+const page=await context.activityView();
+nodes(page).find(n=>n.tag==="button"&&text(n).includes("Clear filters")).attrs.onclick();
+assert.equal(context.redraws,1);
+""")
+
+    def test_metric_charts_use_lookups_and_current_rejections(self) -> None:
+        self.run_frontend(r"""
+const rows=[{id:1,status:"active",scopes:'["r"]',text:"Refund"},{id:2,status:"forgotten",previous:"candidate"}];
+const events=context.activityContext([{action:"delivery",delivered:[1],source_task:"a"},{action:"no delivery",source_task:"b"},
+  {action:"archived",memory:2},{action:"restored",memory:2},{action:"archived",memory:2}],rows,[{id:"a",agent:"codex"}]);
+assert.equal(context.lookupSummary(events).rate,.5);
+assert.equal(context.lookupSummary([]).rate,null);
+assert.equal(events.filter(e=>context.activityMatches(e,new URLSearchParams("series=Rejected+candidates"))).length,1);
+assert.equal(events.filter(e=>context.activityMatches(e,new URLSearchParams("series=Lookups"))).length,2);
+const chart=context.metricCharts(events,rows,"",{domains:[{id:"r"}]});
+const meters=nodes(chart).filter(n=>n.tag==="meter");
+assert.ok(meters.length>0&&meters.every(n=>n.attrs["aria-hidden"]==="true"));
+const links=nodes(chart).filter(n=>n.tag==="a").map(n=>n.attrs.href);
+assert.ok(links.some(link=>link.endsWith("health=active&domain=r")));
+assert.ok(links.some(link=>link.includes("memory=1&action=delivery")));
+assert.ok(links.some(link=>link.includes("agent=Codex&series=Lookups")));
+""")
+
+    def test_activity_filters_use_the_same_event(self) -> None:
+        self.run_frontend(r"""
+const [event]=context.activityContext([{action:"delivery",source_task:"one",delivered:[4],domains:["r"]}],[{id:4,text:"Refund rule"}],[{id:"one",agent:"codex"}]);
+assert.ok(context.activityMatches(event,new URLSearchParams("memory=4&task=one&agent=Codex&domain=r")));
+assert.ok(!context.activityMatches(event,new URLSearchParams("memory=3&task=one")));
+assert.ok(!context.activityMatches(event,new URLSearchParams("q=missing")));
+assert.ok(context.activityMatches(event,new URLSearchParams("q=refund")));
+""")
+
     def test_project_badges_open_the_corresponding_queues(self) -> None:
         self.run_frontend(r"""
 const digest="a".repeat(64);
@@ -750,7 +839,7 @@ const dialog=h("dialog");
 dialog.showModal=()=>{dialog.open=true;};
 dialog.close=(value)=>{dialog.returnValue=value;dialog.open=false;};
 const parts=new Map([["#check-dialog",dialog]]);
-for (const part of ["cwd","args","effect","run","cancel"])parts.set("#check-"+part,h("div"));
+for (const part of ["cwd","args","copy","effect","run","cancel"])parts.set("#check-"+part,h("div"));
 document.querySelector=selector=>parts.get(selector);
 globalThis.beginCheck=command=>confirmCheck({cwd:"/tmp",command:[command]});
 globalThis.finishCheck=()=>dialog.onclose();

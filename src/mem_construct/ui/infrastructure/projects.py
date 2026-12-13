@@ -1,7 +1,9 @@
 """Describe the store folders on this machine for the web UI."""
 
 import json
+import re
 import sqlite3
+import subprocess
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -11,7 +13,9 @@ from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_DIGEST,
     STORE_FILE,
+    git,
     read_project,
+    record_project,
     store_digest,
 )
 from mem_construct.memory.domain.records import (
@@ -197,3 +201,161 @@ def list_projects(state: Path) -> list[Project]:
         projects,
         key=lambda p: (p["name"] is None, (p["name"] or "").casefold(), p["digest"]),
     )
+
+
+class ProjectDisplay(TypedDict):
+    label: str
+    group: str
+    pinned: bool
+    hidden: bool
+
+
+def valid_display(key: str, item: object) -> bool:
+    return (
+        bool(STORE_DIGEST.fullmatch(key))
+        and isinstance(item, dict)
+        and set(item) == {"label", "group", "pinned", "hidden"}
+        and all(
+            isinstance(item[k], str) and len(item[k]) <= 80 for k in ("label", "group")
+        )
+        and all(isinstance(item[k], bool) for k in ("pinned", "hidden"))
+    )
+
+
+class Workspace(TypedDict, total=False):
+    display: dict[str, ProjectDisplay]
+    recent: list[str]
+    sort: str
+    query: str
+    last: str
+    startup: str
+    theme: str
+    navWidth: int
+    detailWidth: int
+
+
+def checked_workspace(data: object) -> Workspace:
+    if not isinstance(data, dict):
+        raise ValueError("Supply the workspace preferences as an object.")
+    widths = {"navWidth": (190, 340), "detailWidth": (320, 800)}
+    for key, value in data.items():
+        if (
+            key == "display"
+            and isinstance(value, dict)
+            and all(valid_display(k, v) for k, v in value.items())
+        ):
+            continue
+        if (
+            key == "recent"
+            and isinstance(value, list)
+            and len(value) <= 20
+            and all(isinstance(k, str) and STORE_DIGEST.fullmatch(k) for k in value)
+        ):
+            continue
+        if key == "sort" and value in ("opened", "recent", "name", "active", "pending"):
+            continue
+        if key == "query" and isinstance(value, str) and len(value) <= 200:
+            continue
+        if key == "startup" and value in ("projects", "resume", "inbox"):
+            continue
+        if key == "theme" and value in ("auto", "dark", "light"):
+            continue
+        if key == "last" and isinstance(value, str) and STORE_DIGEST.fullmatch(value):
+            continue
+        if key in widths and type(value) is int:
+            low, high = widths[key]
+            if low <= value <= high:
+                continue
+        raise ValueError("Invalid workspace preference.")
+    return cast(Workspace, data)
+
+
+def workspace_preferences(state: Path, changes: dict | None) -> Workspace:
+    """Keep local preferences across server restarts and port changes."""
+    path = state / "ui-workspace.json"
+    try:
+        saved = checked_workspace(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        saved = Workspace()
+    if changes is not None:
+        patch = checked_workspace(changes)
+        if "display" in patch:
+            patch["display"] = {**saved.get("display", {}), **patch["display"]}
+        if "last" in patch:
+            last = patch["last"]
+            recent = saved.get("recent", [])
+            patch["recent"] = [last, *(k for k in recent if k != last)][:20]
+        saved.update(patch)
+        atomic(path, json.dumps(saved))
+    return saved
+
+
+def reconnect_project(state: Path, digest: str, path: object) -> Project:
+    """Restore a missing project record only for its original Git common folder."""
+    if (
+        not STORE_DIGEST.fullmatch(digest)
+        or not isinstance(path, str)
+        or not Path(path).is_absolute()
+    ):
+        raise ValueError("Supply the original repository's absolute path.")
+    folder = state / digest
+    if (
+        folder.is_symlink()
+        or (folder / STORE_FILE).is_symlink()
+        or not (folder / STORE_FILE).is_file()
+        or describe_project(folder)["available"]
+    ):
+        raise ValueError("Select a disconnected store with an existing database.")
+    try:
+        record_project(path, folder)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("Select a Git worktree in the original repository.") from exc
+    return describe_project(folder)
+
+
+class EvidenceChanges(TypedDict):
+    changed: dict[str, list[str]]
+    unknown: list[int]
+
+
+def evidence_changes(root: Path, records: list[dict]) -> EvidenceChanges:
+    """Compare tracked paths in evidence with the worktree at the submission revision."""
+    changed: dict[str, list[str]] = {}
+    unknown: list[int] = []
+    by_revision: dict[str, list[dict]] = {}
+    for record in records:
+        if record["status"] == "active":
+            by_revision.setdefault(record["revision"], []).append(record)
+    for revision, group in by_revision.items():
+        if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", revision):
+            unknown.extend(item["id"] for item in group)
+            continue
+        try:
+            names = git(
+                root,
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                revision,
+                "--",
+            )
+            files = names.removesuffix("\0").split("\0") if names else []
+        except (subprocess.CalledProcessError, UnicodeError):
+            unknown.extend(item["id"] for item in group)
+            continue
+        for item in group:
+            evidence = item["evidence"]
+            paths = [
+                name
+                for name in files
+                if name in evidence
+                and re.search(
+                    r"(?<![\w./-])" + re.escape(name) + r"(?![\w/-])", evidence
+                )
+            ]
+            if paths:
+                changed[str(item["id"])] = paths
+    return EvidenceChanges(changed=changed, unknown=unknown)

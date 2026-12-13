@@ -214,6 +214,9 @@ final class Tray: NSObject, NSApplicationDelegate {
     func finish(_ menu: NSMenu) {
         menu.addItem(.separator())
         menu.addItem(action("Open MemConstruct", #selector(openPage), key: "o"))
+        let inbox = action("Open Inbox", #selector(openProject(_:)), key: "i")
+        inbox.representedObject = "#/inbox"
+        menu.addItem(inbox)
         menu.addItem(.separator())
         if updating {
             menu.addItem(withTitle: "Checking for updates…", action: nil, keyEquivalent: "")
@@ -304,7 +307,7 @@ final class Tray: NSObject, NSApplicationDelegate {
     }
 
     @objc func openPage() {
-        guard let base, let url = URL(string: base.absoluteString + "#/projects") else { return }
+        guard let base, let url = URL(string: base.absoluteString + "#/resume") else { return }
         NSWorkspace.shared.open(url)
     }
 

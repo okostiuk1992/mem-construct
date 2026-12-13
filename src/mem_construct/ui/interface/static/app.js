@@ -1265,7 +1265,8 @@ function memoriesHeading() {
 
 function pageIntro(heading, title, explanation) {
   return h("header", { class: "page-intro compact-intro" }, heading,
-    h("details", { class: "team-help" }, h("summary", {}, title), h("p", {}, explanation)));
+    h("details", { class: "team-help" }, h("summary", {}, title),
+      typeof explanation === "string" ? h("p", {}, explanation) : explanation));
 }
 
 function memoriesIntro(heading) {
@@ -2723,11 +2724,31 @@ function inRange(date, days) {
   return Boolean(date) && Date.parse(date.replace(" ", "T") + "Z") >= Date.now() - Number(days) * 86400000;
 }
 
+function verdictHelp() {
+  const list = (...items) => h("ul", {}, items.map(item => h("li", {}, item)));
+  return [
+    h("p", {}, "A verdict records whether a task reached its goal. Agents do not read verdicts."),
+    h("p", {}, h("strong", {}, "What a verdict changes")),
+    list("It trains the recall policy. The policy chooses how to answer a repeat lookup in a task of the same kind. The first lookup of a task does not use the policy.",
+      "It adds the task to the pass rate of each memory that the task received. Metrics shows the pass rates."),
+    h("p", {}, h("strong", {}, "How to decide")),
+    list("Rate the end result of the chat, not each prompt.",
+      "Pass: the task reached its goal, and a test, a check, or your review shows it.",
+      "Fail: the task did not reach its goal, a check failed, or you abandoned the work.",
+      "Dismiss: you cannot tell the result, or the task was only a question. A dismissed task trains nothing.",
+      "Judge the result of the task, not its memories. A failed task can have correct memories.",
+      "Write what you checked as the evidence."),
+    h("p", {}, h("strong", {}, "When a verdict is optional")),
+    list("A chat that you corrected until it worked gives the policy little information. Its verdict is optional.",
+      "A verdict is most useful for a run without follow-up prompts, and for work that you abandoned."),
+    h("p", {}, "Delete permanently removes the task."),
+  ];
+}
+
 async function tasksView(linkedTask) {
   const inboxHash = location.hash;
   const run = state.renderCount;
-  const section = h("section", {}, pageIntro(h("h1", {}, "Task verdicts"), "How verdicts work",
-    "Pass or Fail records the result and helps guide future recall. Dismiss hides a task without judging it. Delete permanently removes the task."));
+  const section = h("section", {}, pageIntro(h("h1", {}, "Task verdicts"), "How verdicts work", verdictHelp()));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });

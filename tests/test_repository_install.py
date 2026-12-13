@@ -38,6 +38,7 @@ from mem_construct.workspace.infrastructure.settings import (
     PROFILES,
     SETTINGS_FILE,
     apply_settings,
+    change_reviews_setting,
     settings_text,
 )
 from mem_construct.memory.application.store import Store
@@ -2276,6 +2277,28 @@ class CatalogCheckTests(RepositoryFixture):
 
 
 class ApplySettingsTests(unittest.TestCase):
+    def test_summary_setting_alias_precedence(self):
+        old, new = "MEMORY_AGENT_VERDICTS", "MEMORY_TASK_SUMMARIES"
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            git("init", "-q", str(root))
+            state = root / "state"
+            path = store_folder(root, state) / SETTINGS_FILE
+            for file, env, expected in (
+                ({old: "off"}, {}, False),
+                ({old: "on", new: "off"}, {}, False),
+                ({new: "on"}, {old: "off"}, False),
+                ({old: "on"}, {old: "on", new: "off"}, False),
+                ({old: "off"}, {new: "on"}, True),
+            ):
+                with patch.dict(os.environ):
+                    os.environ.pop(old, None)
+                    os.environ.pop(new, None)
+                    os.environ.update(env)
+                    atomic(path, settings_text("default", file))
+                    apply_settings(root, state)
+                    self.assertEqual(change_reviews_setting(), expected)
+
     def test_environment_wins_and_only_file_values_are_returned(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

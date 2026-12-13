@@ -15,7 +15,23 @@
       "Open " + tool + (parent ? " sub-agent · " : " chat · ") + id.slice(0, 8) + " ↗");
   }
 
+  function usage(slot, data) {
+    slot.hidden = !data.usage?.length;
+    if (slot.hidden) { slot.replaceChildren(); return; }
+    const headings = ["Agent", "Chats", "Tokens today", "Delivered", "Created", "Verified", "Verdicts", "Pass rate"];
+    const rows = data.usage.map(({agent, sessions, tokens, stats, pass_rate}) => {
+      const values = [agent, sessions, tokens.toLocaleString(), stats.delivered, stats.created, stats.verified,
+        stats.passed + " passed · " + stats.failed + " failed", pass_rate == null ? "—" : pass_rate + "%"];
+      return h("tr", {}, values.map((value, i) => h("td", { "data-label": headings[i] }, String(value))));
+    });
+    slot.replaceChildren(h("h2", {}, "Linked chats · Last 24 hours"),
+      h("p", { class: "muted" }, "Tokens include sub-agents today. Memory counts cover linked tasks. Pass rates include only tasks with verdicts. These figures show association only."),
+      h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+        h("thead", {}, h("tr", {}, headings.map(label => h("th", { scope: "col" }, label)))), h("tbody", {}, rows))));
+  }
+
   function render(slot, data) {
+    if (slot.hasAttribute("data-usage")) return usage(slot, data);
     const task = slot.dataset.sessions;
     const keys = Object.keys(data.sessions || {}).filter(key => task ? data.tasks[key]?.includes(task) : !data.sessions[key].parent);
     if (!keys.length) { slot.hidden = true; slot.replaceChildren(); return; }

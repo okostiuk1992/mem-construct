@@ -664,3 +664,5 @@ section[data-sessions]:not([hidden]) { background:var(--sheet); border:1px solid
 
 section[data-sessions] summary { cursor:pointer; padding:4px 0 }
 section[data-sessions] details a { display:inline-block; padding:4px 0 }
+
+section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16px }

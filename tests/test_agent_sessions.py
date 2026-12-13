@@ -109,3 +109,21 @@ class CompanionTests(ProjectFixture):
         self.row["files"] = ["../refund.py"]
         with self.assertRaises(ValueError):
             self.link.exchange(self.request)
+
+    def test_usage_deduplicates_parents(self) -> None:
+        self.row["tokens"] = 1234
+        self.s.record_host_turn("new", "child", "two", None, agent="codex")
+        self.request["sessions"].append(
+            dict(self.row, key="codex:child", parent="codex:sid")
+        )
+
+        def report() -> dict:
+            return self.link.exchange(self.request)["projects"][self.digest]["usage"][0]
+
+        self.assertIsNone(report()["pass_rate"])
+        self.s.outcome("old", True, "The tests passed.")
+        self.assertEqual(report()["pass_rate"], 100)
+        self.s.outcome("new", False, "The tests failed.")
+        self.assertEqual(report()["pass_rate"], 50)
+        self.assertEqual(report()["tokens"], 1234)
+        self.assertEqual(report()["sessions"], 1)

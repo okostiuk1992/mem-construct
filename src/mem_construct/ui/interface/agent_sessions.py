@@ -39,6 +39,7 @@ LOG = logging.getLogger(__name__)
 
 
 class Session(TypedDict):
+    tokens: int
     files: list[str]
     parent: str
     status: str
@@ -78,6 +79,9 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
             )
         ):
             raise ValueError("Invalid parent ID.")
+        tokens = row.get("tokens", 0)
+        if type(tokens) is not int or not 0 <= tokens <= 2**53 - 1:
+            raise ValueError("Invalid token count.")
         files = row.get("files", [])
         if not isinstance(files, list) or len(files) > 30:
             raise ValueError("Invalid overlap list.")
@@ -91,7 +95,7 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
             ):
                 raise ValueError("Invalid relative file name.")
         groups.setdefault(digest, {})[key] = Session(
-            key=key, status=status, parent=parent, files=files
+            key=key, status=status, parent=parent, files=files, tokens=tokens
         )
     return groups
 
@@ -116,6 +120,43 @@ def indicators(tasks: list[TaskMemory]) -> Indicators:
         failed=sum(task["verdict"] == "fail" for task in tasks),
         unjudged=sum(task["verdict"] == "unjudged" for task in tasks),
     )
+
+
+class Usage(TypedDict):
+    agent: str
+    sessions: int
+    tokens: int
+    stats: Indicators
+    pass_rate: int | None
+
+
+def usage(
+    rows: dict[str, Session], tasks: dict[str, list[str]], memory: dict[str, TaskMemory]
+) -> list[Usage]:
+    """Count each parent chat once. Its token total includes its sub-agents."""
+    groups: dict[str, set[str]] = {}
+    linked: dict[str, set[str]] = {}
+    for key, ids in tasks.items():
+        parent = rows[key]["parent"] or key
+        if parent not in rows:
+            continue
+        agent = parent.partition(":")[0]
+        groups.setdefault(agent, set()).add(parent)
+        linked.setdefault(agent, set()).update(ids)
+    result = []
+    for agent, keys in sorted(groups.items()):
+        stats = indicators([memory[t] for t in linked[agent]])
+        judged = stats["passed"] + stats["failed"]
+        result.append(
+            Usage(
+                agent=agent,
+                sessions=len(keys),
+                tokens=sum(rows[k]["tokens"] for k in keys),
+                stats=stats,
+                pass_rate=round(100 * stats["passed"] / judged) if judged else None,
+            )
+        )
+    return result
 
 
 def suggestions(
@@ -207,6 +248,7 @@ class Companion:
                     item["link"] = target(digest + "/records?record=" + str(item["id"]))
             projects[digest] = {
                 "related": related,
+                "usage": usage(rows, tasks, memory),
                 "tasks": tasks,
                 "sessions": rows,
                 "links": links,

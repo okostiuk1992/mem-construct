@@ -1,7 +1,7 @@
 """List tasks and collect evidence for summaries, domains, and memory reviews."""
 
 import json
-from typing import Any, TypedDict
+from typing import Any, TypedDict, cast
 
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
@@ -65,20 +65,41 @@ class EvidenceStore(SummaryStore):
             )
         return produced
 
-    def task_list(self) -> list[TaskListItem]:
+    def task_item(self, task: str) -> TaskListItem:
+        items = self.task_list(task)
+        if not items:
+            raise ValueError(f"Task {task} does not exist.")
+        return items[0]
+
+    def task_list(self, only: str | None = None) -> list[TaskListItem]:
         """Return each task with its first query, lookups, and deliveries.
 
         The task with the latest lookup comes first. A task without a lookup comes last.
         """
+        params = () if only is None else (only,)
+        condition = "" if only is None else " WHERE task=?"
         delivered: dict[str, set[int]] = {}
         for task, memory in self.db.execute(
-            "SELECT e.task,j.value FROM events e,json_each(e.records) j"
+            "SELECT e.task,j.value FROM events e,json_each(e.records) j" + condition, params
         ):
             delivered.setdefault(task, set()).add(memory)
 
         dismissed = self._dismissed_tasks()
         chat_only = self._chat_only_tasks()
         current_catalog = catalog_version(self.nodes)
+        summaries = {
+            row["task"]: self._summary_from_row(row)
+            for row in self.db.execute("SELECT * FROM task_summaries" + condition, params)
+        }
+        drafts = {
+            row["task"]: self._draft_from_row(row)
+            for row in self.db.execute("SELECT * FROM summary_drafts" + condition, params)
+        }
+        milestones: dict[str, list[Milestone]] = {}
+        for row in self.db.execute(
+            "SELECT * FROM milestone_assessments" + condition + " ORDER BY id", params
+        ):
+            milestones.setdefault(row["task"], []).append(cast(Milestone, dict(row)))
 
         items = []
         for row in self.db.execute(
@@ -101,7 +122,8 @@ class EvidenceStore(SummaryStore):
             LEFT JOIN task_origin origin ON origin.task=t.id
             LEFT JOIN task_origin source ON source.task=r.source_task
             LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
-            ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
+            """ + (" WHERE t.id=?" if only is not None else "")
+            + " ORDER BY last_seq IS NULL,last_seq DESC,t.id", params
         ):
             labels = json.loads(row["labels"])
             first_lookup = (
@@ -133,9 +155,9 @@ class EvidenceStore(SummaryStore):
                     first_query=query_preview(first_query) if first_query else None,
                     lookups=row["lookups"],
                     delivered=sorted(delivered.get(row["id"], ())),
-                    summary=self.task_summary(row["id"]),
-                    summary_draft=self.summary_draft(row["id"]),
-                    milestones=self.task_milestones(row["id"]),
+                    summary=summaries.get(row["id"]),
+                    summary_draft=drafts.get(row["id"]),
+                    milestones=milestones.get(row["id"], []),
                     dismissed=row["id"] in dismissed,
                     chat_only=row["id"] in chat_only,
                 )

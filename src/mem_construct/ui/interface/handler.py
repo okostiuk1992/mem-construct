@@ -1034,7 +1034,7 @@ class Handler(BaseHTTPRequestHandler):
 
         with self.server.open_store(digest, vectors=False) as store:
             store.dismiss_task(task, dismissed)
-            return next(item for item in store.task_list() if item["id"] == task)
+            return store.task_item(task)
 
     def decide_summary_draft(self, digest: str, body: dict) -> TaskListItem:
         """Apply or discard the summary draft that a push started."""
@@ -1057,7 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
                 store.apply_summary_draft(task, run, domains)
             else:
                 store.discard_summary_draft(task, run)
-            return next(item for item in store.task_list() if item["id"] == task)
+            return store.task_item(task)
 
     def judge_agent(self, digest: str) -> dict[str, str]:
         """Name the judge agent that the settings of this project select."""
@@ -1144,7 +1144,7 @@ class Handler(BaseHTTPRequestHandler):
                     covered_turn=pending["prepared"].covered_turn,
                     expected_revision=pending["prepared"].base_revision,
                 )
-                current = next(item for item in store.task_list() if item["id"] == task)
+                current = store.task_item(task)
             result: dict[str, object] = {"task": current}
             pending["result"] = result
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS

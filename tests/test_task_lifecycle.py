@@ -12,6 +12,16 @@ class TaskLifecycleTests(ProjectFixture):
             ],
         )
 
+    def test_task_list_batches_task_details(self):
+        for i in range(20):
+            self.s.start(f"sample-{i}", "Refunds")
+        statements = []
+        self.s.db.set_trace_callback(statements.append)
+        items = self.s.task_list()
+        self.s.db.set_trace_callback(None)
+        self.assertLess(len(statements), 20)
+        self.assertEqual(self.s.task_item("old"), next(item for item in items if item["id"] == "old"))
+
     def test_dismiss_restore_preserves_policy(self) -> None:
         self.s.record_stop("new", False)
         self.assertTrue(self.s.task_deletion_preview("new")["allowed"])

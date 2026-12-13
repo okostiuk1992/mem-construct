@@ -2,6 +2,7 @@
 
 import json
 import math
+import sqlite3
 import subprocess
 import time
 from contextlib import nullcontext
@@ -45,6 +46,10 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if row is None:
             return None
+        return self._summary_from_row(row)
+
+    @staticmethod
+    def _summary_from_row(row: sqlite3.Row) -> TaskSummary:
         return cast(
             TaskSummary,
             {
@@ -311,6 +316,10 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if row is None:
             return None
+        return self._draft_from_row(row)
+
+    def _draft_from_row(self, row: sqlite3.Row) -> SummaryDraft:
+        task = row["task"]
         status: SummaryDraftStatus = row["status"]
         error = row["error"]
         if (

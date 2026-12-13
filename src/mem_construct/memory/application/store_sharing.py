@@ -4,11 +4,9 @@ import json
 from collections.abc import Iterator
 from typing import Any, TypedDict
 
-from mem_construct.classification.domain.catalog import missing_domains, scope_ids
 from mem_construct.memory.application.store_records import RecordStore
 from mem_construct.memory.domain.records import (
     SharedRecord,
-    check_shared_record,
     record_digest,
 )
 from mem_construct.memory.domain.sharing import (
@@ -161,16 +159,6 @@ class SharingStore(RecordStore):
                 if record_digest(version) == old["digest"]:
                     return version
         return None
-
-    def _check_content(self, record: SharedRecord) -> None:
-        check_shared_record(record)
-        missing = missing_domains(self.nodes, record["scopes"])
-        if missing:
-            raise ValueError(
-                f"Add the missing domain IDs to the project catalog first. Missing IDs {json.dumps(missing)}."
-            )
-        if scope_ids(self.nodes, record["scopes"]) != record["scopes"]:
-            raise ValueError("Supply unique scope IDs in sorted order.")
 
     def _exports(self, redacted: bool) -> Iterator[tuple[ExportItem, SharedRecord]]:
         rows = self.db.execute("""SELECT m.id,m.status,h.* FROM memories m LEFT JOIN team_heads h ON h.memory=m.id
@@ -461,6 +449,33 @@ class SharingStore(RecordStore):
             if item["lineage"] not in seen:
                 items.append(self._incoming(item, active))
                 seen.add(item["lineage"])
+        return Preview(token=fingerprint(items), items=items)
+
+    def preview_records(self, records: list[SharedRecord]) -> Preview:
+        """Preview legacy imports without creating receipts or team links."""
+        unique = self._unique_records(records, report_missing=True)
+        items: list[Incoming] = []
+        with self.db:
+            self.db.execute("BEGIN")
+            for digest, record in unique.items():
+                match = self._legacy_match(digest, record)
+                row = self.inspect(match.memory) if match.memory is not None else None
+                reason = "Import this memory as a candidate."
+                if match.has_receipt:
+                    reason = "You already imported this JSONL memory."
+                elif row:
+                    reason = "The same content exists locally."
+                items.append(
+                    Incoming(
+                        status="unchanged" if row else "new",
+                        reason=reason,
+                        change=change(record, digest, None),
+                        memory=match.memory,
+                        local=content(row) if row else None,
+                        version=row["record_version"] if row else None,
+                        active=bool(row and row["status"] == "active"),
+                    )
+                )
         return Preview(token=fingerprint(items), items=items)
 
     def preview_team(self, changes: list[Change]) -> Preview:

@@ -5,7 +5,8 @@ import json
 import time
 import sqlite3
 from collections.abc import Iterable, Mapping
-from typing import Any, NamedTuple, NotRequired, TypedDict, cast
+from dataclasses import dataclass
+from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
     missing_domains,
@@ -107,7 +108,8 @@ def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
     return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
 
 
-class LegacyMatch(NamedTuple):
+@dataclass(frozen=True)
+class LegacyMatch:
     memory: int | None
     has_receipt: bool
 
@@ -473,13 +475,27 @@ class RecordStore(TaskStore):
                 )
         return records
 
-    def _unique_records(self, records: list[SharedRecord]) -> dict[str, SharedRecord]:
+    def _check_content(
+        self, record: SharedRecord, *, report_missing: bool = True
+    ) -> None:
+        check_shared_record(record)
+        missing = (
+            missing_domains(self.nodes, record["scopes"]) if report_missing else []
+        )
+        if missing:
+            raise ValueError(
+                f"Add the missing domain IDs to the project catalog first. Missing IDs {json.dumps(missing)}."
+            )
+        if scope_ids(self.nodes, record["scopes"]) != record["scopes"]:
+            raise ValueError("Supply unique scope IDs in sorted order.")
+
+    def _unique_records(
+        self, records: list[SharedRecord], *, report_missing: bool
+    ) -> dict[str, SharedRecord]:
         unique: dict[str, SharedRecord] = {}
         for line, record in enumerate(records, 1):
             try:
-                check_shared_record(record)
-                if record["scopes"] != scope_ids(self.nodes, record["scopes"]):
-                    raise ValueError("Supply unique scope IDs in sorted order.")
+                self._check_content(record, report_missing=report_missing)
             except ValueError as exc:
                 raise ValueError(f"Line {line}: {exc}") from exc
             unique[record_digest(record)] = record
@@ -495,7 +511,7 @@ class RecordStore(TaskStore):
 
     def import_records(self, records: list[SharedRecord]) -> ImportResult:
         """Import each new claim as a candidate without a local task."""
-        unique = self._unique_records(records)
+        unique = self._unique_records(records, report_missing=False)
         revision = self.head()
         imported = []
         with self.db:

@@ -734,13 +734,14 @@ def run_import_jsonl(c: StoreCommand) -> object:
         with c.args.file.open("rb") as source:
             exchange = parse_exchange(source)
         changes = exchange.changes
-        if c.args.dry_run:
-            return c.store.preview_team(changes)
         if exchange.legacy:
-            return c.store.import_records(
-                [item["record"] for item in changes if item["record"]]
-            )
+            records = [item["record"] for item in changes if item["record"]]
+            if c.args.dry_run:
+                return c.store.preview_records(records)
+            return c.store.import_records(records)
         plan = c.store.preview_team(changes)
+        if c.args.dry_run:
+            return plan
         return c.store.apply_team(changes, plan["token"], {})
     except (OSError, ValueError) as exc:
         c.parser.error(str(exc))

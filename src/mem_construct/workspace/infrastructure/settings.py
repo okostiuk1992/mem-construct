@@ -253,6 +253,10 @@ def read_settings(folder: Path) -> RepositorySettings | None:
 
 
 def settings_text(profile: str, settings: dict[str, str]) -> str:
+    # Earlier readers reject unknown keys in a shared version 1 file.
+    if "MEMORY_TASK_SUMMARIES" in settings:
+        settings = settings.copy()
+        settings["MEMORY_AGENT_VERDICTS"] = settings.pop("MEMORY_TASK_SUMMARIES")
     data = {
         "version": 1,
         "profile": profile,

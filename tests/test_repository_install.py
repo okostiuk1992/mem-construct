@@ -44,6 +44,7 @@ from mem_construct.workspace.infrastructure.settings import (
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.interface.review import reminder
 
+SAVED_DEFAULT = {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_AGENT_VERDICTS": "on"}
 CATALOG = {"version": 1, "domains": [{"id": "billing", "name": "Billing"}]}
 
 
@@ -172,7 +173,7 @@ class RepositoryInstallTests(RepositoryFixture):
                 "version": 1,
                 "profile": "default",
                 "settings": {
-                    **PROFILES["default"],
+                    **SAVED_DEFAULT,
                     "MEMORY_CATALOG": str(self.catalog.resolve()),
                 },
             },
@@ -281,7 +282,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(
             json.loads((self.folder / SETTINGS_FILE).read_text())["settings"],
-            PROFILES["default"],
+            SAVED_DEFAULT,
         )
 
     def test_guarded_profile_without_worker_changes_nothing(self):
@@ -979,7 +980,7 @@ class RepositoryInstallTests(RepositoryFixture):
         saved = json.loads((self.folder / SETTINGS_FILE).read_text())["settings"]
         self.assertEqual(
             saved,
-            {**PROFILES["default"], "MEMORY_CATALOG": str(self.catalog.resolve())},
+            {**SAVED_DEFAULT, "MEMORY_CATALOG": str(self.catalog.resolve())},
         )
 
     def test_catalog_draft_includes_flat_modules(self):
@@ -2277,6 +2278,13 @@ class CatalogCheckTests(RepositoryFixture):
 
 
 class ApplySettingsTests(unittest.TestCase):
+    def test_saved_profiles_keep_the_version_one_summary_key(self):
+        for profile, values in PROFILES.items():
+            saved = json.loads(settings_text(profile, values))["settings"]
+            self.assertEqual(saved["MEMORY_AGENT_VERDICTS"], "on")
+            self.assertNotIn("MEMORY_TASK_SUMMARIES", saved)
+            self.assertIn("MEMORY_TASK_SUMMARIES", values)
+
     def test_summary_setting_alias_precedence(self):
         old, new = "MEMORY_AGENT_VERDICTS", "MEMORY_TASK_SUMMARIES"
         with tempfile.TemporaryDirectory() as temp:
@@ -2295,7 +2303,7 @@ class ApplySettingsTests(unittest.TestCase):
                     os.environ.pop(old, None)
                     os.environ.pop(new, None)
                     os.environ.update(env)
-                    atomic(path, settings_text("default", file))
+                    atomic(path, json.dumps({"version": 1, "profile": "default", "settings": file}))
                     apply_settings(root, state)
                     self.assertEqual(change_reviews_setting(), expected)
 

@@ -109,6 +109,7 @@ class Project(TypedDict):
     records: dict[str, int]
     pending_aliases: int
     # No page shows this count. A menu bar app of an earlier version requires the field.
+    # Earlier menu bar clients require this field.
     pending_verdicts: int
     failed_checks: int
     linked_sessions: bool
@@ -183,7 +184,6 @@ def describe_project(folder: Path) -> Project:
         project["records"] = summary["by_status"]
         project["failed_checks"] = summary["failed_checks"]
         project["pending_aliases"] = summary["pending_aliases"]
-        project["pending_verdicts"] = summary["pending_verdicts"]
     return project
 
 

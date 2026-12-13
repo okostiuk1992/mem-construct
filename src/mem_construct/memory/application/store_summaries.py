@@ -25,7 +25,6 @@ from mem_construct.workspace.infrastructure.project import (
     code_snapshot,
     git,
     git_common_dir,
-    tree_without,
     worktree_content,
 )
 from mem_construct.memory.application.store_reports import ReportStore
@@ -88,26 +87,17 @@ class SummaryStore(ReportStore):
         covered_turn: str | None = None,
         *,
         expected_revision: int | None = None,
-        supersede_pending: bool = False,
     ) -> TaskSummary:
         """Replace the task summary without creating a retrieval record."""
         if expected_revision is not None and (
             type(expected_revision) is not int or expected_revision < 0
         ):
             raise ValueError("Supply a nonnegative expected summary revision.")
-        if type(supersede_pending) is not bool:
-            raise ValueError("Supply a boolean pending-assessment option.")
-        reassessment_root = self._task_worktree(task) if supersede_pending else None
-        if reassessment_root is not None:
-            try:
-                self._validate_worktree(reassessment_root)
-            except (OSError, subprocess.CalledProcessError) as exc:
-                raise ValueError("The assessment worktree is unavailable.") from exc
         head = self._task_head(task)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             return self._write_task_summary(
-                task, summary, covered_turn, expected_revision, head, reassessment_root
+                task, summary, covered_turn, expected_revision, head
             )
 
     def _write_task_summary(
@@ -117,7 +107,6 @@ class SummaryStore(ReportStore):
         covered_turn: str | None,
         expected_revision: int | None,
         head: str | None,
-        reassessment_root: Path | None = None,
     ) -> TaskSummary:
         """Validate and save the summary inside the caller's transaction."""
         text_fields = ("title", "goal", "current_state")
@@ -151,15 +140,6 @@ class SummaryStore(ReportStore):
             raise SummaryChangedError(
                 "The task summary changed. Generate a new summary proposal."
             )
-        if reassessment_root is not None:
-            if self.db.execute(
-                "SELECT 1 FROM outcomes WHERE task=?", (task,)
-            ).fetchone():
-                raise ValueError(f"Task {task} already has a verdict.")
-            if self._task_worktree(task) != reassessment_root:
-                raise ValueError(
-                    "The assessment worktree changed. Generate a new summary proposal."
-                )
         unchanged = (
             previous is not None
             and all(previous.get(key) == value for key, value in summary.items())
@@ -189,38 +169,14 @@ class SummaryStore(ReportStore):
             self.db.execute("DELETE FROM summary_heads WHERE task=?", (task,))
             if head is not None:
                 self.db.execute("INSERT INTO summary_heads VALUES(?,?)", (task, head))
-        if reassessment_root is not None:
-            self._supersede_pending_verdict(task)
         result = self.task_summary(task)
         assert result is not None
         return result
-
-    def _supersede_pending_verdict(self, task: str) -> None:
-        """Archive a pending assessment inside the summary transaction."""
-        pending = self.db.execute(
-            "SELECT 1 FROM proposed_outcomes WHERE task=? AND status='pending'", (task,)
-        ).fetchone()
-        if not pending:
-            return
-        self._archive_verdict(
-            task, "Superseded by an applied task summary.", status="superseded"
-        )
-        self.db.execute(
-            "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
-            (task, str(self._task_worktree(task))),
-        )
-        self.db.execute("DELETE FROM verdict_contexts WHERE task=?", (task,))
-        self.db.execute("DELETE FROM proposed_outcomes WHERE task=?", (task,))
 
     def _task_worktree(self, task: str) -> Path:
         row = self.db.execute(
             "SELECT root FROM task_worktrees WHERE task=?", (task,)
         ).fetchone()
-        if row is None:
-            row = self.db.execute(
-                "SELECT root FROM verdict_contexts WHERE task=? AND root IS NOT NULL",
-                (task,),
-            ).fetchone()
         return Path(row["root"]) if row else self.root
 
     def _validate_worktree(self, root: Path) -> None:
@@ -228,22 +184,7 @@ class SummaryStore(ReportStore):
             raise ValueError("The assessment worktree belongs to another repository.")
 
     def assessment_context(self, task: str) -> AssessmentContext:
-        return self._assessment_context(task, self.task_summary(task))
-
-    def _code_snapshot(
-        self, root: Path, tree: bool, commit: str | None, catalog: str | None
-    ) -> str:
-        """Return the code snapshot of a worktree. The snapshot ignores the catalog path."""
-        if commit:
-            committed = git(root, "rev-parse", f"{commit}^{{tree}}")
-            return f"tree:{tree_without(root, committed, catalog)}"
-        if tree:
-            return f"tree:{worktree_content(root, catalog).tree_without_excluded}"
-        return code_snapshot(root, catalog)
-
-    def _assessment_context(
-        self, task: str, summary: TaskSummary | None
-    ) -> AssessmentContext:
+        summary = self.task_summary(task)
         root = self._task_worktree(task)
         self._validate_worktree(root)
         review = self.db.execute(
@@ -255,78 +196,18 @@ class SummaryStore(ReportStore):
             turn = self.db.execute(
                 "SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?", (task,)
             ).fetchone()[0]
-        full, without_catalog = self._assessed_snapshots(
-            root, bool(review), review["commit_hash"] if review else None
-        )
+        if review and review["commit_hash"]:
+            tree = git(root, "rev-parse", f"{review['commit_hash']}^{{tree}}")
+            snapshot = f"tree:{tree}"
+        elif review:
+            snapshot = f"tree:{worktree_content(root).tree}"
+        else:
+            snapshot = code_snapshot(root)
         return AssessmentContext(
             summary_revision=summary["revision"] if summary else 0,
-            code_snapshot=full,
-            code_snapshot_without_catalog=without_catalog,
+            code_snapshot=snapshot,
             turn_revision=turn,
-            worktree_root=str(root),
         )
-
-    def _assessed_snapshots(
-        self, root: Path, tree: bool, commit: str | None
-    ) -> tuple[str, str]:
-        """Return the full and the catalog-free snapshot from one read of a worktree."""
-        catalog = self._catalog_in(root)
-        if commit:
-            committed = git(root, "rev-parse", f"{commit}^{{tree}}")
-            return f"tree:{committed}", f"tree:{tree_without(root, committed, catalog)}"
-        if tree:
-            content = worktree_content(root, catalog)
-            return f"tree:{content.tree}", f"tree:{content.tree_without_excluded}"
-        return code_snapshot(root), code_snapshot(root, catalog)
-
-    def _current_code(self, task: str | None = None) -> dict[str, bool | None]:
-        """Tell for each pending proposal whether its assessed code is current.
-
-        The value is None when the worktree is unavailable. A catalog edit does not
-        count. Identical code is current, so the catalog-free snapshot is read only
-        when the full snapshot differs. Older contexts without it compare the full
-        snapshot.
-        """
-        cache: dict[tuple[str, bool, str | None, bool], str | None] = {}
-
-        def snapshot(
-            root_text: str, tree: bool, commit: str | None, without_catalog: bool
-        ) -> str | None:
-            key = (root_text, tree, commit, without_catalog)
-            if key not in cache:
-                try:
-                    root = Path(root_text)
-                    self._validate_worktree(root)
-                    catalog = self._catalog_in(root) if without_catalog else None
-                    cache[key] = self._code_snapshot(root, tree, commit, catalog)
-                except (OSError, ValueError, subprocess.CalledProcessError):
-                    cache[key] = None
-            return cache[key]
-
-        current: dict[str, bool | None] = {}
-        rows = self.db.execute(
-            """SELECT c.task,c.code_snapshot,c.code_snapshot_without_catalog,
-            coalesce(c.root,?) AS root,r.commit_hash
-            FROM verdict_contexts c JOIN proposed_outcomes p ON p.task=c.task
-            LEFT JOIN change_reviews r ON r.task=c.task
-            WHERE p.status='pending' AND (? IS NULL OR c.task=?)""",
-            (str(self.root), task, task),
-        )
-        for row in rows:
-            tree = row["code_snapshot"].startswith("tree:")
-            commit = row["commit_hash"] if tree else None
-            full = snapshot(row["root"], tree, commit, False)
-            stored = row["code_snapshot_without_catalog"]
-            if full is None:
-                current[row["task"]] = None
-            elif full == row["code_snapshot"] or stored is None:
-                current[row["task"]] = full == row["code_snapshot"]
-            else:
-                without_catalog = snapshot(row["root"], tree, commit, True)
-                current[row["task"]] = (
-                    None if without_catalog is None else without_catalog == stored
-                )
-        return current
 
     def _evidence_turn(self, task: str) -> str | None:
         """Use the pinned review turn or the latest turn of an ordinary task."""
@@ -537,7 +418,7 @@ class SummaryStore(ReportStore):
     def record_milestone(
         self, task: str, title: str, evidence: str, status: str
     ) -> Milestone:
-        """Record an immutable assessment. It is not a verdict."""
+        """Record an immutable milestone."""
         if (
             not title.strip()
             or not evidence.strip()
@@ -584,15 +465,3 @@ class SummaryStore(ReportStore):
             return git(root, "log", "--stat", "--format=%h %s", f"{start}..{end}")
         except subprocess.CalledProcessError:
             return ""
-
-    def _archive_verdict(
-        self, task: str, decision_evidence: str | None, *, status: str | None = None
-    ) -> None:
-        """Preserve an assessment and decision inside the caller transaction."""
-        self.db.execute(
-            """INSERT INTO verdict_history
-            (task,success,evidence,check_command,status,decision_evidence,summary_revision,code_snapshot,turn_revision,root,reason)
-            SELECT p.task,p.success,p.evidence,p.check_command,coalesce(?,p.status),?,c.summary_revision,c.code_snapshot,c.turn_revision,c.root,p.reason
-            FROM proposed_outcomes p LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
-            (status, decision_evidence, task),
-        )

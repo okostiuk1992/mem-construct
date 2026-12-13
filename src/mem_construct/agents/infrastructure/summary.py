@@ -77,7 +77,7 @@ def parse_summary(text: str) -> TaskSummaryContent:
 
 
 def run_summary_generation(judge: JudgeAgent, prompt: str) -> TaskSummaryContent:
-    """Return a validated proposal without writing task state or final outcomes."""
+    """Return a validated proposal without changing task state."""
     return parse_summary(run_agent(judge, prompt, SUMMARY_SCHEMA))
 
 

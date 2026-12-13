@@ -17,7 +17,7 @@ from mem_construct.agents.application.judge_record import (
     record_judge_prompt,
     save_record_review,
 )
-from mem_construct.agents.application.judge_verdict import JUDGE_PROMPT_MAX_CHARS
+from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
 from mem_construct.memory.application.checks import run_check
 from mem_construct.agents.infrastructure.judge import parse_review, run_record_judge
 from mem_construct.agents.infrastructure.record_improvement import (

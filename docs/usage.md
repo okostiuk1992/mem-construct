@@ -430,7 +430,7 @@ Agents can use `update_task_summary` and `get_task_summary` through MCP.
 After an upgrade, reconnect the MCP server to load the new tools. Restart a running `memc ui` process to load updated handlers.
 Use `record_milestone` for an intermediate assessment with the status `passed`, `partial`, or `blocked`.
 A milestone records its evidence and the assessed summary revision and repository snapshot.
-Milestones do not finalize the task or record a verdict.
+Milestones describe intermediate progress.
 
 The CLI provides the same operations:
 
@@ -441,7 +441,7 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
-When agent verdicts are on, the stop hook asks the agent once to update the summary after a turn that adds commits.
+With `MEMORY_AGENT_VERDICTS=on`, the stop hook requests a summary after a turn that adds commits.
 A turn that only pushes does not get this request.
 The Tasks page shows the latest summary and the milestone assessments.
 
@@ -470,7 +470,7 @@ Domains confirmed before this version have no catalog version, so they also coun
 Select **Revalidate** in that notice to revalidate up to 20 of those tasks at once.
 
 Select **Update summary** to ask the judge agent for a proposed replacement.
-Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new assessment.
+Enter corrections or additional evidence in the dialog.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
 The same request asks the judge for the catalog domains of the task, as the push draft does.
 The dialog lists the suggested domains and their reasons.
@@ -479,9 +479,8 @@ Clear it to keep the current domains. If the summary does not change, use **Edit
 If the domain run fails, **Generate again** keeps the summary proposal and retries only the domains.
 The proposal distinguishes user-reported validation from tool results.
 If another update changes the saved revision or the proposal expires, select **Generate again**.
-The dialog preserves your context and reassessment choice. Comparisons highlight changed fields and collapse unchanged fields.
-An identical summary has no Apply action. Read the existing assessment or use the task assessment action when available.
-Optional reassessment runs after the summary is applied. It produces an assessment and records no verdict.
+The dialog preserves your context. Comparisons highlight changed fields and collapse unchanged fields.
+An identical summary has no Apply action.
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
 
@@ -508,17 +507,7 @@ Run `memc summary-draft TASK` to start a draft yourself.
 The judge prompt contains at most 120,000 characters.
 It includes up to 20 recent milestones within a 12,000-character budget and reports the number of omitted entries.
 It marks omitted text in long queries, commit evidence, and transcripts. It never truncates structured JSON.
-If an older summary exceeds the limit, replace it with a shorter summary before requesting an assessment.
-
-New verdict proposals identify the summary revision and repository snapshot that they assess.
-The snapshot includes uncommitted changes. It identifies repository state without storing file contents in the proposal.
-The snapshot ignores the domain catalog. An accepted alias or a domain edit does not make a proposal stale.
-A proposal without a change review is an exception. Each commit, also a catalog-only commit, makes it stale.
-If the assessed state changes, the assessment becomes stale. Request another assessment.
-Older proposals without this context remain visible as unversioned proposals.
-A rejected proposal can receive another assessment. The rejection remains in its assessment history.
-If the assessed worktree is unavailable, restore that worktree before requesting another assessment.
-Decided proposals retain their recorded assessment metadata. Only pending proposals need comparison with the current repository state.
+If an older summary exceeds the limit, replace it with a shorter summary.
 
 Task summaries and milestones are agent reports. They do not become verified memory records automatically.
 Submit reusable knowledge separately, with evidence that supports its claim.
@@ -528,12 +517,10 @@ Submit reusable knowledge separately, with evidence that supports its claim.
 ```sh
 memc report
 memc stats
-memc outcome TASK pass 'All settlement checks passed.'
 ```
 
-- `report` counts tasks, lookups, records, outcomes, and alias proposals. Save each report and compare it with the previous one.
-- `stats` shows the pass rate of the judged tasks that received each record. A low rate can show an old or out-of-scope record.
-- `outcome` records the verdict of a task. Agents do not record verdicts, so `stats` and the `outcomes` section of `report` need this command.
+- `report` counts tasks, lookups, records, reminders, and alias proposals.
+- `stats` counts the distinct tasks that received each memory.
 
 ## Troubleshoot
 
@@ -547,7 +534,7 @@ memc outcome TASK pass 'All settlement checks passed.'
 
 ### Task and review history
 
-By default, Tasks opens in **Current**, which shows all tasks except dismissed tasks. The UI records no task verdict.
+By default, Tasks opens in **Current**, which shows all tasks except dismissed tasks.
 Filter tasks by search text, domain, agent, or start date. Older tasks can lack the agent name or start date.
 
 Select up to 20 tasks in either view. Each action shows how many selected tasks it can process.
@@ -555,26 +542,19 @@ You can clear individual checkboxes in the review dialog before you confirm.
 
 - **Dismiss selected** moves the tasks to **Dismissed**. You can restore them later.
 - **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains unchanged.
-- **Request assessments** shows each command and the size of its input.
-  One confirmation starts the listed assessments in sequence. An assessment records no verdict.
 - **Accept domains** groups tasks with the same set of suggested domains after domain revalidation.
   Select a group. Review the current domains, suggested domains, and reasons for each task before you confirm.
 
 The app reports failures by task. It keeps failed tasks selected for another attempt.
 
 Select **Review draft** on a task row to go directly to its ready draft.
-For a current assessment, the row shows the judge’s reason or evidence, and the check that the judge names.
-Select **Show assessment** to read the full assessment. Run a listed check yourself.
-For tasks without a draft or an assessment, you can request an assessment or dismiss the task from the row.
-Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request an assessment.
-The agent that did the task does not assess its own work. An assessment records no verdict and changes no lookup.
-A task with a recorded verdict shows that verdict under **Task metadata**. The store accepts no new assessment for it. Only the `outcome` and `verdicts` commands record a verdict.
+Select **Show details** to review a task without a ready draft.
 For a ready draft, select **Apply draft**. The app saves the summary and the selected domains together.
 Under **Proposed memories**, the first pending memory opens automatically.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
-**Dismissed** preserves the summaries and assessments of dismissed tasks.
+**Dismissed** preserves the summaries and milestones of dismissed tasks.
 **Restore** returns a dismissed task to **Current**.
 
 For a dismissed task, open **Permanent removal** and select **Review deletion…**.
@@ -585,7 +565,6 @@ The records keep their IDs, content, and verification status. Permanent deletion
 
 Open a memory on **Memories** to read its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
 **Skip** hides a candidate temporarily. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
-Archiving a candidate does not accept or reject a task verdict.
 
 ## Review a chat with Agent Sessions
 
@@ -606,6 +585,6 @@ The memory counts cover the linked tasks, which can span several days.
 
 The apps exchange metadata through a private socket in `~/.memconstruct-links`.
 Agent Sessions sends repository hashes, session identifiers, statuses, token totals and relative paths for up to 30 overlapping files per chat.
-MemConstruct returns counts, task identifiers, verdicts, navigation keys and short verified claims for matching file domains.
+MemConstruct returns counts, task identifiers, navigation keys and short verified claims for matching file domains.
 The connection excludes prompts, transcripts, proofs and the UI token.
 Set `MEMC_SESSION_LINK=0` before you start either app to disable the connection.

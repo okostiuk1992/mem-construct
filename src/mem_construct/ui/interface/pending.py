@@ -57,12 +57,9 @@ class PendingCheck(PendingConfirmation):
     record_version: str
 
 
-# A judge run has one subject: a task, or a candidate record.
 class PendingJudge(PendingConfirmation):
-    fingerprint: str | None
     digest: str
-    task: str | None
-    memory: int | None
+    memory: int
 
 
 class PendingProposal(TypedDict):
@@ -79,7 +76,6 @@ class PendingSummary(PendingProposal):
     prepared: PreparedSummary
     current_summary: TaskSummary | None
     judge: JudgeAgent
-    reassess: bool
     proposal: TaskSummaryContent | None
     domain_suggestions: list[DomainSuggestion] | None
     result: dict[str, object] | None

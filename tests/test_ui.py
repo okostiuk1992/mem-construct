@@ -6,7 +6,6 @@ import select
 import shutil
 import signal
 import socket
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -26,7 +25,6 @@ from mem_construct.agents.infrastructure.judge import EVIDENCE_MAX_CHARS
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
-    STORE_FILE,
     read_project,
     store_folder,
 )
@@ -322,7 +320,7 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(refused.json()["recover"], "regenerate")
         self.assertTrue(self.s.summary_draft("old")["stale"])
 
-    def test_task_domain_editing_preserves_lookup_and_verdict(self) -> None:
+    def test_task_domain_editing_preserves_lookup(self) -> None:
         self.s.start("later-label", "Fix APS-504.")
         lookup = self.s.recall("later-label", "Fix APS-504.", "initial")
         self.s.recall("later-label", "Improve shipping.", "later")
@@ -333,7 +331,6 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(relabeled["original_lookup_domains"], lookup["scopes"])
 
         self.s.recall("old", "Refund", "initial")
-        self.s.outcome("old", True, "Checks passed.")
         before = next(task for task in self.s.task_list() if task["id"] == "old")
         self.assertIsNone(before["confirmed_domains"])
         with patch(
@@ -391,7 +388,7 @@ class HandlerTests(ProjectFixture):
         tasks = self.api("GET", "tasks?visibility=all").json()
         updated = next(task for task in tasks if task["id"] == "old")
         self.assertEqual(updated["confirmed_domains"], ["r", "inventory"])
-        for field in ("scopes", "scope_source", "original_lookup_domains", "verdict"):
+        for field in ("scopes", "scope_source", "original_lookup_domains"):
             self.assertEqual(updated[field], before[field])
         self.assertIsNone(
             next(task for task in tasks if task["id"] == "new")["confirmed_domains"]
@@ -1113,7 +1110,7 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(moved.status, 301)
         self.assertEqual(moved.headers["location"], f"/{self.server.token}/")
 
-    def test_stale_assessment_shows_its_recovery_actions(self):
+    def test_record_review_shows_the_reason_before_the_evidence(self) -> None:
         # Node is required for this view-function check; no browser is started.
         node = shutil.which("node")
         if node is None:
@@ -1126,28 +1123,9 @@ const context = vm.createContext({document: {addEventListener() {}}});
 vm.runInContext(source, context);
 vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children});", context);
-const proposal = {status: "pending", success: true, stale: true, snapshot_unavailable: true};
-const task = {id: "task", verdict: null, proposed_verdict: proposal};
-const unavailable = context.assessmentRecovery(task, () => {});
-proposal.snapshot_unavailable = false;
-const available = context.assessmentRecovery(task, () => {});
-proposal.stale = false;
-const fresh = context.assessmentRecovery(task, () => {});
-const recorded = context.judgeAction({id: "task", verdict: {success: true, evidence: "Checked."}}, () => {});
-const unrecorded = context.judgeAction({id: "task", verdict: null}, () => {});
-const actions = context.taskActions({id: "task", verdict: null, proposed_verdict: null, dismissed: false}, () => {});
-proposal.status = "rejected";
-proposal.snapshot_unavailable = true;
-const rejectedUnavailable = context.judgeAction(task, () => {});
-const historical = context.taskAssessment(task);
-task.proposed_verdict.reason = "The final full run exited 1.";
-const reasoned = context.taskAssessment(task);
-task.verdict_history = [{status: "rejected", success: true, reason: "Earlier reason.", evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
-const history = context.assessmentHistory(task);
-const noHistory = context.assessmentHistory({});
 const review = context.proposedReview({accept: false, stale: false, reason: "No check ran.", evidence: "Review evidence."});
 const reviewHistory = context.reviewHistoryList([{event: "recommendation", accept: true, reason: "The test ran.", evidence: "History evidence.", record_version: null, record_snapshot: null}]);
-process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, reasoned, history, noHistory, review, reviewHistory}));
+process.stdout.write(JSON.stringify({review, reviewHistory}));
 """
         result = subprocess.run(
             [node, "-e", script],
@@ -1157,50 +1135,12 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
             check=True,
         )
         views = json.loads(result.stdout)
-        unavailable = json.dumps(views["unavailable"])
-        self.assertIn("Assessment worktree unavailable", unavailable)
-        self.assertNotIn("Reassess with Codex", unavailable)
-        available = json.dumps(views["available"])
-        self.assertIn("The assessment is out of date", available)
-        self.assertIn("Reassess with Codex", available)
-        # A current assessment needs no recovery.
-        self.assertIsNone(views["fresh"])
-        # An earlier version recorded a verdict. The store accepts no new assessment.
-        self.assertIsNone(views["recorded"])
-        unrecorded = json.dumps(views["unrecorded"])
-        self.assertIn("Assess with Codex", unrecorded)
-        # No view records a verdict.
-        for view in (unavailable, available, unrecorded, json.dumps(views["actions"])):
-            for control in ("Confirm pass", "Change to fail", "Reject", "textarea"):
-                self.assertNotIn(control, view)
-            self.assertNotIn('"Pass"', view)
-        self.assertIn("Dismiss task", json.dumps(views["actions"]))
-        rejected = views["rejectedUnavailable"]
-        self.assertTrue(rejected[0]["attrs"]["disabled"])
-        self.assertIn("Restore the assessment worktree", json.dumps(rejected))
-        self.assertNotIn("You can still reject", json.dumps(rejected))
-        self.assertNotIn("Request a new assessment", json.dumps(views["historical"]))
-        self.assertIn(
-            "does not check its current freshness", json.dumps(views["historical"])
-        )
-        self.assertEqual(views["history"]["tag"], "details")
-        self.assertIn("Assessment history (1)", json.dumps(views["history"]))
-        self.assertIn("The result was incomplete.", json.dumps(views["history"]))
-        # The deciding reason shows before the evidence, when the judge gave one.
-        self.assertNotIn('"Reason"', json.dumps(views["historical"]))
-        reasoned = json.dumps(views["reasoned"])
-        self.assertLess(
-            reasoned.index("The final full run exited 1."), reasoned.index('"Evidence"')
-        )
-        self.assertIn("Earlier reason.", json.dumps(views["history"]))
-        # A record review shows its reason before its evidence too.
         for key, reason, evidence in (
             ("review", "No check ran.", "Review evidence."),
             ("reviewHistory", "The test ran.", "History evidence."),
         ):
             view = json.dumps(views[key])
             self.assertLess(view.index(reason), view.index(evidence))
-        self.assertIsNone(views["noHistory"])
 
     # Projects.
 
@@ -2258,7 +2198,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             (first["first_query"], first["lookups"], first["delivered"]),
             ("refund rounding", 2, [memory]),
         )
-        self.assertIsNone(first["verdict"])
+        self.assertNotIn("verdict", first)
         self.assertEqual((tasks[1]["lookups"], tasks[1]["first_query"]), (0, None))
 
         # The UI records no verdict. Its earlier endpoints are gone.
@@ -2266,7 +2206,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(self.api("POST", "tasks/outcome", body).status, 404)
         body = {"task": "new", "decision": "confirm"}
         self.assertEqual(self.api("POST", "tasks/verdict-decision", body).status, 404)
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
+        self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 404)
+        for path in ("tasks/judge", "tasks/judge-many"):
+            self.assertEqual(self.api("POST", path, body).status, 404)
 
     def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
         verified = self.record("Refunds round down.", "r")
@@ -2351,7 +2293,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(dismiss({"task": "old", "dismissed": "yes"}).status, 400)
         self.assertEqual(dismiss({"task": "nope", "dismissed": True}).status, 400)
-        # Dismissal hides a task only. Its verdict data and lookups stay.
+        # Dismissal preserves the lookups.
         self.s.recall("new", "refund rounding")
         dismiss({"task": "new", "dismissed": True})
         task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
@@ -2460,7 +2402,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.server.pending_task_deletions[body["confirmation"]]["digest"] = "other"
         self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
         body = self.task_deletion_body()
-        body["confirmation"] = self.server.confirm_judge_later(self.digest, "old")
+        body["confirmation"] = self.server.confirm_judge_later(self.digest, memory=1)
         self.assertEqual(self.api("POST", "tasks/delete", body).status, 403)
 
     def test_task_deletion_rechecks_dismissal_and_the_records_to_keep(self):
@@ -2487,8 +2429,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(record["status"], "candidate")
         self.assertIsNone(record["task"])
 
-    def test_task_and_review_history_filters_preserve_verdicts(self):
-        self.s.outcome("old", True, "Checked independently.")
+    def test_task_and_review_history_filters(self) -> None:
         self.s.dismiss_task("old", True)
         history = self.api("GET", "tasks?visibility=history").json()
         self.assertIn("old", [task["id"] for task in history])
@@ -2496,11 +2437,10 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             "old",
             [task["id"] for task in self.api("GET", "tasks?visibility=current").json()],
         )
-        before = next(task for task in history if task["id"] == "old")["verdict"]
         restored = self.api(
             "POST", "tasks/dismiss", {"task": "old", "dismissed": False}
         ).json()
-        self.assertEqual(restored["verdict"], before)
+        self.assertNotIn("verdict", restored)
         candidate = self.candidate("Rejected candidate.")
         accepted = self.record("Accepted candidate.", "r")
         archived = self.record("Archived active record.", "r")
@@ -2529,56 +2469,6 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(self.api("GET", "tasks?visibility=invalid").status, 400)
 
-    def test_bulk_assessment_requires_all_previews_and_is_single_use(self):
-        for task in ("old", "new"):
-            self.s.recall(task, "Fix the refund export.")
-
-        def request():
-            tasks = ["old", "new"]
-            return {
-                "tasks": tasks,
-                "confirmations": {
-                    task: self.api("GET", f"tasks/judge?task={task}").json()[
-                        "confirmation"
-                    ]
-                    for task in tasks
-                },
-            }
-
-        answer = {
-            "success": True,
-            "reason": "The tests passed.",
-            "evidence": "All tests passed.",
-            "check": None,
-        }
-        with patch(
-            "mem_construct.ui.interface.handler.run_judge", return_value=answer
-        ) as judge:
-            body = request()
-            body["confirmations"]["new"] = "invalid"
-            self.assertEqual(self.api("POST", "tasks/judge-many", body).status, 403)
-            judge.assert_not_called()
-            body = request()
-            self.assertEqual(self.api("POST", "tasks/judge-many", body).json(), {})
-            self.assertEqual(judge.call_count, 2)
-            self.assertEqual(self.api("POST", "tasks/judge-many", body).status, 403)
-            for task in self.api("GET", "tasks").json():
-                self.assertIsNone(task["verdict"])
-                self.assertEqual(task["proposed_verdict"]["status"], "pending")
-
-    def test_bulk_assessment_skips_changed_previews(self):
-        self.s.recall("new", "Fix the refund export.")
-        token = self.api("GET", "tasks/judge?task=new").json()["confirmation"]
-        body = {"tasks": ["new"], "confirmations": {"new": token}}
-        with (
-            patch.dict(os.environ, {"MEMORY_JUDGE_CODEX": "/changed/codex"}),
-            patch("mem_construct.ui.interface.handler.run_judge") as judge,
-        ):
-            self.assertIn(
-                "changed", self.api("POST", "tasks/judge-many", body).json()["new"]
-            )
-            judge.assert_not_called()
-
     def test_domain_acceptance_requires_the_reviewed_difference(self):
         self.s.confirm_task_domains("old", ["s"])
         review = self.s.record_domain_review(
@@ -2599,38 +2489,13 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(self.api("POST", "tasks/domains", body).status, 400)
 
-    def test_judge_request_needs_a_one_time_confirmation(self):
-        log, codex = self.base / "codex-log.json", self.base / "codex"
-        codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
-        codex.chmod(0o700)
-        self.s.recall("new", "Fix the refund export.")
-        with patch.dict(os.environ, {"MEMORY_JUDGE_CODEX": str(codex)}):
-            preview = self.api("GET", "tasks/judge?task=new").json()
-            self.assertEqual(preview["command"][:2], [str(codex), "exec"])
-            self.assertGreater(preview["prompt_chars"], 0)
-            self.assertFalse(log.exists(), "The preview runs nothing.")
-
-            wrong = {"task": "old", "confirmation": preview["confirmation"]}
-            self.assertEqual(self.api("POST", "tasks/judge", wrong).status, 403)
-            body = {"task": "new", "confirmation": preview["confirmation"]}
-            # The wrong request used the confirmation, so it is gone.
-            self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
-
-            preview = self.api("GET", "tasks/judge?task=new").json()
-            body = {"task": "new", "confirmation": preview["confirmation"]}
-            reply = self.api("POST", "tasks/judge", body)
-            self.assertEqual(reply.status, 200, reply.body)
-            self.assertEqual(reply.json()["proposed_verdict"]["status"], "pending")
-            self.assertEqual(self.api("POST", "tasks/judge", body).status, 403)
-            self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 400)
-
     def test_judge_preview_names_the_configured_agent(self):
         self.s.recall("new", "Fix the refund export.")
         self.assertEqual(self.api("GET", "judge").json(), {"agent": "Codex"})
         env = {"MEMORY_JUDGE_PROVIDER": "claude", "MEMORY_JUDGE_CLAUDE": "/bin/claude"}
         with patch.dict(os.environ, env):
             self.assertEqual(self.api("GET", "judge").json(), {"agent": "Claude"})
-            preview = self.api("GET", "tasks/judge?task=new").json()
+            preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
             self.assertEqual(preview["agent"], "Claude")
             self.assertEqual(preview["command"][:2], ["/bin/claude", "--print"])
             self.assertIn("<answer schema>", preview["command"])
@@ -2666,14 +2531,13 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             return_value=json.dumps({"suggestions": list(suggestions)}),
         )
 
-    def generate_summary_proposal(self, reassess=False):
+    def generate_summary_proposal(self):
         preview = self.api(
             "POST",
             "tasks/summary/preview",
             {
                 "task": "new",
                 "additional_context": "Keep the accepted constraints.",
-                "reassess": reassess,
             },
         )
         self.assertEqual(preview.status, 200, preview.body)
@@ -2739,7 +2603,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(applied.status, 200, applied.body)
         self.assertEqual(self.s.task_summary("new")["title"], "Continue the task")
         self.assertEqual(self.s.task_summary("new")["revision"], 1)
-        self.assertIsNone(applied.json()["task"]["proposed_verdict"])
+        self.assertNotIn("proposed_verdict", applied.json()["task"])
         again = self.api("POST", "tasks/summary/apply", body)
         self.assertEqual(again.json(), applied.json())
         self.assertEqual(self.s.task_summary("new")["revision"], 1)
@@ -2809,51 +2673,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             generate.assert_called_once()
         self.assertIsNone(self.s.task_summary("new"))
 
-    def test_summary_apply_then_reassess_preserves_the_old_proposal(self):
-        self.s.propose_outcome("new", False, "The old assessment was incomplete.")
-        body = self.generate_summary_proposal(reassess=True)
-
-        def judge_after_apply(codex, prompt):
-            with self.server.open_store(self.digest, vectors=False) as store:
-                self.assertEqual(store.task_summary("new")["revision"], 1)
-            return {
-                "success": True,
-                "reason": "The revised task passed its checks.",
-                "evidence": "The revised task passed.",
-                "check": None,
-            }
-
-        with patch(
-            "mem_construct.ui.interface.handler.run_judge",
-            side_effect=judge_after_apply,
-        ) as judge:
-            applied = self.api("POST", "tasks/summary/apply", body)
-            self.assertEqual(applied.status, 200, applied.body)
-            self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 200)
-            judge.assert_called_once()
-        task = applied.json()["task"]
-        self.assertIsNone(task["verdict"])
-        self.assertEqual(task["proposed_verdict"]["status"], "pending")
-        self.assertEqual(task["verdict_history"][0]["status"], "superseded")
-
-    def test_summary_save_survives_failed_reassessment_without_duplicate_apply(self):
-        body = self.generate_summary_proposal(reassess=True)
-        with patch(
-            "mem_construct.ui.interface.handler.run_judge",
-            side_effect=RuntimeError("Judge failed."),
-        ) as judge:
-            applied = self.api("POST", "tasks/summary/apply", body)
-            self.assertEqual(applied.status, 200, applied.body)
-            self.assertEqual(applied.json()["reassessment_error"], "Judge failed.")
-            self.assertEqual(
-                self.api("POST", "tasks/summary/apply", body).json(), applied.json()
-            )
-            judge.assert_called_once()
-        self.assertEqual(self.s.task_summary("new")["revision"], 1)
-        self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 200)
-
-    def test_finalized_task_allows_summary_only(self):
-        self.s.outcome("new", True, "The task is complete.")
+    def test_summary_preview_rejects_reassessment(self) -> None:
         refused = self.api(
             "POST", "tasks/summary/preview", {"task": "new", "reassess": True}
         )
@@ -2880,56 +2700,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(task["summary"]["covered_turn"], "turn-3")
         self.assertEqual(task["summary"]["revision"], 1)
         self.assertEqual(task["milestones"][0]["title"], "Summary storage")
-        self.assertIsNone(task["verdict"])
-
-    def test_unproven_judge_answer_leaves_the_task_without_a_proposal(self):
-        self.s.recall("new", "Fix the refund export.")
-        preview = self.api("GET", "tasks/judge?task=new").json()
-        with patch(
-            "mem_construct.ui.interface.handler.run_judge",
-            return_value={
-                "success": None,
-                "reason": "No check result is available.",
-                "evidence": "No output.",
-                "check": None,
-            },
-        ):
-            reply = self.api(
-                "POST",
-                "tasks/judge",
-                {"task": "new", "confirmation": preview["confirmation"]},
-            )
-        self.assertEqual(reply.status, 400, reply.body)
-        self.assertIn("no proof", reply.json()["error"])
-        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
-        self.assertIsNone(task["proposed_verdict"])
-        self.assertIsNone(task["verdict"])
-
-    def test_judge_preserves_the_snapshot_before_execution(self):
-        self.s.recall("new", "Fix the refund export.")
-        preview = self.api("GET", "tasks/judge?task=new").json()
-
-        def judge_with_concurrent_edit(codex, prompt):
-            (self.root / "changed-during-judge.py").write_text("changed = True\n")
-            return {
-                "success": True,
-                "reason": "The earlier implementation passed its checks.",
-                "evidence": "The earlier implementation passed.",
-                "check": None,
-            }
-
-        with patch(
-            "mem_construct.ui.interface.handler.run_judge",
-            side_effect=judge_with_concurrent_edit,
-        ):
-            reply = self.api(
-                "POST",
-                "tasks/judge",
-                {"task": "new", "confirmation": preview["confirmation"]},
-            )
-        self.assertEqual(reply.status, 200, reply.body)
-        self.assertTrue(reply.json()["proposed_verdict"]["stale"])
-        self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 200)
+        self.assertNotIn("verdict", task)
 
     def test_proposal_dialog_recovery_comparison_and_history(self):
         node = shutil.which("node")
@@ -3001,30 +2772,30 @@ const unchanged = {...proposal, text: current.text};
   assert.equal(find("button", "Apply improvements"), undefined);
 
   const saved = {title: "Old title", goal: "Goal", current_state: "State", decisions: [], changes: [], validation: [], remaining: [], covered_turn: null};
-  context.updateSummaryDialog({id: "task", summary: saved, verdict: null, proposed_verdict: null}, () => {}, true);
+  context.updateSummaryDialog({id: "task", summary: saved}, () => {});
   const summaryInput = find("textarea");
   const summarySubmit = find("button", "Generate proposal");
   summaryInput.value = "Preserve this context too.";
-  answers = [{token: "summary-first", reassess: true, prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, reassess: true, covered_turn: null, domain_suggestions: []}];
+  answers = [{token: "summary-first", prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, covered_turn: null, domain_suggestions: []}];
   await summarySubmit.onclick();
-  assert.equal(summarySubmit.textContent, "Apply and reassess");
+  assert.equal(summarySubmit.textContent, "Apply summary");
   answers = [recovery("The saved summary changed.")];
   await summarySubmit.onclick();
   assert.equal(summarySubmit.textContent, "Generate again");
   assert.equal(summaryInput.value, "Preserve this context too.");
-  assert.equal(requests.filter(request => request.path.endsWith("summary/preview")).at(-1).body.reassess, true);
-  answers = [{token: "summary-second", reassess: true, prompt_chars: 10}, {current_summary: saved, proposal: saved, reassess: true, covered_turn: null, domain_suggestions: [{id: "r", reason: "Refunds."}]}];
+  assert.equal(requests.filter(request => request.path.endsWith("summary/preview")).at(-1).body.reassess, undefined);
+  answers = [{token: "summary-second", prompt_chars: 10}, {current_summary: saved, proposal: saved, covered_turn: null, domain_suggestions: [{id: "r", reason: "Refunds."}]}];
   await summarySubmit.onclick();
   assert.equal(summarySubmit.textContent, "Generate again");
-  assert.match(text(context.dialog), /task assessment action/);
-  assert.equal(find("button", "Apply and reassess"), undefined);
+  assert.match(text(context.dialog), /No changes proposed/);
+  assert.equal(find("button", "Apply summary"), undefined);
   // Without a summary change, Edit domains saves the suggestions.
   assert.match(text(context.dialog), /Use Edit domains to save them/);
   assert.equal(find("input"), undefined);
 
-  context.updateSummaryDialog({id: "task", summary: saved, verdict: null, proposed_verdict: null}, () => {}, false);
+  context.updateSummaryDialog({id: "task", summary: saved}, () => {});
   const domainSubmit = find("button", "Generate proposal");
-  answers = [{token: "domains", reassess: false, prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, reassess: false, covered_turn: null, domain_suggestions: [{id: "r", reason: "Refunds."}]}];
+  answers = [{token: "domains", prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, covered_turn: null, domain_suggestions: [{id: "r", reason: "Refunds."}]}];
   await domainSubmit.onclick();
   assert.match(text(context.dialog), /Suggested domains/);
   find("input").checked = true;
@@ -3361,10 +3132,6 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 self.api("POST", f"records/{memory}/judge", body).status, 403
             )
             preview = self.api("GET", f"records/{memory}/judge").json()
-            task_body = {"task": "new", "confirmation": preview["confirmation"]}
-            self.assertEqual(self.api("POST", "tasks/judge", task_body).status, 403)
-
-            preview = self.api("GET", f"records/{memory}/judge").json()
             body = {"confirmation": preview["confirmation"]}
             reply = self.api("POST", f"records/{memory}/judge", body)
             self.assertEqual(reply.status, 200, reply.body)
@@ -3390,62 +3157,20 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertTrue(reply.json()["dismissed"])
         self.s.record_stop("nope", False)  # An unknown task is ignored.
 
-    def test_the_project_counts_the_tasks_without_a_verdict(self):
-        def pending() -> int:
-            return self.request("GET", "api/projects").json()[0]["pending_verdicts"]
-
-        self.assertEqual(pending(), 2)  # Two tasks without a verdict.
-        self.s.outcome("new", True, "Checks passed.")
-        self.assertEqual(pending(), 1)
-        self.s.propose_outcome("new", True, "Tests pass.")
-        self.s.propose_outcome("old", True, "Tests pass.")
-        self.assertEqual(pending(), 2)
-        self.s.dismiss_task("old", True)
-        self.assertEqual(pending(), 1)
-        self.s.record_stop("new", False)  # A chat-only task is dismissed.
-        self.assertEqual(pending(), 0)
-        self.s.dismiss_task("new", False)  # A restored task counts again.
-        self.assertEqual(pending(), 1)
-
-        # An older store has no dismissal tables and counts each proposal.
-        with sqlite3.connect(self.s.folder / STORE_FILE) as db:
-            db.executescript(
-                "DROP TABLE dismissed_tasks; DROP TABLE restored_tasks;"
-                " DROP TABLE task_stops;"
-            )
-        self.assertEqual(pending(), 2)
-
-    def test_an_assessment_shows_in_the_task_list(self):
-        self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
+    def test_tasks_omit_assessments(self) -> None:
         projects = self.request("GET", "api/projects").json()
-        self.assertEqual(projects[0]["pending_verdicts"], 2)  # "old" has no verdict.
-
-        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
-        self.assertEqual(
-            task["proposed_verdict"],
-            {
-                "success": True,
-                # A proposal saved without a reason, as an earlier version did.
-                "reason": None,
-                "evidence": "Tests pass.",
-                "check": ["make", "test"],
-                "status": "pending",
-                "stale": False,
-                "snapshot_unavailable": False,
-                "summary_revision": 0,
-                "turn_revision": 0,
-                "code_snapshot": self.s.assessment_context("new")["code_snapshot"],
-            },
-        )
-        self.assertIsNone(task["verdict"])
+        self.assertEqual(projects[0]["pending_verdicts"], 0)
+        tasks = self.api("GET", "tasks").json()
+        task = next(t for t in tasks if t["id"] == "new")
+        for field in ("proposed_verdict", "verdict_history", "verdict"):
+            self.assertNotIn(field, task)
 
     def test_metric_period_excludes_older_and_undated_deliveries(self) -> None:
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")
-        self.s.outcome("new", True, "Tests passed.")
         recent = self.api("GET", "metrics?days=7").json()
         self.assertEqual(recent["stats"][0]["id"], memory)
-        self.assertEqual(recent["stats"][0]["passed"], 1)
+        self.assertEqual(recent["stats"][0]["tasks"], 1)
         self.assertTrue(
             any(event["action"] == "delivery" for event in recent["activity"])
         )
@@ -3470,18 +3195,18 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
     def test_metrics(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")
-        self.s.outcome("new", True, "Tests passed.")
         reply = self.api("GET", "metrics")
         self.assertEqual(reply.status, 200)
         data = reply.json()
         self.assertEqual(data["report"]["tasks"]["total"], 2)
-        self.assertEqual(data["report"]["outcomes"]["judged"], 1)
+        self.assertNotIn("outcomes", data["report"])
         self.assertEqual(data["report"]["reminders"], {"sent": 0, "with_submission": 0})
         self.assertIn("hook_misses", data["report"]["retrieval"])
         self.assertEqual(data["report"], self.s.report())
         self.assertEqual(data["stats"], self.s.utility())
         row = next(s for s in data["stats"] if s["id"] == memory)
-        self.assertEqual((row["tasks"], row["passed"], row["pass_rate"]), (1, 1, 1.0))
+        self.assertEqual(row["tasks"], 1)
+        self.assertNotIn("pass_rate", row)
         self.assertTrue(data["benchmark_report"])
 
     def test_benchmark_report_runs_in_a_sandbox(self):

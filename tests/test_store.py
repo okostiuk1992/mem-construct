@@ -18,11 +18,7 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.agents.interface.hooks import context, hook
 from mem_construct.agents.infrastructure.install import install_repository
-from mem_construct.agents.interface.codex import (
-    host_uncached_tokens,
-    trace_uncached_tokens,
-    uncached_tokens,
-)
+from mem_construct.agents.interface.codex import uncached_tokens
 from mem_construct.memory.application.store import Store
 
 
@@ -114,31 +110,6 @@ class MemoryTests(ProjectFixture):
         self.record("Refund contract", "r")
         one = self.s.recall("new", "refund", "initial")
         self.assertEqual(one, Store(self.root).recall("new", "refund", "initial"))
-        self.s.outcome("new", False, "test")
-        self.s.outcome("new", True, "corrected")
-        self.assertTrue(self.s.one("SELECT success FROM outcomes")["success"])
-
-    def test_verdict_corrections_update_existing_and_undated_activity(self) -> None:
-        self.s.outcome("old", False, "Initial verdict")
-        self.s.db.executescript("""
-            DROP TRIGGER verdict_corrected;
-            CREATE TRIGGER verdict_updated AFTER UPDATE ON outcomes BEGIN
-                INSERT OR REPLACE INTO verdict_dates(outcome) VALUES(new.seq);
-            END;
-            DELETE FROM verdict_dates;
-        """)
-        self.s.close()
-        self.s = Store(self.root)
-        self.addCleanup(self.s.close)
-        self.assertIsNone(self.s.project_activity()[0]["created"])
-        self.s.outcome("old", True, "First correction")
-        self.assertIsNotNone(self.s.project_activity()[0]["created"])
-        with self.s.db:
-            self.s.db.execute("UPDATE verdict_dates SET created='2000-01-01'")
-        self.s.outcome("old", False, "Second correction")
-        (event,) = self.s.project_activity()
-        self.assertEqual(event["action"], "failed")
-        self.assertGreater(event["created"], "2000-01-01")
 
     def test_initial_coverage_and_budget(self):
         self.record("Refund shipping rule about packaging.", "r")
@@ -185,22 +156,7 @@ class MemoryTests(ProjectFixture):
         result = self.s.recall("joint", "Prepare a joint estimate.")
         self.assertEqual({r["id"] for r in result["records"]}, {ledger, carrier})
 
-    def test_outcomes_keep_costs_and_corrected_verdicts(self):
-        self.record("Refund handling.", "r")
-        self.s.start("cheap", "Fix refund", scopes=["r"])
-        self.s.recall("cheap", "refund", "initial")
-        self.s.outcome("cheap", True, "Independent result", 10)
-        self.s.outcome("cheap", False, "Corrected verdict")
-        self.assertEqual(
-            self.s.one("SELECT uncached FROM costs WHERE task='cheap'")["uncached"], 10
-        )
-        with self.assertRaises(ValueError):
-            self.s.outcome("cheap", True, "Bad meter", -1)
-        self.assertFalse(
-            self.s.one("SELECT success FROM outcomes WHERE task='cheap'")["success"]
-        )
-
-    def test_cli_check_example_and_meter(self):
+    def test_cli_check_example(self):
         mid = self.s.submit("old", "Refund amount.", "Contract", ["r"], "rule")["id"]
         prefix = [
             sys.executable,
@@ -240,38 +196,7 @@ class MemoryTests(ProjectFixture):
             capture_output=True,
             check=True,
         )
-        path = self.base / "usage.jsonl"
-        path.write_text(
-            "\n".join(
-                json.dumps(
-                    {
-                        "type": "turn.completed",
-                        "usage": {"input_tokens": 200, "cached_input_tokens": cached},
-                    }
-                )
-                for cached in [180, 140]
-            )
-        )
-        subprocess.run(
-            prefix
-            + [
-                "outcome",
-                "old",
-                "pass",
-                "Independent check passed.",
-                "--usage-jsonl",
-                str(path),
-            ],
-            capture_output=True,
-            check=True,
-        )
-        self.assertEqual(
-            self.s.one("SELECT uncached FROM costs WHERE task='old'")["uncached"], 80
-        )
         self.assertIsNone(uncached_tokens({"input_tokens": 200}))
-        path.write_text('{"type":"turn.completed","usage":{}}\n')
-        with self.assertRaises(ValueError):
-            trace_uncached_tokens(path)
 
     def test_unknown_scope_searches_the_project(self):
         self.record("Shipping credit uses a separate divisor.", "s")
@@ -435,7 +360,7 @@ class MemoryTests(ProjectFixture):
         del first["records"][0]["example"]
         self.s.db.execute("UPDATE events SET result=?", (json.dumps(first),))
         self.s.db.executescript(
-            "DROP TABLE examples; DROP TABLE costs; DROP TABLE host_turns;"
+            "DROP TABLE examples; DROP TABLE host_turns;"
         )
         reopened = Store(self.root)
         self.assertIsNone(reopened.inspect(mid)["example"])
@@ -449,150 +374,6 @@ class MemoryTests(ProjectFixture):
                     "UPDATE events SET action=?,result=?", (retired, json.dumps(saved))
                 )
             self.assertEqual(reopened.recall("new", "refund", "old-turn"), saved)
-
-    def test_host_cost_only_uses_completed_turns_in_this_task(self):
-        home = self.base / "codex"
-        log = home / "sessions" / "rollout.jsonl"
-        log.parent.mkdir(parents=True)
-        header = {"type": "session_meta", "payload": {"id": "sid"}}
-
-        def event(kind, **kwargs):
-            return {"type": "event_msg", "payload": {"type": kind, **kwargs}}
-
-        def cost(total, cached):
-            return event(
-                "token_count",
-                info={
-                    "total_token_usage": {
-                        "input_tokens": total,
-                        "cached_input_tokens": cached,
-                    }
-                },
-            )
-
-        rows = [
-            header,
-            event("task_started", turn_id="other"),
-            cost(100, 30),
-            event("task_complete", turn_id="other"),
-            event("task_started", turn_id="mine"),
-            cost(260, 130),
-            cost(260, 130),
-            event("task_complete", turn_id="mine"),
-            event("task_started", turn_id="cached"),
-            cost(300, 170),
-        ]
-        with patch.dict(os.environ, {"CODEX_HOME": str(home), "MEMORY_TASK": "meter"}):
-            for turn in ("mine", "cached"):
-                hook(
-                    {
-                        "session_id": "sid",
-                        "turn_id": turn,
-                        "cwd": str(self.root),
-                        "prompt": "Fix refund",
-                        "transcript_path": str(log),
-                    }
-                )
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-            rows.append(event("task_complete", turn_id="cached"))
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertEqual(host_uncached_tokens(self.s, "meter"), 60)
-            rows[-1] = event("turn_aborted", turn_id="cached")
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-            rows[-1] = event("task_complete", turn_id="cached")
-            rows[0] = {"type": "session_meta", "payload": {"id": "unrelated"}}
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-
-    def test_host_cost_reads_completed_claude_code_turns(self):
-        config = self.base / "claude"
-        log = config / "projects" / "repo" / "sid.jsonl"
-        log.parent.mkdir(parents=True)
-
-        def prompt(turn, **extra):
-            return {"type": "user", "sessionId": "sid", "promptId": turn, **extra}
-
-        def answer(message, stop, uncached, written=0, **extra):
-            usage = {
-                "input_tokens": uncached,
-                "cache_creation_input_tokens": written,
-                "cache_read_input_tokens": 900,
-            }
-            return {
-                "type": "assistant",
-                "sessionId": "sid",
-                "message": {"id": message, "stop_reason": stop, "usage": usage},
-                **extra,
-            }
-
-        rows = [
-            prompt("other"),
-            answer("m0", "end_turn", 500),
-            prompt("mine"),
-            # Claude Code writes one line for each content block of an answer.
-            answer("m1", "tool_use", 10, 30),
-            answer("m1", "tool_use", 10, 30),
-            answer("side", "end_turn", 700, isSidechain=True),
-            prompt("mine", sessionId="elsewhere"),
-            answer("m2", "end_turn", 5, sessionId="elsewhere"),
-            # A tool result repeats the prompt ID of its turn.
-            prompt("mine"),
-            answer("m3", "stop_sequence", 7),
-        ]
-        failed_request = answer("error", "stop_sequence", 0, isApiErrorMessage=True)
-        log.write_text("\n".join(map(json.dumps, rows)))
-        with patch.dict(
-            os.environ,
-            {
-                "CLAUDE_CONFIG_DIR": str(config),
-                "CLAUDE_PROJECT_DIR": str(self.root),
-                "MEMORY_TASK": "meter",
-            },
-        ):
-            hook(
-                {
-                    "session_id": "sid",
-                    "prompt_id": "mine",
-                    "cwd": str(self.root),
-                    "prompt": "Fix refund",
-                    "transcript_path": str(log),
-                },
-                host="claude",
-            )
-            self.assertEqual(host_uncached_tokens(self.s, "meter"), 47)
-
-            def total(extra):
-                log.write_text("\n".join(map(json.dumps, rows + extra)))
-                return host_uncached_tokens(self.s, "meter")
-
-            # A Stop hook can continue a turn. A failed continuation ends the turn.
-            self.assertIsNone(total([failed_request]))
-            self.assertEqual(total([failed_request, answer("m4", "end_turn", 3)]), 50)
-            # A replayed answer counts only in the turn that first wrote it.
-            self.assertEqual(total([prompt("mine"), answer("m0", "end_turn", 500)]), 47)
-            # An answer without usage makes the total unknown, not too low.
-            no_usage = answer("m5", "end_turn", 0)
-            del no_usage["message"]["usage"]
-            self.assertIsNone(total([no_usage]))
-
-            # A turn that stopped before its final answer has no known cost.
-            rows[-1] = answer("m3", "tool_use", 7)
-            log.write_text("\n".join(map(json.dumps, rows + [failed_request])))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-            rows[-1] = answer("m3", "end_turn", -1)
-            log.write_text("\n".join(map(json.dumps, rows)))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-
-            outside = self.base / "sid.jsonl"
-            outside.write_text(log.read_text())
-            self.s.db.execute("UPDATE host_turns SET transcript=?", (str(outside),))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
-            self.s.db.execute("UPDATE host_turns SET transcript=?", ("bad\x00path",))
-            self.assertIsNone(host_uncached_tokens(self.s, "meter"))
 
     def test_concurrent_submission_and_hook(self):
         def insert(i):
@@ -669,12 +450,13 @@ class ReportTests(ProjectFixture):
         self.assertEqual(report["tasks"]["from_hook"], 0)
         self.assertEqual(report["retrieval"]["hook_lookups"], 0)
         self.assertIsNone(report["records"]["acceptance_rate"])
-        self.assertEqual(report["outcomes"], {"judged": 0, "passed": 0, "failed": 0})
+        self.assertNotIn("outcomes", report)
+        self.assertNotIn("verdict_proposals", report)
         self.assertEqual(
             report["aliases"], {"pending": 0, "accepted": 0, "rejected": 0}
         )
 
-    def test_report_counts_hook_use_reviews_and_outcomes(self):
+    def test_report_counts_hook_use_and_reviews(self):
         delivered = self.record("Refunds need a reason code.", "r")
         self.record("Warehouse codes have four digits.", "s")
         rejected = self.s.submit("old", "A guess about refunds.", "Unchecked.", ["r"])[
@@ -691,7 +473,6 @@ class ReportTests(ProjectFixture):
         self.s.recall("sess", "refund reason")
         self.s.recall("sess", "refund code")
         self.s.recall("other", "readme")
-        self.s.outcome("sess", True, "The refund tests pass.")
         self.s.propose_aliases("other", "s", ["parcel"])
 
         report = json.loads(self.cli("report"))
@@ -753,7 +534,6 @@ class ReportTests(ProjectFixture):
             },
         )
         self.assertEqual(report["reminders"], {"sent": 0, "with_submission": 0})
-        self.assertEqual(report["outcomes"], {"judged": 1, "passed": 1, "failed": 0})
         self.assertEqual(
             report["aliases"], {"pending": 1, "accepted": 0, "rejected": 0}
         )
@@ -870,121 +650,6 @@ class ReportTests(ProjectFixture):
         recalled = {r["id"]: r["last_recalled"] for r in self.s.records()}
         self.assertTrue(recalled.pop(refund))
         self.assertEqual(set(recalled.values()), {None})
-
-    def test_cli_verdicts_record_the_claude_code_cost(self):
-        config = self.base / "claude"
-        log = config / "projects" / "repo" / "sid.jsonl"
-        log.parent.mkdir(parents=True)
-        usage = {"input_tokens": 40, "cache_creation_input_tokens": 2}
-        rows = []
-        for task in "abcd":
-            message = {"id": task, "stop_reason": "end_turn", "usage": usage}
-            rows.append({"type": "user", "sessionId": "sid", "promptId": task})
-            rows.append({"type": "assistant", "sessionId": "sid", "message": message})
-            self.s.start(task, "Fix the refund export.")
-            self.s.record_host_turn(task, "sid", task, str(log))
-        log.write_text("\n".join(map(json.dumps, rows)))
-
-        def cost(task: str) -> int | None:
-            row = self.s.db.execute(
-                "SELECT uncached FROM costs WHERE task=?", (task,)
-            ).fetchone()
-            return row and row["uncached"]
-
-        for task in "abc":
-            self.s.propose_outcome(task, True, "Tests pass.")
-        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
-            self.cli("verdicts", "confirm", "a")
-            self.assertEqual(cost("a"), 42)
-            # A rejected proposal records no cost. A changed verdict records it.
-            self.cli("verdicts", "reject", "b")
-            self.assertIsNone(cost("b"))
-            self.cli("verdicts", "change", "c", "It fails.")
-            self.assertEqual(cost("c"), 42)
-            # Without a usage argument, outcome reads the host transcript.
-            self.cli("outcome", "d", "pass", "Tests pass.")
-            self.assertEqual(cost("d"), 42)
-            # A corrected verdict replaces the cost. An unknown total keeps it.
-            with self.s.db:
-                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='d'")
-            self.cli("outcome", "d", "fail", "A bug.")
-            self.assertEqual(cost("d"), 42)
-            with self.s.db:
-                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='d'")
-            log.unlink()
-            self.cli("outcome", "d", "fail", "A bug.")
-            self.assertEqual(cost("d"), 1)
-
-    def test_a_confirmation_refuses_a_replaced_proposal(self) -> None:
-        self.s.start("a", "Fix the refund export.")
-        self.s.propose_outcome("a", True, "Tests passed.")
-
-        def proposal() -> object:
-            return next(t for t in self.s.task_list() if t["id"] == "a")[
-                "proposed_verdict"
-            ]
-
-        original = proposal()
-        self.s.propose_outcome("a", False, "The export failed.")
-        with self.assertRaisesRegex(ValueError, "proposal changed"):
-            self.s.decide_verdict(
-                "a", "confirm", None, None, expected_proposal=original
-            )
-        self.assertEqual(self.s.report()["outcomes"]["failed"], 0)
-        self.s.decide_verdict("a", "confirm", None, None, expected_proposal=proposal())
-        self.assertEqual(self.s.report()["outcomes"]["failed"], 1)
-
-    def test_proposed_verdicts_count_only_after_a_decision(self):
-        for task in ("a", "b", "c"):
-            self.s.start(task, "refund")
-        self.s.propose_outcome("a", True, "Tests pass.", ["make", "test"])
-        # The agent can replace its proposal until the user decides.
-        self.s.propose_outcome("a", False, "One test fails.")
-        self.s.propose_outcome("b", True, "Looks done.")
-        self.s.propose_outcome("c", True, "Looks done.")
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
-        self.assertEqual(
-            [(p["task"], p["success"], p["check"]) for p in self.s.verdict_proposals()],
-            [("a", False, None), ("b", True, None), ("c", True, None)],
-        )
-
-        self.assertEqual(
-            json.loads(self.cli("verdicts", "confirm", "a"))["success"], False
-        )
-        self.s.decide_verdict("b", "change", "The export still fails.")
-        self.s.decide_verdict("c", "reject")
-        outcomes = dict(
-            self.s.db.execute("SELECT task,success FROM outcomes").fetchall()
-        )
-        self.assertEqual(outcomes, {"a": 0, "b": 0})
-        self.assertEqual(
-            self.s.one("SELECT evidence FROM outcomes WHERE task='a'")["evidence"],
-            "One test fails.",
-        )
-        self.assertEqual(
-            self.s.report()["verdict_proposals"],
-            {
-                "pending": 0,
-                "confirmed": 1,
-                "changed": 1,
-                "rejected": 1,
-                "agreement_rate": 0.333,
-            },
-        )
-        self.assertEqual(json.loads(self.cli("verdicts", "list")), [])
-
-        with self.assertRaisesRegex(ValueError, "already decided"):
-            self.s.propose_outcome("a", True, "Fixed now.")
-        with self.assertRaisesRegex(ValueError, "no pending proposed verdict"):
-            self.s.decide_verdict("a", "confirm")
-        with self.assertRaisesRegex(ValueError, "does not exist"):
-            self.s.propose_outcome("nope", True, "Done.")
-        self.s.start("d", "refund")
-        self.s.propose_outcome("d", True, "Done.")
-        with self.assertRaisesRegex(ValueError, "evidence for the changed verdict"):
-            self.s.decide_verdict("d", "change")
-        with self.assertRaisesRegex(ValueError, "check command"):
-            self.s.propose_outcome("d", True, "Done.", [])
 
     def test_report_counts_a_shared_turn_once(self):
         with patch.dict(os.environ, {"MEMORY_TASK": "bench"}):

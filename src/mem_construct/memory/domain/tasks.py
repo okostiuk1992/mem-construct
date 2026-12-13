@@ -1,6 +1,6 @@
 """Define task summaries and assessment snapshots."""
 
-from typing import Literal, NotRequired, TypedDict
+from typing import Literal, TypedDict
 
 
 TASK_SUMMARY_MAX_CHARS = 24_000
@@ -27,12 +27,9 @@ class TaskSummary(TaskSummaryContent):
 
 
 class AssessmentContext(TypedDict):
-    worktree_root: NotRequired[str]
     summary_revision: int
     code_snapshot: str
     turn_revision: int
-    # The snapshot without the domain catalog. A catalog edit does not make a verdict stale.
-    code_snapshot_without_catalog: NotRequired[str]
 
 
 # The summary_drafts status check allows the same values.
@@ -85,27 +82,3 @@ class Milestone(AssessmentContext):
     title: str
     evidence: str
     status: str
-
-
-class VerdictHistoryItem(TypedDict):
-    seq: int
-    task: str
-    success: bool
-    evidence: str
-    check: list[str] | None
-    status: str
-    decision_evidence: str | None
-    summary_revision: int | None
-    code_snapshot: str | None
-    turn_revision: int | None
-    root: str | None
-    # None for an assessment from an earlier version, which had no reason.
-    reason: str | None
-
-
-def check_uncached_tokens(uncached_tokens: int | None) -> None:
-    """Refuse a task cost that is not a nonnegative integer. None means unknown."""
-    if uncached_tokens is not None and (
-        type(uncached_tokens) is not int or uncached_tokens < 0
-    ):
-        raise ValueError("Uncached input tokens must be a nonnegative integer.")

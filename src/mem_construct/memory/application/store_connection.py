@@ -28,7 +28,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_review_turns,
     migrate_task_summaries,
     migrate_judge_reasons,
-    migrate_verdict_contexts,
+    remove_task_verdicts,
     migrate_review_versions,
     migrate_record_revisions,
     migrate_record_duplicates,
@@ -95,7 +95,7 @@ class StoreConnection:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        migrate_verdict_contexts(self.db)
+        remove_task_verdicts(self.db)
         migrate_summary_pushes(self.db)
         migrate_summary_drafts(self.db)
         migrate_task_domains(self.db)

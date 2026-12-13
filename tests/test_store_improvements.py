@@ -76,25 +76,19 @@ class StoreImprovementTests(ProjectFixture):
         with self.assertRaises(ValueError):
             self.s.submit("old", "x", "y", ["r"], "anecdote")
 
-    def test_utility_ignores_searches_after_the_verdict(self):
+    def test_utility_counts_distinct_tasks_including_follow_up_searches(self) -> None:
         used = self.record("Refund deadline is 30 days.", "r")
         late = self.record("Shipping cutoff is noon.", "s")
-        for task, passed in (("t1", True), ("t2", False)):
+        for task in ("t1", "t2"):
             self.s.start(task, "Fix a refund")
             self.s.recall(task, "refund deadline")
-            self.s.outcome(task, passed, "Independent check.")
         self.s.recall("t1", "shipping cutoff")
         self.s.start("t3", "Fix a refund")
         self.s.recall("t3", "refund deadline")
         stats = {r["id"]: r for r in self.s.utility()}
-        self.assertEqual(
-            {
-                k: stats[used][k]
-                for k in ("tasks", "passed", "failed", "unjudged", "pass_rate")
-            },
-            {"tasks": 3, "passed": 1, "failed": 1, "unjudged": 1, "pass_rate": 0.5},
-        )
-        self.assertEqual((stats[late]["tasks"], stats[late]["pass_rate"]), (0, None))
+        self.assertEqual(stats[used]["tasks"], 3)
+        self.assertEqual(stats[late]["tasks"], 1)
+        self.assertNotIn("pass_rate", stats[used])
         out = self.cli("stats")
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(len(json.loads(out.stdout)), 2)

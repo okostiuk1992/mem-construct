@@ -99,7 +99,7 @@
         <rect class="d-box" x="200" y="360" width="560" height="80" rx="6"/>
         <text class="d-t" x="216" y="386">Store · ~/.local/state/mem-construct/&lt;repository&gt;/store.sqlite3</text>
         <text class="d-s" x="216" y="408">Records, examples and checks · FTS5 index · sqlite-vec vectors</text>
-        <text class="d-s" x="216" y="426">Tasks, events, outcomes · settings.json beside it</text>
+        <text class="d-s" x="216" y="426">Tasks, events, summaries · settings.json beside it</text>
         <path class="d-line" d="M760 400 H870 V216" marker-end="url(#ah)"/>
         <text class="d-s" x="776" y="394">index vectors</text>
 
@@ -141,7 +141,6 @@
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the default, the stop hook keeps the agent working once when the task changed or committed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
       <li><div><h3>A person or a check opens the gate</h3><p><code>memc review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
-      <li><div><h3>The verdict records the result</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The verdict adds the task to the pass rate of each memory that the task received. It changes no lookup.</p></div></li>
     </ol>
   </section>
 
@@ -270,7 +269,7 @@
       <table>
         <thead><tr><th>Part</th><th>Module</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>Store</td><td><code>memory/application/store*.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, and outcomes. Only the store uses the database.</td></tr>
+          <tr><td>Store</td><td><code>memory/application/store*.py</code></td><td>Manages verification and storage for tasks, records, examples, checks, and events. Only the store uses the database.</td></tr>
           <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
           <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
           <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The score margin that selects the records of a lookup.</td></tr>

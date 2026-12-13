@@ -11,7 +11,7 @@ from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 from test_task_tools import SUMMARY
 
-from mem_construct.agents.application.judge_verdict import JUDGE_PROMPT_MAX_CHARS
+from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
 from mem_construct.agents.application.summarize_task import (
     SUMMARY_WORKTREES_MAX_CHARS,
     draft_summary,
@@ -37,8 +37,7 @@ class SummaryGenerationTests(ProjectFixture):
         self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
         self.judge = JudgeAgent("codex", str(self.codex))
 
-    def test_generation_accepts_pending_verdict_and_does_not_save(self):
-        self.s.propose_outcome("new", False, "The visual check remains.")
+    def test_generation_does_not_save_the_proposal(self) -> None:
         prepared = prepare_summary(
             self.s, "new", "I checked the new UI in Chrome. No issues."
         )
@@ -53,10 +52,6 @@ class SummaryGenerationTests(ProjectFixture):
             proposal = run_summary_generation(self.judge, prepared.prompt)
         self.assertEqual(proposal, answer)
         self.assertIsNone(self.s.task_summary("new"))
-        self.assertEqual(
-            self.s.verdict_proposals()[0]["evidence"], "The visual check remains."
-        )
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
         call = json.loads(self.log.read_text())
         self.assertIn("user-reported evidence", call["prompt"])
         self.assertIn("No issues.", call["prompt"])

@@ -74,7 +74,6 @@ class CompanionTests(ProjectFixture):
         self.s.submit("old", "A separate memory.", "Evidence.", ["s"])
         self.s.record_host_turn("new", "sid", "two", None, agent="codex")
         self.s.recall("new", "charge", "first")
-        self.s.outcome("new", True, "The tests passed.")
         project = self.link.exchange(self.request)["projects"][self.digest]
         self.assertEqual(
             project["indicators"]["codex:sid"],
@@ -83,9 +82,9 @@ class CompanionTests(ProjectFixture):
                 created=2,
                 verified=1,
                 candidates=1,
-                passed=1,
+                passed=0,
                 failed=0,
-                unjudged=1,
+                unjudged=2,
             ),
         )
         self.assertNotIn("Round the charge", json.dumps(project))
@@ -130,10 +129,6 @@ class CompanionTests(ProjectFixture):
             return self.link.exchange(self.request)["projects"][self.digest]["usage"][0]
 
         self.assertIsNone(report()["pass_rate"])
-        self.s.outcome("old", True, "The tests passed.")
-        self.assertEqual(report()["pass_rate"], 100)
-        self.s.outcome("new", False, "The tests failed.")
-        self.assertEqual(report()["pass_rate"], 50)
         self.assertEqual(report()["tokens"], 1234)
         self.assertEqual(report()["sessions"], 1)
 
@@ -147,10 +142,6 @@ class CompanionTests(ProjectFixture):
             self.link.routes[link], self.digest + "/review?record=" + str(mid)
         )
         self.assertEqual(project["verdicts"]["old"], "unjudged")
-        self.s.outcome("old", True, "The tests passed.")
-        updated = self.link.exchange(self.request)["projects"][self.digest]
-        self.assertEqual(updated["review"], project["review"])
-        self.assertEqual(updated["verdicts"]["old"], "pass")
         self.s.edit(mid, "verify", "Confirmed.")
         self.assertEqual(
             self.link.exchange(self.request)["projects"][self.digest]["review"]["old"],
@@ -217,12 +208,11 @@ class CompanionTests(ProjectFixture):
 
     def test_usage_keeps_a_child_from_another_repository(self) -> None:
         self.row.update(parent="claude:other", tokens=19)
-        self.s.outcome("old", True, "The tests passed.")
         usage = self.link.exchange(self.request)["projects"][self.digest]["usage"]
         self.assertEqual(len(usage), 1)
         self.assertEqual(
             (usage[0]["agent"], usage[0]["tokens"], usage[0]["pass_rate"]),
-            ("codex", 19, 100),
+            ("codex", 19, None),
         )
 
     def test_browser_link_expires_and_can_only_be_used_once(self) -> None:

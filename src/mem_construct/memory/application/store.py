@@ -1,6 +1,6 @@
 """Run the use cases of the memory context.
 
-Store owns the transactions and the SQLite persistence of records, tasks, lookups, and verdicts.
+Store owns the transactions and the SQLite persistence of records, tasks, and lookups.
 """
 
 import copy
@@ -44,7 +44,7 @@ from mem_construct.memory.application.store_connection import (
     pack,
 )
 from mem_construct.memory.application.store_tasks import MODE
-from mem_construct.memory.application.store_verdicts import VerdictStore
+from mem_construct.memory.application.store_evidence import EvidenceStore
 
 
 # Each lookup with candidates picks up to three records. It keeps the records within
@@ -164,7 +164,7 @@ class RecallPreview(TypedDict):
     action: str
 
 
-class Store(VerdictStore):
+class Store(EvidenceStore):
     def _shares_informative_word(self, query: str) -> bool:
         """Whether an informative query word occurs in an active record or its example.
 

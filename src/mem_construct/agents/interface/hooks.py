@@ -105,14 +105,10 @@ def submit_reminder(task: str) -> str:
 
 
 def review_summary_request(task: str) -> str:
-    """Ask for a summary of the new or revised change set.
-
-    The judge agent assesses the review later, when the user asks for it.
-    """
+    """Ask for a summary of the new or revised change set."""
     return (
         f"Before you stop, update the summary for task {task} with the changes from this review. "
-        "Give the tests or commands that you ran and their results. Do not judge whether "
-        "the task succeeded. The user asks for that assessment."
+        "Give the tests or commands that you ran and their results."
     )
 
 
@@ -397,7 +393,7 @@ def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
     worked = store.has_task_commits(task) or store.has_task_changes(
         task, payload["session_id"], content
     )
-    # A task that never changes or commits files is a chat. It needs no verdict.
+    # A task that never changes or commits files is a chat.
     store.record_stop(task, worked)
     if not worked:
         return None
@@ -447,7 +443,7 @@ def antigravity_prompt_request(request: dict) -> HookRequest | None:
         raise ValueError("The hook request needs invocationNum and initialNumSteps.")
     if call != 0:
         return None
-    # The transcript has no format that a verdict can read.
+    # The transcript reader does not support this format.
     return parse_hook_request(
         {
             "cwd": request.get("cwd"),

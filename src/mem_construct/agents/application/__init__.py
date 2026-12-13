@@ -1,1 +1,1 @@
-"""Use cases that agents run for the user, such as a verdict proposal on request."""
+"""Use cases for memory reviews, summaries, and domain suggestions."""

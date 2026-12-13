@@ -2667,7 +2667,7 @@ async function aliasesView() {
   return section;
 }
 
-// Tasks and their assessments.
+// Tasks.
 
 // One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
 const BULK_DELETE_MAX = 500;
@@ -2678,10 +2678,6 @@ const REVALIDATE_MAX = 20;
 function paintKeepingFocus(paint, id) {
   paint();
   document.getElementById(id)?.focus();
-}
-
-function assessmentTag(assessment) {
-  return assessment.success ? tag("pass", "active") : tag("fail", "forgotten");
 }
 
 const taskSelections = new Map();
@@ -2703,14 +2699,10 @@ function inRange(date, days) {
   return Boolean(date) && Date.parse(date.replace(" ", "T") + "Z") >= Date.now() - Number(days) * 86400000;
 }
 
-function assessmentHelp() {
+function taskHelp() {
   const list = (...items) => h("ul", {}, items.map(item => h("li", {}, item)));
   return [
-    h("p", {}, "A task is one chat. This page shows its summary, its domains, its memories, and its assessments."),
-    h("p", {}, h("strong", {}, "What an assessment is")),
-    list("The judge agent reads the task evidence. It says whether the task reached its goal, and why.",
-      "An assessment records no verdict. It changes no lookup and no memory.",
-      "An assessment becomes stale when the task changes after it. Request a new one."),
+    h("p", {}, "A task is one chat. You can review its summary, domains, milestones, and memories here."),
     h("p", {}, h("strong", {}, "Dismissed tasks")),
     list("Dismiss a task that was only a question. You can restore it from Dismissed.",
       "Delete permanently removes a dismissed task."),
@@ -2719,7 +2711,7 @@ function assessmentHelp() {
 
 async function tasksView(linkedTask) {
   const run = state.renderCount;
-  const section = h("section", {}, pageIntro(h("h1", {}, "Tasks"), "How assessments work", assessmentHelp()));
+  const section = h("section", {}, pageIntro(h("h1", {}, "Tasks"), "How to review tasks", taskHelp()));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
@@ -2858,28 +2850,10 @@ async function tasksView(linkedTask) {
   return section;
 }
 
-// The current assessment of the judge agent, or null.
-function pendingProposal(task) {
-  const proposal = task.proposed_verdict;
-  return proposal && proposal.status === "pending" ? proposal : null;
-}
-
-function verdictName(verdict) {
-  return verdict.success ? "pass" : "fail";
-}
-
-function taskQuickActions(task, proposal, reload, readyDraft) {
-  if (task.dismissed) { return null; }
-  if (proposal) {
-    return h("div", { class: "task-proposal" },
-      h("p", {}, proposal.reason || proposal.evidence),
-      proposal.stale || !proposal.check ? null
-        : h("p", {}, "Check: ", h("code", { class: "command" }, shellLine(proposal.check))));
-  }
-  // The store accepts no new assessment for a task with a recorded verdict.
-  if (readyDraft || task.verdict) { return null; }
+function taskQuickActions(task, reload, readyDraft) {
+  if (task.dismissed || readyDraft) { return null; }
   const actions = { class: "row-meta task-quick", onclick: event => event.stopPropagation() };
-  return h("div", actions, judgeAction(task, reload), dismissButton(task, reload));
+  return h("div", actions, dismissButton(task, reload));
 }
 
 function hasReadyDraft(task) {
@@ -2930,11 +2904,8 @@ function taskBulkActions(tasks, selection, reload, outcome) {
     onclick: event => act(event.currentTarget, () =>
       withTaskSelection(digest, () => taskBulkDialog(digest, label, items, action, run))),
   }, `${label} (${items.length})…`);
-  const assessable = tasks.filter(task => !task.verdict && !task.proposed_verdict?.snapshot_unavailable
-    && (!pendingProposal(task) || task.proposed_verdict.stale));
   return [
     button("Apply drafts", tasks.filter(hasReadyDraft), "draft"),
-    button("Request assessments", assessable, "judge"),
     button("Accept domains", tasks.filter(task => task.domain_review?.status === "differs"), "domains"),
     button("Dismiss selected", tasks, "dismiss"),
   ];
@@ -2952,23 +2923,9 @@ function domainGroups(tasks) {
   return [...groups.values()].sort((a, b) => b.tasks.length - a.tasks.length);
 }
 
-async function taskBulkDialog(digest, label, tasks, action, run) {
+function taskBulkDialog(digest, label, tasks, action, run) {
   const page = state.renderCount;
   const leftPage = () => state.digest !== digest || state.renderCount !== page;
-  const previews = new Map();
-  const problems = [];
-  if (action === "judge") {
-    say("Preparing assessment previews…");
-    for (const task of tasks) {
-      if (leftPage()) { return; }
-      try {
-        previews.set(task.id, await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`, undefined, digest));
-      } catch (error) {
-        problems.push(h("li", {}, TASK_DOMAINS.title(task), " — ", error.message));
-      }
-    }
-    tasks = tasks.filter(task => previews.has(task.id));
-  }
   if (leftPage()) { return; }
   const title = h("h2", { id: "bulk-title" }, label);
   const review = h("div", { class: "bulk-review" });
@@ -2980,14 +2937,12 @@ async function taskBulkDialog(digest, label, tasks, action, run) {
     groups.map(({ ids, tasks }, index) => h("option", { value: String(index) },
       `${ids.map(domainName).join(", ") || "Unclassified"} (${tasks.length})`))) : null;
   const intro = {
-    dismiss: "You can restore these tasks from Dismissed. Their memories and assessments stay unchanged.",
+    dismiss: "You can restore these tasks from Dismissed. Their memories and summaries stay unchanged.",
     draft: "Review the summary changes. Applying these drafts keeps the current domains.",
     domains: "Review the differences. Each selected task will use the same suggested domains.",
-    judge: "Each command runs once in a new temporary folder. The provider receives the task summary, first query, commits, and transcript. Transcripts can contain sensitive data. An assessment records no verdict.",
   };
   const dialog = h("dialog", { class: "delete-task-dialog summary-dialog", "aria-labelledby": "bulk-title" },
     h("div", { class: "dialog-body" }, title, h("p", {}, intro[action]),
-      problems.length ? [h("h3", {}, "Unavailable assessments"), h("ul", {}, problems)] : null,
       group, review),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, confirm)));
 
@@ -3015,10 +2970,6 @@ async function taskBulkDialog(digest, label, tasks, action, run) {
           suggestions.length ? h("ul", {}, suggestions.map(item => h("li", {}, domainName(item.id), " — ", item.reason)))
             : h("p", {}, "This removes all current domains."),
         ];
-      } else if (action === "judge") {
-        const preview = previews.get(task.id);
-        detail = [h("p", {}, `${preview.agent} · ${preview.prompt_chars} characters`),
-          h("code", { class: "command" }, shellLine(preview.command))];
       }
       return { task, box, node: h("section", { class: "card inset" }, heading, detail) };
     });
@@ -3035,19 +2986,14 @@ async function taskBulkDialog(digest, label, tasks, action, run) {
     confirm.disabled = true;
     dialog.close();
     return act(confirm, () => withTaskSelection(digest, () =>
-      run(label, items, () => executeTaskSelection(digest, action, items, previews))));
+      run(label, items, () => executeTaskSelection(digest, action, items))));
   };
   document.body.append(dialog);
   dialog.showModal();
   cancel.focus();
 }
 
-async function executeTaskSelection(digest, action, items, previews) {
-  if (action === "judge") {
-    const confirmations = Object.fromEntries(items.map(task => [task.id, previews.get(task.id).confirmation]));
-    const errors = await projectApi("tasks/judge-many", { body: { tasks: items.map(task => task.id), confirmations } }, digest);
-    return new Map(Object.entries(errors));
-  }
+async function executeTaskSelection(digest, action, items) {
   const errors = new Map();
   for (const task of items) {
     try {
@@ -3069,9 +3015,8 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
-    const proposal = pendingProposal(task);
     const readyDraft = hasReadyDraft(task);
-    const label = readyDraft ? "Review draft" : proposal ? "Show assessment" : "Show details";
+    const label = readyDraft ? "Review draft" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
@@ -3109,11 +3054,10 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
         },
       }, "Edit domains")),
       revalidationResult(TASK_DOMAINS, task, reload)),
-    h("td", { "data-label": "Assessment" }, h("span", { class: "tags" },
-      proposal ? tag(proposal.stale ? "Stale assessment" : `Assessed ${verdictName(proposal)}`, "candidate") : null,
+    h("td", { "data-label": "Status" }, h("span", { class: "tags" },
       readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
-      isOpen ? null : taskQuickActions(task, proposal, reload, readyDraft)));
+      isOpen ? null : taskQuickActions(task, reload, readyDraft)));
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
@@ -3123,7 +3067,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      ["Task", "Domains", "Assessment"].map((t) => h("th", { scope: "col" }, t)))),
+      ["Task", "Domains", "Status"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }
 
@@ -3449,22 +3393,15 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
 }
 
 function taskDetail(task, reload, taskMemories = producedMemories) {
-  const proposal = pendingProposal(task);
-  const history = assessmentHistory(task);
-  const assess = proposal ? null : judgeAction(task, reload);
   return h("div", { class: "detail-content" },
     h("div", {}, copyButton("task ID", task.id)),
     sessionSlot(task.id, true),
     taskSummary(task),
     summaryDraft(task, reload),
     taskActions(task, reload),
-    assessmentRecovery(task, reload),
-    proposal || !history ? taskAssessment(task) : null,
-    assess ? h("div", { class: "actions" }, assess) : null,
     taskMemories(task.id),
-    history,
     task.milestones?.length ? h("details", { class: "section-disclosure" },
-      h("summary", {}, `Milestone assessments (${task.milestones.length})`), taskMilestones(task)) : null,
+      h("summary", {}, `Milestones (${task.milestones.length})`), taskMilestones(task)) : null,
     h("details", { class: "section-disclosure" }, h("summary", {}, "Task metadata"),
       h("div", { class: "disclosure-body" }, facts([
         ["ID", h("code", {}, task.id)],
@@ -3473,7 +3410,6 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
         task.first_query ? ["First query", task.first_query] : null,
         ["Lookups", task.lookups],
         ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
-        task.verdict ? ["Recorded verdict", `${verdictName(task.verdict)} · ${task.verdict.evidence}`] : null,
         task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
       ]))),
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
@@ -3691,15 +3627,9 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }
 
-// The actions on the task as a whole. A recorded verdict or a lost assessment
-// worktree blocks a reassessment, not a summary update.
 function taskActions(task, reload) {
-  const blocked = task.verdict ? "This task has a recorded verdict. You can update its summary only."
-    : task.proposed_verdict?.snapshot_unavailable ? "Restore the assessment worktree before requesting reassessment." : null;
   return h("div", { class: "actions" },
-    h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload, false) }, "Update summary"),
-    h("button", { type: "button", disabled: Boolean(blocked), onclick: () => updateSummaryDialog(task, reload, true) }, "Update and reassess"),
-    blocked ? h("span", { class: "muted" }, blocked) : null,
+    h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary"),
     h("span", { class: "spacer" }), dismissButton(task, reload));
 }
 
@@ -3725,7 +3655,7 @@ function dismissButton(task, reload) {
   }, task.dismissed ? "Restore" : "Dismiss task");
 }
 
-function updateSummaryDialog(task, reload, reassess) {
+function updateSummaryDialog(task, reload) {
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
   context.input.maxLength = 8000;
   const status = h("p", { role: "status", "aria-live": "polite" });
@@ -3736,7 +3666,7 @@ function updateSummaryDialog(task, reload, reassess) {
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
   const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, reassess ? "Update summary and reassess" : "Update task summary"),
+    h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, "Update task summary"),
       h("p", {}, `${state.judge} proposes a summary and its catalog domains from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
       context.label,
       comparison, domains, status, h("div", { class: "actions" }, cancel, submit)));
@@ -3763,11 +3693,11 @@ function updateSummaryDialog(task, reload, reassess) {
       if (!generated) {
         if (!token) {
           const preview = await projectApi("tasks/summary/preview", { body: {
-            task: task.id, additional_context: context.input.value, reassess,
+            task: task.id, additional_context: context.input.value,
           } });
           const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of task evidence and context. `
             + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
-            + (preview.reassess ? `After you apply the summary, a second ${state.judge} run assesses the task. The assessment records no verdict.` : "The generated summary waits for your review and Apply.");
+            + "Review the proposed summary before you apply it.";
           if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
             status.textContent = "Generation was cancelled. Nothing was saved.";
             return;
@@ -3784,18 +3714,14 @@ function updateSummaryDialog(task, reload, reassess) {
         suggested = result.domain_suggestions.map(({ id }) => id);
         if (difference.changed) {
           generated = true;
-          submit.textContent = result.reassess ? "Apply and reassess" : "Apply summary";
-          status.textContent = "Review the changed fields. Apply saves the proposal; Cancel leaves the summary unchanged.";
+          submit.textContent = "Apply summary";
+          status.textContent = "Review the changed fields. Apply saves the proposal. Cancel leaves the summary unchanged.";
         } else {
           resetProposal();
-          status.textContent = result.reassess
-            ? pendingProposal(task) && !task.proposed_verdict.stale
-              ? "No changes proposed. The existing assessment is unchanged. Cancel to read it in the task."
-              : "No changes proposed. Cancel and use the task assessment action to request an assessment."
-            : "No changes proposed. Update the context and generate again, or cancel without changing the summary.";
+          status.textContent = "No changes proposed. Update the context and generate again, or cancel without changing the summary.";
         }
       } else {
-        const result = await projectApi("tasks/summary/apply", { body: { task: task.id, token } });
+        await projectApi("tasks/summary/apply", { body: { task: task.id, token } });
         // The summary is saved first, so a domain failure leaves it applied.
         let domainError = null;
         if (saveDomains.checked && suggested.length) {
@@ -3810,9 +3736,7 @@ function updateSummaryDialog(task, reload, reassess) {
         submit.textContent = "Close";
         status.textContent = domainError
           ? `The summary was saved, but the domains were not: ${domainError} Use Edit domains to save them.`
-          : result.reassessment_error
-          ? `The summary was saved, but reassessment failed: ${result.reassessment_error}. Close this dialog to retry assessment from the task.`
-          : reassess ? "The summary was saved. Read the assessment in the task." : "The summary was saved.";
+          : "The summary was saved.";
         reload();
         refreshChrome();
       }
@@ -3856,97 +3780,6 @@ function taskMilestones(task) {
       h("p", {}, milestone.evidence),
       h("small", { class: "muted" }, `Summary revision ${milestone.summary_revision} · Snapshot `,
         h("code", { title: milestone.code_snapshot }, milestone.code_snapshot.slice(0, 12))))));
-}
-
-function assessmentHistory(task) {
-  if (!task.verdict_history?.length) {
-    return null;
-  }
-  return h("details", {},
-    h("summary", {}, `Assessment history (${task.verdict_history.length})`),
-    h("ol", {}, task.verdict_history.map((assessment) => h("li", {},
-      h("p", {}, tag(assessment.status), ` Assessed ${verdictName(assessment)}`),
-      facts([
-        assessment.reason ? ["Reason", assessment.reason] : null,
-        ["Assessment evidence", assessment.evidence],
-        assessment.check ? ["Check", h("code", {}, shellLine(assessment.check))] : null,
-        assessment.decision_evidence ? ["Decision evidence", assessment.decision_evidence] : null,
-        ["Scope", assessment.code_snapshot
-          ? h("span", {}, `Summary revision ${assessment.summary_revision} · Turn revision ${assessment.turn_revision} · Snapshot `,
-            h("code", { title: assessment.code_snapshot }, assessment.code_snapshot.slice(0, 12)))
-          : "This older assessment has no recorded snapshot."],
-      ])))));
-}
-
-// A stale assessment or a lost worktree needs a new run.
-function assessmentRecovery(task, reload) {
-  const proposal = pendingProposal(task);
-  // A recorded verdict blocks a new assessment. The task actions explain it.
-  if (!proposal?.stale || task.verdict) { return null; }
-  const unavailable = proposal.snapshot_unavailable;
-  return h("div", { class: "assessment-recovery" },
-    h("h3", {}, unavailable ? "Assessment worktree unavailable" : "The assessment is out of date"),
-    h("p", {}, unavailable
-      ? "MemConstruct cannot open the worktree used for the assessment."
-      : "The task changed after the assessment."),
-    unavailable ? h("p", {}, "Restore the worktree and refresh this page to reassess the task.")
-      : h("div", { class: "actions" }, judgeAction(task, reload)));
-}
-
-// The judge agent assesses a task on request. An assessment records no verdict.
-function judgeAction(task, reload) {
-  const proposal = pendingProposal(task);
-  if (task.verdict || (proposal && !proposal.stale)) {
-    return null;
-  }
-  const snapshotUnavailable = Boolean(task.proposed_verdict?.snapshot_unavailable);
-  const request = (event) => act(event.currentTarget, async () => {
-    const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
-    const effect = `${state.judge} reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
-      + `Your ${state.judge} provider receives that text, and the transcript can hold sensitive data. `
-      + `${state.judge} runs read-only in an empty temporary folder. Its assessment records no verdict and changes no lookup. `
-      + `If the evidence shows neither the result nor a defect, ${state.judge} saves no assessment.`;
-    if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
-      say(`${state.judge} did not run.`);
-      return;
-    }
-    say(`${state.judge} assesses the task. This can take a few minutes.`);
-    await projectApi("tasks/judge", { body: { task: task.id, confirmation: preview.confirmation } });
-    say(`${state.judge} assessed task ${task.id.slice(0, 8)}. Read the assessment below.`);
-    refreshChrome();
-    reload();
-  });
-  if (proposal?.stale) {
-    return h("button", { type: "button", class: "primary", onclick: request }, `Reassess with ${state.judge}`);
-  }
-  return [
-    h("button", { type: "button", class: "primary", disabled: snapshotUnavailable, onclick: request }, `Assess with ${state.judge}`),
-    snapshotUnavailable ? h("span", { class: "muted" }, "Restore the assessment worktree and refresh this page to request a new assessment.") : null,
-  ];
-}
-
-// The latest assessment of the judge agent. It records no verdict.
-function taskAssessment(task) {
-  const proposal = task.proposed_verdict;
-  if (!proposal) return null;
-  const pending = proposal.status === "pending";
-  return h("div", { class: pending && !proposal.stale ? "card inset current" : "card inset" },
-    h("div", { class: "card-head" }, h("h3", {}, "Assessment"),
-      h("span", { class: "tags" }, assessmentTag(proposal), pending ? null : tag(proposal.status),
-        pending && proposal.stale ? tag("stale", "candidate") : null)),
-    facts([
-      ["Assessment scope", proposal.code_snapshot
-        ? h("span", {}, `Summary revision ${proposal.summary_revision} · Turn revision ${proposal.turn_revision} · Snapshot `,
-          h("code", { title: proposal.code_snapshot }, proposal.code_snapshot.slice(0, 12)))
-        : "This older assessment has no recorded revision or code snapshot."],
-      !pending ? ["Historical snapshot", "This recorded decision applies to the saved assessment. MemConstruct does not check its current freshness."] : null,
-      proposal.reason ? ["Reason", h("p", {}, proposal.reason)] : null,
-      ["Evidence", h("p", {}, proposal.evidence)],
-      ["Check", proposal.check
-        ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),
-          pending && !proposal.stale ? h("p", { class: "muted" }, "Run this command yourself to check the assessment.") : null)
-        : optional(null)],
-    ]));
 }
 
 // Metrics.
@@ -4076,7 +3909,7 @@ async function activityView() {
       list.append(h("h2", {}, key), h("ol", { class: "timeline-list" }, rows.map(event =>
         h("li", {}, h("div", { class: "actions" },
           h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"),
-          tag(event.action, ["failed", "check failed", "archived"].includes(event.action) ? "forgotten" : ["verified", "passed"].includes(event.action) ? "active" : ""),
+          tag(event.action, ["check failed", "archived"].includes(event.action) ? "forgotten" : event.action === "verified" ? "active" : ""),
           event.agent, event.scopes.map(id => tag(id))),
           event.ids.map(id => h("p", {}, recordReference(id, "#" + id + " · " + (memories.get(id)?.text || "Memory")))),
           event.source_task && h("div", { class: "actions" },

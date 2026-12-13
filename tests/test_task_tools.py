@@ -1,4 +1,4 @@
-"""Task tools keep progress separate from verified memory and final outcomes."""
+"""Task tools keep progress separate from verified memory."""
 
 import json
 import os
@@ -9,14 +9,12 @@ from unittest.mock import patch
 from test_repository_install import mcp_calls
 from test_store import ProjectFixture
 
-from mem_construct.agents.application.judge_verdict import (
+from mem_construct.agents.application.task_prompt import (
     JUDGE_PROMPT_MAX_CHARS,
     MILESTONES_MAX_COUNT,
     judge_prompt,
-    request_verdict_proposal,
 )
 from mem_construct.memory.domain.tasks import TASK_SUMMARY_MAX_CHARS
-from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
 SUMMARY = {
@@ -86,7 +84,6 @@ class TaskToolTests(ProjectFixture):
         self.assertEqual(summary["revision"], 1)
         self.assertEqual(summary["covered_turn"], "turn-1")
         self.assertEqual(summary["goal"], SUMMARY["goal"])
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
         self.assertEqual(self.s.one("SELECT count(*) AS n FROM memories")["n"], 0)
 
     def test_cli_summary_and_milestone(self):
@@ -122,34 +119,6 @@ class TaskToolTests(ProjectFixture):
             )
         )
         self.assertEqual(milestone["status"], "partial")
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
-
-    def test_judge_uses_latest_summary_and_preserves_its_start_context(self):
-        self.s.update_task_summary("new", SUMMARY, "turn-1")
-
-        def judge(codex, prompt):
-            self.assertIn(SUMMARY["goal"], prompt)
-            self.assertIn('"revision": 1', prompt)
-            self.s.update_task_summary(
-                "new", {**SUMMARY, "remaining": ["Check the UI."]}, "turn-2"
-            )
-            return {
-                "success": True,
-                "reason": "The change passed make test.",
-                "evidence": "make test passed.",
-                "check": ["make", "test"],
-            }
-
-        with patch(
-            "mem_construct.agents.application.judge_verdict.run_judge",
-            side_effect=judge,
-        ):
-            request_verdict_proposal(self.s, "new", JudgeAgent("codex", "codex"))
-        proposal = self.s.verdict_proposals()[0]
-        self.assertTrue(proposal["stale"])
-        with self.assertRaisesRegex(ValueError, "stale"):
-            self.s.decide_verdict("new", "confirm")
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
 
 
 class JudgeContextBudgetTests(ProjectFixture):
@@ -161,7 +130,6 @@ class JudgeContextBudgetTests(ProjectFixture):
             "milestones": [
                 {"id": number, "evidence": "Passed."} for number in range(1000)
             ],
-            "assessment_context": {"summary_revision": 1, "code_snapshot": "abc"},
             "queries": ["request" * 10_000],
             "transcripts": [],
         }
@@ -170,10 +138,10 @@ class JudgeContextBudgetTests(ProjectFixture):
         evidence = self.evidence()
         evidence["summary"]["current_state"] = "x" * 20_000
         with patch(
-            "mem_construct.agents.application.judge_verdict.transcript_excerpt",
+            "mem_construct.agents.application.task_prompt.transcript_excerpt",
             return_value="BEGIN" + "x" * 200_000 + "END",
         ):
-            prompt = judge_prompt(evidence, "commit" * 10_000)
+            prompt = judge_prompt(evidence, "commit" * 10_000, instructions="Summarize.")
         self.assertLessEqual(len(prompt), JUDGE_PROMPT_MAX_CHARS)
         summary = json.loads(
             prompt.split("Current task summary (agent-reported):\n")[1].split("\n\n")[0]
@@ -193,7 +161,7 @@ class JudgeContextBudgetTests(ProjectFixture):
     def test_oversized_milestone_is_omitted_without_breaking_json(self):
         evidence = self.evidence()
         evidence["milestones"][-1]["evidence"] = "x" * JUDGE_PROMPT_MAX_CHARS
-        prompt = judge_prompt(evidence, "")
+        prompt = judge_prompt(evidence, "", instructions="Summarize.")
         milestones = json.loads(
             prompt.split("omitted_count reports excluded entries):\n")[1].split("\n\n")[
                 0
@@ -205,4 +173,4 @@ class JudgeContextBudgetTests(ProjectFixture):
         evidence = self.evidence()
         evidence["summary"]["goal"] = "x" * TASK_SUMMARY_MAX_CHARS
         with self.assertRaisesRegex(ValueError, "Replace it with a shorter summary"):
-            judge_prompt(evidence, "")
+            judge_prompt(evidence, "", instructions="Summarize.")

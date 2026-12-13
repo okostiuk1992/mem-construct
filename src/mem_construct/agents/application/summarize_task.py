@@ -5,7 +5,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
-from mem_construct.agents.application.judge_verdict import judge_prompt
+from mem_construct.agents.application.task_prompt import judge_prompt
 from mem_construct.agents.application.suggest_task_domains import task_domain_prompt
 from mem_construct.agents.infrastructure.domain_suggestions import (
     DomainSuggestion,

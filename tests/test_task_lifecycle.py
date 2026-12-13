@@ -12,16 +12,13 @@ class TaskLifecycleTests(ProjectFixture):
             ],
         )
 
-    def test_dismiss_restore_never_train_or_create_outcomes(self):
+    def test_dismiss_restore_preserves_policy(self) -> None:
         self.s.record_stop("new", False)
         self.assertTrue(self.s.task_deletion_preview("new")["allowed"])
         self.s.dismiss_task("new", False)
         self.assertFalse(self.s.task_deletion_preview("new")["allowed"])
         self.s.dismiss_task("new", True)
-        for table in ("outcomes", "policy"):
-            self.assertEqual(
-                self.s.db.execute(f"SELECT count(*) FROM {table}").fetchone()[0], 0
-            )
+        self.assertEqual(self.s.trace_tables()["policy"], [])
 
     def test_deletion_preserves_records_of_every_status(self):
         self.s.dismiss_task("old", True)
@@ -72,12 +69,11 @@ class TaskLifecycleTests(ProjectFixture):
     def test_purge_task_data_preserves_other_tasks_and_policy(self):
         self.s.recall("new", "refunds", event="first")
         self.s.record_host_turn("new", "session", "turn", "/external/transcript")
-        self.s.propose_outcome("new", True, "Proposed evidence.")
-        self.s.outcome("old", True, "Existing confirmed result.")
+        self.s.recall("old", "shipping", event="first")
         self.s.dismiss_task("new", True)
         other = [
             tuple(row)
-            for row in self.s.db.execute("SELECT * FROM outcomes WHERE task='old'")
+            for row in self.s.db.execute("SELECT * FROM events WHERE task='old'")
         ]
         policy = [tuple(row) for row in self.s.db.execute("SELECT * FROM policy")]
         preview = self.s.task_deletion_preview("new")
@@ -95,7 +91,7 @@ class TaskLifecycleTests(ProjectFixture):
             other,
             [
                 tuple(row)
-                for row in self.s.db.execute("SELECT * FROM outcomes WHERE task='old'")
+                for row in self.s.db.execute("SELECT * FROM events WHERE task='old'")
             ],
         )
         self.assertEqual(

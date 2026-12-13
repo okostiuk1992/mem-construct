@@ -18,7 +18,7 @@ from mem_construct.memory.application.store_sharing import SharingStore
 
 
 # The trace command prints these tables.
-TRACE_TABLES = ("tasks", "events", "outcomes", "policy", "costs")
+TRACE_TABLES = ("tasks", "events", "policy")
 
 
 class ReportStore(SharingStore):
@@ -37,8 +37,6 @@ class ReportStore(SharingStore):
             UNION ALL SELECT created,action,memory,seq,NULL FROM team_events
             UNION ALL SELECT d.created,CASE WHEN json_array_length(e.records)>0 THEN 'delivery' ELSE 'no delivery' END,
             NULL,e.seq,e.task FROM events e LEFT JOIN lookup_dates d ON d.lookup=e.seq
-            UNION ALL SELECT d.created,CASE WHEN o.success THEN 'passed' ELSE 'failed' END,
-            NULL,o.seq,o.task FROM outcomes o LEFT JOIN verdict_dates d ON d.outcome=o.seq
             ORDER BY created DESC,seq DESC""")
         ]
 
@@ -71,7 +69,7 @@ class ReportStore(SharingStore):
             return events
 
     def trace_tables(self) -> dict[str, list[dict]]:
-        """Return the rows of the tables that record tasks, lookups, and verdicts."""
+        """Return the rows that record tasks, lookups, and historical policy settings."""
         return {
             table: [dict(row) for row in self.db.execute("SELECT * FROM " + table)]
             for table in TRACE_TABLES
@@ -83,24 +81,6 @@ class ReportStore(SharingStore):
         with self.db:
             self.db.execute("BEGIN")
             return self._report()
-
-    def _verdict_proposal_counts(self) -> dict[str, object]:
-        """Count proposed verdicts by status, and how often the user agreed."""
-        counts = dict(
-            self.db.execute(
-                "SELECT status,count(*) FROM proposed_outcomes GROUP BY status"
-            ).fetchall()
-        )
-        decided = sum(counts.get(s, 0) for s in ("confirmed", "changed", "rejected"))
-        return {
-            "pending": counts.get("pending", 0),
-            "confirmed": counts.get("confirmed", 0),
-            "changed": counts.get("changed", 0),
-            "rejected": counts.get("rejected", 0),
-            "agreement_rate": round(counts.get("confirmed", 0) / decided, 3)
-            if decided
-            else None,
-        }
 
     def _report(self) -> dict[str, dict[str, object]]:
         def count(sql: str) -> int:
@@ -201,11 +181,6 @@ class ReportStore(SharingStore):
             "SELECT count(*) FROM memories WHERE status='forgotten' AND previous='candidate'"
         )
 
-        verdicts = dict(
-            self.db.execute(
-                "SELECT success,count(*) FROM outcomes GROUP BY success"
-            ).fetchall()
-        )
         aliases = dict(
             self.db.execute(
                 "SELECT status,count(*) FROM alias_proposals GROUP BY status"
@@ -281,12 +256,6 @@ class ReportStore(SharingStore):
                     WHERE EXISTS(SELECT 1 FROM memories m WHERE m.task=r.task)"""
                 ),
             },
-            "verdict_proposals": self._verdict_proposal_counts(),
-            "outcomes": {
-                "judged": sum(verdicts.values()),
-                "passed": verdicts.get(1, 0),
-                "failed": verdicts.get(0, 0),
-            },
             "aliases": {
                 status: aliases.get(status, 0)
                 for status in ("pending", "accepted", "rejected")
@@ -294,25 +263,14 @@ class ReportStore(SharingStore):
         }
 
     def utility(self, days: int | None = None) -> list[dict[str, Any]]:
-        """Count the judged tasks that received each record before their verdict."""
-        verdicts = {
-            r["task"]: (bool(r["success"]), r["steps"])
-            for r in self.db.execute("SELECT task,success,steps FROM outcomes")
-        }
-
+        """Count distinct tasks that received each memory."""
         delivered: dict[int, set[str]] = {}
-        position: dict[str, int] = {}
         for r in self.db.execute(
             """SELECT e.task,e.records, d.created >= datetime('now',?) AS recent
             FROM events e LEFT JOIN lookup_dates d ON d.lookup=e.seq ORDER BY e.task,e.seq""",
             (f"-{days or 0} days",),
         ):
-            position[r["task"]] = position.get(r["task"], 0) + 1
             if days is not None and not r["recent"]:
-                continue
-            verdict = verdicts.get(r["task"])
-            # A search after the verdict did not influence that verdict.
-            if verdict and position[r["task"]] > verdict[1]:
                 continue
             for memory in json.loads(r["records"]):
                 delivered.setdefault(memory, set()).add(r["task"])
@@ -322,8 +280,6 @@ class ReportStore(SharingStore):
             "SELECT id,kind,status,text FROM memories ORDER BY id"
         ):
             tasks = delivered.get(r["id"], set())
-            passed = sum(1 for t in tasks if verdicts.get(t, (None,))[0] is True)
-            failed = sum(1 for t in tasks if verdicts.get(t, (None,))[0] is False)
             result.append(
                 {
                     "id": r["id"],
@@ -331,12 +287,6 @@ class ReportStore(SharingStore):
                     "status": r["status"],
                     "text": r["text"][:120],
                     "tasks": len(tasks),
-                    "passed": passed,
-                    "failed": failed,
-                    "unjudged": len(tasks) - passed - failed,
-                    "pass_rate": round(passed / (passed + failed), 3)
-                    if passed + failed
-                    else None,
                 }
             )
 

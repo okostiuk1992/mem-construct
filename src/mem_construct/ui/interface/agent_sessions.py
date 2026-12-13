@@ -100,6 +100,7 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
     return groups
 
 
+# Older Agent Sessions clients require the verdict fields. No task has a verdict.
 class Indicators(TypedDict):
     delivered: int
     created: int
@@ -116,9 +117,9 @@ def indicators(tasks: list[TaskMemory]) -> Indicators:
         created=sum(len(task["created"]) for task in tasks),
         verified=sum(len(task["verified"]) for task in tasks),
         candidates=sum(len(task["candidates"]) for task in tasks),
-        passed=sum(task["verdict"] == "pass" for task in tasks),
-        failed=sum(task["verdict"] == "fail" for task in tasks),
-        unjudged=sum(task["verdict"] == "unjudged" for task in tasks),
+        passed=0,
+        failed=0,
+        unjudged=len(tasks),
     )
 
 
@@ -146,14 +147,13 @@ def usage(
     result = []
     for agent, keys in sorted(groups.items()):
         stats = indicators([memory[t] for t in linked[agent]])
-        judged = stats["passed"] + stats["failed"]
         result.append(
             Usage(
                 agent=agent,
                 sessions=len(keys),
                 tokens=sum(rows[k]["tokens"] for k in keys),
                 stats=stats,
-                pass_rate=round(100 * stats["passed"] / judged) if judged else None,
+                pass_rate=None,
             )
         )
     return result
@@ -311,7 +311,7 @@ class Companion:
                     key: indicators([memory[t] for t in group])
                     for key, group in tasks.items()
                 },
-                "verdicts": {t: value["verdict"] for t, value in memory.items()},
+                "verdicts": {t: "unjudged" for t in memory},
                 "review": {
                     task: [
                         {

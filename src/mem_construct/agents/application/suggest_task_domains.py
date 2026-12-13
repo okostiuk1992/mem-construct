@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from typing import Any, NotRequired, TypedDict
 
-from mem_construct.agents.application.judge_verdict import bounded_text, judge_prompt
+from mem_construct.agents.application.task_prompt import bounded_text, judge_prompt
 from mem_construct.agents.infrastructure.domain_suggestions import (
     INSTRUCTIONS,
     RECORD_INSTRUCTIONS,

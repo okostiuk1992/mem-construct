@@ -11,7 +11,6 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from mem_construct.agents.interface.hooks import context, hook
-from mem_construct.agents.interface.codex import trace_uncached_tokens
 from mem_construct.agents.interface.codex import task as codex_task
 from mem_construct.memory.application.store import Store
 from test_store import ProjectFixture
@@ -536,17 +535,6 @@ class IntegrationTests(ProjectFixture):
                 )
 
         asyncio.run(exercise())
-
-    def test_trace_with_partial_or_failed_last_turn_cannot_credit_a_partial_cost(self):
-        path = self.base / "trace"
-        first = {
-            "type": "turn.completed",
-            "usage": {"input_tokens": 12, "cached_input_tokens": 4},
-        }
-        for last in ["turn.started", "turn.failed", "turn.aborted"]:
-            path.write_text(json.dumps(first) + "\n" + json.dumps({"type": last}))
-            with self.subTest(last=last), self.assertRaises(ValueError):
-                trace_uncached_tokens(path)
 
     def test_check_accepts_example_after_id_and_passes_command_options_verbatim(self):
         mid = self.s.submit("old", "Round the amounts.", "Contract", ["r"], "rule")[

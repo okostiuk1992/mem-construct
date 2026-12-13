@@ -153,15 +153,7 @@ label > span:first-child { color: var(--muted); }
 .results > .result { width: 100%; }
 .disclosure-body { display: grid; gap: 10px; margin-block-start: 10px; }
 .section-disclosure { border-block-start: 1px solid var(--rule); padding-block-start: 10px; }
-.assessment-recovery {
-  display: grid; gap: 8px; min-width: 0; padding: 14px 16px;
-  background: var(--gate-soft); border: 1px solid var(--gate); border-radius: 6px;
-}
-.assessment-recovery h3 { color: var(--gate); }
-.assessment-recovery p { max-width: 70ch; }
-.assessment-recovery .actions { margin-top: 4px; }
 .actions .spacer { flex: 1 1 0; }
-.check { display: grid; gap: 8px; justify-items: start; }
 code.command { background: var(--sheet); border: 1px solid var(--rule); padding: 3px 8px; border-radius: 4px; white-space: pre-wrap; }
 @media (max-width: 560px) {
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
@@ -228,8 +220,6 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .detail-content { display: grid; gap: 14px; }
 .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-block-start: 4px; }
 .task-quick button, .domain-result button { padding: 4px 8px; font-size: 0.85rem; }
-.task-proposal { max-width: 46ch; overflow-wrap: anywhere; }
-.task-proposal p { margin: 6px 0 0; font-size: 0.9rem; }
 .row-expand { padding: 2px 7px; color: var(--ours); font-size: 0.85rem; }
 .alias-actions { justify-content: space-between; }
 .alias-table td, .alias-table code, .metric-details td { overflow-wrap: anywhere; }

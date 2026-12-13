@@ -5,7 +5,6 @@ import json
 import re
 import sqlite3
 import subprocess
-import uuid
 from pathlib import Path
 from typing import Any, TypedDict
 
@@ -45,19 +44,14 @@ MODE = FIXED_SETTINGS["MEMORY_MODE"]
 
 # Tables whose rows belong to one task. Deletion clears them in this order.
 TASK_OWNED_TABLES = (
-    "verdict_contexts",
+    "summary_reminders",
     "change_reviews",
     "review_turns",
-    "verdict_history",
-    "proposed_outcomes",
-    "outcomes",
     "events",
     "lookup_coverage",
-    "costs",
     "host_turns",
     "alias_proposals",
     "submit_reminders",
-    "verdict_reminders",
     "dismissed_tasks",
     "restored_tasks",
     "task_stops",
@@ -135,15 +129,6 @@ class TaskStore(CatalogStore):
                     ON CONFLICT(task) DO UPDATE SET agent=excluded.agent WHERE task_origin.agent IS NULL""",
                     (task, agent),
                 )
-
-    def host_turns(self, task: str) -> list[tuple[str, str, str | None]]:
-        """Return the session, turn, and transcript path of each hook turn of the task."""
-        return [
-            (row["session"], row["turn"], row["transcript"])
-            for row in self.db.execute(
-                "SELECT session,turn,transcript FROM host_turns WHERE task=?", (task,)
-            )
-        ]
 
     def start(
         self, task: str, prompt: str, *, scopes: list[str] | None = None
@@ -260,28 +245,12 @@ class TaskStore(CatalogStore):
             )
             return added.rowcount == 1
 
-    def claim_verdict_reminder(self, task: str) -> bool:
-        """Record one verdict request for the task, and return whether to send it.
-
-        Send no request for an unknown task, for a task with a verdict or a proposed
-        verdict, or for a task that already got one.
-        """
+    def _claim_summary_reminder(self, task: str) -> bool:
+        """Request one summary for a task from a client without turn snapshots."""
         with self.db:
-            if not self.db.execute(
-                "SELECT 1 FROM tasks WHERE id=?", (task,)
-            ).fetchone():
-                return False
-            judged = self.db.execute(
-                """SELECT 1 FROM outcomes WHERE task=?
-                UNION SELECT 1 FROM proposed_outcomes WHERE task=?""",
-                (task, task),
-            ).fetchone()
-            if judged:
-                return False
-            added = self.db.execute(
-                "INSERT OR IGNORE INTO verdict_reminders(task) VALUES(?)", (task,)
-            )
-            return added.rowcount == 1
+            return self.db.execute(
+                "INSERT OR IGNORE INTO summary_reminders(task) VALUES(?)", (task,)
+            ).rowcount == 1
 
     def record_review_turn(self, task: str, session: str, turn: str) -> None:
         """Capture the contents and the review summary revision that precede a prompt.
@@ -338,7 +307,7 @@ class TaskStore(CatalogStore):
     def claim_change_review(
         self, task: str, session: str, turn: str | None, after: WorktreeContent
     ) -> str | None:
-        """Request one assessment at the end of a turn that committed a changed tree.
+        """Request one summary at the end of a turn that committed a changed tree.
 
         A turn that adds no commit requests nothing. Its changes wait for the turn
         that commits them. A commit of the contents that preceded the task, or of
@@ -351,7 +320,7 @@ class TaskStore(CatalogStore):
             # An older client records no turn contents. The task commits stand in.
             if not self.has_task_commits(task):
                 return None
-            return task if self.claim_verdict_reminder(task) else None
+            return task if self._claim_summary_reminder(task) else None
         if before["requested"]:
             return None
 
@@ -391,28 +360,8 @@ class TaskStore(CatalogStore):
             if reviewed_tree == after.tree:
                 return None
 
-            # A chat keeps one review until the user decides it. Later changes,
-            # also after a commit, refine that review instead of opening another.
-            if latest:
-                review = (
-                    self._create_followup_review(task, before["head"])
-                    if self._review_decided(latest["task"])
-                    else latest["task"]
-                )
-            else:
-                proposal = self.db.execute(
-                    """SELECT c.turn_revision FROM proposed_outcomes p
-                    LEFT JOIN verdict_contexts c ON c.task=p.task WHERE p.task=?""",
-                    (task,),
-                ).fetchone()
-                # An older client can propose before the stop hook asks.
-                if proposal and proposal["turn_revision"] == before["revision"]:
-                    return None
-                review = (
-                    self._create_followup_review(task, before["head"])
-                    if self._review_decided(task)
-                    else task
-                )
+            # Older conversations can have multiple reviews. Continue the latest one.
+            review = latest["task"] if latest else task
 
             self.db.execute(
                 """INSERT INTO change_reviews(task,source_task,tree,turn_revision,commit_hash)
@@ -510,36 +459,12 @@ class TaskStore(CatalogStore):
             is not None
         )
 
-    def _review_decided(self, review: str) -> bool:
-        """Whether the user decided a review: a verdict, or a proposal not pending."""
-        return bool(
-            self.db.execute(
-                """SELECT EXISTS(SELECT 1 FROM outcomes WHERE task=?)
-                OR EXISTS(SELECT 1 FROM proposed_outcomes WHERE task=? AND status!='pending')""",
-                (review, review),
-            ).fetchone()[0]
-        )
-
     def _head_follows(self, start: str, head: str) -> bool:
         """Whether HEAD at the end of a turn descends from HEAD at its start.
 
         A checkout of an unrelated branch does not. An unborn start has no history.
         """
         return start in (head, "unborn") or is_ancestor(self.root, start, head)
-
-    def _create_followup_review(self, task: str, head: str) -> str:
-        """Create a review task inside the caller transaction."""
-        review = uuid.uuid4().hex
-        self.db.execute(
-            "INSERT INTO tasks SELECT ?,labels,mode FROM tasks WHERE id=?",
-            (review, task),
-        )
-        self.db.execute("INSERT INTO task_heads VALUES(?,?)", (review, head))
-        self.db.execute(
-            "INSERT INTO task_worktrees VALUES(?,?)", (review, str(self.root))
-        )
-        self.db.execute("INSERT INTO task_stops VALUES(?,1)", (review,))
-        return review
 
     def head(self) -> str:
         try:
@@ -548,7 +473,7 @@ class TaskStore(CatalogStore):
             return "unborn"
 
     def _dismissed_tasks(self) -> set[str]:
-        """Return the tasks that need no verdict.
+        """Return the dismissed tasks.
 
         The user dismissed them, or they are chat-only. A chat-only task is dismissed
         until the user restores it.
@@ -576,7 +501,7 @@ class TaskStore(CatalogStore):
             )
 
     def dismiss_task(self, task: str, dismissed: bool) -> None:
-        """Hide a task that needs no verdict, or show it again. Its data stays.
+        """Hide a task or show it again. Its data stays.
 
         A restore also shows a chat-only task, which is dismissed by default.
         """

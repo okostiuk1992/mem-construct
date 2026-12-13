@@ -2,13 +2,11 @@
 
 import asyncio
 import json
-import os
 import sqlite3
 import stat
 import sys
 import time
 from contextlib import closing
-from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -464,6 +462,7 @@ class ChangeReviewTests(StopHookFixture):
         )
         # The agent does not judge its own work.
         self.assertNotIn("verdict", reply["reason"])
+        self.assertNotIn("assessment", reply["reason"])
         self.assertNotIn("submit tool", reply["reason"])
         self.assertEqual(self.stop().stdout, "")
 
@@ -475,12 +474,6 @@ class ChangeReviewTests(StopHookFixture):
         reason = json.loads(self.stop(env=both).stdout)["reason"]
         self.assertIn("submit tool", reason)
         self.assertIn("with the changes from this review", reason)
-
-    def test_no_request_for_a_task_with_a_proposal(self):
-        self.prompt()
-        self.review_store().propose_outcome("s1", True, "Tests pass.")
-        self.change()
-        self.assertEqual(self.stop().stdout, "")
 
     def review_store(self):
         store = Store(self.main, self.base / "state", vectors=False)
@@ -505,20 +498,12 @@ class ChangeReviewTests(StopHookFixture):
         self.commit()
         review = self.requested_review()
         self.assertEqual(review, "s1")
-        store.propose_outcome(review, True, "First checks pass.")
-        original_context = store.assessment_context(review)
 
         self.prompt(turn="refinement", text="Refine billing rounding.")
         (self.main / "billing.py").write_text("ROUND = 3\n")
         self.commit("Refine billing")
         self.assertEqual(self.requested_review("refinement"), review)
         self.assertEqual(self.stop(turn_id="refinement").stdout, "")
-        self.assertTrue(store.verdict_proposals()[0]["stale"])
-        store.propose_outcome(review, True, "Refined checks pass.")
-        with self.assertRaisesRegex(ValueError, "The change set changed"):
-            store.propose_outcome(
-                review, False, "Old checks failed.", assessment_context=original_context
-            )
 
         # A commit of the reviewed contents asks only for the summary.
         self.prompt(turn="commit", text="Record the release note.")
@@ -533,97 +518,21 @@ class ChangeReviewTests(StopHookFixture):
         git("init", "-q", "--bare", str(remote))
         git("-C", str(self.main), "push", "-q", str(remote), "HEAD:refs/heads/main")
         self.assertEqual(self.stop(turn_id="push").stdout, "")
-        [pending] = store.verdict_proposals()
-        self.assertFalse(pending["stale"])
-        self.assertEqual(pending["evidence"], "Refined checks pass.")
-        store.decide_verdict(review, "confirm")
+        self.assertEqual(store.latest_review_task("s1"), review)
 
-    def test_catalog_edit_after_commit_in_the_review_turn_keeps_proposal_current(self):
-        store = self.review_store()
-        self.prompt()
-        self.change()
-        self.commit()
-        review = self.requested_review()
-        store.propose_outcome(review, True, "Checks pass.")
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
-
-        (self.main / ".memory").mkdir()
-        (self.main / ".memory/domains.json").write_text(
-            '{"version": 1, "domains": []}\n'
-        )
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
-        # The review covers its commit. A later edit waits for its own commit.
-        (self.main / "billing.py").write_text("ROUND = 40\n")
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
-
-    def test_committing_a_catalog_edit_keeps_proposal_current(self):
-        store = self.review_store()
-        self.prompt()
-        self.change()
-        (self.main / ".memory").mkdir()
-        catalog = self.main / ".memory/domains.json"
-        catalog.write_text('{"version": 1, "domains": []}\n')
-        self.commit("Billing and catalog")
-        review = self.requested_review()
-        store.propose_outcome(review, True, "Checks pass.")
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
-        catalog.write_text('{"version": 1, "domains": [{"id": "b"}]}\n')
-        git("-C", str(self.main), "commit", "-qam", "Catalog only")
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
-
-    def test_catalog_outside_the_repository_keeps_snapshots_available(self):
-        store = self.review_store()
-        outside = self.base / "platform-domains.json"
-        outside.write_text('{"version": 1, "domains": []}\n')
-        self.prompt()
-        self.change()
-        self.commit()
-        review = self.requested_review()
-        with patch.dict(os.environ, {"MEMORY_CATALOG": str(outside)}):
-            store.propose_outcome(review, True, "Checks pass.")
-            [pending] = store.verdict_proposals()
-            self.assertFalse(pending["snapshot_unavailable"])
-            self.assertFalse(pending["stale"])
-
-    def test_changes_after_a_commit_refine_the_undecided_review(self):
+    def test_changes_after_a_commit_refine_the_same_review(self) -> None:
         store = self.review_store()
         self.prompt()
         self.change()
         self.commit()
         original = self.requested_review()
-        store.propose_outcome(original, True, "Billing checks pass.")
         self.prompt(turn="followup", text="Add shipping fees.")
         (self.main / "shipping.py").write_text("FEE = 3\n")
         self.commit("Shipping")
         self.assertEqual(self.requested_review("followup"), original)
-        self.assertTrue(store.verdict_proposals()[0]["stale"])
-        store.propose_outcome(original, True, "Billing and shipping checks pass.")
         [item] = store.task_list()
         self.assertEqual(item["id"], original)
-        proposal = item["proposed_verdict"]
-        self.assertEqual((proposal["status"], proposal["stale"]), ("pending", False))
-        store.decide_verdict(original, "confirm")
-        self.assertEqual(store.report()["outcomes"]["judged"], 1)
-
-    def test_followup_after_decision_preserves_the_earlier_outcome(self):
-        store = self.review_store()
-        self.prompt()
-        self.change()
-        self.commit()
-        original = self.requested_review()
-        store.propose_outcome(original, True, "Original checks pass.")
-        store.decide_verdict(original, "confirm")
-        self.prompt(turn="followup", text="Add another rounding mode.")
-        (self.main / "billing.py").write_text("ROUND = 3\nMODE = 'up'\n")
-        self.commit("Rounding mode")
-        followup = self.requested_review("followup")
-        self.assertNotEqual(followup, original)
-        store.propose_outcome(followup, False, "The new test fails.")
-        store.decide_verdict(followup, "confirm")
-        self.assertEqual(
-            store.task_verdict_history(original)[0]["evidence"], "Original checks pass."
-        )
-        self.assertEqual(store.report()["outcomes"]["judged"], 2)
+        self.assertEqual(store.summary_evidence(original)["covered_turn"], "followup")
 
     def test_a_push_drafts_the_review_of_its_turn_when_the_turn_ends(self):
         store = self.review_store()
@@ -631,8 +540,6 @@ class ChangeReviewTests(StopHookFixture):
         self.change()
         self.commit()
         original = self.requested_review()
-        store.propose_outcome(original, True, "Original checks pass.")
-        store.decide_verdict(original, "confirm")
         codex = self.base / "codex"
         codex.write_text(
             FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
@@ -660,10 +567,10 @@ class ChangeReviewTests(StopHookFixture):
         self.assertIn("when the turn ends", json.loads(run.stdout)["systemMessage"])
         self.assertIsNone(store.summary_draft(original))
 
-        # The stop asks for the verdict of the new review. The agent then works.
+        # The stop hook asks for a summary of the latest changes.
         reason = json.loads(self.stop(turn_id="followup", env=env).stdout)["reason"]
         followup = store.latest_review_task("s1")
-        self.assertNotEqual(followup, original)
+        self.assertEqual(followup, original)
         self.assertIn(f"task {followup}", reason)
         self.assertIsNone(store.summary_draft(followup))
 
@@ -675,7 +582,6 @@ class ChangeReviewTests(StopHookFixture):
             self.assertLess(time.monotonic(), deadline, store.summary_draft(followup))
             time.sleep(0.2)
         self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
-        self.assertIsNone(store.summary_draft(original))
         self.assertIsNone(store.pushed_review("s1"))
 
     def test_a_bad_push_setting_keeps_the_stop_requests(self):
@@ -695,8 +601,7 @@ class ChangeReviewTests(StopHookFixture):
 
         review = self.requested_review()
         store = self.review_store()
-        store.propose_outcome(review, True, "Billing checks pass.")
-        self.assertFalse(store.verdict_proposals()[0]["stale"])
+        self.assertEqual(store.latest_review_task("s1"), review)
 
     def test_changes_wait_for_the_turn_that_commits_them(self):
         self.prompt()
@@ -719,7 +624,6 @@ class ChangeReviewTests(StopHookFixture):
         reason = json.loads(self.stop().stdout)["reason"]
         self.assertIn("with the commits of this turn", reason)
         self.assertNotIn("with the changes from this review", reason)
-        self.assertEqual(self.review_store().verdict_proposals(), [])
 
     def test_a_summary_saved_in_the_turn_skips_the_review_request(self):
         store = self.review_store()
@@ -781,7 +685,6 @@ class ChangeReviewTests(StopHookFixture):
         self.assertIn("summary_revision", columns)
 
     def test_agents_have_no_verdict_tool(self):
-        # The judge agent proposes a verdict only when the user asks for it.
         self.assertNotIn("propose_verdict", self.tools(self.env))
         self.assertNotIn("propose_verdict", self.tools(self.on))
 

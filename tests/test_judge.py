@@ -1,4 +1,4 @@
-"""Codex or Claude judges a task on request. Its verdict waits as a proposal for the user."""
+"""Test the memory judge and the evidence it receives."""
 
 import json
 import os
@@ -14,16 +14,13 @@ from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
     save_record_review,
 )
-from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.infrastructure.judge import (
     RECORD_JUDGE_INSTRUCTIONS,
     CLAUDE_SYSTEM_PROMPT,
     MESSAGE_MAX_CHARS,
     TRANSCRIPT_MAX_CHARS,
-    VERDICT_SCHEMA,
+    REVIEW_SCHEMA,
     parse_review,
-    parse_verdict,
-    run_judge,
     run_record_judge,
     transcript_excerpt,
 )
@@ -55,8 +52,8 @@ with open(answer, "w") as out:
         out.write(os.environ["FAKE_CODEX_DOMAINS"])
         sys.exit(0)
     out.write(os.environ.get("FAKE_CODEX_ANSWER") or json.dumps(
-        {{"verdict": "pass", "reason": "The requested change passed make test.",
-          "evidence": "make test passed.", "check": ["make", "test"]}}))
+        {{"decision": "accept", "reason": "The check supports the claim.",
+          "evidence": "make test passed."}}))
 """
 
 # The fake Claude records its arguments, its folder, and two settings, then prints the
@@ -70,9 +67,9 @@ with open({log!r}, "w") as log:
                "reminder": os.environ.get("MEMORY_SUBMIT_REMINDER"),
                "verdicts": os.environ.get("MEMORY_AGENT_VERDICTS")}}, log)
 print(os.environ.get("FAKE_CLAUDE_REPLY") or json.dumps({{"is_error": False,
-    "structured_output": {{"verdict": "pass", "reason": "The requested change passed make test.",
-    "evidence": "make test passed.",
-                           "check": ["make", "test"]}}}}))
+    "structured_output": {{"decision": "accept", "reason": "The check supports the claim.",
+    "evidence": "make test passed."}}}}))
+
 """
 
 CLAUDE_LINES = [
@@ -142,11 +139,13 @@ class JudgeTests(ProjectFixture):
                 (str(self.base),),
             ),
         ):
-            self.assertTrue(run_judge(JudgeAgent("codex", "codex"), "test")["success"])
+            self.assertTrue(
+                run_record_judge(JudgeAgent("codex", "codex"), "test")["accept"]
+            )
             with patch(
                 "mem_construct.agents.infrastructure.judge.MACOS_COMMAND_DIRS", ()
             ):
-                self.assertTrue(run_judge(self.judge, "test")["success"])
+                self.assertTrue(run_record_judge(self.judge, "test")["accept"])
             self.assertEqual(os.environ["PATH"], system)
 
     def test_record_prompts_explain_the_proof_of_an_accepted_recommendation(
@@ -223,43 +222,9 @@ class JudgeTests(ProjectFixture):
             lines.index("USER: Now fix the export."),
         )
 
-    def test_parse_verdict_refuses_bad_answers(self):
-        for text in (
-            "not json",
-            '{"verdict": "maybe", "reason": "r", "evidence": "x", "check": null}',
-            '{"verdict": "pass", "reason": "r", "evidence": " ", "check": null}',
-            '{"verdict": "pass", "reason": "r", "evidence": "x", "check": []}',
-            # A verdict without its deciding reason is refused.
-            '{"verdict": "pass", "evidence": "x", "check": null}',
-            '{"verdict": "pass", "reason": " ", "evidence": "x", "check": null}',
-        ):
-            with self.assertRaises(RuntimeError, msg=text):
-                parse_verdict(text)
-        self.assertEqual(
-            parse_verdict(
-                '{"verdict": "fail", "reason": " The suite fails. ", '
-                '"evidence": "Tests fail.", "check": null}'
-            ),
-            {
-                "success": False,
-                "reason": "The suite fails.",
-                "evidence": "Tests fail.",
-                "check": None,
-            },
-        )
-
-    def test_request_saves_a_pending_proposal_and_isolates_codex(self):
-        proposal = request_verdict_proposal(self.s, "new", self.judge)
-        self.assertEqual(
-            (proposal["success"], proposal["check"], proposal["status"]),
-            (True, ["make", "test"], "pending"),
-        )
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
-        [pending] = self.s.verdict_proposals()
-        self.assertEqual(
-            (pending["task"], pending["evidence"]), ("new", "make test passed.")
-        )
-
+    def test_record_review_isolates_codex(self) -> None:
+        prompt = build_record_judge_prompt(self.s, self.submit_candidate())
+        run_record_judge(self.judge, prompt)
         call = json.loads(self.log.read_text())
         args = call["args"]
         for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules"):
@@ -267,37 +232,17 @@ class JudgeTests(ProjectFixture):
         self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
         self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
-        self.assertIn("First query:\nFix the refund export.", call["prompt"])
         self.assertIn("ASSISTANT: [tool Bash]", call["prompt"])
-
-        with self.assertRaisesRegex(ValueError, "pending proposed verdict"):
-            request_verdict_proposal(self.s, "new", self.judge)
-
-    def test_the_reason_stays_with_the_proposal_and_its_history(self):
-        request_verdict_proposal(self.s, "new", self.judge)
-        reason = "The requested change passed make test."
-        [pending] = self.s.verdict_proposals()
-        self.assertEqual(pending["reason"], reason)
-        self.s.decide_verdict("new", "reject")
-        [archived] = self.s.task_verdict_history("new")
-        self.assertEqual((archived["status"], archived["reason"]), ("rejected", reason))
-        # A proposal from an earlier version has no reason.
-        self.s.propose_outcome("new", False, "It fails.")
-        [pending] = self.s.verdict_proposals()
-        self.assertIsNone(pending["reason"])
 
     def test_request_reports_a_failed_or_bad_judge(self):
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaisesRegex(RuntimeError, "status 3: model refused"):
-                request_verdict_proposal(self.s, "new", self.judge)
+                run_record_judge(self.judge, "test")
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": "no"}):
             with self.assertRaisesRegex(RuntimeError, "JSON"):
-                request_verdict_proposal(self.s, "new", self.judge)
+                run_record_judge(self.judge, "test")
         with self.assertRaisesRegex(RuntimeError, "did not start"):
-            request_verdict_proposal(
-                self.s, "new", JudgeAgent("codex", str(self.base / "no-codex"))
-            )
-        self.assertEqual(self.s.verdict_proposals(), [])
+            run_record_judge(JudgeAgent("codex", str(self.base / "no-codex")), "test")
 
     def test_claude_judges_without_tools_settings_or_session_files(self):
         claude = self.base / "claude"
@@ -305,12 +250,11 @@ class JudgeTests(ProjectFixture):
         claude.chmod(0o700)
         judge = JudgeAgent("claude", str(claude))
 
-        proposal = request_verdict_proposal(self.s, "new", judge)
-        self.assertEqual((proposal["success"], proposal["status"]), (True, "pending"))
+        self.assertTrue(run_record_judge(judge, "test")["accept"])
         call = json.loads(self.log.read_text())
         args = call["args"]
         self.assertEqual(
-            json.loads(args[args.index("--json-schema") + 1]), VERDICT_SCHEMA
+            json.loads(args[args.index("--json-schema") + 1]), REVIEW_SCHEMA
         )
         self.assertEqual(args[args.index("--tools") + 1], "")
         self.assertEqual(args[args.index("--system-prompt") + 1], CLAUDE_SYSTEM_PROMPT)
@@ -324,7 +268,6 @@ class JudgeTests(ProjectFixture):
             self.assertIn(flag, args)
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
         self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
-        self.assertIn("First query:\nFix the refund export.", call["prompt"])
 
     def test_claude_reports_an_error_or_a_missing_answer(self):
         claude = self.base / "claude"
@@ -338,10 +281,11 @@ class JudgeTests(ProjectFixture):
         ):
             with patch.dict(os.environ, {"FAKE_CLAUDE_REPLY": reply}):
                 with self.assertRaisesRegex(RuntimeError, problem):
-                    request_verdict_proposal(self.s, "new", judge)
+                    run_record_judge(judge, "test")
         with self.assertRaisesRegex(RuntimeError, "Claude did not start.*CLAUDE"):
-            run_judge(JudgeAgent("claude", str(self.base / "no-claude")), "prompt")
-        self.assertEqual(self.s.verdict_proposals(), [])
+            run_record_judge(
+                JudgeAgent("claude", str(self.base / "no-claude")), "prompt"
+            )
 
     def test_judge_setting_picks_the_provider_and_its_command(self):
         unset = {
@@ -365,27 +309,6 @@ class JudgeTests(ProjectFixture):
         with patch.dict(os.environ, env):
             with self.assertRaisesRegex(ValueError, "MEMORY_JUDGE_CLAUDE"):
                 judge_agent_setting()
-
-    def test_unproven_verdict_proposes_nothing(self):
-        answer = json.dumps(
-            {
-                "verdict": "unproven",
-                "reason": "No check result is available.",
-                "evidence": "No check output.",
-                "check": None,
-            }
-        )
-        self.assertIsNone(parse_verdict(answer)["success"])
-        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": answer}):
-            with self.assertRaisesRegex(
-                ValueError, "no proof.*No check result is available.*No check output"
-            ):
-                request_verdict_proposal(self.s, "new", self.judge)
-        self.assertEqual(self.s.verdict_proposals(), [])
-        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
-        self.assertIn(
-            "Answer unproven when", json.loads(self.log.read_text())["prompt"]
-        )
 
     def submit_candidate(self) -> int:
         return self.s.submit(
@@ -468,43 +391,13 @@ class JudgeTests(ProjectFixture):
         ):
             with self.assertRaisesRegex(RuntimeError, problem):
                 parse_review(text)
-        # The task verdict of the default fake answer is not a review.
-        with self.assertRaisesRegex(RuntimeError, "accept or reject"):
-            run_record_judge(self.judge, "prompt")
 
-    def test_cli_request_uses_the_judge_setting(self):
-        env = {**os.environ, "MEMORY_JUDGE_CODEX": str(self.codex)}
-        run = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                "verdicts",
-                "request",
-                "new",
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout)["status"], "pending")
-        again = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                "verdicts",
-                "request",
-                "new",
-            ],
-            capture_output=True,
-            text=True,
-            env=env,
-        )
-        self.assertEqual(again.returncode, 1)
-        self.assertIn("pending proposed verdict", again.stderr)
+    def test_cli_rejects_retired_task_commands(self) -> None:
+        for command in ("verdicts", "outcome"):
+            result = subprocess.run(
+                [sys.executable, "-m", "mem_construct.cli", command],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("invalid choice", result.stderr)

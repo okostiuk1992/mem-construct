@@ -293,7 +293,6 @@ const calls=[];context.calls=calls;
 vm.runInContext(`
 document.getElementById=()=>null;
 projectApi=async(path,options)=>{calls.push([path,options?.body]);return {prompt_chars:10};};
-confirmCheck=async()=>false;
 `,context);
 let paints=0;
 const table=fields=>context.taskTable([{id:"task",scopes:[],...fields}],()=>{},()=>{paints++;});
@@ -302,20 +301,10 @@ const click=async(view,label)=>{
   assert.ok(button,label);
   await button.attrs.onclick({currentTarget:button,stopPropagation(){}});
 };
-const proposal={status:"pending",success:false,reason:"The export failed.",check:["make","test"]};
-const pending=table({proposed_verdict:proposal});
-assert.match(text(pending),/Assessed fail[\s\S]*The export failed[\s\S]*make test/);
-// An assessment has no decision. It records no verdict.
-assert.ok(!nodes(pending).some(n=>n.tag==="button"&&/Confirm|Change to|Reject/.test(text(n))));
-assert.equal(calls.length,0);
-const stale=table({proposed_verdict:{...proposal,stale:true}});
-assert.match(text(stale),/Stale assessment/);
-assert.doesNotMatch(text(stale),/make test/);
+assert.doesNotMatch(text(table({})),/Assessment|Assess with|Reassess/);
+assert.match(text(table({})),/Show details/);
 assert.doesNotMatch(text(table({dismissed:true})),/Assess with|Dismiss task/);
-assert.doesNotMatch(text(table({verdict:{success:true}})),/Assess with|Dismiss task/);
 const missing=table({});
-await click(missing,"Assess with Codex");
-assert.deepEqual(calls,[["tasks/judge?task=task",undefined]]);
 await click(missing,"Dismiss task");
 assert.deepEqual(calls.pop(),["tasks/dismiss",{task:"task",dismissed:true}]);
 assert.equal(paints,0);
@@ -712,7 +701,7 @@ const detail=vm.runInContext(`taskDetail({
 await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(requests,["tasks/produced?task=task"]);
 assert.match(text(detail),/Check the original query/);
-assert.match(text(detail),/python smoke\.py/);
+assert.doesNotMatch(text(detail),/python smoke\.py|Recorded verdict|Assessment history|assess/i);
 const links=nodes(detail).filter(n=>n.tag==="a"&&n.attrs.href.includes("?record="));
 assert.deepEqual(links.map(n=>n.attrs.href),["#/project/records?record=8"]);
 assert.match(text(detail),/Review memory #7: Pending claim/);
@@ -971,7 +960,6 @@ const rows=["first","second","third"].map((id,index)=>({
 }));
 projectApi=async(path,options)=>{
   if(path==="tasks?visibility=all"){return rows;}
-  if(path.startsWith("tasks/judge?")){return {agent:"Codex",command:["codex"],prompt_chars:10,confirmation:path.split("=")[1]};}
   requests.push([path,options.body]);
   if(path==="tasks/dismiss"&&options.body.task==="second"){throw new Error("Cannot dismiss.");}
   return {};
@@ -992,12 +980,7 @@ assert.match(text(context.dialog),/After second/);
 assert.doesNotMatch(text(context.dialog),/After third/);
 nodes(context.dialog).find(n=>text(n).trim()==="Cancel"&&n.tag==="button").onclick();
 assert.equal(requests.length,0);
-confirm=await open("Request assessments");
-assert.equal(requests.length,0);
-await confirm.onclick();
-assert.deepEqual(requests.splice(0),[["tasks/judge-many",{tasks:["first","second","third"],
-  confirmations:{first:"first",second:"second",third:"third"}}]]);
-for(const id of ["first","second","third"]){select(id);}
+assert.doesNotMatch(text(view),/Request assessments/);
 confirm=await open("Accept domains");
 assert.match(text(context.dialog),/Reason a/);
 assert.doesNotMatch(text(context.dialog),/Reason c/);

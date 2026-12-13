@@ -47,7 +47,7 @@ STORE_MODULES = {
         "store_sharing",
         "store_reports",
         "store_summaries",
-        "store_verdicts",
+        "store_evidence",
     )
 }
 WORKER_MODULE = "embedding.infrastructure.worker"

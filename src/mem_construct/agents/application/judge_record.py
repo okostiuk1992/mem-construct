@@ -5,7 +5,7 @@ import shlex
 import subprocess
 from dataclasses import dataclass
 
-from mem_construct.agents.application.judge_verdict import (
+from mem_construct.agents.application.task_prompt import (
     COMMITS_MAX_CHARS,
     JUDGE_PROMPT_MAX_CHARS,
     bounded_text,

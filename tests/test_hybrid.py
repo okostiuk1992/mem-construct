@@ -285,13 +285,11 @@ class HybridStoreTests(Repositories):
         self.assertEqual(deliveries[1.0][:1], wide[:1])
         self.assertLess(len(deliveries[1.0]), len(wide))
 
-    def test_a_follow_up_search_uses_the_margin_rule_whatever_the_verdicts(self):
-        # A verdict of an earlier task changes no lookup.
+    def test_a_follow_up_search_uses_the_margin_rule(self):
         self.verified(self.store, "Billing invoices list the tax of each line.", "b")
         self.store.start("older", "fix billing invoices")
         self.store.recall("older", "fix billing invoices", "initial")
         self.store.recall("older", "billing invoice totals", "agent")
-        self.store.outcome("older", False, "Checked.", 5000)
         self.store.start("task", "fix billing invoices")
         self.store.recall("task", "fix billing invoices", "initial")
         deliveries = {}

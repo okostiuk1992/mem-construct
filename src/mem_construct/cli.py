@@ -17,7 +17,6 @@ from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
-from mem_construct.agents.application.judge_verdict import request_verdict_proposal
 from mem_construct.agents.application.summarize_task import draft_summary
 from mem_construct.agents.application.suggest_task_domains import (
     analyze_domain_skew,
@@ -36,10 +35,6 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_REV
 from mem_construct.embedding.infrastructure.worker import worker
-from mem_construct.agents.interface.codex import (
-    host_uncached_tokens,
-    trace_uncached_tokens,
-)
 from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
 from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.agents.infrastructure.skills import (
@@ -188,7 +183,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser(
         "report",
-        description="Summarize tasks, lookups, reviews, outcomes, and alias proposals of this store.",
+        description="Summarize tasks, lookups, reviews, and alias proposals of this store.",
     )
 
     for op in ("install", "uninstall"):
@@ -460,16 +455,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("command", nargs=argparse.REMAINDER)
 
     p = sub.add_parser(
-        "verdicts",
-        description="Review the verdicts that the judge agent proposed. Request runs the judge "
-        "agent on a task and saves its verdict as a proposal. Confirm or change records "
-        "a verdict. Reject records none.",
-    )
-    p.add_argument("action", choices=("list", "request", "confirm", "change", "reject"))
-    p.add_argument("task", nargs="?")
-    p.add_argument("evidence", nargs="?")
-
-    p = sub.add_parser(
         "task-summary",
         description="Read or replace the overall task summary. Omitted lists become empty.",
     )
@@ -498,16 +483,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("status", choices=("passed", "partial", "blocked"))
     p.add_argument("evidence")
 
-    p = sub.add_parser("outcome")
-    p.add_argument("task")
-    p.add_argument("verdict", choices=["pass", "fail"])
-    p.add_argument("evidence")
-    usage = p.add_mutually_exclusive_group()
-    usage.add_argument("--uncached-input-tokens", type=int)
-    usage.add_argument(
-        "--usage-jsonl",
-        help="Read usage from the completed Codex exec turns for this task.",
-    )
     return parser
 
 
@@ -1068,27 +1043,6 @@ def run_report(c: StoreCommand) -> object:
     return c.store.report()
 
 
-def run_verdicts(c: StoreCommand) -> object:
-    a = c.args
-    if a.action == "list":
-        if a.task or a.evidence:
-            c.parser.error("verdicts list takes no task.")
-        return c.store.verdict_proposals()
-    if not a.task:
-        c.parser.error(f"verdicts {a.action} needs a task ID.")
-    if a.action != "request":
-        cost = host_uncached_tokens(c.store, a.task) if a.action != "reject" else None
-        return c.store.decide_verdict(a.task, a.action, a.evidence, cost)
-
-    if a.evidence:
-        c.parser.error("verdicts request takes no evidence. The judge writes it.")
-    try:
-        return request_verdict_proposal(c.store, a.task, judge_agent_setting())
-    except (ValueError, RuntimeError) as exc:
-        print(f"mem-construct verdicts request: {exc}", file=sys.stderr)
-        raise SystemExit(1) from exc
-
-
 def run_summary_draft(c: StoreCommand) -> object:
     task = c.args.task
     try:
@@ -1140,18 +1094,6 @@ def run_task_summary(c: StoreCommand) -> object:
 def run_milestone(c: StoreCommand) -> object:
     a = c.args
     return c.store.record_milestone(a.task, a.title, a.evidence, a.status)
-
-
-def run_outcome(c: StoreCommand) -> object:
-    a = c.args
-    cost = (
-        trace_uncached_tokens(a.usage_jsonl)
-        if a.usage_jsonl
-        else a.uncached_input_tokens
-    )
-    if cost is None:
-        cost = host_uncached_tokens(c.store, a.task)
-    return c.store.outcome(a.task, a.verdict == "pass", a.evidence, cost)
 
 
 def run_inspect(c: StoreCommand) -> object:
@@ -1253,8 +1195,6 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "aliases": run_aliases,
     "stats": run_stats,
     "report": run_report,
-    "outcome": run_outcome,
-    "verdicts": run_verdicts,
     "task-summary": run_task_summary,
     "summary-draft": run_summary_draft,
     "milestone": run_milestone,

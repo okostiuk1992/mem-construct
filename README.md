@@ -237,39 +237,21 @@ The hook sends the request at most once for each task. It sends it only when all
 
 A submission is a candidate, so it waits for `review` like other candidates. The setting is `on` by default, and both profiles write it to the settings file. Set it to `off` in the settings file to stop the request. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
 
-### Task verdicts
-
-A verdict adds the task to the pass rate of each memory that the task received, so an agent cannot record or propose one. The agent that did the task does not judge its own work. The judge agent proposes a verdict only when you ask for it.
+### Task summaries and memory reviews
 
 With `MEMORY_AGENT_VERDICTS=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
 
-A later commit to a pending change requests an updated summary. A turn in which the agent saved the summary of the review after its last commit gets no request. Each turn records the summary revision when it starts. Each summary records the HEAD of the task worktree. A commit after the summary keeps the request. A conversation keeps one review until you decide its verdict. After that decision, a prompt that commits new changes opens a separate review in the same conversation. Each review keeps its own evidence and decision. The agent puts the review summary under the review ID in the stop reply.
+A later commit updates the same review. For older conversations with several reviews, the hook continues the latest one. The hook skips the request if the agent saved the summary after the last commit of the turn.
 
 Summary requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 
-A proposed verdict changes no pass rate until you decide. Decide it with the `verdicts` command:
-
-```sh
-mem-construct verdicts list
-mem-construct verdicts request TASK
-mem-construct verdicts confirm TASK
-mem-construct verdicts change TASK 'What you checked.'
-mem-construct verdicts reject TASK
-```
-
-The **Tasks** page of the UI shows a proposed verdict as an assessment. The UI records no verdict.
-
-`request` asks the judge agent to judge a task that has no verdict and no pending proposal. The judge reads the first query, the commits since the task started, and an excerpt of the task transcripts. The excerpt holds up to 80,000 characters. It keeps the user requests and the agent answers first, each clipped to 2,000 characters. The latest tool lines fill the rest of the space. With Codex, it runs `codex exec` read-only in an empty temporary folder, with `--ephemeral`, `--ignore-user-config`, and `--ignore-rules`. So it loads no project hook and no MCP server. Its answer becomes a pending proposal. The answer gives a reason, one sentence that names the requirement or check that decides the verdict. The **Task verdicts** page shows the reason above the evidence, and the decision history keeps it. A proposal from an earlier version has no reason. Your Codex provider receives the excerpt, and a transcript can hold sensitive data. `MEMORY_JUDGE_CODEX` names the Codex command. The default is `codex` on `PATH`.
+The judge agent reads the task summary, commits, and transcript excerpts. Your provider receives these excerpts, which can contain sensitive data. Codex runs read-only in a temporary folder. Set `MEMORY_JUDGE_CODEX` to change the default command, `codex`.
 
 To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. Your Claude provider then receives the excerpt. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
 
-The **Tasks** page has the same request action. It shows the command first, and it runs only after you confirm.
+On **Memories**, select **To review** to request a recommendation for a candidate. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the task transcript excerpt. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
-The **To review** tab of the **Memories** page has a similar action for a candidate record. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the same transcript excerpt of the task. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
-
-`confirm` records the proposed verdict. Your evidence replaces the evidence of the judge when you give it. `change` records the opposite verdict and needs your evidence. `reject` records no verdict. A new judge run replaces the proposal until you decide. The store does not run the proposed check. Run it yourself before you confirm. The `verdict_proposals` section of `report` shows the agreement rate, which is confirmed verdicts divided by decided proposals.
-
-The setting keeps its earlier name, so settings files from earlier versions still load. It is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
+The summary setting keeps its earlier name, `MEMORY_AGENT_VERDICTS`, so settings files from earlier versions still load. It is `on` by default, and both profiles write it to the settings file. To turn it off, set `"MEMORY_AGENT_VERDICTS": "off"` in the `settings` object of the settings file. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
 
 After an agent push, the judge agent drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. The judge then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
@@ -288,7 +270,7 @@ For Claude Code, the installer writes two files in each worktree:
 
 The installer keeps the other entries in both files. It owns only the `mem-construct` server entry that has its `MEM_CONSTRUCT_INSTALL` marker. It refuses to replace a different `mem-construct` entry, and `uninstall` keeps that entry. The server entry passes `MEMORY_STATE` to the server, and an empty value selects the default store. Both entries hold the path of the harness Python. If your team commits `.mcp.json`, keep the `mem-construct` entry out of your commits.
 
-Claude Code reloads the hook when the settings file changes. It asks you to approve the `mem-construct` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. Permission rules for the tools use the new name, for example `mcp__mem-construct__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing. A verdict reads the token cost of a Claude Code task from its transcript in `~/.claude/projects`. Set `CLAUDE_CONFIG_DIR` when Claude Code uses another folder.
+Claude Code reloads the hook when the settings file changes. It asks you to approve the `mem-construct` server from `.mcp.json` in the next interactive session. The installer does not approve the server for you. Permission rules for the tools use the new name, for example `mcp__mem-construct__recall`. The hook takes the task ID from `session_id` and the turn from `prompt_id`. Claude Code sends the shell folder as `cwd`, so the hook selects the store from `CLAUDE_PROJECT_DIR`, the folder where the session started. `doctor` shows the Codex and the Claude Code state of each worktree. An agent counts as installed when a new install would change nothing.
 
 ### Antigravity
 
@@ -300,16 +282,15 @@ Antigravity has no MCP file in a worktree, so the installer writes a workspace p
 
 The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. The headless runner passes the same context directly through the local Codex CLI.
 
-For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Tasks page shows this context. New assessments identify the summary revision and repository snapshot that they assess. Later changes can make an assessment stale. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
+For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Tasks page shows this context. Each milestone identifies its summary revision and repository snapshot. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
 
 ## Verify and correct knowledge
 
-A candidate stays outside recall until a project verifier or user confirms its claim. Select the check that proves the specific claim. For example, these commands verify memory 4 and record the task outcome separately.
+A candidate stays outside recall until a project verifier or user confirms its claim. Select the check that proves the specific claim. For example, these commands verify memory 4.
 
 ```sh
 mem-construct list
 mem-construct check 4 -- python -m unittest tests.test_refunds
-mem-construct outcome settlement pass 'All settlement acceptance checks passed.'
 ```
 
 ```sh
@@ -319,7 +300,7 @@ mem-construct stats
 
 The `check` command stores its command when the check passes. The `recheck` command runs the stored command again for each active record, or for the IDs that you supply. It runs in the repository root and writes command output to standard error. It prints one JSON result per record and exits with status 1 when a check fails. A failed recheck does not change the record. Forget or replace the record after you review the failure. Run `recheck` after a contract change or before a release. Each stored command runs with your permissions, so review it with `inspect` first.
 
-The `stats` command shows the judged tasks that received each record before their verdict. It reports passed, failed, and unjudged tasks for each record. A record with a low pass rate can be out of date or out of scope. These counts show association only. They do not prove that a record caused an outcome.
+The `stats` command counts the distinct tasks that received each memory. Multiple deliveries to one task count once.
 
 The `report` command summarizes the use of the store from its first task. Run it during a pilot to monitor use and review quality:
 
@@ -333,13 +314,11 @@ mem-construct report
 | `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. `hook_lookups_counted` counts hook lookups with a stored in-scope count. Lookups of an older store have no count. `hook_lookups_with_in_scope_records` counts the lookups that had an active record in scope. A lookup with domains has the records of their domain families in scope. A lookup without a domain has each active record in scope. `hook_misses` counts those lookups that delivered no record. |
 | `records` | Records for each status, accepted and rejected candidates, the acceptance rate, and active records with a stored check. `without_domain` counts the candidate and active records with the scope `unknown`. |
 | `reminders` | Submit reminders that the stop hook sent, and the reminded tasks that then submitted a record. |
-| `verdict_proposals` | Proposed verdicts for each status, and the agreement rate of the decided proposals. |
-| `outcomes` | Tasks with a recorded verdict, and the tasks that passed or failed. |
 | `aliases` | Alias proposals for each status. |
 
-An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts, and the UI records none. Without `outcome` or `verdicts confirm`, the `outcomes` section stays at zero.
+An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report.
 
-Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history. Completion of a Codex turn alone records no verdict.
+Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history.
 
 Use `review` to decide on the candidates one by one:
 
@@ -363,7 +342,9 @@ Search matches the verified claim and its confirmed example. An exact reference 
 
 If Codex retries a prompt event, the hook follows any verified replacement and omits forgotten records. The event history preserves the original delivery.
 
-When you record or confirm a verdict, the CLI reads the token counts of the completed task turns. It reads them from the local Codex or Claude Code transcript. It stores only the uncached input total. For Claude Code, the total includes cache writes, but not subagent turns. A rejected proposal records no cost. If one turn was interrupted or its transcript is missing, the cost stays unknown. For a headless run, pass its JSONL trace with `outcome TASK pass 'evidence' --usage-jsonl PATH`. Alternatively, supply the measured task total with `--uncached-input-tokens N`. Missing usage stays unknown. A corrected verdict replaces the stored cost with the new total. When the new total is unknown, the stored cost stays.
+**Upgrade warning** — The first time MemConstruct opens each store, it permanently deletes task verdicts, proposals, verdict history, and associated token costs.
+Back up the store before upgrading if you need that data. The migration preserves tasks, summaries, milestones, memory proofs, and memory review history.
+The CLI no longer accepts `outcome` or `verdicts`.
 
 ## Web UI
 
@@ -380,16 +361,16 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Projects | A table of the stores, the most recently changed first. Each row shows the repository, its active records, and one count for each kind of work. Amber counts candidates to review, and blue counts alias proposals. Select a project to open its Memories page. Select a colored count to open its queue. |
 | Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, with the recommendation of the judge, or with its proposed check. You can also edit the example or the domains, reject the candidate, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page remembers your tab and filters for each project. By default, it opens **To review** if candidates wait, or **Active** otherwise. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Tasks | **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to read its summary, domains, proposed memories, and assessments. **Assess with Codex** or **Assess with Claude** asks the judge agent for a read-only assessment. The UI records no task verdict. |
+| Tasks | **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to review its summary, domains, milestones, and proposed memories. |
 | [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |
-| Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command gives the pass rates. |
+| Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
 
 The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.
 
 ### Agent Sessions
 
 [Agent Sessions](https://github.com/okostiuk1992/agent-sessions) is a local page for recent Claude Code, Codex and Antigravity chats on a Mac.
-Connect it to review a chat together with its memories and task assessments. See [Review a chat with Agent Sessions](docs/usage.md#review-a-chat-with-agent-sessions).
+Connect it to review a chat and its memories. See [Review a chat with Agent Sessions](docs/usage.md#review-a-chat-with-agent-sessions).
 
 ### Menu bar app
 
@@ -439,7 +420,7 @@ You do not need to set these settings. The store refuses another value in the en
 
 The keyword rules label each task with a kind and domains. Each task label records its source in `kind_source` and `scope_source`, and `classifier_override` names `rules-modules`. When the keywords find no domain, or only background domains, a Python module whose name matches a domain ID, name, or alias supplies the scope. The label then has `scope_source` set to `module_name`. A filename alone does not establish a domain when the keywords find one.
 
-A lookup uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. Each lookup returns the best ranked record, or one record for each domain. It adds up to two more records within the score margin. A later record stays when it matches at least as many references as the first record, and its score times 1.25 reaches the first score. It skips only when the shipped ranking finds no record. A follow-up search uses the same rule. No policy learns from verdicts. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true`. For a lookup that names several domains, MemConstruct tries to cover each domain within the byte limit. For other lookups with `stuck=true`, MemConstruct selects up to two ranked records before it adds source parts. A retry of the same query prefers records that the task has not seen.
+A lookup uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. Each lookup returns the best ranked record, or one record for each domain. It adds up to two more records within the score margin. A later record stays when it matches at least as many references as the first record, and its score times 1.25 reaches the first score. It skips only when the shipped ranking finds no record. A follow-up search uses the same rule. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true`. For a lookup that names several domains, MemConstruct tries to cover each domain within the byte limit. For other lookups with `stuck=true`, MemConstruct selects up to two ranked records before it adds source parts. A retry of the same query prefers records that the task has not seen.
 
 When the shipped ranking finds no record on the first lookup, an embedder fallback delivers the nearest active record if its cosine similarity is at least 0.35. Set `MEMORY_VECTOR_MIN_SIMILARITY` to change this cutoff. The guard skips the fallback when an informative word of the request occurs in an active record. The shipped ranking rejects such a word when it is too common, and the task then usually needs no memory. Stop words, instruction words, file names, and one-letter words do not count. The event history records the similarity of each fallback record in `vector_scores`.
 
@@ -453,7 +434,7 @@ Until 2026-12-13, a UCB policy adapted from MemCon chose the action of a follow-
 
 Codex receives each verified rule with its scope and confirmed example. A matching rule or example reference completes the lookup. Codex can still search for missing requirements, contract changes, or conflicting evidence. The headless runner appends the task ID and verified records to the user request as JSON reference data. The prompt hook uses the same record format. Use `inspect` to retrieve a record's source revision.
 
-A store from an earlier version can hold tasks of other modes. Their records and outcomes stay. A lookup for such a task fails with a message, so start a new task.
+A store from an earlier version can hold tasks of other modes. Their memory records stay. A lookup for such a task fails with a message, so start a new task.
 
 ## Checks
 

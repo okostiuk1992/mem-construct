@@ -1,6 +1,5 @@
 """Route the HTTP requests of the web UI and format the responses."""
 
-import hashlib
 import hmac
 import json
 import os
@@ -60,11 +59,6 @@ from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_improvement,
 )
-from mem_construct.agents.application.judge_verdict import (
-    build_judge_prompt,
-    prepare_judge,
-    save_judge_verdict,
-)
 from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
     prepare_record_review,
@@ -74,11 +68,10 @@ from mem_construct.agents.application.judge_record import (
 from mem_construct.agents.infrastructure.judge import (
     EVIDENCE_MAX_CHARS,
     judge_command,
-    run_judge,
     run_record_judge,
 )
 from mem_construct.memory.application.store_records import ProposedReview
-from mem_construct.memory.application.store_verdicts import (
+from mem_construct.memory.application.store_evidence import (
     ProducedMemory,
     TaskListItem,
 )
@@ -135,7 +128,6 @@ SEARCH_MAX_CHARS = 200
 # The proof of an accepted recommendation is a short prefix and the evidence of the judge.
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 ALIAS_DECISIONS_MAX = 200
-BULK_JUDGE_MAX = 20
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page uses the system fonts, so it loads nothing from another site.
 PAGE_POLICY = (
@@ -145,12 +137,6 @@ PAGE_POLICY = (
 )
 # The benchmark report runs in a sandbox with an opaque origin, so it cannot call the API.
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
-
-
-def assessment_fingerprint(judge: JudgeAgent, prompt: str) -> str:
-    """Bind the preview to the provider, executable, and task evidence."""
-    data = json.dumps([judge.provider, judge.command, prompt])
-    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def judge_preview(judge: JudgeAgent, *prompts: str) -> dict[str, object]:
@@ -449,14 +435,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.delete_tasks(digest, self.body()))
         if parts == ["tasks", "dismiss"] and not get:
             return self.send_json(HTTPStatus.OK, self.dismiss_task(digest, self.body()))
-        if parts == ["tasks", "judge"] and get:
-            return self.send_json(
-                HTTPStatus.OK, self.preview_judge(digest, query.get("task"))
-            )
-        if parts == ["tasks", "judge-many"] and not get:
-            return self.send_json(HTTPStatus.OK, self.judge_tasks(digest, self.body()))
-        if parts == ["tasks", "judge"] and not get:
-            return self.send_json(HTTPStatus.OK, self.judge_task(digest, self.body()))
 
         if len(parts) >= 2 and parts[0] == "records":
             digits = parts[1].lstrip("0")
@@ -1089,35 +1067,24 @@ class Handler(BaseHTTPRequestHandler):
     def preview_summary(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)
         context = text_value(body, "additional_context", 8000) or ""
-        reassess = body.get("reassess", False)
-        if task is None or type(reassess) is not bool:
+        if task is None:
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
+        if body.get("reassess", False) is not False:
             raise HTTPProblem(
-                HTTPStatus.BAD_REQUEST, "Give a task and a boolean reassess choice."
+                HTTPStatus.BAD_REQUEST,
+                "The Tasks page no longer supports reassessment.",
             )
         with self.server.open_store(digest, vectors=False) as store:
             prepared = prepare_summary(store, task, context)
-            current = next(item for item in store.task_list() if item["id"] == task)
-            if reassess and current["verdict"]:
-                raise ValueError(
-                    "This task has a recorded verdict. Update its summary only."
-                )
-            if (
-                reassess
-                and current["proposed_verdict"]
-                and current["proposed_verdict"]["snapshot_unavailable"]
-            ):
-                raise ValueError(
-                    "Restore the assessment worktree before requesting reassessment."
-                )
+            current_summary = store.task_summary(task)
             judge = judge_agent_setting()
         token = self.server.keep_summary_preview(
             PendingSummary(
                 digest=digest,
                 task=task,
                 prepared=prepared,
-                current_summary=current["summary"],
+                current_summary=current_summary,
                 judge=judge,
-                reassess=reassess,
                 expires=time.monotonic() + CONFIRMATION_SECONDS,
                 busy=False,
                 proposal=None,
@@ -1131,7 +1098,6 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "task": task,
             "token": token,
-            "reassess": reassess,
             **judge_preview(judge, *prompts),
         }
 
@@ -1155,7 +1121,6 @@ class Handler(BaseHTTPRequestHandler):
                 "current_summary": pending["current_summary"],
                 "base_revision": pending["prepared"].base_revision,
                 "covered_turn": pending["prepared"].covered_turn,
-                "reassess": pending["reassess"],
                 "domain_suggestions": pending["domain_suggestions"],
             }
 
@@ -1178,52 +1143,12 @@ class Handler(BaseHTTPRequestHandler):
                     proposal,
                     covered_turn=pending["prepared"].covered_turn,
                     expected_revision=pending["prepared"].base_revision,
-                    supersede_pending=pending["reassess"],
                 )
                 current = next(item for item in store.task_list() if item["id"] == task)
-            result: dict[str, object] = {"task": current, "reassessment_error": None}
+            result: dict[str, object] = {"task": current}
             pending["result"] = result
-            if pending["reassess"]:
-                try:
-                    with self.server.open_store(digest, vectors=False) as store:
-                        prepared = prepare_judge(store, task)
-                    verdict = run_judge(pending["judge"], prepared.prompt)
-                    with self.server.open_store(digest, vectors=False) as store:
-                        save_judge_verdict(
-                            store,
-                            task,
-                            verdict,
-                            assessment_context=prepared.assessment_context,
-                        )
-                        result["task"] = next(
-                            item for item in store.task_list() if item["id"] == task
-                        )
-                except (
-                    ValueError,
-                    OSError,
-                    RuntimeError,
-                    sqlite3.Error,
-                    subprocess.SubprocessError,
-                    HTTPProblem,
-                ) as exc:
-                    result["reassessment_error"] = str(exc)
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return result
-
-    def preview_judge(self, digest: str, task: str | None) -> dict:
-        """Show the judge command and the evidence size, and issue a one-time confirmation."""
-        if not task:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
-        with self.server.open_store(digest, vectors=False) as store:
-            prompt = build_judge_prompt(store, task)
-            judge = judge_agent_setting()
-        return {
-            "task": task,
-            **judge_preview(judge, prompt),
-            "confirmation": self.server.confirm_judge_later(
-                digest, task, fingerprint=assessment_fingerprint(judge, prompt)
-            ),
-        }
 
     def preview_deletion(
         self, digest: str, memory: int, body: dict
@@ -1408,64 +1333,6 @@ class Handler(BaseHTTPRequestHandler):
                 review,
                 expected_version=prepared.record_version,
                 record_snapshot=prepared.record_snapshot,
-            )
-
-    def judge_task(self, digest: str, body: dict) -> TaskListItem:
-        """Run a confirmed judge outside the store lock, and save its proposed verdict."""
-        task = text_value(body, "task", 200)
-        if task is None:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task.")
-        self.server.take_judge_confirmation(body.get("confirmation"), digest, task)
-        self.run_task_judge(digest, task)
-        with self.server.open_store(digest, vectors=False) as store:
-            return next(item for item in store.task_list() if item["id"] == task)
-
-    def judge_tasks(self, digest: str, body: dict) -> dict[str, str]:
-        """Consume every confirmation before the first run. Return errors by task ID."""
-        tasks = tasks_value(body)
-        tokens = body.get("confirmations")
-        if len(tasks) > BULK_JUDGE_MAX or len(set(tasks)) != len(tasks):
-            raise ValueError(f"Select up to {BULK_JUDGE_MAX} different tasks.")
-        if not isinstance(tokens, dict) or set(tokens) != set(tasks):
-            raise ValueError("Confirm each selected task.")
-        previews: dict[str, str] = {}
-        for task in tasks:
-            fingerprint = self.server.take_judge_confirmation(
-                tokens[task], digest, task
-            )
-            if fingerprint is None:
-                raise ValueError("Preview the task assessment again.")
-            previews[task] = fingerprint
-
-        errors = {}
-        for task, expected in previews.items():
-            try:
-                self.run_task_judge(digest, task, expected)
-            except (
-                ValueError,
-                OSError,
-                RuntimeError,
-                sqlite3.Error,
-                subprocess.SubprocessError,
-                HTTPProblem,
-            ) as exc:
-                errors[task] = str(exc)
-        return errors
-
-    def run_task_judge(
-        self, digest: str, task: str, expected: str | None = None
-    ) -> None:
-        with self.server.open_store(digest, vectors=False) as store:
-            prepared = prepare_judge(store, task)
-            judge = judge_agent_setting()
-        if expected is not None and expected != assessment_fingerprint(
-            judge, prepared.prompt
-        ):
-            raise ValueError("The assessment changed. Review the task again.")
-        verdict = run_judge(judge, prepared.prompt)
-        with self.server.open_store(digest, vectors=False) as store:
-            save_judge_verdict(
-                store, task, verdict, assessment_context=prepared.assessment_context
             )
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:

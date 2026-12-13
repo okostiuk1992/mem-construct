@@ -1,7 +1,4 @@
-"""Run the installed Codex binary and capture its JSONL trace.
-
-It also reads the token cost of a task from its Codex or Claude Code transcripts.
-"""
+"""Run the installed Codex binary and capture its JSONL trace."""
 
 import json
 import os
@@ -10,12 +7,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mem_construct.agents.interface.claude_transcript import claude_turn_cost
 from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
 from mem_construct.agents.infrastructure.install_common import FORWARDED, SERVER
 from mem_construct.memory.application.store import Store
@@ -31,124 +27,6 @@ def uncached_tokens(usage: Mapping[str, Any]) -> int | None:
     if type(total) is not int or type(cached) is not int or not 0 <= cached <= total:
         raise ValueError("Codex reported inconsistent input token counts.")
     return total - cached
-
-
-def trace_uncached_tokens(path: str | Path) -> int:
-    counts: list[int | None] = []
-    pending = False
-    with open(path) as trace:
-        for line in trace:
-            event = json.loads(line)
-            kind = event.get("type")
-            if kind == "turn.started":
-                if pending:
-                    raise ValueError("A previous turn in this trace did not complete.")
-                pending = True
-            elif kind in ("turn.failed", "turn.aborted"):
-                raise ValueError("The trace contains an unfinished turn.")
-            elif kind == "turn.completed":
-                counts.append(uncached_tokens(event.get("usage", {})))
-                pending = False
-
-    if pending or not counts or None in counts:
-        raise ValueError("The trace lacks completed turns with input and cache counts.")
-    return sum(count for count in counts if count is not None)
-
-
-def host_uncached_tokens(store: Store, task_id: str) -> int | None:
-    """Return the uncached input of the task turns from Codex or Claude Code transcripts.
-
-    Return None when a turn has no transcript or did not complete.
-    """
-    sources: dict[tuple[str, str | None], set[str]] = {}
-    for session, turn, path in store.host_turns(task_id):
-        sources.setdefault((session, path), set()).add(turn)
-    if not sources:
-        return None
-
-    total = 0
-    home = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")).resolve()
-    claude = Path(os.getenv("CLAUDE_CONFIG_DIR", Path.home() / ".claude")).resolve()
-    for (session, path), wanted in sources.items():
-        if not path:
-            return None
-        try:
-            file = Path(path).resolve()
-            if file.is_relative_to(claude / "projects"):
-                read_cost = claude_turn_cost
-            elif any(
-                file.is_relative_to(home / folder)
-                for folder in ("sessions", "archived_sessions")
-            ):
-                read_cost = _completed_turn_cost
-            else:
-                return None
-            with file.open() as transcript:
-                count = read_cost(transcript, session, wanted)
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            print(f"The task cost is unknown. {path}: {exc}", file=sys.stderr)
-            return None
-        if count is None:
-            return None
-        total += count
-    return total
-
-
-def _completed_turn_cost(
-    transcript: Iterable[str], session: str, wanted: set[str]
-) -> int | None:
-    latest = 0
-    latest_input = 0
-    start = None
-    active = None
-    metered = False
-    completed = {}
-    identified = False
-    baseline_known = True
-
-    for line in transcript:
-        row = json.loads(line)
-        item = row.get("payload", {})
-        if row.get("type") == "session_meta":
-            if session not in (item.get("id"), item.get("session_id")):
-                return None
-            identified = True
-            if item.get("parent_thread_id") and not latest_input:
-                baseline_known = False
-        if row.get("type") != "event_msg":
-            continue
-        event = item.get("type")
-        if event == "task_started":
-            active, start, metered = (
-                item.get("turn_id"),
-                latest if baseline_known else None,
-                False,
-            )
-        elif event == "token_count":
-            info = item.get("info") or {}
-            usage = info.get("total_token_usage") or {}
-            current = uncached_tokens(usage)
-            if current is not None:
-                if current < latest or usage["input_tokens"] < latest_input:
-                    return None
-                metered |= usage["input_tokens"] > latest_input
-                latest, latest_input = current, usage["input_tokens"]
-                baseline_known = True
-        elif (
-            event in ("task_complete", "turn_aborted") and item.get("turn_id") == active
-        ):
-            if (
-                event == "task_complete"
-                and active in wanted
-                and metered
-                and start is not None
-            ):
-                completed[active] = latest - start
-            active = None
-
-    if identified and completed.keys() == wanted:
-        return sum(completed.values())
-    return None
 
 
 def binary() -> str:

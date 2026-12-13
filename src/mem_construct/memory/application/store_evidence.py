@@ -1,0 +1,224 @@
+"""List tasks and collect evidence for summaries, domains, and memory reviews."""
+
+import json
+from typing import Any, TypedDict
+
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_version,
+)
+from mem_construct.memory.domain.tasks import (
+    DomainReview,
+    SummaryDraft,
+    Milestone,
+    TaskSummary,
+)
+from mem_construct.memory.application.store_tasks import query_preview
+from mem_construct.memory.application.store_records import (
+    PRODUCED_MEMORY_PREVIEW,
+    _record_snapshot,
+    record_preview,
+)
+from mem_construct.memory.application.store_summaries import SummaryStore
+
+
+class ProducedMemory(TypedDict):
+    id: int
+    status: str
+    preview: str
+
+
+class TaskListItem(TypedDict):
+    started: str | None
+    agent: str | None
+    id: str
+    kind: str
+    scopes: list[str]
+    scope_source: str | None
+    confirmed_domains: list[str] | None
+    # The catalog changed after the user confirmed the domains, or the version is unknown.
+    domains_catalog_changed: bool
+    # A judge domain check that waits for the user. A check of an older catalog is left out.
+    domain_review: DomainReview | None
+    original_lookup_domains: list[str] | None
+    first_query: str | None
+    lookups: int
+    delivered: list[int]
+    summary: TaskSummary | None
+    # A judge summary that a push started. It waits for the user to apply it.
+    summary_draft: SummaryDraft | None
+    milestones: list[Milestone]
+    dismissed: bool
+    # The stop hook saw the task end turns, and it never changed or committed files.
+    chat_only: bool
+
+
+class EvidenceStore(SummaryStore):
+    def list_produced_memories(self, task: str) -> list[ProducedMemory]:
+        """Return previews of the memories submitted by a task."""
+        produced = []
+        for memory, status, text in self.db.execute(
+            "SELECT id,status,substr(text,1,?) FROM memories WHERE task=? ORDER BY id",
+            (PRODUCED_MEMORY_PREVIEW + 1, task),
+        ):
+            produced.append(
+                ProducedMemory(id=memory, status=status, preview=record_preview(text))
+            )
+        return produced
+
+    def task_list(self) -> list[TaskListItem]:
+        """Return each task with its first query, lookups, and deliveries.
+
+        The task with the latest lookup comes first. A task without a lookup comes last.
+        """
+        delivered: dict[str, set[int]] = {}
+        for task, memory in self.db.execute(
+            "SELECT e.task,j.value FROM events e,json_each(e.records) j"
+        ):
+            delivered.setdefault(task, set()).add(memory)
+
+        dismissed = self._dismissed_tasks()
+        chat_only = self._chat_only_tasks()
+        current_catalog = catalog_version(self.nodes)
+
+        items = []
+        for row in self.db.execute(
+            """SELECT t.id,t.labels,origin.started,coalesce(origin.agent,source.agent) AS agent,d.domains AS confirmed_domains,
+            d.catalog_version,
+            dr.status AS review_status,dr.suggestions AS review_suggestions,
+            dr.error AS review_error,dr.checked AS review_checked,
+            dr.catalog_version AS review_catalog,
+            (SELECT json_object('query',json_extract(result,'$.query'),
+                                'scopes',json_extract(result,'$.scopes')) FROM events
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
+             ORDER BY seq LIMIT 1) AS first_lookup,
+            (SELECT count(*) FROM events WHERE task=t.id) AS lookups,
+            (SELECT max(seq) FROM events
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)) AS last_seq
+            FROM tasks t
+            LEFT JOIN task_domains d ON d.task=t.id
+            LEFT JOIN domain_reviews dr ON dr.task=t.id
+            LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
+            LEFT JOIN task_origin origin ON origin.task=t.id
+            LEFT JOIN task_origin source ON source.task=r.source_task
+            LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
+            ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
+        ):
+            labels = json.loads(row["labels"])
+            first_lookup = (
+                json.loads(row["first_lookup"]) if row["first_lookup"] else {}
+            )
+            first_query = first_lookup.get("query")
+            items.append(
+                TaskListItem(
+                    started=row["started"],
+                    agent=row["agent"],
+                    id=row["id"],
+                    kind=labels["kind"],
+                    scopes=labels["scopes"],
+                    scope_source=labels.get("scope_source"),
+                    confirmed_domains=json.loads(row["confirmed_domains"])
+                    if row["confirmed_domains"] is not None
+                    else None,
+                    domains_catalog_changed=row["confirmed_domains"] is not None
+                    and row["catalog_version"] != current_catalog,
+                    domain_review=DomainReview(
+                        status=row["review_status"],
+                        suggestions=json.loads(row["review_suggestions"]),
+                        error=row["review_error"],
+                        checked=row["review_checked"],
+                    )
+                    if row["review_catalog"] == current_catalog
+                    else None,
+                    original_lookup_domains=first_lookup.get("scopes"),
+                    first_query=query_preview(first_query) if first_query else None,
+                    lookups=row["lookups"],
+                    delivered=sorted(delivered.get(row["id"], ())),
+                    summary=self.task_summary(row["id"]),
+                    summary_draft=self.summary_draft(row["id"]),
+                    milestones=self.task_milestones(row["id"]),
+                    dismissed=row["id"] in dismissed,
+                    chat_only=row["id"] in chat_only,
+                )
+            )
+        return items
+
+    def summary_evidence(self, task: str) -> dict[str, Any]:
+        """Return summary inputs without judging the task or accessing its worktree."""
+        row = self.db.execute("SELECT labels FROM tasks WHERE id=?", (task,)).fetchone()
+        if row is None:
+            raise ValueError(f"Task {task} does not exist.")
+        labels = json.loads(row["labels"])
+        summary = self.task_summary(task)
+        turn = self._evidence_turn(task)
+        queries = [
+            row[0]
+            for row in self.db.execute(
+                "SELECT json_extract(result,'$.query') FROM events WHERE task=? ORDER BY seq",
+                (task,),
+            )
+        ]
+        source = self.db.execute(
+            "SELECT source_task,commit_hash FROM change_reviews WHERE task=?",
+            (task,),
+        ).fetchone()
+        transcript_task = task
+        if source and source["source_task"]:
+            transcript_task = source["source_task"]
+            if turn:
+                queries = [
+                    row[0]
+                    for row in self.db.execute(
+                        "SELECT json_extract(result,'$.query') FROM events WHERE task=? AND event=?",
+                        (transcript_task, turn),
+                    )
+                ]
+        return {
+            "task": task,
+            "summary": summary,
+            "worktree_root": str(self._task_worktree(task)),
+            "covered_turn": turn or (summary["covered_turn"] if summary else None),
+            "milestones": self.task_milestones(task),
+            "labels": labels,
+            "queries": queries,
+            "transcripts": self._task_transcripts(transcript_task),
+            "transcript_task": transcript_task,
+            "start_head": self._task_start_head(task),
+            "review_commit": source["commit_hash"] if source else None,
+        }
+
+    def _task_transcripts(self, task: str | None) -> list[str]:
+        """Return the transcript paths of a task, in the order of their first turn."""
+        return [
+            r[0]
+            for r in self.db.execute(
+                """SELECT transcript FROM host_turns WHERE task=? AND transcript IS NOT NULL
+                GROUP BY transcript ORDER BY min(rowid)""",
+                (task,),
+            )
+        ]
+
+    def _task_start_head(self, task: str | None) -> str | None:
+        head = self.db.execute(
+            "SELECT head FROM task_heads WHERE task=?", (task,)
+        ).fetchone()
+        return head["head"] if head else None
+
+    def review_evidence(
+        self, memory: int, *, allow_active: bool = False
+    ) -> dict[str, Any]:
+        """Return current candidate evidence for an initial or repeated recommendation."""
+        record = self.inspect(memory)
+        if record["status"] != "candidate" and not (
+            allow_active and record["status"] == "active"
+        ):
+            raise ValueError(f"Record {memory} is not a candidate.")
+        task = record["task"]
+        return {
+            "record": record,
+            "record_version": record["record_version"],
+            "record_snapshot": _record_snapshot(record),
+            "task_summary": self.task_summary(task) if task else None,
+            "transcripts": self._task_transcripts(task),
+            "start_head": self._task_start_head(task),
+            "worktree_root": str(self._task_worktree(task)) if task else str(self.root),
+        }

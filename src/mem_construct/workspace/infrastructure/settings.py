@@ -132,10 +132,7 @@ def domain_proposals_setting() -> bool:
 
 
 def change_reviews_setting() -> bool:
-    """Whether the hooks capture each change review and ask the agent for its summary.
-
-    The judge agent assesses a review only when the user asks for it.
-    """
+    """Return whether the hooks request summaries of committed changes."""
     # On by default. The name stays, because settings files from earlier versions use it.
     return switch_setting("MEMORY_AGENT_VERDICTS", "on")
 

@@ -54,11 +54,8 @@ CREATE INDEX IF NOT EXISTS team_event_memory ON team_events(memory);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  state TEXT NOT NULL, action TEXT NOT NULL, records TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(task,event));
-CREATE TABLE IF NOT EXISTS outcomes(seq INTEGER PRIMARY KEY, task TEXT UNIQUE REFERENCES tasks(id),
- success INTEGER NOT NULL, evidence TEXT NOT NULL, steps INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS policy(state TEXT, action TEXT, q REAL, PRIMARY KEY(state,action));
 CREATE TABLE IF NOT EXISTS examples(memory INTEGER PRIMARY KEY REFERENCES memories(id), proposed TEXT, verified TEXT);
-CREATE TABLE IF NOT EXISTS costs(task TEXT PRIMARY KEY REFERENCES tasks(id), uncached INTEGER NOT NULL CHECK(uncached>=0));
 CREATE TABLE IF NOT EXISTS checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL, revision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,agent TEXT,
@@ -68,15 +65,11 @@ CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES
 CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
  domain TEXT NOT NULL, alias TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', UNIQUE(domain,alias));
 CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
-CREATE TABLE IF NOT EXISTS verdict_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
+CREATE TABLE IF NOT EXISTS summary_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS dismissed_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS restored_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS task_stops(task TEXT PRIMARY KEY REFERENCES tasks(id),
  worked INTEGER NOT NULL CHECK(worked IN (0,1)));
-CREATE TABLE IF NOT EXISTS proposed_outcomes(task TEXT PRIMARY KEY REFERENCES tasks(id),
- success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT,
- status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','confirmed','changed','rejected')),
- reason TEXT);
 CREATE TABLE IF NOT EXISTS proposed_reviews(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  accept INTEGER NOT NULL CHECK(accept IN (0,1)), evidence TEXT NOT NULL, record_version TEXT, record_snapshot TEXT,
  reason TEXT);
@@ -103,18 +96,11 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
  status TEXT NOT NULL CHECK(status IN ('passed','partial','blocked')),
  summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL,
  UNIQUE(task,title,evidence,status,summary_revision,code_snapshot,turn_revision));
-CREATE TABLE IF NOT EXISTS verdict_contexts(task TEXT PRIMARY KEY REFERENCES proposed_outcomes(task),
- summary_revision INTEGER NOT NULL, code_snapshot TEXT NOT NULL, turn_revision INTEGER NOT NULL, root TEXT,
- code_snapshot_without_catalog TEXT);
 CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
  base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT);
 CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  review TEXT REFERENCES tasks(id));
-CREATE TABLE IF NOT EXISTS verdict_history(seq INTEGER PRIMARY KEY, task TEXT NOT NULL REFERENCES tasks(id),
- success INTEGER NOT NULL, evidence TEXT NOT NULL, check_command TEXT, status TEXT NOT NULL,
- decision_evidence TEXT, summary_revision INTEGER, code_snapshot TEXT, turn_revision INTEGER, root TEXT,
- reason TEXT);
 CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
  session TEXT NOT NULL, turn TEXT NOT NULL, head TEXT NOT NULL, committed_tree TEXT, tree TEXT NOT NULL,
  requested INTEGER NOT NULL DEFAULT 0, tree_without_catalog TEXT, summary_revision INTEGER,
@@ -141,17 +127,6 @@ CREATE TABLE IF NOT EXISTS lookup_dates(
  created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TRIGGER IF NOT EXISTS lookup_recorded AFTER INSERT ON events BEGIN
  INSERT INTO lookup_dates(lookup) VALUES(new.seq);
-END;
-CREATE TABLE IF NOT EXISTS verdict_dates(
- outcome INTEGER PRIMARY KEY REFERENCES outcomes(seq) ON DELETE CASCADE,
- created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-CREATE TRIGGER IF NOT EXISTS verdict_recorded AFTER INSERT ON outcomes BEGIN
- INSERT INTO verdict_dates(outcome) VALUES(new.seq);
-END;
-DROP TRIGGER IF EXISTS verdict_updated;
-CREATE TRIGGER IF NOT EXISTS verdict_corrected AFTER UPDATE ON outcomes BEGIN
- INSERT INTO verdict_dates(outcome) VALUES(new.seq)
- ON CONFLICT(outcome) DO UPDATE SET created=excluded.created;
 END;
 CREATE TABLE IF NOT EXISTS task_origin(
  task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, started TEXT, agent TEXT);
@@ -197,13 +172,12 @@ END;
 )
 
 
-# The tasks that need no verdict. The user dismissed them, or they are chat-only.
+# The user dismissed these tasks, or they are chat-only.
 # A chat-only task ended turns and never changed or committed files. It stays
 # dismissed until the user restores it.
 DISMISSED_TASKS = """SELECT task FROM dismissed_tasks
 UNION SELECT task FROM task_stops
  WHERE worked=0 AND task NOT IN (SELECT task FROM restored_tasks)"""
-DISMISSAL_TABLES = {"dismissed_tasks", "task_stops", "restored_tasks"}
 
 # The vector index is derived from active records. sources holds the digest of the text
 # that each vector encodes, so a changed example or embedder triggers a new vector.
@@ -219,14 +193,11 @@ VECTOR_SCHEMA = (
 class StoreSummary(TypedDict):
     by_status: dict[str, int]
     pending_aliases: int
-    pending_verdicts: int
     failed_checks: int
 
 
 def store_summary(folder: Path) -> StoreSummary:
-    """Count records by status, failed checks, pending alias proposals and tasks that need a verdict.
-
-    A task needs a verdict when it is not dismissed and it has no verdict or a pending proposal.
+    """Count records by status, failed checks, and pending alias proposals.
 
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
@@ -234,7 +205,6 @@ def store_summary(folder: Path) -> StoreSummary:
     summary = StoreSummary(
         by_status={s: 0 for s in STATUSES},
         pending_aliases=0,
-        pending_verdicts=0,
         failed_checks=0,
     )
 
@@ -264,57 +234,33 @@ def store_summary(folder: Path) -> StoreSummary:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
             ).fetchone()[0]
-        if {"tasks", "outcomes"} <= tables:
-            # A task waits for a verdict when it is not dismissed, and it has no verdict
-            # or a pending proposal.
-            # An older store has no proposals, no dismissal tables, and no dismissed task.
-            waiting = "NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.task=t.id)"
-            if "proposed_outcomes" in tables:
-                waiting += """ OR EXISTS (SELECT 1 FROM proposed_outcomes p
-                 WHERE p.task=t.id AND p.status='pending')"""
-            dismissal = (
-                f" AND t.id NOT IN ({DISMISSED_TASKS})"
-                if DISMISSAL_TABLES <= tables
-                else ""
-            )
-            summary["pending_verdicts"] = db.execute(
-                f"SELECT count(*) FROM tasks t WHERE ({waiting}){dismissal}"
-            ).fetchone()[0]
     finally:
         db.close()
     return summary
 
 
-def migrate_verdict_contexts(db: sqlite3.Connection) -> None:
-    """Move legacy worktree provenance into the assessment context atomically."""
+def remove_task_verdicts(db: sqlite3.Connection) -> None:
+    """Preserve task worktrees and remove historical verdicts and costs atomically."""
     with db:
         db.execute("BEGIN IMMEDIATE")
-        columns = {row[1] for row in db.execute("PRAGMA table_info(verdict_contexts)")}
-        if "root" not in columns:
-            db.execute("ALTER TABLE verdict_contexts ADD COLUMN root TEXT")
-        # Older contexts have no value. Their staleness compares the full snapshot.
-        if "code_snapshot_without_catalog" not in columns:
-            db.execute(
-                "ALTER TABLE verdict_contexts ADD COLUMN code_snapshot_without_catalog TEXT"
-            )
-        legacy = db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='verdict_worktrees'"
-        ).fetchone()
-        if legacy:
-            legacy_columns = {
-                row[1] for row in db.execute("PRAGMA table_info(verdict_worktrees)")
-            }
-            if legacy_columns != {"task", "root"}:
-                raise ValueError("Cannot migrate unknown verdict worktree columns.")
-            conflicts = db.execute("""SELECT 1 FROM verdict_worktrees w LEFT JOIN verdict_contexts c ON c.task=w.task
-                WHERE c.task IS NULL OR (c.root IS NOT NULL AND c.root!=w.root) LIMIT 1""").fetchone()
-            if conflicts:
-                raise ValueError(
-                    "Cannot migrate conflicting verdict worktree provenance."
+        for table in ("verdict_contexts", "verdict_worktrees"):
+            columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if "root" in columns:
+                db.execute(
+                    f"""INSERT INTO task_worktrees(task,root)
+                    SELECT task,root FROM {table} WHERE root IS NOT NULL
+                    ON CONFLICT(task) DO NOTHING"""
                 )
-            db.execute("""UPDATE verdict_contexts SET root=(SELECT root FROM verdict_worktrees w
-                WHERE w.task=verdict_contexts.task) WHERE root IS NULL""")
-            db.execute("DROP TABLE verdict_worktrees")
+            db.execute(f"DROP TABLE IF EXISTS {table}")
+        for table in (
+            "verdict_dates",
+            "verdict_history",
+            "verdict_reminders",
+            "proposed_outcomes",
+            "outcomes",
+            "costs",
+        ):
+            db.execute(f"DROP TABLE IF EXISTS {table}")
 
 
 def migrate_summary_pushes(db: sqlite3.Connection) -> None:
@@ -368,7 +314,7 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
 
 
 def migrate_judge_reasons(db: sqlite3.Connection) -> None:
-    """Add the reason of a judge verdict, a record review, and their history.
+    """Add the reason to memory reviews and their history.
 
     An older proposal has none. The inserts name their columns, so an earlier
     version that still runs keeps working.
@@ -376,8 +322,6 @@ def migrate_judge_reasons(db: sqlite3.Connection) -> None:
     with db:
         db.execute("BEGIN IMMEDIATE")
         for table in (
-            "proposed_outcomes",
-            "verdict_history",
             "proposed_reviews",
             "record_review_history",
         ):
@@ -620,14 +564,13 @@ class TaskMemory(TypedDict):
     created: list[int]
     verified: list[int]
     candidates: list[int]
-    verdict: str
 
 
 def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
     """Read counts from the events and the current state of each memory."""
     result = {
         task: TaskMemory(
-            delivered=[], created=[], verified=[], candidates=[], verdict="unjudged"
+            delivered=[], created=[], verified=[], candidates=[]
         )
         for task in tasks
     }
@@ -656,11 +599,6 @@ def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
                 result[task]["verified"].append(mid)
             elif status == "candidate":
                 result[task]["candidates"].append(mid)
-        for task, success in db.execute(
-            "SELECT task,success FROM outcomes WHERE task IN (SELECT value FROM json_each(?))",
-            args,
-        ):
-            result[task]["verdict"] = "pass" if success else "fail"
     return result
 
 

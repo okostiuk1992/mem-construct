@@ -1,1 +1,1 @@
-"""The memory context: records, their verification, retrieval, and verdicts."""
+"""The memory context manages records, verification, retrieval, and task history."""

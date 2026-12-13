@@ -1086,6 +1086,20 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
             self.request("POST", "api/workspace", {"startup": "untrusted"}).status, 400
         )
 
+    def test_timeline_links_lookups_and_sources(self) -> None:
+        memory = self.record("Refunds round to cents.", "r")
+        self.s.record_host_turn("new", "one", "first", None, agent="codex")
+        self.s.recall("new", "refund", "first")
+        events = self.api("GET", "timeline").json()
+        delivery = next(e for e in events if e["action"] == "delivery")
+        self.assertEqual(delivery["session"], "one")
+        self.assertEqual(delivery["delivered"], [memory])
+        self.assertEqual(delivery["domains"], ["r"])
+        self.assertEqual(
+            next(e for e in events if e["memory"] == memory)["source_task"], "old"
+        )
+        self.assertNotIn("transcript", delivery)
+
     def test_workspace_preferences(self) -> None:
         path = "api/workspace"
         self.assertEqual(self.request("GET", path).json(), {})

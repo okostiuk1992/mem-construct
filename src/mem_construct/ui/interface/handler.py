@@ -373,6 +373,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.decide_aliases(digest, self.body())
             )
+        if parts == ["timeline"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                timeline = store.timeline()
+            return self.send_json(HTTPStatus.OK, timeline)
         if parts == ["overview"] and get:
             with self.server.open_store(digest, vectors=False) as store:
                 overview = {

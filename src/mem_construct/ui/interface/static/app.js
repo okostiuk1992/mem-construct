@@ -1491,7 +1491,7 @@ function proposalFieldValue(key, value) {
   return h("p", { class: "proposal-text" }, value);
 }
 
-function proposalComparison(current, proposed, fields) {
+function proposalComparison(current, proposed, fields, labels = ["Current", "Proposed"]) {
   const changed = [];
   const unchanged = [];
   for (const [key, label] of fields) {
@@ -1504,11 +1504,11 @@ function proposalComparison(current, proposed, fields) {
     changed.push(h("section", { class: "proposal-field" },
       h("div", { class: "card-head" }, h("h3", {}, label), tag("changed", "candidate")),
       h("div", { class: "proposal-values" },
-        h("div", {}, h("strong", {}, "Current"), proposalFieldValue(key, before)),
-        h("div", { class: "proposal-new" }, h("strong", {}, "Proposed"), proposalFieldValue(key, after)))));
+        h("div", {}, h("strong", {}, labels[0]), proposalFieldValue(key, before)),
+        h("div", { class: "proposal-new" }, h("strong", {}, labels[1]), proposalFieldValue(key, after)))));
   }
   return { changed: changed.length, node: h("div", { class: "proposal-diff" },
-    changed.length ? changed : h("p", {}, "No changes proposed."),
+    changed.length ? changed : h("p", {}, labels[1] === "Proposed" ? "No changes proposed." : "These fields have not changed."),
     unchanged.length ? h("details", {}, h("summary", {}, `Unchanged fields (${unchanged.length})`), facts(unchanged)) : null) };
 }
 
@@ -4103,29 +4103,103 @@ function reportHeader(title, days) {
       } }, label))));
 }
 
+function activityContext(events, records, tasks) {
+  const memories = new Map(records.map(r => [r.id, r]));
+  const byTask = new Map(tasks.map(t => [t.id, t]));
+  return events.map(event => {
+    const memory = memories.get(event.memory);
+    const task = byTask.get(event.source_task);
+    return { ...event, memoryRecord: memory, taskRecord: task, agent: task ? agentName(task) : "Unknown",
+      day: event.created?.slice(0, 10) || "Date unknown",
+      scopes: event.domains || (memory ? domains(memory) : task?.scopes || []),
+      claims: (event.delivered || []).map(id => memories.get(id)?.text),
+      ids: event.delivered || (event.memory ? [event.memory] : []) };
+  });
+}
+
+function activityMatches(event, params) {
+  const matches = (key, value) => !params.get(key) || params.get(key) === value;
+  const query = (params.get("q") || "").trim().toLowerCase();
+  return matches("action", event.action) && matches("agent", event.agent) && matches("day", event.day) &&
+    matches("task", event.source_task) && (!params.get("domain") || event.scopes.includes(params.get("domain"))) &&
+    (!params.get("memory") || event.ids.map(String).includes(params.get("memory"))) &&
+    (!query || [event.action, event.agent, event.source_task, event.session, event.memoryRecord?.text,
+      event.taskRecord?.summary?.title, event.taskRecord?.first_query, ...event.scopes, ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
+}
+
+function activityChange(event, records) {
+  const r = event.memoryRecord;
+  if (!r) return null;
+  const original = r.revision_of && records.get(r.revision_of);
+  const assessment = r.review_history?.find(entry => entry.record_snapshot)?.record_snapshot;
+  const before = original || assessment;
+  if (!before) return null;
+  return h("details", {}, h("summary", {}, original ? "Source revision and current memory" : "Reviewed and current memory"),
+    proposalComparison({ ...before, scopes: domains(before) }, { ...r, scopes: domains(r) },
+      [["text", "Claim"], ["evidence", "Evidence"], ["scopes", "Domains"], ["example", "Example"]], ["Before", "Current"]).node);
+}
+
 async function activityView() {
+  const digest = state.digest;
+  const params = new URLSearchParams(location.hash.split("?")[1]);
   const days = reportRange();
-  const action = new URLSearchParams(location.hash.split("?")[1]).get("action") || "";
-  const [data, records] = await Promise.all([projectApi("overview"), projectApi("records?visibility=all")]);
-  const actions = [...new Set(data.activity.map(event => event.action))].sort();
-  const entries = data.activity.filter(event => inRange(event.created, days) && (!action || event.action === action));
-  const select = h("select", { "aria-label": "Activity type", onchange: event => {
-    const params = new URLSearchParams();
-    if (days) { params.set("days", days); }
-    if (event.target.value) { params.set("action", event.target.value); }
-    location.hash = `#/${state.digest}/activity` + (params.size ? "?" + params : "");
-  } }, h("option", { value: "" }, "All activity"), actions.map(key => h("option", { value: key, selected: key === action }, key)));
+  const [events, records, tasks] = await Promise.all([projectApi("timeline"), projectApi("records?visibility=all"), projectApi("tasks")]);
+  if (state.digest !== digest) return h("section");
+  const memories = new Map(records.map(r => [r.id, r]));
+  const all = activityContext(events, records, tasks);
   const list = h("div", {});
   let limit = 50;
+  function change(key, value) {
+    if (value) params.set(key, value); else params.delete(key);
+    const route = new URLSearchParams(params);
+    route.delete("q");
+    if (location.hash.split("?")[0] === "#/" + digest + "/activity") history.replaceState(null, "", "#/" + digest + "/activity" + (route.size ? "?" + route : ""));
+    limit = 50;
+    paint();
+  }
+  function filter(key, title, values) {
+    const options = [...new Set(values.filter(Boolean).map(String))].sort();
+    if (params.get(key) && !options.includes(params.get(key))) options.unshift(params.get(key));
+    return h("select", { "aria-label": title, onchange: e => change(key, e.target.value) },
+      h("option", { value: "" }, title), options.map(value =>
+        h("option", { value, selected: params.get(key) === value }, key === "memory" ? "#" + value : key === "group" ? "Group by session" : value)));
+  }
+  const filters = h("div", { class: "timeline-filters" },
+    h("input", { type: "search", placeholder: "Search activity", "aria-label": "Search activity", value: params.get("q") || "", oninput: e => change("q", e.target.value) }),
+    filter("day", "All days", all.map(e => e.day)), filter("action", "All activity", all.map(e => e.action)), filter("agent", "All agents", all.map(e => e.agent)),
+    filter("task", "All tasks", all.map(e => e.source_task)), filter("memory", "All memories", all.flatMap(e => e.ids)),
+    filter("domain", "All domains", all.flatMap(e => e.scopes)), filter("group", "Group by day", ["Session"]),
+    h("button", { onclick: () => {
+      const path = "#/" + digest + "/activity";
+      if (location.hash === path) render("h1");
+      else location.hash = path;
+    } }, "Clear filters"));
   function paint() {
-    list.replaceChildren(activityRows(entries.slice(0, limit), records));
-    if (limit < entries.length) {
-      list.append(h("button", { onclick: () => { limit += 50; paint(); } }, "Show more"));
+    const entries = all.filter(event => inRange(event.created, days) && activityMatches(event, params));
+    const groups = new Map();
+    for (const event of entries.slice(0, limit)) {
+      const key = params.get("group") === "Session" ? event.session ? event.agent + " · " + event.session : "No recorded session" : event.day;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(event);
     }
+    list.replaceChildren(h("p", { class: "muted" }, counted(entries.length, "event", "events") + (params.get("day") ? " · " + params.get("day") : "")));
+    if (!entries.length) list.append(empty("No activity matches these filters."));
+    for (const [key, rows] of groups) {
+      list.append(h("h2", {}, key), h("ol", { class: "timeline-list" }, rows.map(event =>
+        h("li", {}, h("div", { class: "actions" },
+          h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"),
+          tag(event.action, ["failed", "check failed", "archived"].includes(event.action) ? "forgotten" : ["verified", "passed"].includes(event.action) ? "active" : ""),
+          event.agent, event.scopes.map(id => tag(id))),
+          event.ids.map(id => h("p", {}, recordReference(id, "#" + id + " · " + (memories.get(id)?.text || "Memory")))),
+          event.source_task && h("div", { class: "actions" },
+            h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(event.source_task) },
+              event.taskRecord?.summary?.title || event.taskRecord?.first_query || event.source_task), sessionSlot(event.source_task)),
+          activityChange(event, memories)))));
+    }
+    if (limit < entries.length) list.append(h("button", { onclick: () => { limit += 50; paint(); } }, "Show more"));
   }
   paint();
-  return h("section", {}, reportHeader("Activity", days), h("div", { class: "actions" },
-    h("label", {}, select), counted(entries.length, "event", "events")), list);
+  return h("section", { class: "timeline" }, reportHeader("Activity", days), filters, list);
 }
 
 async function metricsView() {

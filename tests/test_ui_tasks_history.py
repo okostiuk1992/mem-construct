@@ -63,6 +63,24 @@ context.skip();
 assert.equal(context.location.hash,links[3]);
 """)
 
+    def test_activity_reset_with_no_hash_filters(self) -> None:
+        self.run_frontend(r"""
+context.location.hash="#/project/activity";
+vm.runInContext('projectApi=async()=>[];globalThis.redraws=0;render=()=>redraws++;',context);
+const page=await context.activityView();
+nodes(page).find(n=>n.tag==="button"&&text(n).includes("Clear filters")).attrs.onclick();
+assert.equal(context.redraws,1);
+""")
+
+    def test_activity_filters_use_the_same_event(self) -> None:
+        self.run_frontend(r"""
+const [event]=context.activityContext([{action:"delivery",source_task:"one",delivered:[4],domains:["r"]}],[{id:4,text:"Refund rule"}],[{id:"one",agent:"codex"}]);
+assert.ok(context.activityMatches(event,new URLSearchParams("memory=4&task=one&agent=Codex&domain=r")));
+assert.ok(!context.activityMatches(event,new URLSearchParams("memory=3&task=one")));
+assert.ok(!context.activityMatches(event,new URLSearchParams("q=missing")));
+assert.ok(context.activityMatches(event,new URLSearchParams("q=refund")));
+""")
+
     def test_project_badges_open_the_corresponding_queues(self) -> None:
         self.run_frontend(r"""
 const digest="a".repeat(64);

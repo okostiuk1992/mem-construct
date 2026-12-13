@@ -843,3 +843,9 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 
 .inspect-layout .memory-line code { white-space: nowrap; flex-shrink: 0; }
 .inspector-actions { max-height: 45dvh; overflow-y: auto; }
+
+.timeline-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr)); gap: 8px; align-items: center; }
+.timeline-filters > * { min-width: 0; }
+.timeline-list { list-style: none; padding: 0; margin: 0; }
+.timeline-list li { padding: 14px 18px; border-left: 2px solid var(--ours); border-bottom: 1px solid var(--rule); }
+.timeline { overflow-wrap: anywhere; }

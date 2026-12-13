@@ -24,12 +24,12 @@ class CompanionTests(ProjectFixture):
         self.link = Companion(folder.parent)
         self.digest = folder.name
         self.row = {"project": self.digest, "key": "codex:sid"}
-        self.request = {"version": 1, "sessions": [self.row]}
+        self.request = {"version": 2, "sessions": [self.row]}
 
     def test_isolation(self) -> None:
         self.link.exchange(
             {
-                "version": 1,
+                "version": 2,
                 "sessions": [
                     dict(self.row, key="claude:sid"),
                     dict(self.row, project="0" * 64),
@@ -39,7 +39,7 @@ class CompanionTests(ProjectFixture):
         self.assertFalse(self.link.project(self.digest)["tasks"])
         with self.assertRaises(ValueError):
             self.link.exchange(
-                {"version": 1, "sessions": [dict(self.row, project="../")]}
+                {"version": 2, "sessions": [dict(self.row, project="../")]}
             )
 
     def test_socket(self) -> None:
@@ -60,11 +60,11 @@ class CompanionTests(ProjectFixture):
         key = response["projects"][self.digest]["links"]["old"]
         with patch("webbrowser.open", return_value=True) as launch:
             self.assertFalse(
-                self.link.exchange({"version": 1, "open": "https://example.org"})[
+                self.link.exchange({"version": 2, "open": "https://example.org"})[
                     "opened"
                 ]
             )
-            self.link.exchange({"version": 1, "open": key})
+            self.link.exchange({"version": 2, "open": key})
             launch.assert_called_once_with(
                 self.link.url + "#/" + self.digest + "/tasks?task=old"
             )
@@ -177,7 +177,7 @@ class CompanionTests(ProjectFixture):
             dict(self.row, key="claude:second"),
             dict(self.row, key="codex:second"),
         ]
-        self.link.exchange({"version": 1, "sessions": rows})
+        self.link.exchange({"version": 2, "sessions": rows})
         self.assertEqual(
             self.link.project(self.digest)["tasks"],
             {"codex:sid": ["old"], "claude:second": ["old"]},
@@ -231,7 +231,7 @@ class CompanionTests(ProjectFixture):
             url.startswith("http://127.0.0.1:7340/s?tool=codex&id=sid#memc=")
         )
         ticket = url.split("#memc=")[1]
-        request = {"version": 1, "redeem": ticket}
+        request = {"version": 2, "redeem": ticket}
         self.assertTrue(self.link.exchange(request)["accepted"])
         self.assertFalse(self.link.exchange(request)["accepted"])
         with self.assertRaises(ValueError):
@@ -239,7 +239,7 @@ class CompanionTests(ProjectFixture):
         ticket = self.link.browser_link(self.digest, "").split("#memc=")[1]
         with patch("time.monotonic", return_value=float("inf")):
             self.assertFalse(
-                self.link.exchange({"version": 1, "redeem": ticket})["accepted"]
+                self.link.exchange({"version": 2, "redeem": ticket})["accepted"]
             )
 
     @unittest.skipUnless(
@@ -276,3 +276,13 @@ async function check(status) {
             ],
             check=True,
         )
+
+    def test_legacy_client_cannot_read_or_open(self) -> None:
+        self.link.url = "http://localhost/private/"
+        response = self.link.exchange(self.request)
+        key = response["projects"][self.digest]["links"]["old"]
+        with patch("webbrowser.open") as launch:
+            for request in (dict(self.request, version=1), {"version": 1, "open": key}):
+                with self.assertRaisesRegex(ValueError, "Unsupported protocol"):
+                    self.link.exchange(request)
+            launch.assert_not_called()

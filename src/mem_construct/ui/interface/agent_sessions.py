@@ -33,6 +33,7 @@ from mem_construct.workspace.infrastructure.settings import (
     read_settings,
 )
 
+PROTOCOL = 2
 TICKET_SECONDS = 60
 LIMIT = 2_000_000
 LOG = logging.getLogger(__name__)
@@ -230,7 +231,7 @@ class Companion:
         return "http://127.0.0.1:7340" + path + "#memc=" + ticket
 
     def exchange(self, request: object) -> dict[str, Any]:
-        if not isinstance(request, dict) or request.get("version") != 1:
+        if not isinstance(request, dict) or request.get("version") != PROTOCOL:
             raise ValueError("Unsupported protocol.")
         if "redeem" in request:
             ticket = request["redeem"]
@@ -239,13 +240,16 @@ class Companion:
                     isinstance(ticket, str)
                     and self.tickets.pop(ticket, 0) > time.monotonic()
                 )
-            return {"version": 1, "accepted": accepted}
+            return {"version": PROTOCOL, "accepted": accepted}
         if "open" in request:
             key = request["open"]
             route = self.routes.get(key) if isinstance(key, str) else None
             if not route or not self.project(route.split("/")[0]) or not self.url:
-                return {"version": 1, "opened": False}
-            return {"version": 1, "opened": webbrowser.open(self.url + "#/" + route)}
+                return {"version": PROTOCOL, "opened": False}
+            return {
+                "version": PROTOCOL,
+                "opened": webbrowser.open(self.url + "#/" + route),
+            }
         routes: dict[str, str] = {}
 
         def target(route: str) -> str:
@@ -326,7 +330,7 @@ class Companion:
             }
         self.routes = routes
         self.snapshot = (time.monotonic() + 35, projects)
-        return {"version": 1, "projects": projects}
+        return {"version": PROTOCOL, "projects": projects}
 
     def listen(self, server: socket.socket, stop: threading.Event) -> None:
         while not stop.is_set():

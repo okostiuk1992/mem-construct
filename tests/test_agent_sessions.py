@@ -26,6 +26,11 @@ class CompanionTests(ProjectFixture):
         self.row = {"project": self.digest, "key": "codex:sid"}
         self.request = {"version": 2, "sessions": [self.row]}
 
+    def test_rejects_unknown_project_formats(self) -> None:
+        for version in (1, 4, "2", 3.0, None):
+            with self.assertRaisesRegex(ValueError, "project version"):
+                self.link.exchange(dict(self.request, project_version=version))
+
     def test_current_project_format_omits_verdict_data(self) -> None:
         project = self.link.exchange(dict(self.request, project_version=3))["projects"][self.digest]
         self.assertNotIn("verdicts", project)

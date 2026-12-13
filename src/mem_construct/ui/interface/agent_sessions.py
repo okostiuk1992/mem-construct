@@ -252,7 +252,10 @@ class Companion:
                 "opened": webbrowser.open(self.url + "#/" + route),
             }
         # Version 2 clients read verdict keys directly. Both formats use the same tickets.
-        legacy = request.get("project_version", 2) == 2
+        version = request.get("project_version", 2)
+        if type(version) is not int or version not in (2, 3):
+            raise ValueError("Unsupported project version.")
+        legacy = version == 2
         routes: dict[str, str] = {}
 
         def target(route: str) -> str:

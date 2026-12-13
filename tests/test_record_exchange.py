@@ -53,6 +53,7 @@ class RecordExchangeTests(ProjectFixture):
 
         self.assertEqual(preview_status(), "new")
         self.assertEqual(target.records(), [])
+        self.assertIsNone(target.db.execute("SELECT 1 FROM record_imports").fetchone())
         self.assertEqual(
             json.loads(self.run_cli(self.target, *command))["imported"], [1]
         )
@@ -247,6 +248,9 @@ class RecordExchangeTests(ProjectFixture):
         )["id"]
         self.assertEqual(store.import_records(records), {"imported": [], "skipped": 1})
         store.edit(local, "forget")
+        preview = store.preview_records(records)
+        self.assertEqual(preview["items"][0]["status"], "unchanged")
+        self.assertEqual(preview["items"][0]["memory"], local)
         self.assertEqual(store.import_records(records), {"imported": [], "skipped": 1})
         self.assertEqual(store.candidates(), [])
 

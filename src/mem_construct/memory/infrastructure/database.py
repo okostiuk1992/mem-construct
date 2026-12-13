@@ -652,3 +652,32 @@ def failed_memory_checks(folder: Path) -> int:
             AND action IN ('check failed','check saved','check passed')
             ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
         )
+
+
+class RelatedMemory(TypedDict):
+    id: int
+    claim: str
+    domain: str
+
+
+def related_memories(folder: Path, domains: set[str]) -> list[RelatedMemory]:
+    """Return up to three active claims for each requested domain."""
+    if not domains:
+        return []
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        return [
+            RelatedMemory(id=mid, claim=text, domain=domain)
+            for mid, text, domain in db.execute(
+                """
+            WITH ranked AS (SELECT m.id,substr(m.text,1,160) AS claim,j.value AS domain,
+              row_number() OVER (PARTITION BY j.value ORDER BY m.pinned DESC,m.id DESC) AS position
+              FROM memories m,json_each(m.scopes) j
+              WHERE m.status='active' AND j.value IN (SELECT value FROM json_each(?)))
+            SELECT id,claim,domain FROM ranked WHERE position<=3 ORDER BY position,3""",
+                (json.dumps(sorted(domains)),),
+            )
+        ]

@@ -21,7 +21,16 @@ from mem_construct.memory.infrastructure.database import (
     task_memory,
     TaskMemory,
 )
-from mem_construct.memory.infrastructure.database import failed_memory_checks
+from mem_construct.classification.domain.catalog import path_scopes
+from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.workspace.infrastructure.settings import (
+    DEFAULT_CATALOG,
+    read_settings,
+)
+from mem_construct.memory.infrastructure.database import (
+    failed_memory_checks,
+    related_memories,
+)
 from mem_construct.ui.infrastructure.projects import describe_project
 from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 
@@ -30,6 +39,7 @@ LOG = logging.getLogger(__name__)
 
 
 class Session(TypedDict):
+    files: list[str]
     parent: str
     status: str
     key: str
@@ -68,8 +78,20 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
             )
         ):
             raise ValueError("Invalid parent ID.")
+        files = row.get("files", [])
+        if not isinstance(files, list) or len(files) > 30:
+            raise ValueError("Invalid overlap list.")
+        for path in files:
+            if (
+                not isinstance(path, str)
+                or not path
+                or len(path) > 512
+                or Path(path).is_absolute()
+                or ".." in Path(path).parts
+            ):
+                raise ValueError("Invalid relative file name.")
         groups.setdefault(digest, {})[key] = Session(
-            key=key, status=status, parent=parent
+            key=key, status=status, parent=parent, files=files
         )
     return groups
 
@@ -94,6 +116,40 @@ def indicators(tasks: list[TaskMemory]) -> Indicators:
         failed=sum(task["verdict"] == "fail" for task in tasks),
         unjudged=sum(task["verdict"] == "unjudged" for task in tasks),
     )
+
+
+def suggestions(
+    folder: Path, root: str | None, rows: dict[str, Session]
+) -> dict[str, list[dict[str, Any]]]:
+    paths = {p for row in rows.values() for p in row["files"]}
+    if not paths or not root:
+        return {}
+    try:
+        settings = read_settings(folder)
+        catalog = (
+            settings["settings"].get("MEMORY_CATALOG", DEFAULT_CATALOG)
+            if settings
+            else DEFAULT_CATALOG
+        )
+        nodes = read_catalog(Path(root) / catalog)
+        scopes = {path: path_scopes([path], nodes) for path in paths}
+        matches = related_memories(
+            folder, {domain for domains in scopes.values() for domain in domains}
+        )
+    except (ValueError, OSError, sqlite3.Error) as exc:
+        LOG.warning("Cannot suggest memories for %s: %s", folder.name, exc)
+        return {}
+    result: dict[str, list[dict[str, Any]]] = {}
+    for key, row in rows.items():
+        seen: set[int] = set()
+        for match in matches:
+            path = next((p for p in row["files"] if match["domain"] in scopes[p]), None)
+            if path and match["id"] not in seen:
+                result.setdefault(key, []).append({**match, "path": path})
+                seen.add(match["id"])
+                if len(seen) == 3:
+                    break
+    return result
 
 
 class Companion:
@@ -145,7 +201,12 @@ class Companion:
                 for values in tasks.values()
                 for task in values
             }
+            related = suggestions(folder, project["root"], rows)
+            for items in related.values():
+                for item in items:
+                    item["link"] = target(digest + "/records?record=" + str(item["id"]))
             projects[digest] = {
+                "related": related,
                 "tasks": tasks,
                 "sessions": rows,
                 "links": links,

@@ -28,6 +28,13 @@
           group.map(key => h("div", {}, conversation(key, data)))));
       }
     }
+    const paths = new Set(keys.flatMap(key => data.sessions[key].files || []));
+    if (paths.size) {
+      children.push(h("details", {}, h("summary", {}, "File overlaps (" + paths.size + ")"),
+        h("p", { class: "muted" }, "Multiple chats edited these files. Check the changes for conflicts."),
+        [...paths].map(path => h("div", {}, h("code", {}, path), " ",
+          keys.filter(key => data.sessions[key].files.includes(path)).map(key => conversation(key, data))))));
+    }
     slot.replaceChildren(...children);
   }
 

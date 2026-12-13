@@ -94,3 +94,18 @@ class CompanionTests(ProjectFixture):
         project = self.link.exchange(self.request)["projects"][self.digest]
         self.assertEqual(project["sessions"]["codex:sid"]["parent"], "claude:parent")
         self.assertEqual(project["tasks"], {"codex:sid": ["old"]})
+
+    def test_domain_suggestions(self) -> None:
+        mid = self.record("Use the refund limit.", "r")
+        self.record("Ship separately.", "s")
+        self.s.submit("old", "A candidate.", "Evidence.", ["r"])
+        self.row["files"] = ["src/refund.py"]
+        project = self.link.exchange(self.request)["projects"][self.digest]
+        self.assertEqual([r["id"] for r in project["related"]["codex:sid"]], [mid])
+        self.s.edit(mid, "forget")
+        self.assertFalse(
+            self.link.exchange(self.request)["projects"][self.digest]["related"]
+        )
+        self.row["files"] = ["../refund.py"]
+        with self.assertRaises(ValueError):
+            self.link.exchange(self.request)

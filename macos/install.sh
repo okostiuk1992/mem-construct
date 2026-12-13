@@ -78,6 +78,9 @@ plutil -insert CFBundleShortVersionString -string 1.0 "$plist"
 plutil -insert LSUIElement -bool true "$plist"
 plutil -insert LSMinimumSystemVersion -string 13.0 "$plist"
 plutil -insert MemcPath -string "$memc" "$plist"
+plutil -insert Checkout -string "$(dirname "$here")" "$plist"
+plutil -insert Revision -string "$(git -C "$here" rev-parse HEAD || echo unknown)" "$plist"
+cp "$here/update.sh" "$bundle/Contents/Resources/update.sh"
 swiftc -O "$here/MemConstructTray.swift" -o "$bundle/Contents/MacOS/MemConstruct"
 codesign --force --sign - "$bundle"
 
@@ -98,6 +101,12 @@ for name in $(env | sed -n 's/^\(MEMORY_[A-Z0-9_]*\)=.*/\1/p'); do
   plutil -insert "EnvironmentVariables.$name" -string "$(printenv "$name")" "$item"
 done
 
+# Keep the login environment when launchd runs the updater.
+manual=0
+if [ "${1:-}" = update ]; then
+  if [ -f "$agent" ]; then cp "$agent" "$item"; else manual=1; fi
+fi
+
 # Replace the installed app. Keep the old app and login item until the new app is ready.
 old="$build/old"
 mkdir -p "$(dirname "$agent")" "$old"
@@ -111,6 +120,10 @@ install_new() {
   if [ -e "$agent" ]; then mv "$agent" "$old/agent.plist" || return 1; saved_agent=1; fi
   mv "$bundle" "$app" || return 1
   placed_app=1
+  if [ "$manual" = 1 ]; then
+    open "$app"
+    return $?
+  fi
   cp "$item" "$agent" || return 1
   placed_agent=1
   launchctl bootstrap "$domain" "$agent" && app_ready
@@ -135,4 +148,5 @@ if ! install_new; then
   fi
   exit 1
 fi
+if [ "$manual" = 1 ]; then exit 0; fi
 echo "Started $app. It starts again at each login. Remove it with: macos/install.sh remove"

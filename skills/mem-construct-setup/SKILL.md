@@ -13,7 +13,13 @@ Linked worktrees share a memory store and settings.
 If `memc` exists, run `memc doctor` in the target repository first.
 If the report contains `store_error`, report it and any `settings_error`. Stop until the store opens.
 Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the target entry in `worktrees`.
-For diagnosis alone, report the findings or the missing CLI. Stop before cloning, installing, or changing configuration.
+For diagnosis alone, follow these steps.
+
+1. Include the requested domain checks below if the CLI works and the repository and settings are correct.
+2. Report the findings or the missing CLI.
+3. Stop before cloning, installing, or changing configuration.
+
+For an authorized setup, continue with the installation checks.
 Before you reuse an existing CLI, run `memc init --help`.
 If the CLI reports an unknown `init` command, request approval to upgrade the existing installation.
 For an approved upgrade, identify which installation owns the executable.
@@ -75,8 +81,21 @@ memc doctor
 Check that the requested agent reports `true` for this worktree.
 Report any `not_ignored` paths. Keep machine-specific configuration out of commits.
 Report problems and warnings, including worker failures. Without the worker, recall loses its vector fallback.
-If task labels lack relevant domains, examine `memc catalog-draft` before proposing catalog changes.
 
 Tell the user to start a new session.
 Leave project trust and approval of hooks and MCP servers to the user.
 See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md) for agent-specific approval steps.
+
+## Diagnose domain matches
+
+Skip this step for a new project without examples.
+For missing or excessive matches, run `memc catalog-check --prompt "Change the refund rounding rule"`.
+Replace the example with a sanitized task. Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
+A frequent domain can be useful. A background domain matches automatically only when no foreground domain matches.
+
+If available, show the user **Metrics → Analyze skew** in the project view of `memc ui`.
+Obtain permission before sending catalog details and aggregate counts to the configured judge.
+Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
+Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.
+Suggest `mem-construct-maintain` for a full review if available.
+Require explicit approval for each catalog or alias change. Diagnosis alone never authorizes edits.

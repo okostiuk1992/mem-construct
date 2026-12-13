@@ -40,3 +40,8 @@ For a relevant rule, check its confirmed example against the current code or tes
 If evidence conflicts, use MCP `inspect(memory)` or `memc inspect ID` to check provenance.
 Report the relevant record IDs and any unresolved conflict.
 An empty result means this lookup returned no records. Continue with repository evidence where appropriate.
+
+If unrelated memories recur across separate tasks, identify the affected record IDs and domains.
+Suggest domain analysis with `mem-construct-maintain` or `memc catalog-check` if the skill is unavailable.
+Continue the current task. Do not start a health review for a single miss or repeated retries.
+Require explicit approval for each catalog or alias change.

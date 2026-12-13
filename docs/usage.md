@@ -327,6 +327,10 @@ Resolve conflicts and confirm retractions in the UI before you retry a blocked i
 
 ## Maintain the catalog
 
+Ask [MemConstruct Maintain](../skills/mem-construct-maintain/SKILL.md) to “review project memory health” for a prioritized report.
+The skill requires explicit approval for each catalog, alias, or memory change.
+The skill also requests permission before it sends catalog details and counts to the configured judge.
+
 On **Metrics**, select **Analyze skew** beside **Active memories by domain**.
 The heat map counts saved assignments. The analysis checks which domains the current catalog matches together.
 It uses the first prompt from up to 50 recent hook tasks and the claims of active and candidate memories.
@@ -355,9 +359,9 @@ flowchart LR
 
 1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Reject others with `memc aliases reject 4`.
 2. After you add, rename, or remove a module, run `memc catalog-check`.
-3. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
-   Mark each domain in `broad_domains` as background.
-   Rescope each record in `background_scoped_records` with `memc scope MEMORY DOMAIN...`.
+3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
+   Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
+   Review each claim in `background_scoped_records` before changing its scope with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
 5. Commit catalog changes through a pull request.
 
@@ -367,7 +371,10 @@ flowchart LR
 memc recheck
 ```
 
-`recheck` runs the stored check of each active record again. It exits with status 1 when a check fails, and it does not change the record. Run it after a contract change or before a release. Then forget or replace each record that failed.
+Without IDs, `memc recheck` runs all stored checks for active records. Use `memc recheck ID` to select one record.
+Review the stored command first. Maintain requires separate approval before running it.
+A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
+Investigate the cause before deciding whether to forget or replace a record.
 
 ## Maintain context for a long task
 
@@ -491,8 +498,8 @@ memc outcome TASK pass 'All settlement checks passed.'
 |---|---|
 | The agent gets no records. | Run `memc doctor`. Make sure that the worker runs and that the agent trusts the hook. |
 | `doctor` shows a worker problem. | Start the worker with `mem-construct worker`. |
-| A task gets the wrong domains. | Run `memc catalog-check --prompt "<the prompt>"`. Add aliases, or mark background domains. |
-| The agent gets an old record. | Run `memc recheck`. Then forget or replace the record. |
+| A task gets the wrong domains. | Run `memc catalog-check --prompt "<the prompt>"`. Review the matches before changing the catalog. |
+| The agent gets an old record. | Compare `memc inspect ID` with current evidence. Review any stored check before running it. |
 | A new worktree has no memory. | Run the install command again with `--all-worktrees`. |
 
 ### Task and review history

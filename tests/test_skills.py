@@ -115,12 +115,41 @@ class SkillTests(ProjectFixture):
         self.assertEqual(local["proof"], "Checked the refund test.")
         self.assertEqual(self.s.inspect(memory)["proof"], "Confirmed by maintainer.")
 
+    def test_maintain_detects_a_missing_store_without_creating_it(self) -> None:
+        skill = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
+        probe, _ = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        fresh = self.repo("fresh")
+        before = set((self.base / "state").iterdir())
+        result = self.shell(
+            'cd "$fresh"\n' + probe, fresh=str(fresh), memc_python=sys.executable
+        )
+        self.assertEqual(result, "False")
+        self.assertEqual(set((self.base / "state").iterdir()), before)
+        self.assertEqual(self.shell(probe, memc_python=sys.executable), "True")
+
+    def test_maintain_checks_domain_matches_without_changing_records(self) -> None:
+        skill = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
+        _, script = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        for number in range(5):
+            self.record(f"Round refund amount {number} down.", "r")
+        catalog = self.root / ".memory/domains.json"
+        original = catalog.read_bytes()
+        records = self.s.record_summaries()
+        history = self.s.trace_tables()
+
+        report = json.loads(self.shell(script))
+        self.assertIn("r", report["prompts"][0]["scopes"])
+        self.assertIn("r", [row["domain"] for row in report["broad_domains"]])
+        self.assertEqual(catalog.read_bytes(), original)
+        self.assertEqual(self.s.record_summaries(), records)
+        self.assertEqual(self.s.trace_tables(), history)
+
     def test_packages_contain_only_the_requested_skill(self) -> None:
         (self.root / "skills").symlink_to(SKILLS)
         for filename in ("Makefile", ".python-version"):
             (self.root / filename).symlink_to(SKILLS.parent / filename)
         self.shell("make agensi-skills")
-        for action in ("setup", "recall", "learn", "onboard"):
+        for action in ("setup", "recall", "learn", "onboard", "maintain"):
             name = f"mem-construct-{action}"
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
                 self.assertEqual(archive.namelist(), ["SKILL.md"])

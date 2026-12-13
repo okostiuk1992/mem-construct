@@ -111,11 +111,11 @@ mem-construct catalog-check --prompt "Fix the refund rounding."
 
 The report names each ID, name, or alias that also labels another domain. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
 
-Mark a domain with `"background": true` when it is a data-model noun or a technical layer that most tasks mention, for example users, orgs, api, or database. A background domain labels a task only when no other domain matches. For example, "Add an endpoint for the quota of a cluster user" gets only `quotas`. Without background domains, it gets users, clusters, quotas, and api, and the first lookup must cover four domains. A task that names only background domains still gets them. A module name in the prompt then also counts. An alias of a domain can contain the name of a background domain, because the rules then drop the background domain.
+Consider `"background": true` for a technical layer that often matches unrelated tasks, such as `api` or `database`. A background domain labels a task only when no other domain matches. For example, "Add an endpoint for the quota of a cluster user" gets only `quotas`. Without background domains, it gets users, clusters, quotas, and api, and the first lookup must cover four domains. A task that names only background domains still gets them. A module name in the prompt then also counts. An alias of a domain can contain the name of a background domain, because the rules then drop the background domain.
 
-`broad_domains` lists each foreground domain that labels at least half of the labeled texts. The texts are the recent task prompts and the candidate and active records. The report needs at least 5 labeled texts. Such a domain usually names the project or a runtime surface, for example `extension`. It then labels each task beside the feature domain. Mark it background. A project with one main feature can also show its feature domain here.
+`broad_domains` lists each foreground domain that labels at least half of the labeled texts. The texts are the recent task prompts and the candidate and active records. The report needs at least 5 labeled texts. Such a domain usually names the project or a runtime surface, for example `extension`. A project with one main feature can also show its feature domain here. [Preview the effect](docs/usage.md#maintain-the-catalog) before deciding whether to change it.
 
-A record keeps its stored scopes after a catalog change. `background_scoped_records` lists each candidate or active record whose scopes put a background domain beside another domain. A task about the background domain alone then recalls the record. Run `mem-construct scope MEMORY DOMAIN...` with the domains in `suggested_scopes`.
+A record keeps its stored scopes after a catalog change. `background_scoped_records` lists each candidate or active record whose scopes put a background domain beside another domain. A task about the background domain alone then recalls the record. Review `suggested_scopes` against the claim before approving a scope change.
 
 The report also checks the modules of the project. A module is a source file, as `catalog-draft` defines it. `uncovered_modules` lists the tracked modules that no domain ID, name, or alias names. Add the module name as an alias of its domain. A large module can hold the rules of many domains. List such a module or package in the top-level `shared_modules` array of the catalog, and the report leaves it out. A module is also covered when a domain names its package folder. The report compares names without case. It treats each alias in snake_case as a module name. `stale_module_aliases` lists each such alias that names no tracked code file or folder, for example after a rename. A code file passes checks 1 to 4 of `catalog-draft`, so a test or a script also counts. `stale_shared_modules` does the same for `shared_modules`. Run `catalog-check` after you add, rename, or remove a module.
 
@@ -154,12 +154,15 @@ When an agent pushes, the agent sees the `pre-push` output, but you do not. For 
 
 ### Maintain the catalog
 
-Do these steps when a reminder names them, or when you change modules:
+Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review project memory health” for a report.
+The agent needs explicit approval for each catalog, alias, or memory change.
+
+For a manual review, use the following steps when you change modules or receive a reminder.
 
 1. For candidates to review, run `mem-construct review`.
 2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
 3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
-4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Mark each domain in `broad_domains` as background. Rescope each record in `background_scoped_records`.
+4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Investigate `broad_domains` and `background_scoped_records` before making changes.
 5. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
 6. Commit the catalog changes through a pull request.
 

@@ -816,11 +816,12 @@ function healthTags(record) {
 }
 
 function activityRows(entries, records) {
-  const claims = new Map(records.map(record => [record.id, record.text]));
+  const claims = new Map(records.map(record => [record.id, record]));
   return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
     h("li", {}, h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"), tag(event.action),
       event.task ? h("a", { href: `#/${state.digest}/tasks?task=${encodeURIComponent(event.task)}` }, "Task " + event.task) :
-      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory) || "Memory")) : "Team transfer")))
+      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory)?.text || "Memory")) : "Team transfer",
+      sessionSlot(event.task || claims.get(event.memory)?.task))))
     : empty("No activity yet. Submit or import a memory to start the review process.");
 }
 
@@ -838,6 +839,7 @@ async function overviewView() {
   return h("section", { class: "overview" },
     h("header", { class: "page-intro" }, h("h1", {}, projectLabel(project)),
       h("code", { class: "muted" }, project.root)),
+    h("section", { "data-sessions": "", hidden: true }),
     h("div", { class: "overview-grid" },
       h("section", {}, h("h2", {}, "Needs attention"),
         actions.length ? h("div", { class: "attention-list" }, actions.map(([label, count, path, title]) =>
@@ -904,7 +906,7 @@ function sourceTaskFact(record) {
   if (!record.task) { return null; }
   const query = new URLSearchParams({ task: record.task });
   const link = h("a", { href: `#/${state.digest}/tasks?${query}` }, "Open task ", h("code", {}, record.task));
-  return ["Source task", link];
+  return ["Source task", h("span", {}, link, sessionSlot(record.task))];
 }
 
 const verificationDrafts = new Map();
@@ -918,7 +920,7 @@ function revisionComparison(record) {
       return;
     }
     const fields = [["text", "Claim"], ["evidence", "Evidence"], ["kind", "Kind"], ["scopes", "Domains"], ["example", "Example"]];
-    box.replaceChildren(proposalComparison({ ...source, scopes: domains(source) },
+    box.replaceChildren(source.task !== record.task ? sessionSlot(source.task) || "" : "", proposalComparison({ ...source, scopes: domains(source) },
       { ...record, scopes: domains(record), example: record.proposed_example }, fields).node);
   }).catch(error => { box.textContent = error.message; });
   return box;
@@ -3031,6 +3033,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
     needsVerdict(task) && !proposal && !hasReadyDraft(task) ? verdict : null,
+    sessionSlot(task.id, true),
     taskSummary(task),
     summaryDraft(task, reload, choices),
     taskActions(task, reload),
@@ -3682,6 +3685,7 @@ async function metricsView() {
       h("section", {}, h("h2", {}, title), items.map(([name, action]) =>
         h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
           h("strong", {}, String(activity.filter(event => event.action === action).length))))))),
+    h("section", { "data-sessions": "", "data-usage": true, hidden: true }),
     h("h2", {}, "Current coverage"),
     h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unused"].includes(key))
       .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },
@@ -4526,4 +4530,8 @@ function teamIcon(name) {
   path.setAttribute("d", paths[name]);
   svg.append(path);
   return svg;
+}
+
+function sessionSlot(task, review = false) {
+  return task ? h("span", { "data-sessions": task, "data-finish": review, hidden: true }) : null;
 }

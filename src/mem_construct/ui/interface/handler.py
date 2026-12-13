@@ -98,6 +98,7 @@ if TYPE_CHECKING:
 
 STATIC_FILES = {
     "index.html": "text/html; charset=utf-8",
+    "companion.js": "text/javascript; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
     "theme.js": "text/javascript; charset=utf-8",
     "ui.css": "text/css; charset=utf-8",
@@ -258,6 +259,11 @@ class Handler(BaseHTTPRequestHandler):
         self, method: str, digest: str, parts: list[str], query: dict[str, str]
     ) -> None:
         get = method == "GET"
+        if get and parts == ["sessions", "open"]:
+            location = self.server.companion.browser_link(digest, query.get("key", ""))
+            return self.send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=location)
+        if get and parts == ["sessions"]:
+            return self.send_json(HTTPStatus.OK, self.server.companion.project(digest))
         if (parts == ["sharing"] and get) or (
             len(parts) == 2 and parts[0] == "sharing" and method == "POST"
         ):

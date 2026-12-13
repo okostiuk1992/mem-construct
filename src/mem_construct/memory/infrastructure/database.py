@@ -1,6 +1,8 @@
 """Hold the SQLite schema of the memory store, and read a store without opening it."""
 
+import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import TypedDict
 
@@ -59,7 +61,7 @@ CREATE TABLE IF NOT EXISTS examples(memory INTEGER PRIMARY KEY REFERENCES memori
 CREATE TABLE IF NOT EXISTS costs(task TEXT PRIMARY KEY REFERENCES tasks(id), uncached INTEGER NOT NULL CHECK(uncached>=0));
 CREATE TABLE IF NOT EXISTS checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL, revision TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,
+CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,agent TEXT,
  PRIMARY KEY(session,turn));
 CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL);
@@ -391,6 +393,19 @@ def migrate_task_summaries(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE task_summaries DROP COLUMN head")
 
 
+def migrate_host_agents(db: sqlite3.Connection) -> None:
+    """Keep the original row IDs. Only infer the agent for a single legacy session."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if "agent" not in {
+            row[1] for row in db.execute("PRAGMA table_info(host_turns)")
+        }:
+            db.execute("ALTER TABLE host_turns ADD COLUMN agent TEXT")
+            db.execute("""UPDATE host_turns SET agent=(SELECT agent FROM task_origin o
+                WHERE o.task=host_turns.task) WHERE task IN
+                (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)""")
+
+
 def migrate_review_turns(db: sqlite3.Connection) -> None:
     """Add the contents without the domain catalog and the summary revision.
 
@@ -556,3 +571,131 @@ def migrate_record_ids(db: sqlite3.Connection) -> None:
         db.execute(
             "UPDATE record_id_sequence SET value=max(value,(SELECT coalesce(max(id),0) FROM memories)) WHERE singleton=1"
         )
+
+
+def session_tasks(folder: Path, sessions: set[str]) -> dict[str, list[str]]:
+    """Match recorded host turns, including tasks with a custom name."""
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        tables = {
+            r[0]
+            for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if not {"host_turns", "task_origin"} <= tables:
+            return {}
+        columns = {r[1] for r in db.execute("PRAGMA table_info(host_turns)")}
+        recorded = "h.agent" if "agent" in columns else "NULL"
+        # Older writers can still add turns after the migration.
+        turns = f"""SELECT h.rowid AS revision,h.session,coalesce({recorded},o.agent) AS agent,h.task
+            FROM host_turns h LEFT JOIN task_origin o ON o.task=h.task
+            WHERE {recorded} IS NOT NULL OR h.task IN
+            (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)"""
+        sql = f"WITH turns AS ({turns}) SELECT session,agent,task FROM turns"
+        if "change_reviews" in tables:
+            sql += """ UNION SELECT h.session,h.agent,c.task FROM change_reviews c
+                JOIN turns h ON h.revision=c.turn_revision AND h.task=c.source_task"""
+        result: dict[str, list[str]] = {}
+        for sid, agent, task in db.execute(sql + " ORDER BY 3"):
+            key = f"{'agy' if agent == 'antigravity' else agent}:{sid}"
+            if key in sessions and task not in result.setdefault(key, []):
+                result[key].append(task)
+        return result
+
+
+class TaskMemory(TypedDict):
+    delivered: list[int]
+    created: list[int]
+    verified: list[int]
+    candidates: list[int]
+    verdict: str
+
+
+def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
+    """Read counts from the events and the current state of each memory."""
+    result = {
+        task: TaskMemory(
+            delivered=[], created=[], verified=[], candidates=[], verdict="unjudged"
+        )
+        for task in tasks
+    }
+    if not tasks:
+        return result
+    args = (json.dumps(sorted(tasks)),)
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        db.execute("BEGIN")
+        for task, mid in db.execute(
+            """SELECT DISTINCT e.task,j.value FROM events e,json_each(e.records) j
+          WHERE e.task IN (SELECT value FROM json_each(?)) ORDER BY e.task,j.value""",
+            args,
+        ):
+            result[task]["delivered"].append(mid)
+        for task, mid, status in db.execute(
+            """SELECT task,id,status FROM memories
+          WHERE task IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            args,
+        ):
+            result[task]["created"].append(mid)
+            if status == "active":
+                result[task]["verified"].append(mid)
+            elif status == "candidate":
+                result[task]["candidates"].append(mid)
+        for task, success in db.execute(
+            "SELECT task,success FROM outcomes WHERE task IN (SELECT value FROM json_each(?))",
+            args,
+        ):
+            result[task]["verdict"] = "pass" if success else "fail"
+    return result
+
+
+def failed_memory_checks(folder: Path) -> int:
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='memory_activity'"
+        ).fetchone():
+            return 0
+        return int(
+            db.execute("""SELECT count(*) FROM memories m WHERE status='active'
+            AND (SELECT action FROM memory_activity WHERE memory=m.id
+            AND action IN ('check failed','check saved','check passed')
+            ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
+        )
+
+
+class RelatedMemory(TypedDict):
+    id: int
+    claim: str
+    domain: str
+
+
+def related_memories(folder: Path, domains: set[str]) -> list[RelatedMemory]:
+    """Return up to three active claims for each requested domain."""
+    if not domains:
+        return []
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        return [
+            RelatedMemory(id=mid, claim=text, domain=domain)
+            for mid, text, domain in db.execute(
+                """
+            WITH ranked AS (SELECT m.id,substr(m.text,1,160) AS claim,j.value AS domain,
+              row_number() OVER (PARTITION BY j.value ORDER BY m.pinned DESC,m.id DESC) AS position
+              FROM memories m,json_each(m.scopes) j
+              WHERE m.status='active' AND j.value IN (SELECT value FROM json_each(?)))
+            SELECT id,claim,domain FROM ranked WHERE position<=3 ORDER BY position,3""",
+                (json.dumps(sorted(domains)),),
+            )
+        ]

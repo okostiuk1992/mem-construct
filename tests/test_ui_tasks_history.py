@@ -10,6 +10,32 @@ import test_ui_records_history
 class TasksHistoryFrontendTests(unittest.TestCase):
     run_frontend = test_ui_records_history.RecordsHistoryFrontendTests.run_frontend
 
+    def test_palette_keeps_matching_commands_in_view(self) -> None:
+        self.run_frontend(r"""
+const rows=Array(50).fill(["Memory","Light"]);
+const actions=[["Action","Switch to light theme"]];
+const shown=context.paletteMatches(rows,actions,"light").slice(0,40);
+assert.equal(shown[0],rows[0]);
+assert.ok(shown.includes(actions[0]));
+assert.equal(context.paletteMatches([],actions,"").length,0);
+""")
+
+    def test_dismiss_undo_and_bulk_use_the_original_project(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+const status=h("div");
+document.querySelector=()=>status;
+globalThis.calls=[];
+projectApi=async(path,{body},digest)=>calls.push([body.dismissed,digest]);
+globalThis.dismiss=dismissButton({id:"one",dismissed:false},()=>{});
+globalThis.undo=()=>status.children[0].attrs.onclick({currentTarget:status.children[0]});
+`,context);
+await context.dismiss.attrs.onclick({currentTarget:context.dismiss});
+await context.undo();
+await context.executeTaskSelection("other","dismiss",[{id:"two"}]);
+assert.equal(JSON.stringify(context.calls),JSON.stringify([[true,"project"],[false,"project"],[true,"other"]]));
+""")
+
     def test_project_badges_open_the_corresponding_queues(self) -> None:
         self.run_frontend(r"""
 const digest="a".repeat(64);
@@ -750,7 +776,7 @@ const dialog=h("dialog");
 dialog.showModal=()=>{dialog.open=true;};
 dialog.close=(value)=>{dialog.returnValue=value;dialog.open=false;};
 const parts=new Map([["#check-dialog",dialog]]);
-for (const part of ["cwd","args","effect","run","cancel"])parts.set("#check-"+part,h("div"));
+for (const part of ["cwd","args","copy","effect","run","cancel"])parts.set("#check-"+part,h("div"));
 document.querySelector=selector=>parts.get(selector);
 globalThis.beginCheck=command=>confirmCheck({cwd:"/tmp",command:[command]});
 globalThis.finishCheck=()=>dialog.onclose();

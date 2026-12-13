@@ -995,6 +995,16 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertLess(rows[0]["last_verified"], rows[1]["last_verified"])
         self.assertGreater(rows[0]["last_update"], rows[1]["last_update"])
 
+    def test_workspace_preferences(self) -> None:
+        path = "api/workspace"
+        self.assertEqual(self.request("GET", path).json(), {})
+        self.request("POST", path, {"last": self.digest})
+        saved = {"last": self.digest, "navWidth": 215}
+        self.assertEqual(self.request("POST", path, {"navWidth": 215}).json(), saved)
+        for bad in ({"last": "../"}, {"detailWidth": 0}, {"path": "x"}):
+            self.assertEqual(self.request("POST", path, bad).status, 400)
+        self.assertEqual(self.request("GET", path).json(), saved)
+
     def test_view_preferences_are_scoped_to_the_project(self) -> None:
         self.assertEqual(self.api("GET", "preferences").json(), {})
         memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}

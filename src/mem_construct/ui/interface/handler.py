@@ -72,6 +72,7 @@ from mem_construct.ui.infrastructure.projects import (
     Project,
     list_projects,
     view_preferences,
+    workspace_preferences,
 )
 from mem_construct.ui.interface.requests import (
     HTTPProblem,
@@ -247,6 +248,12 @@ class Handler(BaseHTTPRequestHandler):
             if name in STATIC_FILES:
                 content = (resources.files(__package__) / "static" / name).read_bytes()
                 return self.send(HTTPStatus.OK, content, STATIC_FILES[name])
+
+        if parts == ["api", "workspace"]:
+            changes = None if method == "GET" else self.body()
+            with self.server.store_lock:
+                saved = workspace_preferences(self.server.state, changes)
+            return self.send_json(HTTPStatus.OK, saved)
 
         if parts[:2] == ["api", "projects"]:
             if len(parts) == 2 and method == "GET":

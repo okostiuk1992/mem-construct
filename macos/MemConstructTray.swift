@@ -304,7 +304,7 @@ final class Tray: NSObject, NSApplicationDelegate {
     }
 
     @objc func openPage() {
-        guard let base, let url = URL(string: base.absoluteString + "#/projects") else { return }
+        guard let base, let url = URL(string: base.absoluteString + "#/resume") else { return }
         NSWorkspace.shared.open(url)
     }
 

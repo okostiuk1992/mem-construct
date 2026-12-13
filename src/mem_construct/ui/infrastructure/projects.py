@@ -197,3 +197,37 @@ def list_projects(state: Path) -> list[Project]:
         projects,
         key=lambda p: (p["name"] is None, (p["name"] or "").casefold(), p["digest"]),
     )
+
+
+class Workspace(TypedDict, total=False):
+    last: str
+    navWidth: int
+    detailWidth: int
+
+
+def checked_workspace(data: object) -> Workspace:
+    if not isinstance(data, dict):
+        raise ValueError("Supply the workspace preferences as an object.")
+    widths = {"navWidth": (190, 340), "detailWidth": (320, 800)}
+    for key, value in data.items():
+        if key == "last" and isinstance(value, str) and STORE_DIGEST.fullmatch(value):
+            continue
+        if key in widths and type(value) is int:
+            low, high = widths[key]
+            if low <= value <= high:
+                continue
+        raise ValueError("Invalid workspace preference.")
+    return cast(Workspace, data)
+
+
+def workspace_preferences(state: Path, changes: dict | None) -> Workspace:
+    """Keep local preferences across server restarts and port changes."""
+    path = state / "ui-workspace.json"
+    try:
+        saved = checked_workspace(json.loads(path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        saved = Workspace()
+    if changes is not None:
+        saved.update(checked_workspace(changes))
+        atomic(path, json.dumps(saved))
+    return saved

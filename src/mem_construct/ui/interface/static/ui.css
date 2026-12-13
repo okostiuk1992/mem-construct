@@ -561,3 +561,12 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 @media (max-height: 580px) {
   .export-bar { position: static; }
 }
+
+.compact-intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.compact-intro details[open] { flex-basis: 100%; }
+.compact-intro summary { font-size: .875rem; }
+.memory-count:empty { display: none; }
+@media (max-width: 760px) {
+  .compact-intro .team-help summary { min-height: 0; }
+  .compact-intro h1 { font-size: 1.2rem; }
+}

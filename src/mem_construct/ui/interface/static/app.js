@@ -472,6 +472,7 @@ function updateChrome() {
 // Save explicit choices in order. Links can temporarily override them.
 let preferenceWrites = Promise.resolve();
 const searches = new Map();
+const scrollPositions = new Map();
 
 function rememberView(changes) {
   if (!state.preferences) { return; }
@@ -786,11 +787,14 @@ function memoriesHeading() {
   return h("h1", { tabindex: "-1" }, "Memories");
 }
 
+function pageIntro(heading, title, explanation) {
+  return h("header", { class: "page-intro compact-intro" }, heading,
+    h("details", { class: "team-help" }, h("summary", {}, title), h("p", {}, explanation)));
+}
+
 function memoriesIntro(heading) {
-  return h("header", { class: "page-intro" }, heading,
-    h("p", { class: "muted" },
-      "Agents submit lessons from their work. Verify a memory to make it active. Only active memories are eligible for recall. "
-      + "The prompt hook can give them to the agent automatically, and the agent can request them during a task."));
+  return pageIntro(heading, "How verification works",
+    "Review the evidence before accepting a memory. Agents can recall only active memories. Skipping a candidate keeps it in the queue.");
 }
 
 function inMemoryTab(status, tab) {
@@ -873,7 +877,7 @@ async function reviewView(linkedRecord) {
       return;
     }
     if (!candidates.length) {
-      content.replaceChildren(empty("No memories to review."));
+      content.replaceChildren(empty("No memories to review. Open Active to check verified memories."));
       return;
     }
     if (!waiting.length) {
@@ -1315,8 +1319,7 @@ async function recordsView(linkedRecord) {
   }
   const catalog = await loadCatalog();
   const section = h("section", { class: "memories" },
-    h("header", { class: "page-intro" }, memoriesHeading(),
-      h("p", { class: "muted" }, "Verify a memory to make it active. Agents can recall only active memories.")));
+    memoriesIntro(memoriesHeading()));
   const table = h("div", {});
   const statusSelect = h("select", {});
   const statusFilter = h("label", {}, h("span", {}, "Status"), statusSelect);
@@ -1481,7 +1484,7 @@ async function recordsView(linkedRecord) {
     const filter = (issue, label) => h("button", { type: "button", class: "memory-link",
       onclick: () => filterIssue(issue) }, label);
     const summary = h("div", { class: "actions memory-count" },
-      h("strong", { role: "status" }, counted(count, "memory", "memories")),
+      (state.filters.status || state.filters.issue) && h("strong", { role: "status" }, counted(count, "memory", "memories")),
       state.filters.issue ? [
         h("span", {}, state.filters.issue === "missing" ? "Removed domain" : "Older catalog"),
         filter(null, "Clear filter"),
@@ -1540,6 +1543,7 @@ function recordDomainsEditor(record, onSaved, expect) {
 
 function automatedCheckLabel(record) {
   if (record.saved_check) { return "Previously passed"; }
+  if (record.proof) { return "Verified with proof"; }
   return record.proposed_check ? "Suggested check" : "No check";
 }
 
@@ -1982,10 +1986,11 @@ function recordDetail(record, reload, onDomainsSaved) {
 
 async function aliasesView() {
   const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
-  const section = h("section", { class: "reading-column" }, h("h1", {}, "Alias proposals"));
+  const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
+    "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
   section.append(h("div", { class: "alias-outcome" }));
   if (!proposals.length) {
-    section.append(empty("No pending alias proposals."));
+    section.append(empty("No pending alias proposals. New suggestions will appear here for approval."));
     return section;
   }
   const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
@@ -2064,10 +2069,8 @@ function verdictTag(verdict) {
 
 async function tasksView(linkedTask) {
   const run = state.renderCount;
-  const section = h("section", {}, h("header", { class: "page-intro" },
-    h("h1", {}, "Task verdicts"),
-    h("p", { class: "muted" },
-      "Tasks start from your chats. Agents can propose a pass or fail based on your request, the changes, and the checks. Your recorded verdict helps MemConstruct choose which active memories to recall in future tasks. Agents can look up a saved task summary by ID.")));
+  const section = h("section", {}, pageIntro(h("h1", {}, "Task verdicts"), "How verdicts work",
+    "Pass or Fail records the result and helps guide future recall. Dismiss hides a task without judging it. Delete permanently removes the task."));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
@@ -3506,7 +3509,16 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") { hidePrivacyTip(); }
   });
-  window.addEventListener("hashchange", () => render("h1"));
+  window.addEventListener("hashchange", event => {
+    const old = new URL(event.oldURL).hash;
+    scrollPositions.set(old, window.scrollY);
+    const hash = location.hash;
+    render("h1").then(() => {
+      if (hash === location.hash && scrollPositions.has(hash) && !hash.includes("?")) {
+        window.scrollTo(0, scrollPositions.get(hash));
+      }
+    });
+  });
   for (const type of ["input", "change", "click"]) { $("#view").addEventListener(type, markTouched, true); }
   render();
   setTimeout(pollProjects, LIVE_SECONDS * 1000);

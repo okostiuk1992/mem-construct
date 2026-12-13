@@ -177,8 +177,7 @@ def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
             parts = parts[1:]
         module = module_name(file)
         if (
-            len(parts) < 2
-            or DRAFT_SKIPPED_FOLDERS.intersection(parts[:-1])
+            DRAFT_SKIPPED_FOLDERS.intersection(parts[:-1])
             or module in DRAFT_SKIPPED_FILES
             or is_test_or_private(parts[-1])
         ):

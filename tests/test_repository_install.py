@@ -981,6 +981,10 @@ class RepositoryInstallTests(RepositoryFixture):
             {**PROFILES["default"], "MEMORY_CATALOG": str(self.catalog.resolve())},
         )
 
+    def test_catalog_draft_includes_flat_modules(self):
+        self.track({"sessions.py": "", "src/alerts.py": "", "setup.py": ""})
+        self.assertEqual({d["id"] for d in self.draft()["domains"]}, {"sessions", "alerts"})
+
     def test_catalog_draft(self):
         for name in (
             "pkg/__init__.py",

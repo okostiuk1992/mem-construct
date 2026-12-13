@@ -260,7 +260,24 @@ class Handler(BaseHTTPRequestHandler):
     ) -> None:
         get = method == "GET"
         if get and parts == ["sessions", "open"]:
-            location = self.server.companion.browser_link(digest, query.get("key", ""))
+            try:
+                location = self.server.companion.browser_link(
+                    digest, query.get("key", "")
+                )
+            except ValueError:
+                if "text/html" not in self.headers.get("Accept", ""):
+                    raise
+                return self.send(
+                    HTTPStatus.BAD_REQUEST,
+                    b"""<!doctype html><html lang="en"><meta charset="utf-8">
+                    <meta name="viewport" content="width=device-width, initial-scale=1">
+                    <title>Connection expired - MemConstruct</title>
+                    <link rel="stylesheet" href="../../../../ui.css">
+                    <main><section class="card"><h1>This session link has expired.</h1>
+                    <p>Make sure Agent Sessions is running. Open a new link from MemConstruct.</p>
+                    <a href="../../../../#/projects">Return to All projects</a></section></main></html>""",
+                    "text/html; charset=utf-8",
+                )
             return self.send(HTTPStatus.SEE_OTHER, b"", "text/plain", location=location)
         if get and parts == ["sessions"]:
             return self.send_json(HTTPStatus.OK, self.server.companion.project(digest))

@@ -912,6 +912,14 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
 
     # Projects.
 
+    def test_expired_session_link_offers_a_return_to_projects(self) -> None:
+        reply = self.api("GET", "sessions/open", headers={"Accept": "text/html"})
+        self.assertEqual(reply.status, 400)
+        self.assertTrue(reply.headers["content-type"].startswith("text/html"))
+        self.assertIn(b"../../../../#/projects", reply.body)
+        self.assertNotIn(self.server.token.encode(), reply.body)
+        self.assertIn("error", self.api("GET", "sessions/open").json())
+
     def test_project_list_reports_only_live_session_availability(self) -> None:
         link = self.server.companion
         link.exchange(

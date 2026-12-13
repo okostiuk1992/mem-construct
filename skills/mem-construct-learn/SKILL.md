@@ -43,7 +43,9 @@ memc submit "$task" 'Refunds round down to whole cents.' \
   --check-command 'python -m unittest tests.test_refund_boundary'
 ```
 
-If neither interface works, report the failure and refer to the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md).
+If neither interface works, report the failure.
+If the CLI is missing, suggest `uv tool install mem-construct` or `pipx install mem-construct` from PyPI.
+Do not install software without authorization. See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install).
 Report the returned `id`, `status`, and any `possible_duplicate`.
 A candidate stays outside recall until a verifier or the user confirms it.
 Leave verification to the reviewer. The user can inspect the proposed command in `memc review` before running it.

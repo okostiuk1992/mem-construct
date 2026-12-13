@@ -14,17 +14,41 @@ If `memc` exists, run `memc doctor` in the target repository first.
 If the report contains `store_error`, report it and any `settings_error`. Stop until the store opens.
 Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the target entry in `worktrees`.
 For diagnosis alone, report the findings or the missing CLI. Stop before cloning, installing, or changing configuration.
-Reuse a working installation.
+Before you reuse an existing CLI, run `memc init --help`.
+If the CLI reports an unknown `init` command, request approval to upgrade the existing installation.
+For an approved upgrade, identify which installation owns the executable.
+Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` only with the original package manager.
+For a source installation, update the original MemConstruct checkout to an approved revision.
+Check the [source build requirements](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#requirements).
+If the checkout already uses embeddings, run `make setup EXTRAS=embeddings` there. Otherwise, run `make setup`.
+Do not overwrite existing command links. Repeat the capability check with the absolute path of the updated executable.
+Continue only if the check succeeds.
+For any other failure, report the error and stop setup.
+Reuse a compatible installation.
 
 ## Install from PyPI
 
-If the CLI is missing, check authorization before installation.
+Skip new installation commands if the CLI already works.
+If the CLI is missing, obtain authorization before installation.
 Use Python 3.11 or later with SQLite FTS5 and extension loading.
+On macOS, use Homebrew Python or a compatible Python from uv.
+To select Python 3.14 with uv, add `--managed-python --python 3.14` after `uv tool install`.
+For pipx, add `--python /absolute/path/to/python3` after `pipx install`. Substitute the compatible interpreter path.
 For full-text search, run `uv tool install mem-construct`. If you use pipx, run `pipx install mem-construct` instead.
 For a new installation with vector search, use `uv tool install 'mem-construct[embeddings]'` or `pipx install 'mem-construct[embeddings]'`.
 Check `memc --version` after installation. If necessary, use the absolute path that the package manager reports.
 
-Skip the worker for full-text search. For vector search, reuse a healthy worker.
+## Optional vector search
+
+For full-text search, skip this section.
+If the embeddings extra is missing, obtain approval before adding it with the original installation method.
+For PyPI installations, set `version` to the version number from `memc --version`.
+For a uv installation from PyPI, set `python_path` to the original Python interpreter path.
+For PyPI installations, stop if you cannot confirm the version or required interpreter.
+For a uv installation from PyPI, run `uv tool install --reinstall --python "$python_path" "mem-construct[embeddings]==$version"`.
+For a pipx installation from PyPI, run `pipx runpip mem-construct install "mem-construct[embeddings]==$version"`.
+For a source build, use `make setup EXTRAS=embeddings` in the MemConstruct checkout.
+Reuse a healthy worker if available.
 If you need a new worker, check authorization before downloading the model.
 Run `memc download-model` with the embeddings extra installed.
 Start `memc worker` in a separate persistent terminal. The worker runs in the foreground.

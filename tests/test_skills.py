@@ -42,6 +42,14 @@ class SkillTests(ProjectFixture):
         self.assertEqual(result["status"], "candidate")
         self.assertEqual(self.s.inspect(result["id"])["task"], task)
 
+    def test_setup_checks_for_init_before_using_it(self) -> None:
+        skill = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
+        probe = skill.index("memc init --help")
+        upgrade = skill.index("request approval to upgrade", probe)
+        self.assertLess(upgrade, skill.index("stop setup", probe))
+        self.assertLess(probe, skill.index("`memc init`"))
+        self.assertLess(probe, skill.index("memc init --agent"))
+
     def test_setup_keeps_the_worker_out_of_the_install_block(self) -> None:
         skill = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
         commands = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)

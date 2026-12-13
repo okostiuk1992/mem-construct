@@ -25,13 +25,23 @@ Linked worktrees share a store. A separate clone has its own store.
 ## 2. Prepare the CLI
 
 Use `command -v memc` to locate an existing CLI.
-Set `memc_path` to its absolute executable path.
+If available, set `memc_path` to its absolute executable path.
 If `"$memc_path" import-jsonl --help` succeeds, skip installation.
 If the existing CLI lacks JSONL support, request an approved upgrade before continuing.
-If the CLI is missing, check authorization before installation.
+For an approved upgrade, identify which installation owns the executable.
+Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` only with the original package manager.
+For a source installation, update the original MemConstruct checkout to an approved revision.
+Check the [source build requirements](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#requirements).
+If the checkout already uses embeddings, run `make setup EXTRAS=embeddings` there. Otherwise, run `make setup`.
+Do not overwrite existing command links. Repeat the capability check with the absolute path of the updated executable.
+Stop if the updated CLI fails the check. Skip new installation commands if the CLI already works.
+If the CLI is missing, obtain authorization before installation.
 Use Python 3.11 or later with SQLite FTS5 and extension loading.
+On macOS, use Homebrew Python or a compatible Python from uv.
+To select Python 3.14 with uv, add `--managed-python --python 3.14` after `uv tool install`.
+For pipx, add `--python /absolute/path/to/python3` after `pipx install`. Substitute the compatible interpreter path.
 Install the CLI from PyPI with `uv tool install mem-construct` or `pipx install mem-construct`.
-Set `memc_path` to the absolute path from `command -v memc` or the package manager.
+For a new installation, set `memc_path` to the absolute path from `command -v memc` or the package manager.
 Check `"$memc_path" import-jsonl --help` after installation. Stop if the command is unavailable.
 
 Return to the team project. Run `"$memc_path" --project "$project" doctor`.

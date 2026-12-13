@@ -9,6 +9,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 from test_store import ProjectFixture
+from mem_construct.workspace.infrastructure.project import record_project, store_folder
 
 SKILLS = Path(__file__).parents[1] / "skills"
 
@@ -115,21 +116,28 @@ class SkillTests(ProjectFixture):
         self.assertEqual(local["proof"], "Checked the refund test.")
         self.assertEqual(self.s.inspect(memory)["proof"], "Confirmed by maintainer.")
 
-    def test_maintain_detects_a_missing_store_without_creating_it(self) -> None:
-        skill = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
-        probe, _ = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
-        fresh = self.repo("fresh")
-        before = set((self.base / "state").iterdir())
-        result = self.shell(
-            'cd "$fresh"\n' + probe, fresh=str(fresh), memc_python=sys.executable
-        )
-        self.assertEqual(result, "False")
-        self.assertEqual(set((self.base / "state").iterdir()), before)
-        self.assertEqual(self.shell(probe, memc_python=sys.executable), "True")
+    def test_diagnosis_detects_a_missing_store_without_creating_it(self) -> None:
+        for name in ("setup", "maintain"):
+            skill = (SKILLS / f"mem-construct-{name}" / "SKILL.md").read_text()
+            probe = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)[0]
+            self.assertEqual(self.shell(probe, memc_python=sys.executable), "True")
+            for metadata in (False, True):
+                with self.subTest(skill=name, metadata=metadata):
+                    fresh = self.repo(f"{name}-{metadata}")
+                    folder = store_folder(fresh)
+                    if metadata:
+                        record_project(fresh, folder)
+                    before = set(folder.glob("*"))
+                    result = self.shell(
+                        'cd "$fresh"\n' + probe,
+                        fresh=str(fresh),
+                        memc_python=sys.executable,
+                    )
+                    self.assertEqual(result, "False")
+                    self.assertEqual(folder.exists(), metadata)
+                    self.assertEqual(set(folder.glob("*")), before)
 
-    def test_maintain_checks_domain_matches_without_changing_records(self) -> None:
-        skill = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
-        _, script = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+    def test_diagnosis_checks_literal_prompts_without_changing_records(self) -> None:
         for number in range(5):
             self.record(f"Round refund amount {number} down.", "r")
         catalog = self.root / ".memory/domains.json"
@@ -137,9 +145,14 @@ class SkillTests(ProjectFixture):
         records = self.s.record_summaries()
         history = self.s.trace_tables()
 
-        report = json.loads(self.shell(script))
-        self.assertIn("r", report["prompts"][0]["scopes"])
-        self.assertIn("r", [row["domain"] for row in report["broad_domains"]])
+        prompt = "Check a user's refund with $(echo example) and `date`."
+        for name in ("setup", "maintain"):
+            skill = (SKILLS / f"mem-construct-{name}" / "SKILL.md").read_text()
+            script = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)[-1]
+            report = json.loads(self.shell(script, task_prompt=prompt))
+            self.assertEqual(report["prompts"][0]["prompt"], prompt)
+            self.assertIn("r", report["prompts"][0]["scopes"])
+            self.assertIn("r", [row["domain"] for row in report["broad_domains"]])
         self.assertEqual(catalog.read_bytes(), original)
         self.assertEqual(self.s.record_summaries(), records)
         self.assertEqual(self.s.trace_tables(), history)

@@ -111,7 +111,13 @@ mem-construct catalog-check --prompt "Fix the refund rounding."
 
 The report names each ID, name, or alias that also labels another domain. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
 
-Consider `"background": true` for a technical layer that often matches unrelated tasks, such as `api` or `database`. A background domain labels a task only when no other domain matches. For example, "Add an endpoint for the quota of a cluster user" gets only `quotas`. Without background domains, it gets users, clusters, quotas, and api, and the first lookup must cover four domains. A task that names only background domains still gets them. A module name in the prompt then also counts. An alias of a domain can contain the name of a background domain, because the rules then drop the background domain.
+Consider `"background": true` for technical layers or data model terms that often match unrelated tasks.
+A background domain matches automatically only when no foreground domain matches.
+For example, suppose `users`, `clusters`, and `api` are background domains.
+“Add an endpoint for the quota of a cluster user” then gets only `quotas`.
+With all four domains in the foreground, the first lookup must cover all four.
+A task that names only background domains still gets them. A module name in the prompt then also counts.
+An alias can include a background domain name because the classifier drops that background match when a foreground domain matches.
 
 `broad_domains` lists each foreground domain that labels at least half of the labeled texts. The texts are the recent task prompts and the candidate and active records. The report needs at least 5 labeled texts. Such a domain usually names the project or a runtime surface, for example `extension`. A project with one main feature can also show its feature domain here. [Preview the effect](docs/usage.md#maintain-the-catalog) before deciding whether to change it.
 

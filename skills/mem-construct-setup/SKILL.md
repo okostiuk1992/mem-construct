@@ -10,7 +10,19 @@ Linked worktrees share a memory store and settings.
 
 ## Check the local installation
 
-If `memc` exists, run `memc doctor` in the target repository first.
+For diagnosis alone, check for an existing store before running `memc doctor`.
+Set `memc_python` to the absolute path of the Python interpreter that runs the installed CLI.
+Run this probe in the target repository with the same environment as `memc`.
+
+```sh
+"$memc_python" -I -c 'from mem_construct.workspace.infrastructure.project import store_exists; print(store_exists())'
+```
+
+For diagnosis alone, stop if the CLI is missing or the probe does not return `True`.
+Report the reason. Opening an existing store can migrate its schema or update indexes.
+For an authorized installation, skip the probe.
+
+If `memc` exists, run `memc doctor` in the target repository.
 If the report contains `store_error`, report it and any `settings_error`. Stop until the store opens.
 Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the target entry in `worktrees`.
 For diagnosis alone, follow these steps.
@@ -89,8 +101,14 @@ See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/
 ## Diagnose domain matches
 
 Skip this step for a new project without examples.
-For missing or excessive matches, run `memc catalog-check --prompt "Change the refund rounding rule"`.
-Replace the example with a sanitized task. Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
+For missing or excessive matches, pass a sanitized task as the environment variable `task_prompt`.
+Keep the prompt text out of the shell script.
+
+```sh
+memc catalog-check --prompt "$task_prompt"
+```
+
+Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
 A frequent domain can be useful. A background domain matches automatically only when no foreground domain matches.
 
 If available, show the user **Metrics → Analyze skew** in the project view of `memc ui`.

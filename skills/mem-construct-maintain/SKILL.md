@@ -24,11 +24,12 @@ Report the problem without installing or repairing anything.
 
 ## Check domain coverage
 
-Run the following example with a sanitized prompt from the affected task.
+Pass a sanitized prompt from the affected task as the environment variable `task_prompt`.
+Keep the prompt text out of the shell script.
 Use `memc catalog-check` without `--prompt` if no example is available.
 
 ```sh
-memc catalog-check --prompt 'Change the refund rounding rule'
+memc catalog-check --prompt "$task_prompt"
 ```
 
 - Compare `prompts[].scopes` with the expected domains. This check ignores explicit domain tags.

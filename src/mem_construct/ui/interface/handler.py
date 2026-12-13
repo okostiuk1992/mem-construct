@@ -322,7 +322,10 @@ class Handler(BaseHTTPRequestHandler):
                 }
             return self.send_json(HTTPStatus.OK, overview)
         if parts == ["metrics"] and get:
-            return self.send_json(HTTPStatus.OK, self.metrics(digest))
+            days = choice_value(query, "days", ("7", "30", "90"))
+            return self.send_json(
+                HTTPStatus.OK, self.metrics(digest, int(days) if days else None)
+            )
         if parts == ["tasks"] and get:
             return self.send_json(HTTPStatus.OK, self.tasks(digest, query))
         if parts == ["tasks", "produced"] and get:
@@ -680,11 +683,12 @@ class Handler(BaseHTTPRequestHandler):
                     results.append({"id": proposal, "error": str(exc)})
         return results
 
-    def metrics(self, digest: str) -> dict:
+    def metrics(self, digest: str, days: int | None) -> dict:
         with self.server.open_store(digest, vectors=False) as store:
             return {
                 "report": store.report(),
-                "stats": store.utility(),
+                "stats": store.utility(days),
+                "activity": store.project_activity(),
                 "benchmark_report": self.server.benchmark_report is not None,
             }
 

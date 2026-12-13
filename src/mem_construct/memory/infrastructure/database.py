@@ -134,6 +134,21 @@ CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
+CREATE TABLE IF NOT EXISTS lookup_dates(
+ lookup INTEGER PRIMARY KEY REFERENCES events(seq) ON DELETE CASCADE,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TRIGGER IF NOT EXISTS lookup_recorded AFTER INSERT ON events BEGIN
+ INSERT INTO lookup_dates(lookup) VALUES(new.seq);
+END;
+CREATE TABLE IF NOT EXISTS verdict_dates(
+ outcome INTEGER PRIMARY KEY REFERENCES outcomes(seq) ON DELETE CASCADE,
+ created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TRIGGER IF NOT EXISTS verdict_recorded AFTER INSERT ON outcomes BEGIN
+ INSERT INTO verdict_dates(outcome) VALUES(new.seq);
+END;
+CREATE TRIGGER IF NOT EXISTS verdict_updated AFTER UPDATE ON outcomes BEGIN
+ INSERT OR REPLACE INTO verdict_dates(outcome) VALUES(new.seq);
+END;
 CREATE TABLE IF NOT EXISTS task_origin(
  task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, started TEXT, agent TEXT);
 CREATE TRIGGER IF NOT EXISTS task_started AFTER INSERT ON tasks BEGIN

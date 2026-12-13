@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "activity", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -803,7 +803,8 @@ function healthTags(record) {
 function activityRows(entries, records) {
   const claims = new Map(records.map(record => [record.id, record.text]));
   return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
-    h("li", {}, h("time", { class: "muted" }, event.created + " UTC"), tag(event.action),
+    h("li", {}, h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"), tag(event.action),
+      event.task ? h("a", { href: `#/${state.digest}/tasks?task=${encodeURIComponent(event.task)}` }, "Task " + event.task) :
       event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory) || "Memory")) : "Team transfer")))
     : empty("No activity yet. Submit or import a memory to start the review process.");
 }
@@ -833,7 +834,8 @@ async function overviewView() {
         h("details", { class: "team-help" }, h("summary", {}, "How to read these counts"),
           h("p", {}, "An active memory can appear in several groups. A failed check or a domain issue suggests a review."),
           h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active.")))),
-    h("section", {}, h("h2", {}, "Recent activity"), activityRows(data.activity.slice(0, 6), records)));
+    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
+      h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records)));
 }
 
 // The header and the tabs of the Memories page.
@@ -3604,19 +3606,70 @@ function smallTable(title, rows) {
       : h("tr", {}, h("td", { class: "muted" }, "None"))))));
 }
 
+function reportRange() {
+  const days = new URLSearchParams(location.hash.split("?")[1]).get("days");
+  return dateRanges.some(([key]) => key === days) ? days : "";
+}
+
+function reportHeader(title, days) {
+  return h("div", { class: "team-heading" }, h("h1", {}, title),
+    h("div", { class: "record-views", role: "group", "aria-label": "Time range" },
+      dateRanges.map(([key, label]) => h("button", { "aria-pressed": String(days === key), onclick: () => {
+        const [path, query] = location.hash.split("?");
+        const params = new URLSearchParams(query);
+        if (key) { params.set("days", key); } else { params.delete("days"); }
+        location.hash = path + (params.size ? "?" + params : "");
+      } }, label))));
+}
+
+async function activityView() {
+  const days = reportRange();
+  const action = new URLSearchParams(location.hash.split("?")[1]).get("action") || "";
+  const [data, records] = await Promise.all([projectApi("overview"), projectApi("records?visibility=all")]);
+  const actions = [...new Set(data.activity.map(event => event.action))].sort();
+  const entries = data.activity.filter(event => inRange(event.created, days) && (!action || event.action === action));
+  const select = h("select", { "aria-label": "Activity type", onchange: event => {
+    const params = new URLSearchParams();
+    if (days) { params.set("days", days); }
+    if (event.target.value) { params.set("action", event.target.value); }
+    location.hash = `#/${state.digest}/activity` + (params.size ? "?" + params : "");
+  } }, h("option", { value: "" }, "All activity"), actions.map(key => h("option", { value: key, selected: key === action }, key)));
+  const list = h("div", {});
+  let limit = 50;
+  function paint() {
+    list.replaceChildren(activityRows(entries.slice(0, limit), records));
+    if (limit < entries.length) {
+      list.append(h("button", { onclick: () => { limit += 50; paint(); } }, "Show more"));
+    }
+  }
+  paint();
+  return h("section", {}, reportHeader("Activity", days), h("div", { class: "actions" },
+    h("label", {}, select), counted(entries.length, "event", "events")), list);
+}
+
 async function metricsView() {
-  const [data] = await Promise.all([projectApi("metrics"), loadCatalog()]);
+  const days = reportRange();
+  const [data, memories] = await Promise.all([projectApi("metrics" + (days ? "?days=" + days : "")),
+    projectApi("records?visibility=all"), loadCatalog()]);
   const r = data.report;
   const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
-  const overview = [
-    ["Active memories", records.by_status.active || 0],
-    ["Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`],
-    ["Hook lookups with a delivery", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`],
-    ["Candidate acceptance", percent(records.acceptance_rate)],
+  const activity = data.activity.filter(entry => inRange(entry.created, days));
+  const groups = [
+    ["Memory changes", [["Submitted", "submitted"], ["Verified", "verified"], ["Superseded", "superseded"], ["Archived", "archived"]]],
+    ["Recall", [["Lookups with delivery", "delivery"], ["Lookups without delivery", "no delivery"]]],
+    ["Automated checks", [["Passed rechecks", "check passed"], ["Failed rechecks", "check failed"]]],
+    ["Task verdicts", [["Passed tasks", "passed"], ["Failed tasks", "failed"]]]
   ];
-  const section = h("section", {}, h("h1", {}, "Metrics"),
-    h("dl", { class: "metric-summary" },
-      overview.map(([name, value]) => h("div", {}, h("dt", {}, name), h("dd", {}, value)))));
+  const section = h("section", {}, reportHeader("Metrics", days),
+    h("p", { class: "muted" }, "Select a count to inspect its activity. Date filters exclude events without a recorded date."),
+    h("div", { class: "metric-groups" }, groups.map(([title, items]) =>
+      h("section", {}, h("h2", {}, title), items.map(([name, action]) =>
+        h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
+          h("strong", {}, String(activity.filter(event => event.action === action).length))))))),
+    h("h2", {}, "Current coverage"),
+    h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unused"].includes(key))
+      .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },
+        label + " (" + memories.filter(item => item.status === "active" && matches(item)).length + ")"))));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
   section.append(h("h2", {}, "Task outcomes by delivered memory"));
   if (used.length) {
@@ -3634,9 +3687,12 @@ async function metricsView() {
         h("td", { class: "n", "data-label": "Failed" }, s.failed),
         h("td", { class: "n", "data-label": "No verdict" }, s.unjudged),
         h("td", { class: "n", "data-label": "Pass rate" }, percent(s.pass_rate)))))))
-    : empty("No lookup has delivered a memory yet."));
+    : empty("No deliveries match this period."));
   section.append(
-    h("details", { class: "section-disclosure" }, h("summary", {}, "Metric details"),
+    h("details", { class: "section-disclosure" }, h("summary", {}, "All-time metric details"),
+      smallTable("Summary", [["Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`],
+        ["Hook lookups with a delivery", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`],
+        ["Candidate acceptance", percent(records.acceptance_rate)]]),
       h("div", { class: "disclosure-body grid2 metric-details" },
         smallTable("Retrieval", [
           ["Missed lookups with memories in scope", `${retrieval.hook_misses} of ${retrieval.hook_lookups_with_in_scope_records}`],
@@ -3678,9 +3734,70 @@ async function metricsView() {
   return section;
 }
 
+async function openSearch() {
+  if ($("dialog[open]")) { return; }
+  const project = state.view === "projects" ? null : currentProject();
+  const digest = project?.digest;
+  const input = h("input", { type: "search", placeholder: "Search pages, projects, memories or tasks", "aria-label": "Search" });
+  const results = h("div", { class: "search-results" });
+  const status = h("span", { class: "muted", role: "status" });
+  const close = () => dialog.close();
+  const dialog = h("dialog", { class: "quick-search", "aria-label": "Quick search", onclose: () => dialog.remove() },
+    h("div", { class: "dialog-body" }, h("div", { class: "team-heading" },
+      h("h2", {}, project ? "Search " + projectLabel(project) : "Search projects"),
+      h("button", { onclick: close }, "Close")), input, status, results));
+  const choices = [];
+  if (project?.available) {
+    for (const link of document.querySelectorAll(".tabs a[data-view]")) {
+      choices.push(["Page", link.firstChild.textContent.trim(), link.hash]);
+    }
+  }
+  for (const item of state.projects.filter(p => p.available)) {
+    choices.push(["Project", projectLabel(item), `#/${item.digest}/overview`, item.root]);
+  }
+  function show() {
+    const query = input.value.trim().toLowerCase();
+    const matches = choices.filter(([kind, title, , keywords]) =>
+      [kind, title, keywords].some(value => value?.toLowerCase().includes(query)));
+    status.textContent = matches.length > 40 ? "Showing the first 40 matches. Refine your search." : counted(matches.length, "match", "matches");
+    results.replaceChildren(...matches.slice(0, 40).map(([kind, title, href]) =>
+      h("a", { href, onclick: close }, tag(kind), h("span", {}, title))));
+  }
+  input.addEventListener("input", show);
+  dialog.addEventListener("keydown", event => {
+    const links = [...results.querySelectorAll("a")];
+    const index = links.indexOf(document.activeElement);
+    if (event.key === "Enter" && event.target === input) { links[0]?.click(); }
+    if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+      event.preventDefault();
+      (links[index + (event.key === "ArrowDown" ? 1 : -1)] || input).focus();
+    }
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  input.focus();
+  show();
+  if (!project?.available) { return; }
+  try {
+    const [records, tasks, aliases] = await Promise.all(["records?visibility=all", "tasks?visibility=all", "aliases"]
+      .map(path => projectApi(path, {}, digest)));
+    if (!dialog.open || digest !== state.digest) { return; }
+    for (const item of records) {
+      choices.push(["Memory", "#" + item.id + " · " + item.text, `#/${digest}/records?record=${item.id}`, item.evidence]);
+    }
+    for (const task of tasks) {
+      choices.push(["Task", task.summary?.title || task.first_query || task.id,
+        `#/${digest}/tasks?task=${encodeURIComponent(task.id)}`, task.id]);
+    }
+    for (const alias of aliases) { choices.push(["Alias", alias.alias, `#/${digest}/aliases`, alias.domain]); }
+    show();
+  } catch (error) { status.textContent = error.message; }
+}
+
 const RENDERERS = {
   projects: projectsView,
   overview: overviewView,
+  activity: activityView,
   review: reviewView,
   records: recordsView,
   aliases: aliasesView,
@@ -3719,13 +3836,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     location.hash = digest ? `#/${digest}/${state.view === "projects" ? "memories" : currentPage()}` : "#/projects";
   });
+  $("#quick-search").addEventListener("click", openSearch);
   document.addEventListener("keydown", event => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") { event.preventDefault(); openSearch(); }
     if (event.key === "Escape") { hidePrivacyTip(); }
     if (state.view !== "review" || !event.altKey || event.repeat || state.actions || $("dialog[open]")) { return; }
     if (event.code === "KeyV") { event.preventDefault(); $("[data-proof]")?.focus(); }
     if (event.code === "KeyS") { event.preventDefault(); $("[data-skip]")?.click(); }
   });
   window.addEventListener("hashchange", event => {
+    $("dialog.quick-search[open]")?.close();
     const old = new URL(event.oldURL).hash;
     scrollPositions.set(old, window.scrollY);
     const hash = location.hash;

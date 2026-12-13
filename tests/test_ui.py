@@ -3103,6 +3103,34 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
             self.assertEqual(cost("new"), 1)
 
+    def test_metric_period_excludes_older_and_undated_deliveries(self) -> None:
+        memory = self.record("Refunds round down.", "r")
+        self.s.recall("new", "refund rounding")
+        self.s.outcome("new", True, "Tests passed.")
+        recent = self.api("GET", "metrics?days=7").json()
+        self.assertEqual(recent["stats"][0]["id"], memory)
+        self.assertEqual(recent["stats"][0]["passed"], 1)
+        self.assertTrue(
+            any(event["action"] == "delivery" for event in recent["activity"])
+        )
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE lookup_dates SET created=datetime('now','-15 days')"
+            )
+        self.assertEqual(
+            self.api("GET", "metrics?days=7").json()["stats"][0]["tasks"], 0
+        )
+        self.assertEqual(
+            self.api("GET", "metrics?days=30").json()["stats"][0]["tasks"], 1
+        )
+        with self.s.db:
+            self.s.db.execute("DELETE FROM lookup_dates")
+        self.assertEqual(
+            self.api("GET", "metrics?days=90").json()["stats"][0]["tasks"], 0
+        )
+        self.assertEqual(self.api("GET", "metrics").json()["stats"][0]["tasks"], 1)
+        self.assertEqual(self.api("GET", "metrics?days=31").status, 400)
+
     def test_metrics(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")

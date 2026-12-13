@@ -27,8 +27,12 @@ class ReportStore(SharingStore):
         return [
             dict(row)
             for row in self.db.execute("""
-            SELECT created,action,memory,seq FROM memory_activity
-            UNION ALL SELECT created,action,memory,seq FROM team_events
+            SELECT created,action,memory,seq,NULL AS task FROM memory_activity
+            UNION ALL SELECT created,action,memory,seq,NULL FROM team_events
+            UNION ALL SELECT d.created,CASE WHEN json_array_length(e.records)>0 THEN 'delivery' ELSE 'no delivery' END,
+            NULL,e.seq,e.task FROM events e LEFT JOIN lookup_dates d ON d.lookup=e.seq
+            UNION ALL SELECT d.created,CASE WHEN o.success THEN 'passed' ELSE 'failed' END,
+            NULL,o.seq,o.task FROM outcomes o LEFT JOIN verdict_dates d ON d.outcome=o.seq
             ORDER BY created DESC,seq DESC""")
         ]
 
@@ -255,7 +259,7 @@ class ReportStore(SharingStore):
             },
         }
 
-    def utility(self) -> list[dict[str, Any]]:
+    def utility(self, days: int | None = None) -> list[dict[str, Any]]:
         """Count the judged tasks that received each record before their verdict."""
         verdicts = {
             r["task"]: (bool(r["success"]), r["steps"])
@@ -264,8 +268,14 @@ class ReportStore(SharingStore):
 
         delivered: dict[int, set[str]] = {}
         position: dict[str, int] = {}
-        for r in self.db.execute("SELECT task,records FROM events ORDER BY task,seq"):
+        for r in self.db.execute(
+            """SELECT e.task,e.records, d.created >= datetime('now',?) AS recent
+            FROM events e LEFT JOIN lookup_dates d ON d.lookup=e.seq ORDER BY e.task,e.seq""",
+            (f"-{days or 0} days",),
+        ):
             position[r["task"]] = position.get(r["task"], 0) + 1
+            if days is not None and not r["recent"]:
+                continue
             verdict = verdicts.get(r["task"])
             # A search after the verdict did not influence that verdict.
             if verdict and position[r["task"]] > verdict[1]:

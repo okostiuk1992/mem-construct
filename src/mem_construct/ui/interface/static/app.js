@@ -4364,7 +4364,6 @@ async function metricsView() {
       h("section", {}, h("h2", {}, title), items.map(([name, action]) =>
         h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
           h("strong", {}, String(activity.filter(event => event.action === action).length)))))))),
-    h("section", { "data-sessions": "", "data-usage": true, hidden: true }),
     h("h2", {}, "Current coverage"),
     h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unused"].includes(key))
       .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },

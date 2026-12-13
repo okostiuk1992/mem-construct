@@ -580,7 +580,7 @@ Open a linked task to check the conversation and review pending memories.
 Use **Team sharing** to select verified memories for export.
 Return to Agent Sessions to mark the chat reviewed.
 
-**Metrics** shows today's reported tokens for linked chats, including sub-agents.
+In Agent Sessions, **Usage** shows today's reported tokens for linked chats, including sub-agents.
 The memory counts cover the linked tasks, which can span several days.
 
 The apps exchange metadata through a private socket in `~/.memconstruct-links`.

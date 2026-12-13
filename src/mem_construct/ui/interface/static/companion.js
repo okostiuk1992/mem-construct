@@ -16,22 +16,7 @@
       "Open " + tool + (parent ? " sub-agent · " : " chat · ") + id.slice(0, 8) + " ↗");
   }
 
-  function usage(slot, data) {
-    slot.hidden = !data.usage?.length;
-    if (slot.hidden) { slot.replaceChildren(); return; }
-    const headings = ["Agent", "Chats", "Tokens today", "Delivered", "Created", "Verified"];
-    const rows = data.usage.map(({agent, sessions, tokens, stats}) => {
-      const values = [agent, sessions, tokens.toLocaleString(), stats.delivered, stats.created, stats.verified];
-      return h("tr", {}, values.map((value, i) => h("td", { "data-label": headings[i] }, String(value))));
-    });
-    slot.replaceChildren(h("h2", {}, "Linked chats · Last 24 hours"),
-      h("p", { class: "muted" }, "Today’s tokens include sub-agents in this repository. Memory counts cover linked tasks. These figures show association only."),
-      h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-        h("thead", {}, h("tr", {}, headings.map(label => h("th", { scope: "col" }, label)))), h("tbody", {}, rows))));
-  }
-
   function render(slot, data) {
-    if (slot.hasAttribute("data-usage")) return usage(slot, data);
     const task = slot.dataset.sessions;
     const sessions = data.sessions || {};
     const keys = Object.keys(sessions).filter(key =>

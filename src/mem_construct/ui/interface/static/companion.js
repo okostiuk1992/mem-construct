@@ -46,12 +46,12 @@
           group.map(key => h("div", {}, conversation(key, data)))));
       }
     }
-    if (slot.hasAttribute("data-finish")) {
+    if (slot.hasAttribute("data-finish") && keys.some(key => data.sessions[key].status === "review")) {
       const candidates = data.review[task] || [];
       const links = candidates.map(({id}) => h("a", { href: "#/" + state.digest + "/review?record=" + id }, "Review #" + id));
       children.unshift(h("strong", {}, "Session review"));
       children.push(...links, h("a", { href: "#/" + state.digest + "/sharing" }, "Review sharing options"),
-        h("span", { class: "muted" }, "Check the changes in the chat. Decide on each memory and the task verdict separately. Mark the chat reviewed in Agent Sessions."));
+        h("span", { class: "muted" }, "Check the changes in the chat. Decide on each memory and the task verdict separately. Mark only chats in Ready for review as reviewed in Agent Sessions."));
     }
     const paths = new Set(keys.flatMap(key => data.sessions[key].files || []));
     if (paths.size) {

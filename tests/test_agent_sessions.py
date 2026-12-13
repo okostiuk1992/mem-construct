@@ -1,11 +1,15 @@
 import json
 import os
+import shutil
 import socket
+import subprocess
+import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from test_store import ProjectFixture
-from mem_construct.memory.application.store import Store
 
+from mem_construct.memory.application.store import Store
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.server import UIServer
 from mem_construct.workspace.infrastructure.project import store_folder
@@ -237,3 +241,38 @@ class CompanionTests(ProjectFixture):
             self.assertFalse(
                 self.link.exchange({"version": 1, "redeem": ticket})["accepted"]
             )
+
+    @unittest.skipUnless(
+        shutil.which("node"), "Node.js is required for frontend tests."
+    )
+    def test_finish_only_for_ready_chats(self) -> None:
+        script = (
+            Path(__file__).parents[1]
+            / "src/mem_construct/ui/interface/static/companion.js"
+        )
+        subprocess.run(
+            [
+                "node",
+                "-e",
+                r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const code = require("node:fs").readFileSync(process.argv[1],"utf8");
+const h = (tag, attrs, ...children) => ({tag,attrs,children});
+async function check(status) {
+  let nodes;
+  const slot = {dataset:{sessions:"task"},hasAttribute:key=>key==="data-finish",replaceChildren(...args){nodes=args;}};
+  const data = {sessions:{"codex:sid":{status}},tasks:{"codex:sid":["task"]},review:{task:[]}};
+  const view = {querySelector:()=>slot,querySelectorAll:()=>[slot]};
+  vm.runInNewContext(code,{document:{getElementById:()=>view},state:{digest:"project"},
+    MutationObserver:class {observe(){}}, setInterval(){}, projectApi:async()=>data, URLSearchParams, h});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.match(JSON.stringify(nodes),/Open codex chat/);
+  assert.equal(JSON.stringify(nodes).includes("Mark only chats"),status==="review");
+}
+(async()=>{for(const status of ["active","waiting","review","archived","idle"]) await check(status);})();
+""",
+                str(script),
+            ],
+            check=True,
+        )

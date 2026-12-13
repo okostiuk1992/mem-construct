@@ -22,6 +22,11 @@ pipx install mem-construct
 Use Python 3.11 or later with SQLite FTS5 and extension loading.
 On macOS, use a Python build from uv or Homebrew.
 
+## Try a temporary project
+
+Run `memc demo` to see a shipping rule pass a local check before a second task can recall it.
+MemConstruct removes the temporary project and its memory store on exit.
+
 ## Start in a Git repository
 
 ```sh
@@ -29,7 +34,9 @@ memc init
 memc ui
 ```
 
-The first command prepares the local store. The second opens the review dashboard.
+In a terminal, `memc init` detects coding agents and guides you through your first verified memory.
+Press Enter to skip agent configuration. Use `memc init --non-interactive` for scripts.
+The `memc ui` command opens the review dashboard.
 To connect one agent, run `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
 This updates local agent configuration and Git exclusions. Review the project trust settings when you restart the agent.
 

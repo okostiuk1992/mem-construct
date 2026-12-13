@@ -24,8 +24,33 @@ memc ui
 ```
 
 `memc init` prepares the local store and registers the project in the dashboard.
-It leaves your agent configuration and Git hooks unchanged.
+By default, it keeps your current agent settings and Git hooks.
 `memc ui` opens the dashboard.
+
+### Try the demo and setup wizard
+
+The source build includes the demo and wizard. PyPI version 0.1.0 does not include them.
+Run `memc demo` from any directory. It creates a temporary Git repository and a separate memory store.
+The first lookup cannot recall the proposed shipping rule.
+A local Python check tests orders below and at the free shipping threshold.
+A new task then recalls the verified rule. The demo removes its files on exit.
+
+Run `memc init` in a terminal in your own repository.
+
+1. Choose a detected agent or enter its name. Press Enter to keep your current agent settings.
+   Detection checks executable and application locations without starting agents. You can also select an agent that detection missed.
+2. Enter a project fact and its evidence. For example, identify the test command and the file that defines it.
+   Leave out secrets. Press Enter at the fact prompt to skip this step.
+3. Check the evidence. Answer `y` only if it confirms the fact. Describe what you checked.
+   Without confirmation and proof, the candidate stays out of recall. Run `memc review` to verify it later.
+
+If the project already has a verified memory, the wizard skips the last two steps.
+Enter `q` at the agent prompt to quit before setup. An interruption after setup preserves completed steps.
+Enter the same fact and evidence to resume a pending setup memory.
+
+For scripts, use `memc init --non-interactive` to get JSON.
+The CLI also defaults to JSON with redirected input or output, or with an explicit `--agent`.
+Use `--interactive` to request prompts explicitly.
 
 ### Connect an agent
 

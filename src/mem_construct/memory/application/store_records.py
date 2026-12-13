@@ -413,6 +413,15 @@ class RecordStore(TaskStore):
             (memory, memory),
         )
 
+    def has_active_records(self) -> bool:
+        """Stop at the first verified memory."""
+        return (
+            self.db.execute(
+                "SELECT 1 FROM memories WHERE status='active' LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+
     def candidate_count(self) -> int:
         """Count the records that wait for review."""
         return self.one("SELECT count(*) AS n FROM memories WHERE status='candidate'")[
@@ -533,6 +542,21 @@ class RecordStore(TaskStore):
                 "INSERT INTO examples(memory,proposed) VALUES(?,?)",
                 (memory, example.strip()),
             )
+
+    def submit_setup_fact(self, text: str, evidence: str) -> int:
+        """Resume a pending setup fact when the user repeats both inputs."""
+        check_submission(text, evidence, "fact", None)
+        # The unique task and claim pair also protects overlapping wizard sessions.
+        inputs = json.dumps([text.strip(), evidence]).encode()
+        task = "init-" + hashlib.sha256(inputs).hexdigest()
+        self.start(task, text)
+        record = self.submit(task, text, evidence)
+        if record["status"] != "candidate":
+            raise ValueError(
+                f"Memory {record['id']} already has status {record['status']}. "
+                "Inspect it with memc ui."
+            )
+        return int(record["id"])
 
     def submit(
         self,

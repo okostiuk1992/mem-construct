@@ -67,6 +67,7 @@ from mem_construct.memory.interface.review import (
     catalog_scope_problems,
     reminder,
     review,
+    visible,
 )
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
@@ -127,10 +128,29 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="op", required=True)
 
     init = sub.add_parser("init", help="Prepare local memory for a Git repository.")
+    mode = init.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--interactive",
+        action="store_true",
+        default=None,
+        help="Run the setup wizard. This is the default in a terminal without --agent.",
+    )
+    mode.add_argument(
+        "--non-interactive",
+        dest="interactive",
+        action="store_false",
+        help="Skip the wizard and print JSON.",
+    )
     init.add_argument(
         "--agent",
         choices=AGENTS,
         help="Also configure this agent in the current worktree. Skip Git reminder hooks.",
+    )
+
+    sub.add_parser(
+        "demo",
+        help="Try verified memory in a temporary Git repository.",
+        description="Check a sample fact and recall it in a second task. The demo removes its temporary project and store on exit.",
     )
 
     for op in ("mcp", "trace", "doctor", "list", "stats"):
@@ -559,28 +579,77 @@ def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) ->
 
 def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Prepare a local store and optionally connect one agent."""
+    interactive = a.interactive
+    if interactive is None:
+        interactive = not a.agent and sys.stdin.isatty() and sys.stdout.isatty()
+    agent = a.agent
     try:
         apply_settings(a.project)
+        if interactive:
+            # Load the terminal prompts only for guided setup.
+            from mem_construct.agents.interface.onboarding import (
+                AGENT_NAMES,
+                choose_agent,
+                first_memory,
+            )
+
+            root = Path(git(a.project, "rev-parse", "--show-toplevel"))
+            if agent:
+                print(f"1. Connect {AGENT_NAMES[agent]} in {visible(str(root))}.")
+            else:
+                agent = choose_agent(root)
         with closing(Store(a.project)) as store:
             result: dict[str, object] = {
                 "root": str(store.root),
                 "store": str(store.folder),
                 "next": "Run memc ui to open the local dashboard.",
             }
-            if a.agent:
+            if agent:
                 result.update(
-                    install_repository(store.root, agents=(a.agent,), git_hooks=False)
+                    install_repository(store.root, agents=(agent,), git_hooks=False)
                 )
                 result["next"] = (
                     "Restart your agent and review its project trust settings."
                 )
             else:
                 record_project(store.root, store.folder)
+            if interactive:
+                print("\nLocal project memory is ready.")
+                if agent:
+                    print(f"Connected {AGENT_NAMES[agent]}. {result['next']}")
+                    if "warnings" in result:
+                        print("Check the project catalog with memc doctor.")
+                    if "not_ignored" in result:
+                        print("Keep these local files out of commits.")
+                        print(json.dumps(result["not_ignored"]))
+                first_memory(store)
+                print("Run memc ui to open the local dashboard.")
+                return
+    except (EOFError, KeyboardInterrupt):
+        parser.exit(130, "\nSetup stopped. Completed steps remain saved.\n")
     except subprocess.CalledProcessError as exc:
         parser.exit(1, f"memc init: Check the Git repository at {a.project}. {exc}\n")
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         parser.exit(1, f"memc init: {exc}\n")
     print(json.dumps(result, ensure_ascii=False))
+
+
+def run_demo(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    # Keep demo dependencies out of the prompt hook startup path.
+    from mem_construct.memory.interface.demo import demo
+
+    try:
+        demo()
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        sqlite3.Error,
+        subprocess.CalledProcessError,
+    ) as exc:
+        parser.exit(1, f"memc demo: {exc}\n")
+    except KeyboardInterrupt:
+        parser.exit(130, "\nDemo stopped.\n")
 
 
 def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -619,6 +688,7 @@ DIRECT_COMMANDS: dict[
     str, Callable[[argparse.Namespace, argparse.ArgumentParser], None]
 ] = {
     "init": run_init,
+    "demo": run_demo,
     "worker": run_worker,
     "download-model": run_download_model,
     "hook": run_hook,

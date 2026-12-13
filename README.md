@@ -18,6 +18,10 @@ uv tool install mem-construct
 You can also use `pipx install mem-construct`. In your Git repository, run `memc init` to prepare local memory.
 Run `memc ui` to open the dashboard.
 
+**Try it first.** The [source build](#install) includes `memc demo` and an interactive `memc init` wizard.
+The demo checks a shipping rule in a temporary project. A second task recalls the rule only after the check passes.
+The wizard detects coding agents and guides you through your first verified memory.
+
 To connect an agent during setup, use `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
 The [install guide](docs/install.md#quick-install) explains agent settings, Python requirements, and optional vector search.
 

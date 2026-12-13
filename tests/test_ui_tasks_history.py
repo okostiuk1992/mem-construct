@@ -72,6 +72,24 @@ nodes(page).find(n=>n.tag==="button"&&text(n).includes("Clear filters")).attrs.o
 assert.equal(context.redraws,1);
 """)
 
+    def test_metric_charts_use_lookups_and_current_rejections(self) -> None:
+        self.run_frontend(r"""
+const rows=[{id:1,status:"active",scopes:'["r"]',text:"Refund"},{id:2,status:"forgotten",previous:"candidate"}];
+const events=context.activityContext([{action:"delivery",delivered:[1],source_task:"a"},{action:"no delivery",source_task:"b"},
+  {action:"archived",memory:2},{action:"restored",memory:2},{action:"archived",memory:2}],rows,[{id:"a",agent:"codex"}]);
+assert.equal(context.lookupSummary(events).rate,.5);
+assert.equal(context.lookupSummary([]).rate,null);
+assert.equal(events.filter(e=>context.activityMatches(e,new URLSearchParams("series=Rejected+candidates"))).length,1);
+assert.equal(events.filter(e=>context.activityMatches(e,new URLSearchParams("series=Lookups"))).length,2);
+const chart=context.metricCharts(events,rows,"",{domains:[{id:"r"}]});
+const meters=nodes(chart).filter(n=>n.tag==="meter");
+assert.ok(meters.length>0&&meters.every(n=>n.attrs["aria-hidden"]==="true"));
+const links=nodes(chart).filter(n=>n.tag==="a").map(n=>n.attrs.href);
+assert.ok(links.some(link=>link.endsWith("health=active&domain=r")));
+assert.ok(links.some(link=>link.includes("memory=1&action=delivery")));
+assert.ok(links.some(link=>link.includes("agent=Codex&series=Lookups")));
+""")
+
     def test_activity_filters_use_the_same_event(self) -> None:
         self.run_frontend(r"""
 const [event]=context.activityContext([{action:"delivery",source_task:"one",delivered:[4],domains:["r"]}],[{id:4,text:"Refund rule"}],[{id:"one",agent:"codex"}]);

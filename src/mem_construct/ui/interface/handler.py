@@ -799,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
             return {
                 "report": store.report(),
                 "stats": store.utility(days),
-                "activity": store.project_activity(),
+                "activity": store.timeline(),
                 "benchmark_report": self.server.benchmark_report is not None,
             }
 

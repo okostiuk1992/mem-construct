@@ -849,3 +849,32 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .timeline-list { list-style: none; padding: 0; margin: 0; }
 .timeline-list li { padding: 14px 18px; border-left: 2px solid var(--ours); border-bottom: 1px solid var(--rule); }
 .timeline { overflow-wrap: anywhere; }
+
+.metric-charts { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); }
+.metric-charts h2 { margin: 0; }
+.period-summary, .trend-value { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; }
+.period-summary { padding: 14px; background: var(--ours-soft); border-radius: 10px; }
+.trend-table { max-height: 340px; overflow: auto; font-variant-numeric: tabular-nums; }
+.trend-table th { white-space: nowrap; }
+.trend-table thead th { background: var(--sheet); position: sticky; top: 0; }
+.metric-charts .metric-groups .chart-link { display: grid; grid-template-columns: minmax(0,1fr) 28% auto; align-items: center; gap: 10px; }
+.chart-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.chart-link meter { width: 100%; }
+.heat-map { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 6px; }
+.heat-map a { padding: 12px; border: 1px solid var(--rule); border-radius: 7px; color: var(--ink); text-decoration: none; display: flex; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
+.heat-map a:hover { text-decoration: underline; }
+.heat-1 { background: var(--ours-soft); }
+.heat-2 { background: color-mix(in srgb, var(--ours) 25%, var(--sheet)); }
+.heat-3 { background: color-mix(in srgb, var(--ours) 40%, var(--sheet)); }
+
+@media (max-width: 720px) {
+  .trend-table :is(table,tbody,tr,th) { display: block; min-width: 0; width: 100%; }
+  .trend-table thead { position: absolute; clip-path: inset(50%); height: 1px; overflow: hidden; }
+  .trend-table td { display: grid; grid-template-columns: 6rem minmax(0,1fr); align-items: center; padding: 8px; }
+  .trend-table td::before { content: attr(data-label); color: var(--muted); }
+  .trend-table .trend-value { gap: 8px; }
+  .trend-table th { background: var(--sheet); }
+}
+@media (max-width: 600px) {
+  .header-controls { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+}

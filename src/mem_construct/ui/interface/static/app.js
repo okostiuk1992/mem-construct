@@ -570,7 +570,8 @@ function restoreView(route) {
   if (route.view === "memories" || route.view === "records") {
     if (linkedHealth()) {
       state.recordTab = "active";
-      state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
+      const domain = new URLSearchParams(location.hash.split("?")[1]).get("domain") || "";
+      state.filters = { status: "", kind: "", domain, q: "", issue: null };
       return;
     }
     state.recordTab = saved.memoryTab && saved.memoryTab !== "review" ? saved.memoryTab : "active";
@@ -4106,10 +4107,14 @@ function reportHeader(title, days) {
 function activityContext(events, records, tasks) {
   const memories = new Map(records.map(r => [r.id, r]));
   const byTask = new Map(tasks.map(t => [t.id, t]));
+  const archived = new Set();
   return events.map(event => {
     const memory = memories.get(event.memory);
+    const rejected = event.action === "archived" && memory?.status === "forgotten" &&
+      memory.previous === "candidate" && !archived.has(memory.id);
+    if (rejected) archived.add(memory.id);
     const task = byTask.get(event.source_task);
-    return { ...event, memoryRecord: memory, taskRecord: task, agent: task ? agentName(task) : "Unknown",
+    return { ...event, rejected, memoryRecord: memory, taskRecord: task, agent: task ? agentName(task) : "Unknown",
       day: event.created?.slice(0, 10) || "Date unknown",
       scopes: event.domains || (memory ? domains(memory) : task?.scopes || []),
       claims: (event.delivered || []).map(id => memories.get(id)?.text),
@@ -4120,6 +4125,8 @@ function activityContext(events, records, tasks) {
 function activityMatches(event, params) {
   const matches = (key, value) => !params.get(key) || params.get(key) === value;
   const query = (params.get("q") || "").trim().toLowerCase();
+  if (params.get("series") === "Lookups" && !isLookup(event)) return false;
+  if (params.get("series") === "Rejected candidates" && !event.rejected) return false;
   return matches("action", event.action) && matches("agent", event.agent) && matches("day", event.day) &&
     matches("task", event.source_task) && (!params.get("domain") || event.scopes.includes(params.get("domain"))) &&
     (!params.get("memory") || event.ids.map(String).includes(params.get("memory"))) &&
@@ -4166,6 +4173,7 @@ async function activityView() {
   }
   const filters = h("div", { class: "timeline-filters" },
     h("input", { type: "search", placeholder: "Search activity", "aria-label": "Search activity", value: params.get("q") || "", oninput: e => change("q", e.target.value) }),
+    filter("series", "All events", ["Lookups", "Rejected candidates"]),
     filter("day", "All days", all.map(e => e.day)), filter("action", "All activity", all.map(e => e.action)), filter("agent", "All agents", all.map(e => e.agent)),
     filter("task", "All tasks", all.map(e => e.source_task)), filter("memory", "All memories", all.flatMap(e => e.ids)),
     filter("domain", "All domains", all.flatMap(e => e.scopes)), filter("group", "Group by day", ["Session"]),
@@ -4202,10 +4210,96 @@ async function activityView() {
   return h("section", { class: "timeline" }, reportHeader("Activity", days), filters, list);
 }
 
+function isLookup(event) {
+  return ["delivery", "no delivery"].includes(event.action);
+}
+
+function lookupSummary(events) {
+  const lookups = events.filter(isLookup);
+  const hits = lookups.filter(e => e.action === "delivery").length;
+  return { count: lookups.length, hits, rate: lookups.length ? hits / lookups.length : null };
+}
+
+function chartCounts(events, keys) {
+  const counts = new Map();
+  for (const event of events) {
+    for (const key of keys(event)) counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts].sort((a,b) => b[1] - a[1]);
+}
+
+function metricCharts(events, memories, days, catalog) {
+  const digest = state.digest;
+  const href = filters => "#/" + digest + "/activity?" + new URLSearchParams({ days, ...filters });
+  const selected = events.filter(e => inRange(e.created, days));
+  const lookups = selected.filter(isLookup);
+  const span = Number(days || 30);
+  const now = Date.now();
+  const duration = span * 86400000;
+  const period = offset => events.filter(event => {
+    if (!event.created) return false;
+    const age = now - Date.parse(event.created.replace(" ", "T") + "Z");
+    return age >= 0 && (offset === 0 || age > offset * duration) && age <= (offset + 1) * duration;
+  });
+  const recent = period(0), previous = period(1);
+  const rate = lookupSummary(recent), prior = lookupSummary(previous);
+  const submitted = entries => entries.filter(e => e.action === "submitted").length;
+  const summary = h("div", { class: "period-summary" },
+    h("strong", {}, "Last " + span + " days compared with the previous " + span),
+    h("a", { href: href({ days: span, action: "submitted" }) }, "Submitted " + submitted(recent) + " · previously " + submitted(previous)),
+    h("a", { href: href({ days: span, series: "Lookups" }) }, "Delivery rate " + percent(rate.rate) + " · previously " + percent(prior.rate)));
+  const daily = new Map();
+  for (const event of selected) {
+    if (!event.created || (!isLookup(event) && !event.rejected && !["submitted", "verified"].includes(event.action))) continue;
+    if (!daily.has(event.day)) daily.set(event.day, []);
+    daily.get(event.day).push(event);
+  }
+  const trend = [...daily].sort(([a],[b]) => b.localeCompare(a));
+  const peak = trend.reduce((max, [, entries]) => Math.max(max, submitted(entries)), 1);
+  const dailyRows = trend.map(([day, entries]) => {
+    const row = lookupSummary(entries);
+    const cell = (label, filters, count) => h("td", { "data-label": label }, count ? h("a", { href: href({ day, ...filters }) }, String(count)) : "0");
+    return h("tr", {}, h("th", { scope: "row" }, day),
+      h("td", { "data-label": "Submitted" }, h("a", { class: "trend-value", href: href({ day, action: "submitted" }) },
+        h("meter", { min: 0, max: peak, value: submitted(entries), "aria-hidden": "true" }), String(submitted(entries)))),
+      cell("Verified", { action: "verified" }, entries.filter(e => e.action === "verified").length),
+      cell("Rejected", { series: "Rejected candidates" }, entries.filter(e => e.rejected).length),
+      h("td", { "data-label": "Delivery rate" }, row.count ? h("a", { class: "trend-value", href: href({ day, series: "Lookups" }) },
+        h("meter", { min: 0, max: 1, value: row.rate, "aria-hidden": "true" }),
+        percent(row.rate) + " (" + row.hits + "/" + row.count + ")") : "—"));
+  });
+  const titles = new Map(memories.map(r => [r.id, r.text]));
+  function bars(title, data, label, filter) {
+    return h("section", {}, h("h3", {}, title), data.length ? data.map(([key, n]) =>
+      h("a", { class: "chart-link", href: href(filter(key)) }, h("span", {}, label(key)),
+        h("meter", { min: 0, max: data[0][1], value: n, "aria-hidden": "true" }), h("strong", {}, String(n)))) :
+      h("p", { class: "muted" }, "No matching lookups."));
+  }
+  const coverage = new Map(catalog.domains.map(d => [d.id, 0]));
+  for (const item of memories.filter(r => r.status === "active")) {
+    for (const id of domains(item)) coverage.set(id, (coverage.get(id) || 0) + 1);
+  }
+  return h("div", { class: "metric-charts" }, summary,
+    h("h2", {}, "Daily submissions and review outcomes"),
+    h("p", { class: "muted" }, "Each UTC day shows new submissions and verification events. Rejections count the latest archive of each candidate that remains archived. Delivery rate measures lookups that returned a memory."),
+    dailyRows.length ? h("div", { class: "table-wrap trend-table" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Day", "Submitted", "Verified", "Rejected", "Delivery rate"].map(label => h("th", { scope: "col" }, label)))),
+      h("tbody", {}, dailyRows))) : empty("No dated lookups or reviews in this period."),
+    h("div", { class: "metric-groups" },
+      bars("Most recalled memories", chartCounts(lookups, e => e.ids).slice(0, 5), id => "#" + id + " · " + (titles.get(id) || "Memory"),
+        memory => ({ memory, action: "delivery" })),
+      bars("Lookups by agent", chartCounts(lookups, e => [e.agent]), agent => agent, agent => ({ agent, series: "Lookups" }))),
+    h("h2", {}, "Active memories by domain"),
+    h("p", { class: "muted" }, "Current counts include each memory in every assigned domain. Stronger colors indicate more memories."),
+    h("div", { class: "heat-map" }, [...coverage].map(([id, count]) =>
+      h("a", { class: "heat-" + (count === 0 ? 0 : count < 3 ? 1 : count < 10 ? 2 : 3),
+        href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, domainName(id), h("strong", {}, String(count))))));
+}
+
 async function metricsView() {
   const days = reportRange();
-  const [data, memories] = await Promise.all([projectApi("metrics" + (days ? "?days=" + days : "")),
-    projectApi("records?visibility=all"), loadCatalog()]);
+  const [data, memories, agentTasks, catalog] = await Promise.all([projectApi("metrics" + (days ? "?days=" + days : "")),
+    projectApi("records?visibility=all"), projectApi("tasks"), loadCatalog()]);
   const r = data.report;
   const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
   const activity = data.activity.filter(entry => inRange(entry.created, days));
@@ -4217,10 +4311,12 @@ async function metricsView() {
   ];
   const section = h("section", {}, reportHeader("Metrics", days),
     h("p", { class: "muted" }, "Select a count to inspect its activity. Date filters exclude events without a recorded date."),
+    metricCharts(activityContext(data.activity, memories, agentTasks), memories, days, catalog),
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Event counts"),
     h("div", { class: "metric-groups" }, groups.map(([title, items]) =>
       h("section", {}, h("h2", {}, title), items.map(([name, action]) =>
         h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
-          h("strong", {}, String(activity.filter(event => event.action === action).length))))))),
+          h("strong", {}, String(activity.filter(event => event.action === action).length)))))))),
     h("section", { "data-sessions": "", "data-usage": true, hidden: true }),
     h("h2", {}, "Current coverage"),
     h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unused"].includes(key))

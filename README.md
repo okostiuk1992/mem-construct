@@ -2,7 +2,7 @@
 
 **Verified project memory for coding agents.** MemConstruct keeps project rules, examples, and failure causes across tasks. An agent can propose a claim. Only a passing check or a person can confirm it for recall.
 
-[![Free skills on Agensi](https://img.shields.io/badge/Agensi-4_free_skills-0b6e63)](https://agensi.io/creators/oleksandr-kostiuk)
+[![Get the free MemConstruct Starter Kit on Agensi](https://img.shields.io/badge/Agensi-Get_the_free_Starter_Kit-0b6e63?style=for-the-badge)](https://www.agensi.io/skills/memconstruct-starter-kit)
 [![PyPI version](https://img.shields.io/pypi/v/mem-construct)](https://pypi.org/project/mem-construct/)
 
 [Explore the examples](https://okostiuk1992.github.io/mem-construct/) · [Install guide](docs/install.md#quick-install) · [Share memories with a teammate](docs/usage.md#share-selected-memories-with-a-teammate)
@@ -29,6 +29,8 @@ The [install guide](docs/install.md#quick-install) explains agent settings, Pyth
 
 ## Six project skills
 
+[Get all six skills in the free MemConstruct Starter Kit on Agensi](https://www.agensi.io/skills/memconstruct-starter-kit).
+
 Run `memc skills install --all` for Codex or Antigravity. Use `memc skills install --all --agent claude` for Claude Code.
 See [skill management and MCP previews](docs/install.md#manage-project-skills) for individual installation and updates.
 
@@ -40,8 +42,8 @@ Choose a skill to get instructions for your coding agent. Setup and Onboard can 
 | [Recall](https://agensi.io/skills/memconstruct-recall) | Find the verified refund rule and compare it with the current tests. |
 | [Learn](https://agensi.io/skills/memconstruct-learn) | Submit the rounding rule with the boundary test result for review. |
 | [Onboard](https://agensi.io/skills/memconstruct-onboard) | Import our team’s JSONL export and guide me through local review. |
-| [Maintain](skills/mem-construct-maintain/SKILL.md) | Review project memory health. |
-| [Architecture](skills/mem-construct-architecture/SKILL.md) | Check the refund workflow for dependencies across bounded contexts. |
+| [Maintain](https://www.agensi.io/skills/memconstruct-maintain) | Review project memory health. |
+| [Architecture](https://www.agensi.io/skills/memconstruct-architecture) | Check the refund workflow for dependencies across bounded contexts. |
 
 ## Review project architecture
 

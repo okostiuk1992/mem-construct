@@ -356,6 +356,17 @@ class TaskSummaryTests(ProjectFixture):
             )
         self.s.update_task_summary("new", summary(), expected_revision=0)
 
+    def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
+        with closing(Store(self.root, vectors=False)):
+            pass
+        with patch("mem_construct.memory.application.store_connection.remove_task_verdicts",
+                   wraps=remove_task_verdicts) as migrate:
+            with closing(Store(self.root, vectors=False)):
+                migrate.assert_not_called()
+            self.s.db.execute("CREATE TABLE outcomes(task TEXT)")
+            with closing(Store(self.root, vectors=False)):
+                migrate.assert_called_once()
+
     def test_verdict_migration_preserves_task_and_memory_data(self) -> None:
         memory = self.record("Refunds round down.", "r")
         saved = self.s.update_task_summary("old", summary())

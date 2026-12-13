@@ -95,17 +95,26 @@ class StoreConnection:
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
-        remove_task_verdicts(self.db)
-        migrate_summary_pushes(self.db)
-        migrate_summary_drafts(self.db)
-        migrate_task_domains(self.db)
-        migrate_host_agents(self.db)
-        migrate_review_turns(self.db)
-        migrate_task_summaries(self.db)
-        migrate_judge_reasons(self.db)
-        migrate_review_versions(self.db)
-        migrate_record_revisions(self.db)
-        migrate_record_duplicates(self.db)
+        # An older writer can recreate retired tables. Any DDL invalidates this check.
+        cookie = self.db.execute("PRAGMA schema_version").fetchone()[0]
+        checked = self.db.execute("SELECT cookie FROM schema_checks WHERE id=1").fetchone()
+        if checked is None or checked[0] != cookie:
+            remove_task_verdicts(self.db)
+            migrate_summary_pushes(self.db)
+            migrate_summary_drafts(self.db)
+            migrate_task_domains(self.db)
+            migrate_host_agents(self.db)
+            migrate_review_turns(self.db)
+            migrate_task_summaries(self.db)
+            migrate_judge_reasons(self.db)
+            migrate_review_versions(self.db)
+            migrate_record_revisions(self.db)
+            migrate_record_duplicates(self.db)
+            # Cache only a stable schema. Retry after concurrent DDL or a migration.
+            with self.db:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO schema_checks(id,cookie) VALUES(1,?)", (cookie,)
+                )
         migrate_record_ids(self.db)
 
         if self.db.execute("PRAGMA user_version").fetchone()[0] == 0:

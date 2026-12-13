@@ -102,7 +102,7 @@ class StoreConnection:
         # An older writer can recreate retired tables. Any DDL invalidates this check.
         cookie = self.db.execute("PRAGMA schema_version").fetchone()[0]
         checked = self.db.execute(
-            "SELECT cookie FROM schema_checks WHERE generation=?", (MIGRATION_GENERATION,)
+            "SELECT cookie FROM schema_checks WHERE id=?", (MIGRATION_GENERATION,)
         ).fetchone()
         if checked is None or checked[0] != cookie:
             remove_task_verdicts(self.db)
@@ -119,7 +119,7 @@ class StoreConnection:
             # Cache only a stable schema. Retry after concurrent DDL or a migration.
             with self.db:
                 self.db.execute(
-                    "INSERT OR REPLACE INTO schema_checks(generation,cookie) VALUES(?,?)",
+                    "INSERT OR REPLACE INTO schema_checks(id,cookie) VALUES(?,?)",
                     (MIGRATION_GENERATION, cookie),
                 )
         migrate_record_ids(self.db)

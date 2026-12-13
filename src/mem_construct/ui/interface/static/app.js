@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -762,7 +762,7 @@ function projectsView() {
       ...["Project", "To review", "Task verdicts", "Aliases", "Active", "Changed"].map((t) => h("th", { scope: "col" }, t)))),
     h("tbody", {}, state.projects.map((p) => h("tr", {},
       h("td", { "data-label": "Project" },
-        p.available ? h("a", { href: `#/${p.digest}/memories` }, projectLabel(p)) : h("strong", {}, p.name || "Store without a project"),
+        p.available ? h("a", { href: `#/${p.digest}/overview` }, projectLabel(p)) : h("strong", {}, p.name || "Store without a project"),
         h("code", {}, p.root || p.digest),
         p.problem ? h("p", { class: "muted" }, p.problem) : null),
       h("td", { "data-label": "To review" }, workCount(p, "review", p.records.candidate, "to-review", "Candidate memories to review")),
@@ -780,6 +780,60 @@ function changedLabel(seconds) {
   return changed.toDateString() === new Date().toDateString()
     ? changed.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
     : changed.toLocaleDateString();
+}
+
+function reviewSuggested(record) {
+  return Boolean(record.check_failed || recordDomainIssue(record) || record.domain_review?.status === "differs");
+}
+
+const memoryHealth = [
+  ["active", "Verified", record => record.status === "active", "active"],
+  ["automated", "Automated check", record => Boolean(record.saved_check), "superseded"],
+  ["review", "Review suggested", reviewSuggested, "candidate"],
+  ["failed", "Check failed", record => Boolean(record.check_failed), "forgotten"],
+  ["unused", "Never recalled", record => record.deliveries === 0, ""],
+  ["shared", "Shared revision", record => Boolean(record.shared), "pinned"]
+];
+
+function healthTags(record) {
+  return h("div", { class: "tags" }, memoryHealth.filter(([, , matches]) => matches(record))
+    .map(([, label, , kind]) => tag(label, kind)));
+}
+
+function activityRows(entries, records) {
+  const claims = new Map(records.map(record => [record.id, record.text]));
+  return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
+    h("li", {}, h("time", { class: "muted" }, event.created + " UTC"), tag(event.action),
+      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory) || "Memory")) : "Team transfer")))
+    : empty("No activity yet. Submit or import a memory to start the review process.");
+}
+
+async function overviewView() {
+  const project = currentProject();
+  const [data, records] = await Promise.all([projectApi("overview"), projectApi("records?visibility=all")]);
+  teamCounts.set(project.digest, data.changes);
+  const active = records.filter(record => record.status === "active");
+  const actions = [
+    ["Memories to verify", project.records.candidate, "review", "Review memories"],
+    ["Tasks awaiting a verdict", project.pending_verdicts, "tasks?filter=needs", "Review tasks"],
+    ["Alias proposals", project.pending_aliases, "aliases", "Review aliases"],
+    ["Local changes to share", data.changes, "sharing", "Team sharing"]
+  ].filter(([, count]) => count);
+  return h("section", { class: "overview" },
+    h("header", { class: "page-intro" }, h("h1", {}, projectLabel(project)),
+      h("code", { class: "muted" }, project.root)),
+    h("div", { class: "overview-grid" },
+      h("section", {}, h("h2", {}, "Needs attention"),
+        actions.length ? h("div", { class: "attention-list" }, actions.map(([label, count, path, title]) =>
+          h("a", { href: `#/${project.digest}/${path}` }, h("strong", {}, String(count)), label, h("span", {}, title))))
+          : empty("Nothing needs your attention.", h("a", { href: `#/${project.digest}/memories` }, "Browse memories"))),
+      h("section", {}, h("h2", {}, "Memory health"),
+        h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
+          h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
+        h("details", { class: "team-help" }, h("summary", {}, "How to read these counts"),
+          h("p", {}, "An active memory can appear in several groups. A failed check or a domain issue suggests a review."),
+          h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active.")))),
+    h("section", {}, h("h2", {}, "Recent activity"), activityRows(data.activity.slice(0, 6), records)));
 }
 
 // The header and the tabs of the Memories page.
@@ -1362,6 +1416,12 @@ async function recordsView(linkedRecord) {
     state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
     state.openRecord = linkedRecord;
   }
+  const healthKey = new URLSearchParams(location.hash.split("?")[1]).get("health");
+  const health = memoryHealth.find(([id]) => id === healthKey);
+  if (health) {
+    state.recordTab = "active";
+    state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
+  }
   const catalog = await loadCatalog();
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
@@ -1410,6 +1470,7 @@ async function recordsView(linkedRecord) {
     state.filters.status = "";
     state.openRecord = null;
     state.filters.issue = null;
+    if (health) { location.hash = `#/${state.digest}/records`; return; }
     revalidate.clear();
     paint();
   });
@@ -1441,6 +1502,7 @@ async function recordsView(linkedRecord) {
     domainOptions.push([state.filters.domain, `${state.filters.domain} (removed)`]);
   }
   section.append(tabs.node,
+    ...(health ? [h("div", { class: "actions" }, tag(health[1]), h("a", { href: `#/${state.digest}/records` }, "Clear health filter"))] : []),
     h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search"), search),
       statusFilter,
@@ -1501,7 +1563,7 @@ async function recordsView(linkedRecord) {
     }
     if (load !== loadNumber) { return; }
     settledLoad = load;
-    records = fetched;
+    records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     loadedDomain = params.get("domain") || "";
     paint();
   }
@@ -1630,6 +1692,7 @@ function recordDomainsEditor(record, onSaved, expect) {
 }
 
 function automatedCheckLabel(record) {
+  if (record.check_failed) { return "Check failed"; }
   if (record.saved_check) { return "Previously passed"; }
   if (record.proof) { return "Verified with proof"; }
   return record.proposed_check ? "Suggested check" : "No check";
@@ -1690,7 +1753,8 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
         revalidationResult(RECORD_DOMAINS, record, reload)),
-      h("td", { "data-label": "Check" }, automatedCheckLabel(record)));
+      h("td", { "data-label": "Check" }, record.check_failed ? tag("Check failed", "forgotten") : automatedCheckLabel(record),
+        record.status === "active" && reviewSuggested(record) && !record.check_failed ? tag("Review suggested", "candidate") : null));
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `record-detail-${record.id}`, hidden: !isOpen },
@@ -1705,6 +1769,7 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
 
 function verificationEvidence(record) {
   return h("section", { class: "card-body" }, h("h3", {}, "Verification evidence"), facts([
+    record.status === "active" ? ["Health", healthTags(record)] : null,
     ["Proof", record.proof || "No verification proof is recorded."],
     record.example ? ["Verified example", record.example] : null,
     record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
@@ -3615,6 +3680,7 @@ async function metricsView() {
 
 const RENDERERS = {
   projects: projectsView,
+  overview: overviewView,
   review: reviewView,
   records: recordsView,
   aliases: aliasesView,

@@ -679,7 +679,11 @@ def run_recheck(c: StoreCommand) -> None:
     head = store.head()
     result = []
     for check in store.stored_checks(c.args.memory):
+        version = store.inspect(check["memory"])["record_version"]
         run = subprocess.run(check["command"], cwd=store.root, stdout=sys.stderr)
+        store.record_recheck(
+            check["memory"], check["command"], version, run.returncode == 0
+        )
         result.append(
             {
                 "id": check["memory"],

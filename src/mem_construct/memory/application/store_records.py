@@ -252,7 +252,8 @@ class RecordStore(TaskStore):
             """WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
             FROM events e, json_each(e.records) j GROUP BY j.value),
             activity AS (SELECT memory,max(seq) AS last_update,
-            max(CASE WHEN action='verified' THEN seq END) AS last_verified
+            max(CASE WHEN action IN ('verified','check saved','check passed') THEN seq END) AS last_verified,
+            max(CASE WHEN action IN ('check failed','check saved','check passed') THEN seq END) AS last_check
             FROM memory_activity GROUP BY memory)
             SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
@@ -260,8 +261,12 @@ class RecordStore(TaskStore):
             dr.status AS review_status, dr.suggestions AS review_suggestions,
             dr.error AS review_error, dr.checked AS review_checked,
             dr.catalog_version AS review_catalog,
-            coalesce(d.n, 0) AS deliveries,d.last_recall,a.last_update,a.last_verified FROM memories m
+            coalesce(d.n, 0) AS deliveries,d.last_recall,a.last_update,a.last_verified,
+            coalesce(last.action='check failed',0) AS check_failed,
+            EXISTS(SELECT 1 FROM team_heads th WHERE th.memory=m.id AND th.digest IS NOT NULL) AS shared
+            FROM memories m
             LEFT JOIN activity a ON a.memory=m.id
+            LEFT JOIN memory_activity last ON last.seq=a.last_check
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id
@@ -1238,6 +1243,28 @@ class RecordStore(TaskStore):
                 ON CONFLICT(memory) DO UPDATE SET command=excluded.command,revision=excluded.revision""",
                 (memory, json.dumps(command), self.head()),
             )
+
+    def record_recheck(
+        self, memory: int, command: list[str], version: str, passed: bool
+    ) -> None:
+        """Keep a result only while the same active memory still uses the checked command."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self._find_record(memory)
+            if (
+                not record
+                or record["status"] != "active"
+                or record["record_version"] != version
+            ):
+                return
+            saved = self.db.execute(
+                "SELECT command FROM checks WHERE memory=?", (memory,)
+            ).fetchone()
+            if saved and json.loads(saved["command"]) == command:
+                self.db.execute(
+                    "INSERT INTO memory_activity(memory,action) VALUES(?,?)",
+                    (memory, "check passed" if passed else "check failed"),
+                )
 
     def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
         rows = self.db.execute(

@@ -22,6 +22,16 @@ TRACE_TABLES = ("tasks", "events", "outcomes", "policy", "costs")
 
 
 class ReportStore(SharingStore):
+    def project_activity(self) -> list[dict[str, Any]]:
+        """List local memory changes and team transfers in reverse chronological order."""
+        return [
+            dict(row)
+            for row in self.db.execute("""
+            SELECT created,action,memory,seq FROM memory_activity
+            UNION ALL SELECT created,action,memory,seq FROM team_events
+            ORDER BY created DESC,seq DESC""")
+        ]
+
     def trace_tables(self) -> dict[str, list[dict]]:
         """Return the rows of the tables that record tasks, lookups, and verdicts."""
         return {

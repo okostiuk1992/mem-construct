@@ -1533,6 +1533,11 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertEqual(result["current_revision"], "unborn")
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.s.inspect(memory)["status"], "active")
+        self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
+        events = self.api("GET", "overview").json()["activity"]
+        self.assertEqual(events[0]["action"], "check failed")
+        self.s.save_check(memory, self.marking(code=0))
+        self.assertFalse(self.api("GET", "records").json()[0]["check_failed"])
         # This active record has no suggested check.
         self.assertEqual(
             self.api("GET", f"records/{memory}/check?purpose=proposed").status, 404

@@ -312,6 +312,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.decide_aliases(digest, self.body())
             )
+        if parts == ["overview"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                overview = {
+                    "activity": store.project_activity(),
+                    "changes": sum(
+                        entry["status"] != "unchanged" for entry in store.team_exports()
+                    ),
+                }
+            return self.send_json(HTTPStatus.OK, overview)
         if parts == ["metrics"] and get:
             return self.send_json(HTTPStatus.OK, self.metrics(digest))
         if parts == ["tasks"] and get:
@@ -1425,6 +1434,10 @@ class Handler(BaseHTTPRequestHandler):
             "verified": False,
         }
         if purpose == "saved":
+            with self.server.open_store(digest, vectors=False) as store:
+                store.record_recheck(
+                    memory, command, record["record_version"], result["exit_code"] == 0
+                )
             result.update(
                 verified_revision=record["saved_check_revision"],
                 current_revision=revision,

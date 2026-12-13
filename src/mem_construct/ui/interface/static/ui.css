@@ -596,3 +596,26 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .task-filters > :first-child { grid-column: auto; }
   .task-bulk-actions { margin-top: 0; }
 }
+
+.overview { gap: 30px; }
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; gap: 40px; }
+.attention-list { background: var(--sheet); border: 1px solid var(--rule); border-radius: 12px; padding-inline: 20px; }
+.attention-list a, .health-list a { display: flex; align-items: center; gap: 14px; color: var(--ink); text-decoration: none; }
+.attention-list a { padding-block: 18px; }
+.attention-list strong { min-width: 2ch; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+.attention-list span { margin-left: auto; color: var(--ours); }
+.attention-list a:hover span, .health-list a:hover { text-decoration: underline; }
+.health-list a { justify-content: space-between; padding-block: 7px; font-variant-numeric: tabular-nums; }
+.activity-list { padding: 0; margin: 0; list-style: none; }
+.activity-list li { display: grid; align-items: baseline; grid-template-columns: 12rem 8rem minmax(0, 1fr); justify-items: start; gap: 8px; padding-block: 12px; }
+.activity-list a { color: var(--ink); text-decoration: none; }
+.activity-list a:hover { text-decoration: underline; }
+.activity-list li + li, .attention-list a + a, .health-list a + a { border-top: 1px solid var(--rule); }
+@media (max-width: 760px) {
+  .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+  .activity-list li { grid-template-columns: 1fr auto; }
+  .activity-list a { grid-column: 1 / -1; }
+  .attention-list { padding-inline: 12px; }
+  .attention-list a { gap: 8px; }
+  .attention-list span { text-align: right; }
+}

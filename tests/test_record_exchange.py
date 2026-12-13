@@ -40,6 +40,71 @@ class RecordExchangeTests(ProjectFixture):
             main()
         return out.getvalue()
 
+    def test_legacy_preview_tracks_retries_before_and_after_verification(self) -> None:
+        memory = self.record("Round refunds.", "r")
+        self.path.write_text(self.run_cli(self.root, "export-jsonl", str(memory)))
+        command = ("import-jsonl", str(self.path))
+        target = Store(self.target)
+        self.addCleanup(target.close)
+
+        def preview_status() -> str:
+            result = json.loads(self.run_cli(self.target, *command, "--dry-run"))
+            return result["items"][0]["status"]
+
+        self.assertEqual(preview_status(), "new")
+        self.assertEqual(target.records(), [])
+        self.assertEqual(
+            json.loads(self.run_cli(self.target, *command))["imported"], [1]
+        )
+        for verified in (False, True):
+            if verified:
+                target.edit(1, "verify", "Confirmed.")
+            self.assertEqual(preview_status(), "unchanged")
+            self.assertEqual(
+                json.loads(self.run_cli(self.target, *command)),
+                {"imported": [], "skipped": 1},
+            )
+            self.assertEqual(preview_status(), "unchanged")
+        self.assertEqual(len(target.records()), 1)
+        self.assertIsNone(target.db.execute("SELECT 1 FROM team_heads").fetchone())
+
+    def test_only_v2_proposes_linking_an_identical_active_memory(self) -> None:
+        memory = self.record("Round refunds.", "r")
+        target = Store(self.target)
+        self.addCleanup(target.close)
+        target.start("local", "Refund")
+        local = target.submit(
+            "local", "Round refunds.", "Evidence for this record.", ["r"]
+        )["id"]
+        target.edit(local, "verify", "Confirmed.")
+        command = ("import-jsonl", str(self.path))
+        for flags, expected in (([], "unchanged"), (["--v2"], "matched")):
+            self.path.write_text(
+                self.run_cli(self.root, "export-jsonl", *flags, str(memory))
+            )
+            preview = json.loads(self.run_cli(self.target, *command, "--dry-run"))
+            self.assertEqual(preview["items"][0]["status"], expected)
+            if not flags:
+                self.assertIsNone(
+                    target.db.execute("SELECT 1 FROM record_imports").fetchone()
+                )
+                self.assertEqual(
+                    json.loads(self.run_cli(self.target, *command))["skipped"], 1
+                )
+                self.assertIsNotNone(
+                    target.db.execute("SELECT 1 FROM record_imports").fetchone()
+                )
+
+    def test_legacy_preview_identifies_missing_domains_by_line(self) -> None:
+        record = self.s.export_records([self.record("Share this.", "r")])[0]
+        missing = format_record({**record, "scopes": ["absent"]})
+        self.path.write_text(format_record(record) + "\n" + missing + "\n")
+        error = self.run_cli(
+            self.target, "import-jsonl", str(self.path), "--dry-run", error=True
+        )
+        self.assertIn("Line 2", error)
+        self.assertIn('Missing IDs ["absent"]', error)
+
     def test_incremental_file_and_preview(self) -> None:
         first = self.record("First.", "r")
         self.record("Second.", "s")

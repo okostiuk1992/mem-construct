@@ -25,7 +25,7 @@
       return h("tr", {}, values.map((value, i) => h("td", { "data-label": headings[i] }, String(value))));
     });
     slot.replaceChildren(h("h2", {}, "Linked chats · Last 24 hours"),
-      h("p", { class: "muted" }, "Tokens include sub-agents today. Memory counts cover linked tasks. Pass rates include only tasks with verdicts. These figures show association only."),
+      h("p", { class: "muted" }, "Today’s tokens include sub-agents in this repository. Memory counts cover linked tasks. Pass rates include only tasks with verdicts. These figures show association only."),
       h("div", { class: "table-wrap" }, h("table", { class: "stack" },
         h("thead", {}, h("tr", {}, headings.map(label => h("th", { scope: "col" }, label)))), h("tbody", {}, rows))));
   }

@@ -132,13 +132,13 @@ class Usage(TypedDict):
 def usage(
     rows: dict[str, Session], tasks: dict[str, list[str]], memory: dict[str, TaskMemory]
 ) -> list[Usage]:
-    """Count each parent chat once. Its token total includes its sub-agents."""
+    """Group a child with its parent only when both belong to this repository."""
     groups: dict[str, set[str]] = {}
     linked: dict[str, set[str]] = {}
     for key, ids in tasks.items():
-        parent = rows[key]["parent"] or key
+        parent = rows[key]["parent"]
         if parent not in rows:
-            continue
+            parent = key
         agent = parent.partition(":")[0]
         groups.setdefault(agent, set()).add(parent)
         linked.setdefault(agent, set()).update(ids)

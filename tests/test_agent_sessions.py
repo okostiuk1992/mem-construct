@@ -209,3 +209,13 @@ class CompanionTests(ProjectFixture):
         with patch.dict(os.environ, {"MEMORY_CATALOG": "another-project.json"}):
             data = link.exchange(self.request)["projects"][self.digest]
             self.assertIn("codex:sid", data["related"])
+
+    def test_usage_keeps_a_child_from_another_repository(self) -> None:
+        self.row.update(parent="claude:other", tokens=19)
+        self.s.outcome("old", True, "The tests passed.")
+        usage = self.link.exchange(self.request)["projects"][self.digest]["usage"]
+        self.assertEqual(len(usage), 1)
+        self.assertEqual(
+            (usage[0]["agent"], usage[0]["tokens"], usage[0]["pass_rate"]),
+            ("codex", 19, 100),
+        )

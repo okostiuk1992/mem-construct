@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
 CREATE TABLE IF NOT EXISTS change_reviews(task TEXT PRIMARY KEY REFERENCES tasks(id),
  source_task TEXT REFERENCES tasks(id) ON DELETE SET NULL, tree TEXT NOT NULL,
  turn_revision INTEGER NOT NULL, commit_hash TEXT);
+CREATE INDEX IF NOT EXISTS host_turns_task ON host_turns(task);
 CREATE INDEX IF NOT EXISTS change_reviews_source ON change_reviews(source_task);
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,

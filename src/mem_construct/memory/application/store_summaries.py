@@ -39,6 +39,25 @@ SUMMARY_DRAFT_STOPPED = (
 )
 
 
+# The outer query supplies the task as t.
+EVIDENCE_TURN = """
+    SELECT h.turn FROM tasks source
+    LEFT JOIN change_reviews r ON r.task=source.id
+    JOIN host_turns h ON h.task=coalesce(r.source_task,source.id)
+    AND (r.source_task IS NULL OR h.rowid=r.turn_revision)
+    WHERE source.id=t.id
+    ORDER BY h.rowid DESC LIMIT 1
+"""
+
+
+def _draft_changed(
+    current: TaskSummary | None, turn: str | None, base_revision: int, covered_turn: str | None
+) -> bool:
+    return base_revision != (current["revision"] if current else 0) or (
+        turn is not None and turn != covered_turn
+    )
+
+
 class SummaryStore(ReportStore):
     def task_summary(self, task: str) -> TaskSummary | None:
         row = self.db.execute(
@@ -217,23 +236,16 @@ class SummaryStore(ReportStore):
     def _evidence_turn(self, task: str) -> str | None:
         """Use the pinned review turn or the latest turn of an ordinary task."""
         row = self.db.execute(
-            """SELECT h.turn FROM tasks t
-            LEFT JOIN change_reviews r ON r.task=t.id
-            JOIN host_turns h ON h.task=coalesce(r.source_task,t.id)
-            AND (r.source_task IS NULL OR h.rowid=r.turn_revision)
-            WHERE t.id=? ORDER BY h.rowid DESC LIMIT 1""",
-            (task,),
+            f"SELECT ({EVIDENCE_TURN}) FROM tasks t WHERE t.id=?", (task,)
         ).fetchone()
-        return row["turn"] if row else None
+        return row[0] if row else None
 
     def summary_draft_stale(
         self, task: str, base_revision: int, covered_turn: str | None
     ) -> bool:
-        current = self.task_summary(task)
-        if base_revision != (current["revision"] if current else 0):
-            return True
-        turn = self._evidence_turn(task)
-        return turn is not None and turn != covered_turn
+        return _draft_changed(
+            self.task_summary(task), self._evidence_turn(task), base_revision, covered_turn
+        )
 
     def claim_summary_draft(
         self, task: str, *, push_from: str | None = None
@@ -316,10 +328,13 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if row is None:
             return None
-        return self._draft_from_row(row)
+        stale = row["status"] == "ready" and self.summary_draft_stale(
+            task, row["base_revision"], row["covered_turn"]
+        )
+        return self._draft_from_row(row, stale=stale)
 
-    def _draft_from_row(self, row: sqlite3.Row) -> SummaryDraft:
-        task = row["task"]
+    @staticmethod
+    def _draft_from_row(row: sqlite3.Row, *, stale: bool) -> SummaryDraft:
         status: SummaryDraftStatus = row["status"]
         error = row["error"]
         if (
@@ -327,9 +342,6 @@ class SummaryStore(ReportStore):
             and row["started"] <= time.time() - SUMMARY_DRAFT_TIMEOUT_SECONDS
         ):
             status, error = "failed", SUMMARY_DRAFT_STOPPED
-        stale = status == "ready" and self.summary_draft_stale(
-            task, row["base_revision"], row["covered_turn"]
-        )
         return SummaryDraft(
             status=status,
             started=row["started"],

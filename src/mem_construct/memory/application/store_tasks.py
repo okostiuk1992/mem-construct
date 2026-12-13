@@ -472,20 +472,21 @@ class TaskStore(CatalogStore):
         except subprocess.CalledProcessError:
             return "unborn"
 
-    def _dismissed_tasks(self) -> set[str]:
+    def _dismissed_tasks(self, only: str | None = None) -> set[str]:
         """Return the dismissed tasks.
 
         The user dismissed them, or they are chat-only. A chat-only task is dismissed
         until the user restores it.
         """
-        return {row[0] for row in self.db.execute(DISMISSED_TASKS)}
+        sql = DISMISSED_TASKS if only is None else f"SELECT task FROM ({DISMISSED_TASKS}) WHERE task=?"
+        return {row[0] for row in self.db.execute(sql, () if only is None else (only,))}
 
-    def _chat_only_tasks(self) -> set[str]:
+    def _chat_only_tasks(self, only: str | None = None) -> set[str]:
         """Return the tasks that ended turns and never changed or committed files."""
-        return {
-            row[0]
-            for row in self.db.execute("SELECT task FROM task_stops WHERE worked=0")
-        }
+        sql = "SELECT task FROM task_stops WHERE worked=0"
+        if only is not None:
+            sql += " AND task=?"
+        return {row[0] for row in self.db.execute(sql, () if only is None else (only,))}
 
     def record_stop(self, task: str, worked: bool) -> None:
         """Record that a turn of the task ended, and whether the task changed files.

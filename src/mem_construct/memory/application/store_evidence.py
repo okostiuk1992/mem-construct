@@ -18,7 +18,7 @@ from mem_construct.memory.application.store_records import (
     _record_snapshot,
     record_preview,
 )
-from mem_construct.memory.application.store_summaries import SummaryStore
+from mem_construct.memory.application.store_summaries import EVIDENCE_TURN, SummaryStore, _draft_changed
 
 
 class ProducedMemory(TypedDict):
@@ -84,17 +84,22 @@ class EvidenceStore(SummaryStore):
         ):
             delivered.setdefault(task, set()).add(memory)
 
-        dismissed = self._dismissed_tasks()
-        chat_only = self._chat_only_tasks()
+        dismissed = self._dismissed_tasks(only)
+        chat_only = self._chat_only_tasks(only)
         current_catalog = catalog_version(self.nodes)
         summaries = {
             row["task"]: self._summary_from_row(row)
             for row in self.db.execute("SELECT * FROM task_summaries" + condition, params)
         }
-        drafts = {
-            row["task"]: self._draft_from_row(row)
-            for row in self.db.execute("SELECT * FROM summary_drafts" + condition, params)
-        }
+        drafts = {}
+        for row in self.db.execute(
+            f"""SELECT d.*, CASE WHEN d.status='ready' THEN ({EVIDENCE_TURN}) END AS latest
+            FROM summary_drafts d JOIN tasks t ON t.id=d.task""" + condition, params
+        ):
+            stale = row["status"] == "ready" and _draft_changed(
+                summaries.get(row["task"]), row["latest"], row["base_revision"], row["covered_turn"]
+            )
+            drafts[row["task"]] = self._draft_from_row(row, stale=stale)
         milestones: dict[str, list[Milestone]] = {}
         for row in self.db.execute(
             "SELECT * FROM milestone_assessments" + condition + " ORDER BY id", params

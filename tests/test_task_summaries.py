@@ -366,6 +366,22 @@ class TaskSummaryTests(ProjectFixture):
             with closing(Store(self.root, vectors=False)):
                 migrate.assert_called_once()
 
+    def test_ready_drafts_use_batched_freshness_checks(self):
+        for i in range(12):
+            task = f"draft-{i}"
+            self.s.start(task, "Refunds")
+            run = self.s.claim_summary_draft(task)
+            self.s.save_summary_draft(task, run, summary(), 0, "initial", [])
+        self.s.record_host_turn("draft-1", "session", "next", None, agent="codex")
+        self.s.update_task_summary("draft-2", summary())
+        statements = []
+        self.s.db.set_trace_callback(statements.append)
+        items = self.s.task_list()
+        self.s.db.set_trace_callback(None)
+        self.assertLess(len(statements), 12)
+        stale = {item["id"] for item in items if item["summary_draft"] and item["summary_draft"]["stale"]}
+        self.assertEqual(stale, {"draft-1", "draft-2"})
+
     def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
         with closing(Store(self.root, vectors=False)):
             pass

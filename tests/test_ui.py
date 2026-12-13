@@ -935,6 +935,14 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         )
         self.assertEqual(blocked.status, 409)
 
+    def test_task_origin_preserves_the_first_host(self) -> None:
+        self.s.record_host_turn("old", "one", "1", None, agent="codex")
+        self.s.record_host_turn("old", "one", "1", None, agent="claude")
+        rows = {r["id"]: r for r in self.api("GET", "tasks").json()}
+        self.assertEqual(rows["old"]["agent"], "codex")
+        self.assertIsNone(rows["new"]["agent"])
+        self.assertTrue(rows["old"]["started"])
+
     def test_named_memory_filters_and_sort_order(self) -> None:
         entry = dict(
             name="Billing",

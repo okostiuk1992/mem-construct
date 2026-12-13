@@ -589,3 +589,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .memory-line { flex-wrap: wrap; }
   .memory-line .record-claim { flex: 1 1 60%; }
 }
+
+.task-filters + :empty { display: none; }
+.task-filters ~ div .evidence-preview { margin-left: 0; }
+@media (max-width: 520px) {
+  .task-filters > :first-child { grid-column: auto; }
+  .task-bulk-actions { margin-top: 0; }
+}

@@ -327,7 +327,11 @@ def hook(request: object, *, host: str = "codex") -> str:
     store = Store(project)
     store.start(task, prompt)
     store.record_host_turn(
-        task, payload["session_id"], payload["turn_id"], payload["transcript_path"]
+        task,
+        payload["session_id"],
+        payload["turn_id"],
+        payload["transcript_path"],
+        agent=host,
     )
 
     if review_changes:

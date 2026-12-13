@@ -58,6 +58,8 @@ class ProducedMemory(TypedDict):
 
 
 class TaskListItem(TypedDict):
+    started: str | None
+    agent: str | None
     id: str
     kind: str
     scopes: list[str]
@@ -167,7 +169,7 @@ class VerdictStore(SummaryStore):
 
         items = []
         for row in self.db.execute(
-            """SELECT t.id,t.labels,o.success,o.evidence,d.domains AS confirmed_domains,
+            """SELECT t.id,t.labels,origin.started,coalesce(origin.agent,source.agent) AS agent,o.success,o.evidence,d.domains AS confirmed_domains,
             d.catalog_version,
             dr.status AS review_status,dr.suggestions AS review_suggestions,
             dr.error AS review_error,dr.checked AS review_checked,
@@ -183,6 +185,8 @@ class VerdictStore(SummaryStore):
             LEFT JOIN task_domains d ON d.task=t.id
             LEFT JOIN domain_reviews dr ON dr.task=t.id
             LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
+            LEFT JOIN task_origin origin ON origin.task=t.id
+            LEFT JOIN task_origin source ON source.task=r.source_task
             LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
             ORDER BY last_seq IS NULL,last_seq DESC,t.id"""
         ):
@@ -198,6 +202,8 @@ class VerdictStore(SummaryStore):
             )
             items.append(
                 TaskListItem(
+                    started=row["started"],
+                    agent=row["agent"],
                     id=row["id"],
                     kind=labels["kind"],
                     scopes=labels["scopes"],

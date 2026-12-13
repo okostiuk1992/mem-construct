@@ -134,6 +134,11 @@ CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
+CREATE TABLE IF NOT EXISTS task_origin(
+ task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE, started TEXT, agent TEXT);
+CREATE TRIGGER IF NOT EXISTS task_started AFTER INSERT ON tasks BEGIN
+ INSERT INTO task_origin(task,started) VALUES(new.id,CURRENT_TIMESTAMP);
+END;
 CREATE TABLE IF NOT EXISTS memory_activity(
  seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  action TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);

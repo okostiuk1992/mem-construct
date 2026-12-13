@@ -2099,6 +2099,8 @@ async function aliasesView() {
     all.checked = count === boxes.length;
     all.indeterminate = count > 0 && count < boxes.length;
     acceptButton.disabled = rejectButton.disabled = busy || count === 0;
+    controls.hidden = !count;
+    total.textContent = count + " selected";
   }
   const decide = (accept) => async (event) => {
     const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
@@ -2126,10 +2128,12 @@ async function aliasesView() {
   };
   const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
   const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
+  const total = h("span", { role: "status" });
+  const controls = h("div", { class: "actions", hidden: true }, total, acceptButton, rejectButton);
   section.append(
     h("div", { class: "actions alias-actions" },
       h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
-      h("div", { class: "actions" }, acceptButton, rejectButton)),
+      controls),
     h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
         ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
@@ -2161,6 +2165,15 @@ function verdictTag(verdict) {
   return verdict.success ? tag("pass", "active") : tag("fail", "forgotten");
 }
 
+const taskSelections = new Map();
+const agentName = task => ({ claude: "Claude Code", codex: "Codex" })[task.agent] || task.agent || "Unknown";
+const dateRanges = [["", "All time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+function inRange(date, days) {
+  if (!days) { return true; }
+  if (days === "unknown") { return !date; }
+  return Boolean(date) && Date.parse(date.replace(" ", "T") + "Z") >= Date.now() - Number(days) * 86400000;
+}
+
 async function tasksView(linkedTask) {
   const run = state.renderCount;
   const section = h("section", {}, pageIntro(h("h1", {}, "Task verdicts"), "How verdicts work",
@@ -2176,6 +2189,37 @@ async function tasksView(linkedTask) {
   let tasks = [];
   let loadNumber = 0;
   let openMemories;
+  const digest = state.digest;
+  const filter = (!linkedTask && taskSelections.get(digest)) || { q: "", domain: "", agent: "", days: "" };
+  const filterBar = h("search", { class: "filters task-filters", "aria-label": "Filter tasks" });
+  function matchesFilters(task) {
+    return (!filter.agent || agentName(task) === filter.agent) && inRange(task.started, filter.days)
+      && (!filter.domain || (task.confirmed_domains ?? task.scopes ?? []).includes(filter.domain))
+      && (!filter.q || [task.id, task.summary?.title, task.summary?.goal, task.first_query]
+        .some(value => value?.toLowerCase().includes(filter.q.toLowerCase())));
+  }
+  function changeFilter(key, value) {
+    filter[key] = value;
+    taskSelections.set(digest, filter);
+    selected.clear();
+    chosen.clear();
+    state.openTask = null;
+    paint();
+  }
+  function taskFilters() {
+    const select = (label, key, options) => h("label", {}, h("span", {}, label),
+      h("select", { onchange: event => changeFilter(key, event.target.value) },
+        options.map(([value, title]) => h("option", { value, selected: value === filter[key] }, title))));
+    const agents = new Set(tasks.map(agentName));
+    const scopes = new Set(tasks.flatMap(t => t.confirmed_domains ?? t.scopes ?? []));
+    if (filter.domain) { scopes.add(filter.domain); }
+    if (filter.agent) { agents.add(filter.agent); }
+    filterBar.replaceChildren(h("label", {}, h("span", {}, "Search tasks"), h("input", { type: "search",
+      placeholder: "Title, prompt or ID", value: filter.q, oninput: event => changeFilter("q", event.target.value) })),
+      select("Domain", "domain", [["", "All domains"], ...[...scopes].sort().map(id => [id, domainName(id)])]),
+      select("Agent", "agent", [["", "All agents"], ...[...agents].sort().map(name => [name, name])]),
+      select("Started", "days", [...dateRanges, ["unknown", "Date unknown"]]));
+  }
   function taskMemories(task) {
     if (openMemories?.task !== task) { openMemories = { task, section: producedMemories(task) }; }
     return openMemories.section;
@@ -2201,12 +2245,16 @@ async function tasksView(linkedTask) {
     const focused = openMemories?.section.contains(active) ? active : null;
     if (closedTask && closedTask === openMemories?.task) { openMemories = undefined; }
     filters.forEach(([key, label, matches, message], index) => {
-      const shown = tasks.filter(matches);
+      const shown = tasks.filter(task => matches(task) && matchesFilters(task));
       const isSelected = key === state.taskFilter;
       buttons[index].textContent = `${label} (${shown.length})`;
       buttons[index].setAttribute("aria-pressed", String(isSelected));
       if (!isSelected) { return; }
-      if (!shown.length) { list.replaceChildren(empty(message)); return; }
+      if (!shown.length) {
+        list.replaceChildren(Object.values(filter).some(Boolean) ? empty("No tasks match these filters.",
+          h("button", { onclick: () => { Object.assign(filter, { q: "", domain: "", agent: "", days: "" }); taskFilters(); paint(); } }, "Clear filters")) : empty(message));
+        return;
+      }
       if (key !== "dismissed") {
         const toolbar = revalidationToolbar(TASK_DOMAINS, shown, chosen, load, paint);
         const checked = shown.filter(task => chosen.has(task.id));
@@ -2238,7 +2286,7 @@ async function tasksView(linkedTask) {
       const trigger = event.currentTarget;
       return act(trigger, () => deleteTasksDialog([...selected], async () => { selected.clear(); await load(); }, trigger));
     } }, `Delete selected (${selected.size})…`);
-    return h("div", { class: "actions task-bulk-actions" }, toggleAll, remove);
+    return h("div", { class: "actions task-bulk-actions" }, toggleAll, selected.size > 0 && remove);
   }
 
   async function load(taskId, completed) {
@@ -2248,11 +2296,12 @@ async function tasksView(linkedTask) {
     const advance = completed && state.taskFilter === "needs" && state.openTask === completed;
     if (advance) {
       const index = tasks.findIndex(task => task.id === completed);
-      const pending = new Set(fetched.filter(needsVerdict).map(task => task.id));
+      const pending = new Set(fetched.filter(task => matchesFilters(task) && needsVerdict(task)).map(task => task.id));
       const next = tasks.slice(index + 1).find(task => pending.has(task.id));
       state.openTask = next?.id ?? pending.values().next().value ?? null;
     }
     tasks = fetched;
+    taskFilters();
     if (openMemories && !tasks.some(task => task.id === openMemories.task)) { openMemories = undefined; }
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
     for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
@@ -2276,7 +2325,7 @@ async function tasksView(linkedTask) {
   }
   state.repaintDomains.task = paint;
   await load(linkedTask);
-  section.append(views, outcome, list);
+  section.append(views, filterBar, outcome, list);
   return section;
 }
 
@@ -2513,7 +2562,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     const isOpen = state.openTask === task.id;
     const proposal = pendingProposal(task);
     const readyDraft = hasReadyDraft(task);
-    const label = readyDraft ? "Review draft" : proposal ? "Review" : "Show details";
+    const label = readyDraft ? "Review draft" : proposal ? "Review" : needsVerdict(task) ? "Enter verdict" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
@@ -2534,7 +2583,10 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     box ? h("td", { class: "task-select" }, box) : null,
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
+      task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
+        h("span", { class: "muted" }, agentName(task), " · ", task.started?.slice(0, 10) || "Date unknown",
+          " · ", counted(task.delivered?.length || 0, "memory delivered", "memories delivered")),
         detailButton("task", task.id, isOpen, toggle, label))),
     h("td", { "data-label": "Domains" },
       domainTags,
@@ -2650,14 +2702,14 @@ function revalidationToolbar(subject, shown, selection, reload, paint, issues = 
   const parts = [];
   if (issues) { parts.push(issues.summary); }
   if (selectable.length) { parts.push(selectAllButton(selectable, selection, REVALIDATE_MAX, paint)); }
-  if (!issues || (selection.size && !running)) {
+  if ((!issues && (selection.size || running)) || (selection.size && !running)) {
     parts.push(h("button", { type: "button", class: issues ? "primary" : null,
       disabled: !selection.size || running, onclick: () => {
         const chosen = selectable.filter(item => selection.has(item.id));
         selection.clear();
         startRevalidation(subject, chosen, reload);
       } }, issues ? `Revalidate selected (${selection.size})` : `Revalidate domains (${selection.size})`));
-  } else if (!running) {
+  } else if (issues && !running) {
     parts.push(revalidateNowButton(subject, issues.targets, selection, reload));
   }
   const toolbar = () => h("div", { class: issues ? "actions memory-toolbar" : "actions task-bulk-actions" }, ...parts);
@@ -2895,12 +2947,13 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const verdict = verdictForm(task, reload, choices);
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
+    needsVerdict(task) && !proposal && !hasReadyDraft(task) ? verdict : null,
     taskSummary(task),
     summaryDraft(task, reload, choices),
     taskActions(task, reload),
     stale ? verdict : null,
     proposal || !history ? proposedVerdict(task) : null,
-    stale ? null : verdict,
+    stale || (needsVerdict(task) && !proposal && !hasReadyDraft(task)) ? null : verdict,
     taskMemories(task.id),
     history,
     task.milestones?.length ? h("details", { class: "section-disclosure" },

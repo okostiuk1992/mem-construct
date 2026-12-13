@@ -111,7 +111,13 @@ def query_preview(query: str) -> str:
 
 class TaskStore(CatalogStore):
     def record_host_turn(
-        self, task: str, session: str, turn: str, transcript: str | None
+        self,
+        task: str,
+        session: str,
+        turn: str,
+        transcript: str | None,
+        *,
+        agent: str | None = None,
     ) -> None:
         """Record the prompt turn of a host session. A retried turn writes nothing."""
         with self.db:
@@ -120,6 +126,13 @@ class TaskStore(CatalogStore):
                 VALUES(?,?,?,?)""",
                 (task, session, turn, transcript),
             )
+
+            if agent:
+                self.db.execute(
+                    """INSERT INTO task_origin(task,agent) VALUES(?,?)
+                    ON CONFLICT(task) DO UPDATE SET agent=excluded.agent WHERE task_origin.agent IS NULL""",
+                    (task, agent),
+                )
 
     def host_turns(self, task: str) -> list[tuple[str, str, str | None]]:
         """Return the session, turn, and transcript path of each hook turn of the task."""

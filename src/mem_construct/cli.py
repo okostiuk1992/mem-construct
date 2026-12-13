@@ -12,7 +12,7 @@ import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +50,7 @@ from mem_construct.agents.infrastructure.install import (
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     git,
+    record_project,
     state_root,
     store_exists,
     store_folder,
@@ -94,14 +95,43 @@ REMINDER_ERRORS = (ValueError, OSError, sqlite3.Error, subprocess.SubprocessErro
 EDIT_OPERATIONS = ("verify", "forget", "restore", "pin", "unpin", "scope")
 
 
+class ShowVersion(argparse.Action):
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        # Keep package metadata out of the prompt hook's startup path.
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            installed = version("mem-construct")
+        except PackageNotFoundError:
+            parser.exit(1, "Cannot find the installed mem-construct version.\n")
+        print(f"{parser.prog} {installed}")
+        parser.exit()
+
+
 def build_parser() -> argparse.ArgumentParser:
     # The usage line names the command that ran. The hooks run the module.
     called = Path(sys.argv[0]).name
     parser = argparse.ArgumentParser(
         prog=called if called in COMMAND_NAMES else "mem-construct"
     )
+    parser.add_argument(
+        "--version", action=ShowVersion, nargs=0, help="Show the installed version."
+    )
     parser.add_argument("--project", default=".")
     sub = parser.add_subparsers(dest="op", required=True)
+
+    init = sub.add_parser("init", help="Prepare local memory for a Git repository.")
+    init.add_argument(
+        "--agent",
+        choices=AGENTS,
+        help="Also configure this agent in the current worktree. Skip Git reminder hooks.",
+    )
 
     for op in ("mcp", "trace", "doctor", "list", "stats"):
         sub.add_parser(op)
@@ -527,6 +557,32 @@ def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) ->
         parser.exit(1, f"mem-construct catalog-draft: {exc}\n")
 
 
+def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    """Prepare a local store and optionally connect one agent."""
+    try:
+        apply_settings(a.project)
+        with closing(Store(a.project)) as store:
+            result: dict[str, object] = {
+                "root": str(store.root),
+                "store": str(store.folder),
+                "next": "Run memc ui to open the local dashboard.",
+            }
+            if a.agent:
+                result.update(
+                    install_repository(store.root, agents=(a.agent,), git_hooks=False)
+                )
+                result["next"] = (
+                    "Restart your agent and review its project trust settings."
+                )
+            else:
+                record_project(store.root, store.folder)
+    except subprocess.CalledProcessError as exc:
+        parser.exit(1, f"memc init: Check the Git repository at {a.project}. {exc}\n")
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        parser.exit(1, f"memc init: {exc}\n")
+    print(json.dumps(result, ensure_ascii=False))
+
+
 def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     # The installer needs no store, so it can repair settings that stop a store from opening.
     profile = getattr(a, "profile", None)
@@ -562,6 +618,7 @@ def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
 DIRECT_COMMANDS: dict[
     str, Callable[[argparse.Namespace, argparse.ArgumentParser], None]
 ] = {
+    "init": run_init,
     "worker": run_worker,
     "download-model": run_download_model,
     "hook": run_hook,

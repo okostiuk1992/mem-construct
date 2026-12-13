@@ -1,0 +1,85 @@
+name: Publish MemConstruct
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version in pyproject.toml
+        required: true
+        type: string
+      publish:
+        description: Publish the checked distributions to PyPI
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: mem-construct-pypi
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.11'
+      - name: Build the wheel from the source distribution
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python -c 'import os, tomllib; assert tomllib.load(open("pyproject.toml", "rb"))["project"]["version"] == os.environ["VERSION"]'
+          python -m pip install build twine
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Test the wheel in a new repository
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          source "$RUNNER_TEMP/installed/bin/activate"
+          python -m pip install dist/*.whl
+          python -m pip check
+          cd "$RUNNER_TEMP"
+          git init -q sample
+          cd sample
+          test "$(memc --version)" = "memc $VERSION"
+          mem-construct init
+          test "$(memc list)" = "[]"
+          memc init --agent codex
+          test -f .codex/config.toml
+          python - <<'PY'
+          from importlib.resources import files
+          package = files("mem_construct")
+          assert (package / "frozen-config.json").is_file()
+          for asset in ("index.html", "ui.css", "app.js", "theme.js", "companion.js"):
+              assert (package / "ui/interface/static" / asset).is_file(), asset
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: distributions
+          path: |
+            dist/*.tar.gz
+            dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mem-construct/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

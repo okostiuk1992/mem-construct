@@ -169,7 +169,11 @@ class SkillTests(ProjectFixture):
         )
         for name in sorted(names):
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
-                self.assertEqual(archive.namelist(), ["SKILL.md"])
-                self.assertEqual(
-                    archive.read("SKILL.md"), (SKILLS / name / "SKILL.md").read_bytes()
-                )
+                files = ["SKILL.md"]
+                if name == "mem-construct-architecture":
+                    files.append("check_architecture.py")
+                self.assertEqual(archive.namelist(), files)
+                for filename in files:
+                    self.assertEqual(
+                        archive.read(filename), (SKILLS / name / filename).read_bytes()
+                    )

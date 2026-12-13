@@ -275,6 +275,7 @@ For a PyPI installation, see [Update or remove the PyPI package](#update-or-remo
 Run `make agensi-skills` in the MemConstruct checkout.
 The target creates six independent ZIP files in `dist/`.
 Each archive contains one `SKILL.md` at its root.
+The Architecture archive also includes `check_architecture.py`. Keep both files together after extraction.
 For separate submissions, follow the [Agensi creator guide](https://www.agensi.io/learn/how-to-sell-skills-on-agensi).
 
 | Archive | Purpose | Requirements |
@@ -282,8 +283,8 @@ For separate submissions, follow the [Agensi creator guide](https://www.agensi.i
 | `mem-construct-setup.zip` | Install or diagnose project memory. | Local shell access, Git, and the [quick install](#quick-install) requirements for a new installation. |
 | `mem-construct-recall.zip` | Retrieve verified project knowledge. | The local CLI or the project's MCP server with a current task ID. |
 | `mem-construct-learn.zip` | Submit a candidate for review. | The local CLI or the project's MCP server with a current task ID. |
-| `mem-construct-architecture.zip` | Review business rules, bounded contexts, and dependency checks. | Read access to the project. MemConstruct is optional. |
+| `mem-construct-architecture.zip` | Review a project, changed files, or a pull request. | Read access to the project. The optional [checker](../README.md#review-project-architecture) requires Python 3.11 or later. |
 | `mem-construct-onboard.zip` | Clone or reuse a team project, install the CLI, and review shared memories. | A local shell, Git, a team repository, and a [JSONL export](usage.md#share-selected-memories-with-a-teammate). For a new CLI installation, see [Quick install](#quick-install). |
 | `mem-construct-maintain.zip` | Review domain coverage, recall quality, and stale memories. | Git and the local CLI. The optional [background simulation](usage.md#maintain-the-catalog) needs Metrics with Analyze skew and a configured judge. |
 
-The archives contain instructions only. Installing a skill does not install MemConstruct or enable automatic hooks.
+Installing a skill does not install MemConstruct or enable automatic hooks.

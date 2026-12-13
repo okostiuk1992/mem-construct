@@ -46,6 +46,18 @@ It works without a MemConstruct installation. Try this request on MemConstruct i
 > Trace an imported memory from JSONL to recall. Which context owns verification? Which tests prevent an unverified claim from reaching another task?
 
 The review separates project rules from optional improvements. It requires explicit approval before any changes.
+Architecture 1.1 includes a read-only checker for Python, Java, and TypeScript.
+Use Python 3.11 or later to check MemConstruct from its repository root.
+
+```sh
+python3 -I -B skills/mem-construct-architecture/check_architecture.py src \
+  --allow-db 'mem_construct/memory/application/store*.py' \
+  --allow-db 'mem_construct/memory/infrastructure/database.py'
+```
+
+Add `--changed mem_construct/cli.py` for a quick review of the CLI and its direct dependencies and callers.
+Add `--base /path/to/baseline/src` instead to see new findings against another snapshot.
+Confirm each finding against project rules. The checker reports possible issues even when it exits successfully.
 
 ## How it works
 

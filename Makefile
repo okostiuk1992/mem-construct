@@ -22,7 +22,7 @@ lock:
 	$(POETRY) lock
 
 lint:
-	$(POETRY) run ruff check src tests
+	$(POETRY) run ruff check src tests skills
 
 pre-commit:
 	$(POETRY) run pre-commit run --all-files
@@ -35,6 +35,7 @@ test_unit:
 
 typecheck:
 	$(POETRY) run mypy
+	$(POETRY) run mypy skills/mem-construct-architecture/check_architecture.py
 
 test: lint typecheck test_unit
 
@@ -54,6 +55,8 @@ docker-test:
 agensi-skills:
 	mkdir -p dist
 	for skill in mem-construct-setup mem-construct-recall mem-construct-learn \
-		mem-construct-onboard mem-construct-maintain mem-construct-architecture; do \
+		mem-construct-onboard mem-construct-maintain; do \
 		"$(PYTHON)" -m zipfile -c "dist/$$skill.zip" "skills/$$skill/SKILL.md" || exit 1; \
 	done
+	"$(PYTHON)" -m zipfile -c dist/mem-construct-architecture.zip \
+		skills/mem-construct-architecture/SKILL.md skills/mem-construct-architecture/check_architecture.py

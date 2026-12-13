@@ -859,6 +859,9 @@ class ReportTests(ProjectFixture):
         self.assertEqual(report["reminders"], {"sent": 2, "with_submission": 1})
         deliveries = {r["id"]: r["deliveries"] for r in self.s.records()}
         self.assertEqual(deliveries[refund], 1)
+        recalled = {r["id"]: r["last_recalled"] for r in self.s.records()}
+        self.assertTrue(recalled.pop(refund))
+        self.assertEqual(set(recalled.values()), {None})
 
     def test_cli_verdict_records_the_claude_code_cost(self):
         config = self.base / "claude"

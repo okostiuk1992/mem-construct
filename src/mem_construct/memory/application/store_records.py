@@ -5,7 +5,7 @@ import json
 import time
 import sqlite3
 from collections.abc import Iterable, Mapping
-from typing import Any, NotRequired, TypedDict, cast
+from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
     missing_domains,
@@ -105,6 +105,11 @@ def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
     if _record_version(snapshot) != version:
         raise ValueError("The assessed record snapshot does not match its version.")
     return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
+
+
+class LegacyMatch(NamedTuple):
+    memory: int | None
+    has_receipt: bool
 
 
 class ImportResult(TypedDict):
@@ -261,7 +266,7 @@ class RecordStore(TaskStore):
             dr.status AS review_status, dr.suggestions AS review_suggestions,
             dr.error AS review_error, dr.checked AS review_checked,
             dr.catalog_version AS review_catalog,
-            coalesce(d.n, 0) AS deliveries,d.last_recall,a.last_update,a.last_verified,
+            coalesce(d.n, 0) AS deliveries,d.last_recall,ld.created AS last_recalled,a.last_update,a.last_verified,
             coalesce(last.action='check failed',0) AS check_failed,
             EXISTS(SELECT 1 FROM team_heads th WHERE th.memory=m.id AND th.digest IS NOT NULL) AS shared
             FROM memories m
@@ -272,7 +277,8 @@ class RecordStore(TaskStore):
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
             LEFT JOIN checks k ON k.memory=m.id
-            LEFT JOIN delivered d ON d.memory=m.id ORDER BY m.id"""
+            LEFT JOIN delivered d ON d.memory=m.id
+            LEFT JOIN lookup_dates ld ON ld.lookup=d.last_recall ORDER BY m.id"""
         ):
             record = dict(row)
             for key in ("proposed_check", "saved_check"):
@@ -467,8 +473,7 @@ class RecordStore(TaskStore):
                 )
         return records
 
-    def import_records(self, records: list[SharedRecord]) -> ImportResult:
-        """Import each new claim as a candidate without a local task."""
+    def _unique_records(self, records: list[SharedRecord]) -> dict[str, SharedRecord]:
         unique: dict[str, SharedRecord] = {}
         for line, record in enumerate(records, 1):
             try:
@@ -478,18 +483,29 @@ class RecordStore(TaskStore):
             except ValueError as exc:
                 raise ValueError(f"Line {line}: {exc}") from exc
             unique[record_digest(record)] = record
+        return unique
 
+    def _legacy_match(self, digest: str, record: SharedRecord) -> LegacyMatch:
+        receipt = self.db.execute(
+            "SELECT memory FROM record_imports WHERE digest=?", (digest,)
+        ).fetchone()
+        if receipt:
+            return LegacyMatch(receipt["memory"], True)
+        return LegacyMatch(self._matching_record(record), False)
+
+    def import_records(self, records: list[SharedRecord]) -> ImportResult:
+        """Import each new claim as a candidate without a local task."""
+        unique = self._unique_records(records)
         revision = self.head()
         imported = []
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             for digest, record in unique.items():
-                if self.db.execute(
-                    "SELECT 1 FROM record_imports WHERE digest=?", (digest,)
-                ).fetchone():
+                match = self._legacy_match(digest, record)
+                if match.has_receipt:
                     continue
 
-                memory = self._matching_record(record)
+                memory = match.memory
                 if memory is None:
                     memory = self._insert_shared_candidate(record, revision)
                     imported.append(memory)

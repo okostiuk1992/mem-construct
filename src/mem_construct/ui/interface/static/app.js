@@ -2180,7 +2180,8 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
       h("td", {}, h("div", { class: "memory-line" }, detailButton("record", record.id, isOpen, toggle),
         h("code", { class: "muted" }, "#" + record.id), h("p", { class: "record-claim" }, record.text),
         !showStatus && record.pinned ? tag("Pinned", "pinned") : null),
-        !isOpen && h("div", { class: "evidence-preview muted" }, record.kind, record.evidence && " · " + record.evidence)),
+        !isOpen && h("div", { class: "evidence-preview muted" }, record.kind, record.evidence && " · " + record.evidence),
+        h("div", { class: "row-meta muted" }, lastRecalled(record))),
       showStatus && h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
@@ -2598,6 +2599,7 @@ function recordDetail(record, reload, onDomainsSaved) {
         ["Domain IDs", h("code", {}, domains(record).join(", "))],
         ["Submission revision", h("code", {}, record.revision)],
         ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
+        ["Recall", lastRecalled(record)],
       ]))),
     ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
       h("summary", {}, "Permanent removal"),
@@ -2705,6 +2707,16 @@ function verdictTag(verdict) {
 const taskSelections = new Map();
 const agentName = task => ({ claude: "Claude Code", codex: "Codex" })[task.agent] || task.agent || "Unknown";
 const dateRanges = [["", "All time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
+// Stored dates are UTC text. The UI shows them in the local time zone.
+function localTime(date) {
+  return new Date(date.replace(" ", "T") + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function lastRecalled(record) {
+  if (!record.deliveries) { return "Never recalled"; }
+  return "Last recalled " + (record.last_recalled ? localTime(record.last_recalled) : "on an unknown date");
+}
+
 function inRange(date, days) {
   if (!days) { return true; }
   if (days === "unknown") { return !date; }
@@ -3125,7 +3137,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
       task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
-        h("span", { class: "muted" }, agentName(task), " · ", task.started?.slice(0, 10) || "Date unknown",
+        h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
           " · ", counted(task.delivered?.length || 0, "memory delivered", "memories delivered")),
         detailButton("task", task.id, isOpen, toggle, label))),
     h("td", { "data-label": "Domains" },

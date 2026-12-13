@@ -286,3 +286,17 @@ async function check(status) {
                 with self.assertRaisesRegex(ValueError, "Unsupported protocol"):
                     self.link.exchange(request)
             launch.assert_not_called()
+
+    def test_older_writer_after_agent_migration(self) -> None:
+        with self.s.db:
+            self.s.db.execute("UPDATE host_turns SET agent=NULL WHERE task='old'")
+        self.link.exchange(self.request)
+        self.assertEqual(
+            self.link.project(self.digest)["tasks"], {"codex:sid": ["old"]}
+        )
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO host_turns(task,session,turn) VALUES('old','another','two')"
+            )
+        self.link.exchange(self.request)
+        self.assertFalse(self.link.project(self.digest)["tasks"])

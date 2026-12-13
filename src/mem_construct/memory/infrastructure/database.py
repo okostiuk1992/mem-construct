@@ -586,12 +586,13 @@ def session_tasks(folder: Path, sessions: set[str]) -> dict[str, list[str]]:
         }
         if not {"host_turns", "task_origin"} <= tables:
             return {}
-        if "agent" in {r[1] for r in db.execute("PRAGMA table_info(host_turns)")}:
-            turns = "SELECT rowid AS revision,session,agent,task FROM host_turns"
-        else:
-            turns = """SELECT h.rowid AS revision,h.session,o.agent,h.task FROM host_turns h
-                JOIN task_origin o ON o.task=h.task WHERE h.task IN
-                (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)"""
+        columns = {r[1] for r in db.execute("PRAGMA table_info(host_turns)")}
+        recorded = "h.agent" if "agent" in columns else "NULL"
+        # Older writers can still add turns after the migration.
+        turns = f"""SELECT h.rowid AS revision,h.session,coalesce({recorded},o.agent) AS agent,h.task
+            FROM host_turns h LEFT JOIN task_origin o ON o.task=h.task
+            WHERE {recorded} IS NOT NULL OR h.task IN
+            (SELECT task FROM host_turns GROUP BY task HAVING count(DISTINCT session)=1)"""
         sql = f"WITH turns AS ({turns}) SELECT session,agent,task FROM turns"
         if "change_reviews" in tables:
             sql += """ UNION SELECT h.session,h.agent,c.task FROM change_reviews c

@@ -1,6 +1,7 @@
 """Describe the store folders on this machine for the web UI."""
 
 import json
+import re
 import sqlite3
 import subprocess
 from pathlib import Path
@@ -12,6 +13,7 @@ from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_DIGEST,
     STORE_FILE,
+    git,
     read_project,
     record_project,
     store_digest,
@@ -303,3 +305,51 @@ def reconnect_project(state: Path, digest: str, path: object) -> Project:
     except subprocess.CalledProcessError as exc:
         raise ValueError("Select a Git worktree in the original repository.") from exc
     return describe_project(folder)
+
+
+class EvidenceChanges(TypedDict):
+    changed: dict[str, list[str]]
+    unknown: list[int]
+
+
+def evidence_changes(root: Path, records: list[dict]) -> EvidenceChanges:
+    """Compare tracked paths in evidence with the worktree at the submission revision."""
+    changed: dict[str, list[str]] = {}
+    unknown: list[int] = []
+    by_revision: dict[str, list[dict]] = {}
+    for record in records:
+        if record["status"] == "active":
+            by_revision.setdefault(record["revision"], []).append(record)
+    for revision, group in by_revision.items():
+        if not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", revision):
+            unknown.extend(item["id"] for item in group)
+            continue
+        try:
+            names = git(
+                root,
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--name-only",
+                "-z",
+                revision,
+                "--",
+            )
+            files = names.removesuffix("\0").split("\0") if names else []
+        except (subprocess.CalledProcessError, UnicodeError):
+            unknown.extend(item["id"] for item in group)
+            continue
+        for item in group:
+            evidence = item["evidence"]
+            paths = [
+                name
+                for name in files
+                if name in evidence
+                and re.search(
+                    r"(?<![\w./-])" + re.escape(name) + r"(?![\w/-])", evidence
+                )
+            ]
+            if paths:
+                changed[str(item["id"])] = paths
+    return EvidenceChanges(changed=changed, unknown=unknown)

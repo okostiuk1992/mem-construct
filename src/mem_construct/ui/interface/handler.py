@@ -70,6 +70,7 @@ from typing import TYPE_CHECKING
 from mem_construct.ui.infrastructure.check_runs import run_command
 from mem_construct.ui.infrastructure.projects import (
     Project,
+    evidence_changes,
     list_projects,
     reconnect_project,
     view_preferences,
@@ -312,6 +313,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.open_store(digest, vectors=False) as store:
                 preview = store.preview_recall(prompt)
             return self.send_json(HTTPStatus.OK, preview)
+        if parts == ["evidence"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                root, records = store.root, store.records()
+            return self.send_json(HTTPStatus.OK, evidence_changes(root, records))
         if parts == ["preferences"]:
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:

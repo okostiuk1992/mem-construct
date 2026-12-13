@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -4216,6 +4216,54 @@ async function metricsView() {
   return section;
 }
 
+async function healthView() {
+  const digest = state.digest;
+  const records = await projectApi("records?visibility=current");
+  if (state.digest !== digest) return h("section");
+  const active = records.filter(r => r.status === "active");
+  const proposals = records.filter(r => r.status === "candidate");
+  const section = h("section", { class: "reading-column" }, h("h1", {}, "Health center"),
+    h("p", { class: "muted" }, "Review these signals before changing a memory. A failed check leaves the memory active."));
+  const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
+  const review = r => h("a", { href: "#/" + digest + "/review?record=" + r.id }, "Compare and review");
+  function group(title, items, hint, action) {
+    return h("details", { class: "section-disclosure", open: items.length > 0 && title === "Failed checks" },
+      h("summary", {}, title, " ", tag(String(items.length))),
+      h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, hint),
+        items.length ? items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
+          h("div", { class: "actions" }, action(r)))) : "No matching memories."));
+  }
+  const competing = proposals.filter(r => r.revision_of &&
+    proposals.some(other => other !== r && other.revision_of === r.revision_of));
+  const evidence = h("div", { role: "status" });
+  section.append(
+    group("Failed checks", active.filter(r => r.check_failed), "Review each command before you run it.",
+      r => r.saved_check ? h("button", { onclick: event => act(event.currentTarget, async () => {
+        const result = await runCheck(r.id, "saved", null, r.record_version);
+        if (result && section.isConnected) await render();
+      }) }, "Review and rerun") : link(r, "Review proof")),
+    group("Possible duplicates", proposals.filter(r => r.possible_duplicate), "Compare each candidate with the similar active memory.", review),
+    group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
+      r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),
+    group("Outdated domains", records.filter(r => recordDomainIssue(r) || r.domain_review?.status === "differs"),
+      "Open Domains in the inspector to update the classification.", r => link(r, "Review domains")),
+    group("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.", r => link(r, "Review relevance")),
+    group("No automated check", active.filter(r => !r.saved_check), "Run the command in this repository with your test arguments. A passing test saves the check.",
+      r => [link(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),
+    h("h2", {}, "Evidence files"),
+    h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit. A change suggests a review."),
+    h("button", { onclick: event => act(event.currentTarget, async () => {
+      const data = await projectApi("evidence", undefined, digest);
+      if (!section.isConnected) return;
+      evidence.replaceChildren(group("Changed evidence", active.filter(r => data.changed[r.id]),
+        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), link(r, "Verify again")]),
+        data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
+    }) }, "Check evidence files"), evidence,
+    h("h2", {}, "Team conflicts"), h("p", {}, "Preview a Git or JSONL import to compare incoming and local revisions."),
+    h("a", { href: "#/" + digest + "/sharing" }, "Open team sharing"));
+  return section;
+}
+
 function recallView() {
   const digest = state.digest;
   const prompt = textField("Sample prompt", "", { multiline: true, rows: 4 });
@@ -4341,6 +4389,7 @@ const RENDERERS = {
   inbox: inboxView,
   overview: overviewView,
   recall: recallView,
+  health: healthView,
   activity: activityView,
   settings: settingsView,
   review: reviewView,

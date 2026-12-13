@@ -1038,6 +1038,34 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
                 self.api("POST", "recall-preview", {"prompt": bad}).status, 400
             )
 
+    def test_evidence_tracks_only_named_files(self) -> None:
+        file = self.root / "refunds.py"
+        file.write_text("before")
+        git = ["git", "-C", str(self.root)]
+        subprocess.run([*git, "add", "refunds.py"], check=True)
+        subprocess.run(
+            [
+                *git,
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.org",
+                "commit",
+                "-qm",
+                "base",
+            ],
+            check=True,
+        )
+        memory = self.candidate()
+        self.s.edit(memory, "verify", "Reviewed.")
+        self.assertEqual(
+            self.api("GET", "evidence").json(), {"changed": {}, "unknown": []}
+        )
+        file.write_text("after")
+        self.assertEqual(
+            self.api("GET", "evidence").json()["changed"], {str(memory): ["refunds.py"]}
+        )
+
     def test_workspace_preferences(self) -> None:
         path = "api/workspace"
         self.assertEqual(self.request("GET", path).json(), {})

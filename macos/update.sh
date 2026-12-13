@@ -2,7 +2,8 @@
 # The signed app runs this copy even when Git updates the checkout.
 set -eu
 cd "$2"
-export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10"
+export GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=2"
 fail() { echo "$1"; exit 1; }
 
 if [ "$1" = restart ]; then
@@ -18,7 +19,7 @@ fi
 [ "$(git branch --show-current)" = main ] || fail "Switch the checkout to main first."
 changes=$(git status --porcelain --untracked-files=normal) || fail "Cannot inspect local changes."
 [ -z "$changes" ] || fail "Save or commit local changes before updating."
-git fetch --quiet --no-tags --no-write-fetch-head origin refs/heads/main:refs/remotes/origin/main || fail "Cannot fetch origin/main. Check your connection and Git access."
+git fetch --quiet --no-tags --no-write-fetch-head origin refs/heads/main:refs/remotes/origin/main || fail "Cannot fetch origin/main. Check your connection, Git access and remote branch history."
 target=$(git rev-parse --verify 'refs/remotes/origin/main^{commit}')
 if git merge-base --is-ancestor "$target" HEAD; then
     target=$(git rev-parse HEAD)

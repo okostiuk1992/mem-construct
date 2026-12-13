@@ -133,7 +133,9 @@ def domain_proposals_setting() -> bool:
 
 def change_reviews_setting() -> bool:
     """Return whether the hooks request summaries of committed changes."""
-    return switch_setting("MEMORY_TASK_SUMMARIES", os.getenv("MEMORY_AGENT_VERDICTS", "on"))
+    if "MEMORY_TASK_SUMMARIES" in os.environ:
+        return switch_setting("MEMORY_TASK_SUMMARIES")
+    return switch_setting("MEMORY_AGENT_VERDICTS", "on")
 
 
 def summary_on_push_setting() -> bool:

@@ -2285,6 +2285,16 @@ class ApplySettingsTests(unittest.TestCase):
             self.assertNotIn("MEMORY_TASK_SUMMARIES", saved)
             self.assertIn("MEMORY_TASK_SUMMARIES", values)
 
+    def test_summary_error_identifies_the_invalid_environment_key(self):
+        old, new = "MEMORY_AGENT_VERDICTS", "MEMORY_TASK_SUMMARIES"
+        with patch.dict(os.environ, {old: "yes"}):
+            os.environ.pop(new, None)
+            with self.assertRaisesRegex(ValueError, old):
+                change_reviews_setting()
+            os.environ[new] = "invalid"
+            with self.assertRaisesRegex(ValueError, new):
+                change_reviews_setting()
+
     def test_summary_setting_alias_precedence(self):
         old, new = "MEMORY_AGENT_VERDICTS", "MEMORY_TASK_SUMMARIES"
         with tempfile.TemporaryDirectory() as temp:

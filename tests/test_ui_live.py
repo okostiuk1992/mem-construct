@@ -92,6 +92,23 @@ assert.notEqual(run("liveSignature([shown, other])"), all);
 """.replace("DIGEST", DIGEST)
         )
 
+    def test_session_help_does_not_block_the_live_connection(self) -> None:
+        self.run_frontend(
+            r"""
+const help = node("details", {open:true, matchSelectors:[".sessions-help"]});
+context.summary = node("summary", {parentElement:help});
+context.summary.ancestors = {summary:context.summary};
+context.item = project("DIGEST",10);
+run('state.view="projects";markTouched({type:"click", target:summary})');
+const before=run("liveSignature([item])");
+assert.equal(run("projectSessions([item]).tag"),"details");
+context.item.linked_sessions=true;
+assert.notEqual(run("liveSignature([item])"),before);
+assert.equal(run("canRepaint()"),true);
+assert.equal(run("projectSessions([item]).tag"),"a");
+"""
+        )
+
     def test_touched_controls_and_opened_sections_hold_the_page(self) -> None:
         self.run_frontend(
             r"""

@@ -20,7 +20,6 @@ from mem_construct.classification.domain.catalog import path_scopes
 from mem_construct.classification.infrastructure.catalog_files import read_catalog
 from mem_construct.memory.infrastructure.database import (
     TaskMemory,
-    failed_memory_checks,
     related_memories,
     session_tasks,
     task_memory,
@@ -266,7 +265,6 @@ class Companion:
             if not project["available"]:
                 continue
             try:
-                failed = failed_memory_checks(folder)
                 tasks = session_tasks(folder, set(rows))
                 memory = task_memory(
                     folder, {t for group in tasks.values() for t in group}
@@ -306,7 +304,11 @@ class Companion:
                             project["pending_verdicts"],
                             "tasks?filter=needs",
                         ),
-                        ("Failed memory checks", failed, "records?health=failed"),
+                        (
+                            "Failed memory checks",
+                            project["failed_checks"],
+                            "records?health=failed",
+                        ),
                     )
                     if count
                 ],

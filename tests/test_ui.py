@@ -912,6 +912,30 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
 
     # Projects.
 
+    def test_expired_session_link_offers_a_return_to_projects(self) -> None:
+        reply = self.api("GET", "sessions/open", headers={"Accept": "text/html"})
+        self.assertEqual(reply.status, 400)
+        self.assertTrue(reply.headers["content-type"].startswith("text/html"))
+        self.assertIn(b"../../../../#/projects", reply.body)
+        self.assertNotIn(self.server.token.encode(), reply.body)
+        self.assertIn("error", self.api("GET", "sessions/open").json())
+
+    def test_project_list_reports_only_live_session_availability(self) -> None:
+        link = self.server.companion
+        link.exchange(
+            {
+                "version": 2,
+                "sessions": [{"key": "codex:private", "project": self.digest}],
+            }
+        )
+        row = self.request("GET", "api/projects").json()[0]
+        self.assertTrue(row["linked_sessions"])
+        self.assertNotIn("codex:private", json.dumps(row))
+        link.snapshot = (0, link.snapshot[1])
+        self.assertFalse(
+            self.request("GET", "api/projects").json()[0]["linked_sessions"]
+        )
+
     def test_projects_list_names_counts_and_older_stores(self):
         self.candidate()
         self.record("Ship in one box.", "s")
@@ -1536,8 +1560,14 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
         events = self.api("GET", "overview").json()["activity"]
         self.assertEqual(events[0]["action"], "check failed")
+        self.assertEqual(
+            self.request("GET", "api/projects").json()[0]["failed_checks"], 1
+        )
         self.s.save_check(memory, self.marking(code=0))
         self.assertFalse(self.api("GET", "records").json()[0]["check_failed"])
+        self.assertEqual(
+            self.request("GET", "api/projects").json()[0]["failed_checks"], 0
+        )
         # This active record has no suggested check.
         self.assertEqual(
             self.api("GET", f"records/{memory}/check?purpose=proposed").status, 404

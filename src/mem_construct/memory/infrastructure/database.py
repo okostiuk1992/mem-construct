@@ -220,10 +220,11 @@ class StoreSummary(TypedDict):
     by_status: dict[str, int]
     pending_aliases: int
     pending_verdicts: int
+    failed_checks: int
 
 
 def store_summary(folder: Path) -> StoreSummary:
-    """Count the records of each status, the pending alias proposals, and the tasks that need a verdict.
+    """Count records by status, failed checks, pending alias proposals and tasks that need a verdict.
 
     A task needs a verdict when it is not dismissed and it has no verdict or a pending proposal.
 
@@ -234,6 +235,7 @@ def store_summary(folder: Path) -> StoreSummary:
         by_status={s: 0 for s in STATUSES},
         pending_aliases=0,
         pending_verdicts=0,
+        failed_checks=0,
     )
 
     path = folder / STORE_FILE
@@ -251,6 +253,13 @@ def store_summary(folder: Path) -> StoreSummary:
                 "SELECT status,count(*) FROM memories GROUP BY status"
             ):
                 summary["by_status"][status] = n
+        if {"memories", "memory_activity"} <= tables:
+            summary["failed_checks"] = (
+                db.execute("""SELECT count(*) FROM memories m WHERE status='active'
+                AND (SELECT action FROM memory_activity WHERE memory=m.id
+                AND action IN ('check failed','check saved','check passed')
+                ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
+            )
         if "alias_proposals" in tables:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
@@ -652,24 +661,6 @@ def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
         ):
             result[task]["verdict"] = "pass" if success else "fail"
     return result
-
-
-def failed_memory_checks(folder: Path) -> int:
-    with closing(
-        sqlite3.connect(
-            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
-        )
-    ) as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='memory_activity'"
-        ).fetchone():
-            return 0
-        return int(
-            db.execute("""SELECT count(*) FROM memories m WHERE status='active'
-            AND (SELECT action FROM memory_activity WHERE memory=m.id
-            AND action IN ('check failed','check saved','check passed')
-            ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
-        )
 
 
 class RelatedMemory(TypedDict):

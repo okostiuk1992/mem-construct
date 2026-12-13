@@ -105,6 +105,8 @@ class Project(TypedDict):
     records: dict[str, int]
     pending_aliases: int
     pending_verdicts: int
+    failed_checks: int
+    linked_sessions: bool
     changed: float
 
 
@@ -137,6 +139,8 @@ def describe_project(folder: Path) -> Project:
         records={status: 0 for status in STATUSES},
         pending_aliases=0,
         pending_verdicts=0,
+        failed_checks=0,
+        linked_sessions=False,
         changed=0.0,
     )
 
@@ -172,6 +176,7 @@ def describe_project(folder: Path) -> Project:
         project["problem"] = f"Cannot read the store: {exc}"
     else:
         project["records"] = summary["by_status"]
+        project["failed_checks"] = summary["failed_checks"]
         project["pending_aliases"] = summary["pending_aliases"]
         project["pending_verdicts"] = summary["pending_verdicts"]
     return project

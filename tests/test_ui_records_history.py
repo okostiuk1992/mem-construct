@@ -274,6 +274,31 @@ await keep.attrs.onclick({currentTarget:keep,stopPropagation(){}});
 assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),["records/2/domains/keep",{}]);
 """)
 
+    def test_verification_drafts_belong_to_one_project_and_version(self) -> None:
+        self.run_frontend(r"""
+const show=vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{
+  const result=field(...args);
+  result.input.setSelectionRange=()=>{};
+  return result;
+};
+(digest,version,id=7)=>{
+  state.digest=digest;
+  return candidateCard({id,record_version:version,kind:"fact",status:"candidate",scopes:"[]"},()=>{},()=>{});
+}
+`,context);
+const proof=card=>nodes(card).find(n=>n.attrs["data-proof"]==="");
+const input=proof(show("first","v1"));
+input.value="Checked the source";
+input.listeners.input();
+assert.equal(proof(show("second","v1")).value,"");
+assert.equal(proof(show("first","v2")).value,"");
+assert.equal(proof(show("first","v1",8)).value,"");
+assert.equal(proof(show("first","v1")).value,input.value);
+""")
+
     def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
         self.run_frontend(r"""
 const card=vm.runInContext(`

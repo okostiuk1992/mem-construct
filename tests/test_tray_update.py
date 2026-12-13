@@ -78,7 +78,16 @@ class UpdateTests(unittest.TestCase):
             (local / "private.txt").unlink()
             run("apply", latest)
             self.assertEqual(git(local, "rev-parse", "HEAD"), latest)
-            self.assertIn("restart", (root / "job").read_text().splitlines())
+            job = (root / "job").read_text().splitlines()
+            command = job[job.index("--") + 1 :]
+            # A failed installer must also remove the launchd job.
+            installer = root / "failed.sh"
+            installer.write_text("exit 1")
+            command[command.index("restart") - 1] = str(installer)
+            subprocess.run(command, env=env, timeout=5)
+            self.assertEqual(
+                (root / "job").read_text().splitlines(), ["remove", job[2]]
+            )
             (upstream / "poetry.lock").write_text("new dependencies")
             git(upstream, "add", "poetry.lock")
             git(upstream, "commit", "-qm", "dependencies")

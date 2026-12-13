@@ -245,7 +245,7 @@ class CompanionTests(ProjectFixture):
     @unittest.skipUnless(
         shutil.which("node"), "Node.js is required for frontend tests."
     )
-    def test_finish_only_for_ready_chats(self) -> None:
+    def test_child_overview_and_finish_only_for_ready_chats(self) -> None:
         script = (
             Path(__file__).parents[1]
             / "src/mem_construct/ui/interface/static/companion.js"
@@ -259,18 +259,28 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const code = require("node:fs").readFileSync(process.argv[1],"utf8");
 const h = (tag, attrs, ...children) => ({tag,attrs,children});
-async function check(status) {
+async function check(status, overview=false) {
   let nodes;
   const slot = {dataset:{sessions:"task"},hasAttribute:key=>key==="data-finish",replaceChildren(...args){nodes=args;}};
   const data = {sessions:{"codex:sid":{status}},tasks:{"codex:sid":["task"]},review:{task:[]}};
+  if (overview) {
+    slot.dataset.sessions = "";
+    data.sessions["codex:sid"].parent = "claude:other";
+    data.tasks = {};
+  }
   const view = {querySelector:()=>slot,querySelectorAll:()=>[slot]};
   vm.runInNewContext(code,{document:{getElementById:()=>view},state:{digest:"project"},
     MutationObserver:class {observe(){}}, setInterval(){}, projectApi:async()=>data, URLSearchParams, h});
   await new Promise(resolve=>setImmediate(resolve));
+  if (overview) {
+    assert.match(JSON.stringify(nodes),/Connect Agent Sessions/);
+    assert.match(JSON.stringify(nodes),/Open codex sub-agent/);
+    return;
+  }
   assert.match(JSON.stringify(nodes),/Open codex chat/);
   assert.equal(JSON.stringify(nodes).includes("Mark only chats"),status==="review");
 }
-(async()=>{for(const status of ["active","waiting","review","archived","idle"]) await check(status);})();
+(async()=>{await check("active",true);for(const status of ["active","waiting","review","archived","idle"]) await check(status);})();
 """,
                 str(script),
             ],

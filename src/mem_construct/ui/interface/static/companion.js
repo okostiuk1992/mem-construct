@@ -34,7 +34,9 @@
   function render(slot, data) {
     if (slot.hasAttribute("data-usage")) return usage(slot, data);
     const task = slot.dataset.sessions;
-    const keys = Object.keys(data.sessions || {}).filter(key => task ? data.tasks[key]?.includes(task) : !data.sessions[key].parent);
+    const sessions = data.sessions || {};
+    const keys = Object.keys(sessions).filter(key =>
+      task ? data.tasks[key]?.includes(task) : !sessions[sessions[key].parent]);
     if (!keys.length) { slot.hidden = true; slot.replaceChildren(); return; }
     slot.hidden = false;
     const children = task ? keys.map(key => conversation(key, data)) : [h("strong", {}, "Agent Sessions · Last 24 hours")];

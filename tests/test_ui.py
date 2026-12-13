@@ -935,6 +935,34 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         )
         self.assertEqual(blocked.status, 409)
 
+    def test_named_memory_filters_and_sort_order(self) -> None:
+        entry = dict(
+            name="Billing",
+            q="credit",
+            domain="b",
+            kind="fact",
+            status="",
+            issue="",
+            memorySort="last_verified",
+            memoryTab="active",
+        )
+        changes = {"savedFilters": [entry]}
+        self.assertEqual(self.api("POST", "preferences", changes).json(), changes)
+        for bad in [{"q": "x" * 201}, {"memorySort": "invalid"}, {"domain": False}]:
+            self.assertEqual(
+                self.api(
+                    "POST", "preferences", {"savedFilters": [{**entry, **bad}]}
+                ).status,
+                400,
+            )
+        self.assertEqual(self.api("GET", "preferences").json(), changes)
+        first = self.record("Billing rules.", "b")
+        self.record("Refunds expire.", "r")
+        self.s.edit(first, "scope", scopes=["s"])
+        rows = self.api("GET", "records").json()
+        self.assertLess(rows[0]["last_verified"], rows[1]["last_verified"])
+        self.assertGreater(rows[0]["last_update"], rows[1]["last_update"])
+
     def test_view_preferences_are_scoped_to_the_project(self) -> None:
         self.assertEqual(self.api("GET", "preferences").json(), {})
         memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}

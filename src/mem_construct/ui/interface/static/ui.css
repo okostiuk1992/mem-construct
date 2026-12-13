@@ -570,3 +570,22 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .compact-intro .team-help summary { min-height: 0; }
   .compact-intro h1 { font-size: 1.2rem; }
 }
+
+.queue-progress { justify-content: space-between; }
+.memory-tools { justify-content: space-between; align-items: baseline; }
+.memory-tools label { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.memory-tools select { width: auto; }
+.saved-views[open] { flex: 1 1 100%; }
+.saved-views .actions { margin-top: 8px; }
+.saved-views input { max-width: 20rem; }
+.memory-line { display: flex; gap: 8px; align-items: baseline; }
+.memory-line .row-expand { padding: 4px; min-width: 22px; }
+.expand-arrow { display: inline-block; height: 7px; width: 7px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+[aria-expanded=true] .expand-arrow { transform: rotate(135deg); }
+.evidence-preview { margin-left: 30px; font-size: .82rem; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.status button { pointer-events: auto; margin-left: 10px; color: inherit; }
+@media (max-width: 760px) {
+  .queue-progress .muted { display: none; }
+  .memory-line { flex-wrap: wrap; }
+  .memory-line .record-claim { flex: 1 1 60%; }
+}

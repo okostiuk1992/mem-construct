@@ -134,6 +134,26 @@ CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
 CREATE INDEX IF NOT EXISTS events_task_seq ON events(task,seq);
 CREATE INDEX IF NOT EXISTS events_state ON events(state);
+CREATE TABLE IF NOT EXISTS memory_activity(
+ seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ action TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS activity_memory ON memory_activity(memory,action);
+CREATE TRIGGER IF NOT EXISTS memory_submitted AFTER INSERT ON memories BEGIN
+ INSERT INTO memory_activity(memory,action) VALUES(new.id,'submitted');
+END;
+CREATE TRIGGER IF NOT EXISTS memory_verified AFTER UPDATE OF proof ON memories WHEN new.status='active' BEGIN
+ INSERT INTO memory_activity(memory,action) VALUES(new.id,'verified');
+END;
+CREATE TRIGGER IF NOT EXISTS memory_changed AFTER UPDATE OF scopes,pinned,status ON memories
+ WHEN (new.status!=old.status AND NOT (new.status='active' AND old.status='candidate'))
+ OR new.scopes!=old.scopes OR new.pinned!=old.pinned BEGIN
+ INSERT INTO memory_activity(memory,action) VALUES(new.id,CASE
+ WHEN new.status=old.status THEN 'updated'
+ WHEN new.status='forgotten' THEN 'archived'
+ WHEN new.status='superseded' THEN 'superseded'
+ WHEN old.status IN ('forgotten','superseded') THEN 'restored'
+ ELSE 'activated' END);
+END;
 CREATE TRIGGER IF NOT EXISTS index_new_example AFTER INSERT ON examples WHEN new.verified IS NOT NULL BEGIN
  UPDATE search SET text=(SELECT text FROM memories WHERE id=new.memory)||char(10)||new.verified WHERE rowid=new.memory;
 END;

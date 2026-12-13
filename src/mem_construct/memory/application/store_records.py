@@ -249,15 +249,19 @@ class RecordStore(TaskStore):
         current = self.current_catalog_version()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
-            """WITH delivered AS (SELECT j.value AS memory, count(*) AS n
-            FROM events e, json_each(e.records) j GROUP BY j.value)
+            """WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
+            FROM events e, json_each(e.records) j GROUP BY j.value),
+            activity AS (SELECT memory,max(seq) AS last_update,
+            max(CASE WHEN action='verified' THEN seq END) AS last_verified
+            FROM memory_activity GROUP BY memory)
             SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
             k.revision AS saved_check_revision, s.catalog_version AS scope_catalog,
             dr.status AS review_status, dr.suggestions AS review_suggestions,
             dr.error AS review_error, dr.checked AS review_checked,
             dr.catalog_version AS review_catalog,
-            coalesce(d.n, 0) AS deliveries FROM memories m
+            coalesce(d.n, 0) AS deliveries,d.last_recall,a.last_update,a.last_verified FROM memories m
+            LEFT JOIN activity a ON a.memory=m.id
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id

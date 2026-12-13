@@ -22,6 +22,8 @@ from mem_construct.memory.infrastructure.database import store_summary
 
 
 class ViewPreferences(TypedDict, total=False):
+    savedFilters: list[dict[str, str]]
+    memorySort: str
     memoryTab: str
     taskFilter: str
     status: str
@@ -31,6 +33,7 @@ class ViewPreferences(TypedDict, total=False):
 
 
 VIEW_OPTIONS = {
+    "memorySort": ("id", "last_update", "last_verified", "deliveries", "last_recall"),
     "memoryTab": ("active", "review", "archived", "all"),
     "taskFilter": ("needs", "all", "dismissed"),
     "status": ("", *STATUSES),
@@ -43,7 +46,36 @@ def checked_preferences(data: object) -> ViewPreferences:
     if not isinstance(data, dict):
         raise ValueError("Supply the view preferences as an object.")
     for key, value in data.items():
-        if key == "domain":
+        if key == "savedFilters":
+            if not isinstance(value, list) or len(value) > 20:
+                raise ValueError("Save up to 20 filters per project.")
+            for entry in value:
+                if (
+                    not isinstance(entry, dict)
+                    or set(entry)
+                    != {
+                        "name",
+                        "q",
+                        "domain",
+                        "status",
+                        "kind",
+                        "issue",
+                        "memoryTab",
+                        "memorySort",
+                    }
+                    or not all(isinstance(field, str) for field in entry.values())
+                ):
+                    raise ValueError("Supply a complete memory filter.")
+                if (
+                    not entry["name"].strip()
+                    or len(entry["name"]) > 60
+                    or len(entry["q"]) > 200
+                ):
+                    raise ValueError("Use a short filter name and search query.")
+                checked_preferences(
+                    {k: v for k, v in entry.items() if k not in ("name", "q")}
+                )
+        elif key == "domain":
             if not isinstance(value, str) or len(value) > DOMAIN_FIELD_LIMITS["id"]:
                 raise ValueError("Supply a valid domain ID or an empty string.")
         elif key not in VIEW_OPTIONS or value not in VIEW_OPTIONS[key]:

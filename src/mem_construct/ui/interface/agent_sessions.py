@@ -29,6 +29,7 @@ from mem_construct.ui.infrastructure.projects import describe_project
 from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 from mem_construct.workspace.infrastructure.settings import (
     DEFAULT_CATALOG,
+    catalog_override,
     read_settings,
 )
 
@@ -158,18 +159,17 @@ def usage(
 
 
 def suggestions(
-    folder: Path, root: str | None, rows: dict[str, Session]
+    folder: Path, root: str | None, rows: dict[str, Session], catalog: str | None
 ) -> dict[str, list[dict[str, Any]]]:
     paths = {p for row in rows.values() for p in row["files"]}
     if not paths or not root:
         return {}
     try:
-        settings = read_settings(folder)
-        catalog = (
-            settings["settings"].get("MEMORY_CATALOG", DEFAULT_CATALOG)
-            if settings
-            else DEFAULT_CATALOG
-        )
+        if catalog is None:
+            settings = read_settings(folder)
+            catalog = (settings["settings"] if settings else {}).get(
+                "MEMORY_CATALOG", DEFAULT_CATALOG
+            )
         nodes = read_catalog(Path(root) / catalog)
         scopes = {path: path_scopes([path], nodes) for path in paths}
         matches = related_memories(
@@ -194,6 +194,8 @@ def suggestions(
 class Companion:
     def __init__(self, state: Path, url: str = "") -> None:
         self.state = state
+        # A store request can temporarily change the process environment.
+        self.catalog = catalog_override()
         self.url = url
         self.routes: dict[str, str] = {}
         self.snapshot: tuple[float, dict[str, Any]] = (0, {})
@@ -240,7 +242,7 @@ class Companion:
                 for values in tasks.values()
                 for task in values
             }
-            related = suggestions(folder, project["root"], rows)
+            related = suggestions(folder, project["root"], rows, self.catalog)
             for items in related.values():
                 for item in items:
                     item["link"] = target(digest + "/records?record=" + str(item["id"]))

@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 from unittest.mock import patch
 
@@ -198,3 +199,13 @@ class CompanionTests(ProjectFixture):
         self.assertEqual(
             self.link.project(self.digest)["tasks"], {"codex:sid": ["old"]}
         )
+
+    def test_overlap_uses_server_catalog_override(self) -> None:
+        self.record("Use the refund limit.", "r")
+        self.row["files"] = ["refund.py"]
+        (self.root / ".memory/domains.json").rename(self.root / "override.json")
+        with patch.dict(os.environ, {"MEMORY_CATALOG": "override.json"}):
+            link = Companion(self.link.state)
+        with patch.dict(os.environ, {"MEMORY_CATALOG": "another-project.json"}):
+            data = link.exchange(self.request)["projects"][self.digest]
+            self.assertIn("codex:sid", data["related"])

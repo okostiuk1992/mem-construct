@@ -196,9 +196,14 @@ def recall_token_budget() -> int:
     return max(0, int(budget))
 
 
+def catalog_override() -> str | None:
+    return os.environ.get("MEMORY_CATALOG")
+
+
 def catalog_setting() -> str:
     """Return the catalog path that MEMORY_CATALOG names, or the default path."""
-    return os.environ.get("MEMORY_CATALOG", DEFAULT_CATALOG)
+    override = catalog_override()
+    return DEFAULT_CATALOG if override is None else override
 
 
 def catalog_formatter_setting() -> str:

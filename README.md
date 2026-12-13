@@ -38,6 +38,15 @@ Choose a skill to get instructions for your coding agent. Setup and Onboard can 
 | [Learn](https://agensi.io/skills/memconstruct-learn) | Submit the rounding rule with the boundary test result for review. |
 | [Onboard](https://agensi.io/skills/memconstruct-onboard) | Import our team’s JSONL export and guide me through local review. |
 
+## Review project architecture
+
+The standalone [Architecture skill](skills/mem-construct-architecture/SKILL.md) reviews code with Domain-Driven Design principles.
+It works without a MemConstruct installation. Try this request on MemConstruct itself.
+
+> Trace an imported memory from JSONL to recall. Which context owns verification? Which tests prevent an unverified claim from reaching another task?
+
+The review separates project rules from optional improvements. It requires explicit approval before any changes.
+
 ## How it works
 
 MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.

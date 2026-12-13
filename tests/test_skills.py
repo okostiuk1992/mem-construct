@@ -162,8 +162,12 @@ class SkillTests(ProjectFixture):
         for filename in ("Makefile", ".python-version"):
             (self.root / filename).symlink_to(SKILLS.parent / filename)
         self.shell("make agensi-skills")
-        for action in ("setup", "recall", "learn", "onboard", "maintain"):
-            name = f"mem-construct-{action}"
+        actions = ("setup", "recall", "learn", "onboard", "maintain", "architecture")
+        names = {f"mem-construct-{action}" for action in actions}
+        self.assertEqual(
+            {path.stem for path in (self.root / "dist").glob("*.zip")}, names
+        )
+        for name in sorted(names):
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
                 self.assertEqual(archive.namelist(), ["SKILL.md"])
                 self.assertEqual(

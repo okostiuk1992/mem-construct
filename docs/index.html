@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MemConstruct · Verified project memory for coding agents</title>
+  <meta name="description" content="Give coding agents verified project rules across tasks. Install MemConstruct from GitHub, get four free Agensi skills, or import your team's shared memories.">
+  <link rel="stylesheet" href="article.css">
+  <link rel="stylesheet" href="home.css">
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 32 32">
+      <path d="M2 9 16 2l14 7-14 7zM2 15l14 7 14-7M2 21l14 7 14-7" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="3"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 20 20">
+      <path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="2"/>
+    </symbol>
+  </svg>
+  <header>
+    <a class="brand" href="index.html"><svg aria-hidden="true"><use href="#mark"/></svg>MemConstruct</a>
+    <nav aria-label="Resources">
+      <a href="how-it-works.html">How it works</a>
+      <a href="https://github.com/okostiuk1992/mem-construct">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro" aria-label="Overview">
+      <div>
+        <h1>Verified memory<br>for <em>coding agents.</em></h1>
+        <p>Keep project rules across tasks in a local store for each Git repository. Your agent can recall a rule only after you or a verifier confirms it.</p>
+        <div class="paths">
+          <a class="primary" href="#skills">Explore free skills</a>
+          <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md">Install from GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          <a href="#onboard">Join a team</a>
+        </div>
+      </div>
+      <figure>
+        <figcaption>One rule across two tasks</figcaption>
+        <ol>
+          <li><b>Propose a rule</b><span>Refunds round down to whole cents.</span></li>
+          <li><b>Check the example</b><code>refund(17.9) <strong>→ 17 cents</strong></code></li>
+          <li><b>Recall in the next task</b><span>The agent gets the rule and its verified example.</span></li>
+        </ol>
+      </figure>
+    </section>
+    <section id="skills" aria-labelledby="skills-heading">
+      <h2 id="skills-heading">Four free skills on Agensi</h2>
+      <p>Choose a skill to see how your agent would handle a refund rule in a sample project.</p>
+      <div class="showcase">
+        <nav aria-label="Skill examples">
+          <a href="#setup">Setup</a>
+          <a href="#recall">Recall</a>
+          <a href="#learn">Learn</a>
+          <a href="#onboard">Onboard</a>
+        </nav>
+        <article id="setup">
+          <div>
+            <h3>MemConstruct Setup</h3>
+            <p>Check an existing installation or set up the CLI in a Git project. Choose whether to add agent hooks and MCP.</p>
+            <a href="https://agensi.io/skills/memconstruct-setup">Get Setup on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>Check this checkout before changing any settings.</q>
+            <code>memc doctor</code>
+            <p>The CLI is on the path. The embedding worker is offline. Full-text search still works.</p>
+          </div>
+        </article>
+        <article id="recall">
+          <div>
+            <h3>MemConstruct Recall</h3>
+            <p>Find verified records for a task. Your agent checks examples against current code or tests and reports conflicting evidence.</p>
+            <a href="https://agensi.io/skills/memconstruct-recall">Get Recall on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>How do refunds round fractional cents?</q>
+            <code>memc recall checkout 'How do refunds round fractional cents?'</code>
+            <p>Record 1 says to round down to whole cents. The verified example gives 17 cents for 17.9 cents.</p>
+          </div>
+        </article>
+        <article id="learn">
+          <div>
+            <h3>MemConstruct Learn</h3>
+            <p>Submit a fact, a rule, or a failure cause with evidence. Review the proposed check before you run it.</p>
+            <a href="https://agensi.io/skills/memconstruct-learn">Get Learn on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>Save the refund rule with the boundary test.</q>
+            <code>memc check --example '17.9 cents yields 17 cents.' 1 -- python -m unittest test_refunds</code>
+            <p>The agent submitted candidate 1. The reviewer ran the test. It passed, so the rule became available for recall.</p>
+          </div>
+        </article>
+        <article id="onboard">
+          <div>
+            <h3>MemConstruct Onboard</h3>
+            <p>Clone or reuse a team project, check the CLI, and import a trusted JSONL export. You control the local review.</p>
+            <a href="https://agensi.io/skills/memconstruct-onboard">Get Onboard on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>Import the team’s refund rule into my checkout.</q>
+            <code>memc import-jsonl ../refunds.jsonl</code>
+            <p>The new repository imported one candidate and skipped zero duplicates. Run <code>memc review</code> to check it locally.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+    <section class="details" aria-labelledby="use">
+      <h2 id="use">Before you start</h2>
+      <div>
+        <details open>
+          <summary>What do I install?</summary>
+          <p>Agensi provides the agent instructions. Setup and Onboard can guide installation on macOS or Linux. Recall and Learn need the MemConstruct CLI or MCP server.</p>
+          <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md">Check installation requirements</a>
+        </details>
+        <details>
+          <summary>Where do my memories live?</summary>
+          <p>MemConstruct keeps a local SQLite store outside the worktree. Linked worktrees share it. A separate clone has its own store. Your agent can receive recalled content in its prompt.</p>
+          <a href="how-it-works.html">Explore retrieval and verification</a>
+        </details>
+        <details>
+          <summary>How do I share a rule?</summary>
+          <p>Review the content for sensitive information before you export it. Share selected records through Git or a JSONL file. Each teammate verifies imported claims locally.</p>
+          <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#share-selected-memories-with-a-teammate">Read the team sharing guide</a>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>MemConstruct · MIT license</span>
+    <a href="https://agensi.io/creators/oleksandr-kostiuk">Oleksandr Kostiuk on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+  </footer>
+  <script>
+    const examples = document.querySelectorAll('.showcase article');
+    const links = document.querySelectorAll('.showcase nav a');
+    function showSkill() {
+      const current = Array.from(links).find(link => link.hash === location.hash) || links[0];
+      links.forEach(link => {
+        if (link === current) {
+          link.setAttribute('aria-current', 'location');
+        } else {
+          link.removeAttribute('aria-current');
+        }
+      });
+      examples.forEach(example => { example.hidden = '#' + example.id !== current.hash; });
+      if (current.hash === location.hash) {
+        document.querySelector('.showcase').scrollIntoView({block: 'nearest'});
+      }
+    }
+    window.addEventListener('hashchange', showSkill);
+    showSkill();
+  </script>
+</body>
+</html>

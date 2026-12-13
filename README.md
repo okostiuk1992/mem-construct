@@ -1,11 +1,29 @@
 # MemConstruct
 
-MemConstruct: verified project memory for coding agents.
+**Verified project memory for coding agents.** MemConstruct keeps project rules, examples, and failure causes across tasks. An agent can propose a claim. Only a passing check or a person can confirm it for recall.
 
-The harness stores verified project knowledge across tasks. It classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
+[![Free skills on Agensi](https://img.shields.io/badge/Agensi-4_free_skills-0b6e63)](https://agensi.io/creators/oleksandr-kostiuk)
+[![Install from source](https://img.shields.io/badge/Install-from_source-132029)](docs/install.md)
+
+[Explore the examples](https://okostiuk1992.github.io/mem-construct/) · [Install from GitHub](docs/install.md) · [Share memories with a teammate](docs/usage.md#share-selected-memories-with-a-teammate)
+
+## Free skills on Agensi
+
+Choose a skill to get instructions for your coding agent. Setup and Onboard can guide installation on macOS or Linux. Recall and Learn need the MemConstruct CLI or MCP server.
+
+| Skill | Try this request |
+| --- | --- |
+| [Setup](https://agensi.io/skills/memconstruct-setup) | Check this repository and help me set up MemConstruct. |
+| [Recall](https://agensi.io/skills/memconstruct-recall) | Find the verified refund rule and compare it with the current tests. |
+| [Learn](https://agensi.io/skills/memconstruct-learn) | Submit the rounding rule with the boundary test result for review. |
+| [Onboard](https://agensi.io/skills/memconstruct-onboard) | Import our team’s JSONL export and guide me through local review. |
+
+## How it works
+
+MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
 For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
-[How MemConstruct works](docs/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](docs/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](docs/frozen-diff.html) shows what changed.
+[How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](https://okostiuk1992.github.io/mem-construct/frozen-diff.html) shows what changed.
 
 ## Install
 

@@ -112,9 +112,11 @@ def manage_skills(
         if action == "list":
             return states
         for key, state in states.items():
-            if state in ("modified", "unmanaged") or (
-                action == "install" and state == "outdated"
-            ):
+            if action == "install" and state == "outdated":
+                raise ValueError(
+                    f"{key} is outdated. Run memc skills update --agent {agent} first."
+                )
+            if state in ("modified", "unmanaged"):
                 raise ValueError(f"{key} is {state}. Review it before changing skills.")
         for key, state in states.items():
             if (action, state) in {("install", "absent"), ("update", "outdated")}:

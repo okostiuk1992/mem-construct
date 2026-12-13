@@ -43,7 +43,6 @@ Run `memc init` in a terminal in your own repository.
    Leave out secrets. Press Enter at the fact prompt to skip this step.
 3. Check the evidence. Answer `y` only if it confirms the fact. Describe what you checked.
    Without confirmation and proof, the candidate stays out of recall. Run `memc review` to verify it later.
-
 4. If you selected an agent, answer `y` to install all six bundled skills. Press Enter to skip installation.
 
 If the project already has a verified memory, the wizard skips steps 2 and 3.
@@ -74,6 +73,8 @@ Review the changes before committing them. Restart the agent to load the skills.
 
 The installer refuses to overwrite modified or unmanaged directories. Move your custom copy outside the destination before reinstalling.
 Use `memc skills list` after an interrupted operation. If the installer reports a backup, inspect it before restoring the directory to the displayed destination.
+Check for hidden `.mem-construct-*` directories inside the skills folder after an interruption.
+Keep these temporary directories out of Git. Recover any needed files before removing them.
 Repeat the command to finish any remaining skills.
 
 ### Preview memory changes through MCP

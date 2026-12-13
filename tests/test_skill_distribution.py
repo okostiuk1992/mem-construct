@@ -24,7 +24,7 @@ class DistributionTests(ProjectFixture):
         )
         self.assertEqual(run.returncode, 1 if error else 0, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
-        return run.stdout
+        return run.stderr if error else run.stdout
 
     def test_bundle_lifecycle(self) -> None:
         directory = self.root / ".agents/skills"
@@ -51,6 +51,8 @@ class DistributionTests(ProjectFixture):
         guide = folder / "SKILL.md"
         stamp = {"SKILL.md": hashlib.sha256(guide.read_bytes()).hexdigest()}
         (folder / ".memc-sha256").write_text(json.dumps(stamp))
+        failure = self.command("skills", "install", "--all", error=True)
+        self.assertIn("memc skills update", failure)
         extra = folder / "local.md"
         extra.write_text("custom")
         self.command("skills", "update", error=True)

@@ -652,7 +652,7 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 if agent:
                     folder = skill_directory(agent)
                     print(
-                        f"\n3. Install six bundled skills in {folder} for this worktree."
+                        f"\n4. Install six bundled skills in {folder} for this worktree."
                     )
                     print("Git can track these files. You can also install them later.")
                     try:

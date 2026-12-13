@@ -6,7 +6,6 @@ description: Guide a developer through joining a project with shared MemConstruc
 # Join a team project with MemConstruct
 
 Use a local shell on macOS or Linux. Resume at the first incomplete step.
-Keep the team project separate from the MemConstruct source checkout.
 Use absolute paths for shell variables. Set them again in each new shell.
 
 ## 1. Identify the team project
@@ -28,13 +27,11 @@ Linked worktrees share a store. A separate clone has its own store.
 Use `command -v memc` to locate an existing CLI.
 Set `memc_path` to its absolute executable path.
 If `"$memc_path" import-jsonl --help` succeeds, skip installation.
-If necessary, obtain a team-approved [MemConstruct checkout](https://github.com/okostiuk1992/mem-construct) that includes JSONL support.
-Check authorization before cloning or installing dependencies.
-Use Git, Make, Poetry 2.5.1 and Python 3.15.2 with SQLite FTS5 and extension loading.
-On macOS, use Homebrew Python.
-
-Run `make setup` in the MemConstruct checkout.
-Set `memc_path` to the absolute path of that checkout's `.venv/bin/memc`.
+If the existing CLI lacks JSONL support, request an approved upgrade before continuing.
+If the CLI is missing, check authorization before installation.
+Use Python 3.11 or later with SQLite FTS5 and extension loading.
+Install the CLI from PyPI with `uv tool install mem-construct` or `pipx install mem-construct`.
+Set `memc_path` to the absolute path from `command -v memc` or the package manager.
 Check `"$memc_path" import-jsonl --help` after installation. Stop if the command is unavailable.
 
 Return to the team project. Run `"$memc_path" --project "$project" doctor`.

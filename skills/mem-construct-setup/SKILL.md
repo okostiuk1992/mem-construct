@@ -6,7 +6,6 @@ description: Set up or diagnose MemConstruct project memory in a local Git repos
 # Set up MemConstruct
 
 Use a local shell on macOS or Linux. Identify the target repository with `git rev-parse --show-toplevel`.
-Keep the MemConstruct checkout separate from the target project.
 Linked worktrees share a memory store and settings.
 
 ## Check the local installation
@@ -17,29 +16,25 @@ Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the targe
 For diagnosis alone, report the findings or the missing CLI. Stop before cloning, installing, or changing configuration.
 Reuse a working installation.
 
-Check the user's authorization before cloning, installing dependencies, or downloading the model.
-If the CLI is missing, use an existing [MemConstruct checkout](https://github.com/okostiuk1992/mem-construct) or clone it into a new directory.
-The source build requires Git, Make, Poetry 2.5.1 and Python 3.15.2 with SQLite FTS5 and extension loading.
-On macOS, use Homebrew Python.
+## Install from PyPI
 
-Run these commands in the MemConstruct checkout for a fresh installation.
+If the CLI is missing, check authorization before installation.
+Use Python 3.11 or later with SQLite FTS5 and extension loading.
+For full-text search, run `uv tool install mem-construct`. If you use pipx, run `pipx install mem-construct` instead.
+For a new installation with vector search, use `uv tool install 'mem-construct[embeddings]'` or `pipx install 'mem-construct[embeddings]'`.
+Check `memc --version` after installation. If necessary, use the absolute path that the package manager reports.
 
-```sh
-make setup EXTRAS=embeddings &&
-poetry run mem-construct download-model
-```
-
-Reuse an existing healthy worker.
-Otherwise, run `poetry run mem-construct worker` in a separate persistent terminal in the MemConstruct checkout.
-The worker runs in the foreground. Keep it out of the shell that runs the setup commands.
+Skip the worker for full-text search. For vector search, reuse a healthy worker.
+If you need a new worker, check authorization before downloading the model.
+Run `memc download-model` with the embeddings extra installed.
+Start `memc worker` in a separate persistent terminal. The worker runs in the foreground.
 If no persistent terminal is available, ask the user to start the worker in a separate terminal.
 
-Use the absolute path to the checkout's `.venv/bin/memc` when `memc` is outside the shell's search path.
 Run subsequent commands in the target repository.
 
 ## Choose the integration
 
-For CLI access alone, run `memc doctor`. Skip agent configuration.
+For CLI access alone, run `memc init`. Check the result with `memc doctor`. Skip agent configuration.
 Agents with local shell access can use `memc start`, `memc recall`, and `memc submit` directly.
 
 For automatic memory, select only the requested agent.
@@ -49,7 +44,7 @@ For example, this command installs Codex integration only in the current worktre
 It skips shared Git reminder hooks.
 
 ```sh
-memc install --agent codex --no-git-hooks
+memc init --agent codex
 memc doctor
 ```
 

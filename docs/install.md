@@ -254,9 +254,9 @@ For separate submissions, follow the [Agensi creator guide](https://www.agensi.i
 
 | Archive | Purpose | Requirements |
 |---|---|---|
-| `mem-construct-setup.zip` | Install or diagnose project memory. | Local shell access and the build requirements above. |
+| `mem-construct-setup.zip` | Install or diagnose project memory. | Local shell access, Git, and the [quick install](#quick-install) requirements for a new installation. |
 | `mem-construct-recall.zip` | Retrieve verified project knowledge. | The local CLI or the project's MCP server with a current task ID. |
 | `mem-construct-learn.zip` | Submit a candidate for review. | The local CLI or the project's MCP server with a current task ID. |
-| `mem-construct-onboard.zip` | Clone or reuse a team project, install the CLI, and review shared memories. | A local shell, Git, a team repository, and a [JSONL export](usage.md#share-selected-memories-with-a-teammate). Without a compatible CLI, you also need the build requirements above. |
+| `mem-construct-onboard.zip` | Clone or reuse a team project, install the CLI, and review shared memories. | A local shell, Git, a team repository, and a [JSONL export](usage.md#share-selected-memories-with-a-teammate). For a new CLI installation, see [Quick install](#quick-install). |
 
 The archives contain instructions only. Installing a skill does not install MemConstruct or enable automatic hooks.

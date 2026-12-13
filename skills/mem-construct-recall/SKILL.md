@@ -29,7 +29,9 @@ memc recall "$task" 'How do refunds round fractional cents?'
 Replace the example text with the actual task and query.
 For an existing task, use its ID directly with `memc recall`. Add `--stuck` when blocked.
 Keep the printed task ID for retries and later submissions.
-If neither interface works, report the failure and refer to the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md).
+If neither interface works, report the failure.
+If the CLI is missing, suggest `uv tool install mem-construct` or `pipx install mem-construct` from PyPI.
+Do not install software without authorization. See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install).
 
 ## Use the results
 

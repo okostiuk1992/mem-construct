@@ -1,5 +1,6 @@
 """Hold the SQLite schema of the memory store, and read a store without opening it."""
 
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -584,3 +585,52 @@ def session_tasks(folder: Path, sessions: set[str]) -> dict[str, list[str]]:
             if key in sessions and task not in result.setdefault(key, []):
                 result[key].append(task)
         return result
+
+
+class TaskMemory(TypedDict):
+    delivered: list[int]
+    created: list[int]
+    verified: list[int]
+    candidates: list[int]
+    verdict: str
+
+
+def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
+    """Read counts from the events and the current state of each memory."""
+    result = {
+        task: TaskMemory(
+            delivered=[], created=[], verified=[], candidates=[], verdict="unjudged"
+        )
+        for task in tasks
+    }
+    if not tasks:
+        return result
+    args = (json.dumps(sorted(tasks)),)
+    with closing(
+        sqlite3.connect(
+            (folder / STORE_FILE).as_uri() + "?mode=ro", uri=True, timeout=1
+        )
+    ) as db:
+        db.execute("BEGIN")
+        for task, mid in db.execute(
+            """SELECT DISTINCT e.task,j.value FROM events e,json_each(e.records) j
+          WHERE e.task IN (SELECT value FROM json_each(?)) ORDER BY e.task,j.value""",
+            args,
+        ):
+            result[task]["delivered"].append(mid)
+        for task, mid, status in db.execute(
+            """SELECT task,id,status FROM memories
+          WHERE task IN (SELECT value FROM json_each(?)) ORDER BY id""",
+            args,
+        ):
+            result[task]["created"].append(mid)
+            if status == "active":
+                result[task]["verified"].append(mid)
+            elif status == "candidate":
+                result[task]["candidates"].append(mid)
+        for task, success in db.execute(
+            "SELECT task,success FROM outcomes WHERE task IN (SELECT value FROM json_each(?))",
+            args,
+        ):
+            result[task]["verdict"] = "pass" if success else "fail"
+    return result

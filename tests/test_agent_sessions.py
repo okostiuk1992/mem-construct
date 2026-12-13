@@ -60,3 +60,24 @@ class CompanionTests(ProjectFixture):
             launch.assert_called_once_with(
                 self.link.url + "#/" + self.digest + "/tasks?task=old"
             )
+
+    def test_indicators(self) -> None:
+        self.record("Round the charge.", "r")
+        self.s.submit("old", "A separate memory.", "Evidence.", ["s"])
+        self.s.record_host_turn("new", "sid", "two", None, agent="codex")
+        self.s.recall("new", "charge", "first")
+        self.s.outcome("new", True, "The tests passed.")
+        project = self.link.exchange(self.request)["projects"][self.digest]
+        self.assertEqual(
+            project["indicators"]["codex:sid"],
+            dict(
+                delivered=1,
+                created=2,
+                verified=1,
+                candidates=1,
+                passed=1,
+                failed=0,
+                unjudged=1,
+            ),
+        )
+        self.assertNotIn("Round the charge", json.dumps(project))

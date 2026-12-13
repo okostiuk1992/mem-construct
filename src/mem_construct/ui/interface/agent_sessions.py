@@ -16,7 +16,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
 
-from mem_construct.memory.infrastructure.database import session_tasks
+from mem_construct.memory.infrastructure.database import (
+    session_tasks,
+    task_memory,
+    TaskMemory,
+)
 from mem_construct.ui.infrastructure.projects import describe_project
 from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 
@@ -47,6 +51,28 @@ def group_sessions(rows: object) -> dict[str, dict[str, Session]]:
             raise ValueError("Invalid session ID.")
         groups.setdefault(digest, {})[key] = Session(key=key)
     return groups
+
+
+class Indicators(TypedDict):
+    delivered: int
+    created: int
+    verified: int
+    candidates: int
+    passed: int
+    failed: int
+    unjudged: int
+
+
+def indicators(tasks: list[TaskMemory]) -> Indicators:
+    return Indicators(
+        delivered=len({mid for task in tasks for mid in task["delivered"]}),
+        created=sum(len(task["created"]) for task in tasks),
+        verified=sum(len(task["verified"]) for task in tasks),
+        candidates=sum(len(task["candidates"]) for task in tasks),
+        passed=sum(task["verdict"] == "pass" for task in tasks),
+        failed=sum(task["verdict"] == "fail" for task in tasks),
+        unjudged=sum(task["verdict"] == "unjudged" for task in tasks),
+    )
 
 
 class Companion:
@@ -86,6 +112,9 @@ class Companion:
                 continue
             try:
                 tasks = session_tasks(folder, set(rows))
+                memory = task_memory(
+                    folder, {t for group in tasks.values() for t in group}
+                )
             except sqlite3.Error as exc:
                 LOG.warning("Cannot match sessions for %s: %s", digest, exc)
                 continue
@@ -98,6 +127,11 @@ class Companion:
                 "tasks": tasks,
                 "sessions": rows,
                 "links": links,
+                "indicators": {
+                    key: indicators([memory[t] for t in group])
+                    for key, group in tasks.items()
+                },
+                "verdicts": {t: value["verdict"] for t, value in memory.items()},
                 "overview": target(digest + "/overview"),
             }
         self.routes = routes

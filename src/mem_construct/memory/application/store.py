@@ -51,6 +51,7 @@ from mem_construct.memory.application.store_verdicts import VerdictStore
 # up to three records. It keeps the records within FIRST_LOOKUP_MARGIN of the first one.
 # frozen-config.json records the evidence.
 FIRST_LOOKUP_ACTION = "recall3"
+SAVED_QUERY_MAX_CHARS = 2000
 
 
 FIRST_LOOKUP_MARGIN = float(FIXED_SETTINGS[FIRST_LOOKUP_MARGIN_SETTING])
@@ -737,7 +738,7 @@ class Store(VerdictStore):
                 "task": task,
                 "event": event,
                 "action": action,
-                "query": query[:2000],
+                "query": query[:SAVED_QUERY_MAX_CHARS],
                 "scopes": scopes,
                 "records": records,
                 "mode": mode,

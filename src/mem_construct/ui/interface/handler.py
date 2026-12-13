@@ -24,6 +24,7 @@ from mem_construct.workspace.infrastructure.project import git
 from mem_construct.ui.interface.sharing import sharing_request
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
 from mem_construct.memory.application.checks import accept_check
+from mem_construct.memory.interface.review import catalog_sample
 from mem_construct.memory.domain.records import (
     KINDS,
     STATUSES,
@@ -42,6 +43,7 @@ from mem_construct.agents.application.summarize_task import (
 )
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
+    analyze_domain_skew,
     propose_new_domain,
     suggest_record_domains,
     suggest_task_domains,
@@ -347,6 +349,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.propose_new_domain(digest, self.body())
             )
+        if parts == ["catalog", "domains", "analyze"] and method == "POST":
+            self.body()
+            return self.send_json(HTTPStatus.OK, self.analyze_domain_skew(digest))
+        if parts == ["catalog", "domains", "background"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.mark_domain_background(digest, self.body())
+            )
         if parts == ["tasks", "domains"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.confirm_task_domains(digest, self.body())
@@ -570,6 +579,7 @@ class Handler(BaseHTTPRequestHandler):
                     "id": key,
                     "name": node.get("name") or key,
                     "parent": node.get("parent"),
+                    "background": node.get("background", False),
                 }
                 for key, node in sorted(store.nodes.items())
             ]
@@ -610,6 +620,27 @@ class Handler(BaseHTTPRequestHandler):
                 judge, evidence, nodes, from_record=record is not None
             )
         }
+
+    def analyze_domain_skew(self, digest: str) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            sample = catalog_sample(store)
+            nodes = store.nodes
+            version = store.current_catalog_version()
+            judge = judge_agent_setting()
+        return {
+            "version": version,
+            **analyze_domain_skew(judge, nodes, sample["labels"], sample["prompts"]),
+        }
+
+    def mark_domain_background(self, digest: str, body: dict) -> dict[str, str]:
+        # Existing catalog IDs can exceed the limit for new domains.
+        domain = text_value(body, "id", BODY_MAX_BYTES)
+        version = text_value(body, "version", 128)
+        if not domain or not version:
+            raise ValueError("Supply the domain ID and the catalog version.")
+        with self.server.open_store(digest, vectors=False) as store:
+            store.mark_domain_background(domain, version)
+        return {"id": domain}
 
     def confirm_task_domains(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

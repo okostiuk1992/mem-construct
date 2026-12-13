@@ -23,13 +23,14 @@ from mem_construct.agents.application.suggest_task_domains import (
 )
 from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.agents.infrastructure.judge import EVIDENCE_MAX_CHARS
+from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.workspace.infrastructure.project import (
     PROJECT_FILE,
     STORE_FILE,
     read_project,
     store_folder,
 )
-from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.ui.infrastructure.projects import describe_project, list_projects
 from mem_construct.ui.interface import server as server_module
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
@@ -620,6 +621,167 @@ class HandlerTests(ProjectFixture):
         ):
             task = self.api("POST", "tasks/domains/suggest", {"task": "old"}).json()
             self.assertEqual(task["suggestions"], [background])
+
+    def test_domain_skew_uses_catalog_matches_and_waits_for_approval(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        catalog["domains"].append({"id": "app", "name": "App", "background": True})
+        catalog["shared_modules"] = ["helpers"]
+        path.write_text(json.dumps(catalog))
+        original = path.read_bytes()
+        self.s.record_host_turn("old", "session", "turn", None)
+        self.s.recall("old", "Private prompt about shipping and billing.", "turn")
+        memory = self.record("Private claim about shipping and refunds.", "s")
+        self.candidate("App shipping and billing.")
+        self.candidate("App shipping.")
+        self.candidate("Refunds only.")
+        self.candidate("No match. @domain(removed)")
+        archived = self.candidate("Shipping and billing in the past.")
+        self.s.edit(archived, "forget")
+
+        suggestion = {"id": "s", "reason": "Shipping spans multiple features."}
+        replies = [suggestion, suggestion]
+        for key in ("removed", "app", "r", "project", "unknown"):
+            replies.append({"id": key, "reason": "Invalid suggestion."})
+        with self.summary_domains(replies) as agent:
+            response = self.api("POST", "catalog/domains/analyze", {})
+        self.assertEqual(response.status, 200, response.body)
+        report = response.json()
+        self.assertEqual(report["labeled"], 5)
+        self.assertEqual(len(report["suggestions"]), 1)
+        proposed = report["suggestions"][0]
+        impact = proposed.pop("impact")
+        self.assertEqual(
+            proposed, {**suggestion, "name": "Shipping", "matched": 4, "shared": 3}
+        )
+        self.assertEqual(impact["tasks"], 1)
+        self.assertEqual(impact["current"]["average_domains"], 2)
+        self.assertEqual(impact["background"]["average_domains"], 1)
+        prompt = agent.call_args.args[1]
+        self.assertNotIn("Private", prompt)
+        counts = json.loads(prompt.split("Candidate counts:\n")[1])
+        self.assertEqual(counts["s"], {"matched": 4, "shared": 3, "partners": 2})
+        self.assertEqual(path.read_bytes(), original)
+
+        approval = {"id": "s", "version": report["version"]}
+        for _ in range(2):
+            self.assertEqual(
+                self.api("POST", "catalog/domains/background", approval).status, 200
+            )
+        catalog["domains"][2]["background"] = True
+        self.assertEqual(json.loads(path.read_text()), catalog)
+        self.assertEqual(json.loads(self.s.inspect(memory)["scopes"]), ["s"])
+        for text, expected in (("Shipping and billing", ["b"]), ("Shipping", ["s"])):
+            preview = self.api("POST", "recall-preview", {"prompt": text}).json()
+            self.assertEqual(preview["scopes"], expected)
+        with self.summary_domains() as agent:
+            response = self.api("POST", "catalog/domains/analyze", {})
+            self.assertEqual(response.json()["suggestions"], [])
+            agent.assert_not_called()
+
+    def test_domain_skew_replays_each_change_independently(self) -> None:
+        self.addCleanup(self.s.close)
+        original = self.s.catalog_path().read_bytes()
+        self.s.create_domain("removed", "Legacy")
+        prompts = [
+            "Shipping and billing.",
+            "Billing and shipping again.",
+            "Shipping alone.",
+            "Shipping work in refund.py.",
+            "@domain(s) Shipping and billing.",
+            "Unrelated work.",
+            "@domain(removed) Old work.",
+            "Shipping and billing. " + "x" * SAVED_QUERY_MAX_CHARS + " @domain(s)",
+        ]
+        for index, prompt in enumerate(prompts):
+            task = f"task-{index}"
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, task, "turn", None)
+            self.s.recall(task, prompt, "turn")
+        self.s.catalog_path().write_bytes(original)
+        history = self.s.trace_tables()
+        suggestions = [
+            {"id": key, "reason": "This domain often matches other features."}
+            for key in ("s", "b")
+        ]
+        with self.summary_domains(suggestions) as agent:
+            response = self.api("POST", "catalog/domains/analyze", {})
+        self.assertEqual(response.status, 200, response.body)
+        agent.assert_called_once()
+        self.assertNotIn("refund.py", agent.call_args.args[1])
+        self.assertNotIn("refund.py", response.body.decode())
+        shipping, billing = response.json()["suggestions"]
+        impact = shipping["impact"]
+        self.assertEqual(impact["tasks"], 6)
+        self.assertEqual(impact["skipped"], 2)
+        self.assertEqual(impact["changed"], 3)
+        self.assertEqual(impact["lost"], 0)
+        self.assertEqual(impact["current"]["matching_tasks"], 5)
+        self.assertEqual(impact["current"]["average_domains"], 7 / 6)
+        self.assertEqual(impact["background"]["matching_tasks"], 2)
+        self.assertEqual(impact["background"]["average_domains"], 5 / 6)
+        self.assertEqual(impact["background"]["unmatched_tasks"], 1)
+        self.assertEqual(billing["impact"]["current"]["matching_tasks"], 2)
+        self.assertEqual(billing["impact"]["background"]["matching_tasks"], 0)
+        self.assertEqual(billing["impact"]["changed"], 2)
+        self.assertEqual(self.s.catalog_path().read_bytes(), original)
+        self.assertEqual(self.s.trace_tables(), history)
+
+    def test_domain_skew_accepts_existing_ids_beyond_the_creation_limit(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        domain = "x" * (DOMAIN_FIELD_LIMITS["id"] + 1)
+        catalog["domains"].append({"id": domain, "name": "Extension"})
+        path.write_text(json.dumps(catalog))
+        for index in range(5):
+            self.candidate(f"Extension billing rule {index}.")
+        suggestion = {"id": domain, "reason": "The extension is a shared platform."}
+        with self.summary_domains([suggestion]):
+            report = self.api("POST", "catalog/domains/analyze", {}).json()
+        proposal = report["suggestions"][0]
+        self.assertEqual(proposal["impact"]["tasks"], 0)
+        self.assertIsNone(proposal["impact"]["current"]["average_domains"])
+        selected = proposal["id"]
+        approval = {"id": selected, "version": report["version"]}
+        response = self.api("POST", "catalog/domains/background", approval)
+        self.assertEqual(response.status, 200, response.body)
+        self.assertTrue(json.loads(path.read_text())["domains"][-1]["background"])
+
+    def test_domain_skew_skips_weak_evidence_and_rejects_stale_changes(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        analyze = "catalog/domains/analyze"
+        apply = "catalog/domains/background"
+        with self.summary_domains() as agent:
+            for index in range(4):
+                self.candidate(f"Shipping and billing rule {index}.")
+            self.assertEqual(self.api("POST", analyze, {}).json()["suggestions"], [])
+            agent.assert_not_called()
+            self.candidate("Refunds only.")
+            agent.side_effect = RuntimeError("The judge did not start.")
+            self.assertEqual(self.api("POST", analyze, {}).status, 500)
+            agent.side_effect = None
+            report = self.api("POST", analyze, {}).json()
+            self.assertEqual(report["suggestions"], [])
+
+        approval = {"id": "s", "version": report["version"]}
+        edited = json.loads(path.read_text())
+        edited["domains"].append({"id": "extra", "name": "Extra"})
+
+        def edit_during_format(root: Path, path: Path, text: str, command: str) -> str:
+            path.write_text(json.dumps(edited))
+            return text
+
+        with patch(
+            "mem_construct.memory.application.store_catalog.format_catalog",
+            side_effect=edit_during_format,
+        ):
+            self.assertEqual(self.api("POST", apply, approval).status, 400)
+        for body in (approval, {"id": "s"}, {**approval, "id": "missing"}):
+            self.assertEqual(self.api("POST", apply, body).status, 400)
+        self.assertEqual(json.loads(path.read_text()), edited)
 
     def test_large_catalog_preserves_ids_in_task_and_record_proposals(self) -> None:
         record = self.candidate()

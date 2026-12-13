@@ -74,15 +74,42 @@ class CatalogStore(StoreConnection):
                     return entry
                 raise ValueError(f"The domain ID {domain} already exists.")
             data["domains"].append(entry)
-            nodes = checked_catalog(data)
-            text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-            text = format_catalog(self.root, path, text, catalog_formatter_setting())
-            with catalog_write_lock(self.folder):
-                if catalog_text(path) != previous:
-                    continue
-                atomic(path.resolve(), text)
-                self.nodes = nodes
+            if self._save_catalog(path, previous, data):
                 return entry
+
+    def mark_domain_background(self, domain: str, expected_version: str) -> None:
+        """Apply one reviewed change to the catalog that the judge analyzed."""
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        changed = "The catalog changed. Analyze domain skew again."
+        if previous is None:
+            raise ValueError(changed)
+        data = json.loads(previous)
+        nodes = checked_catalog(data)
+        if domain not in nodes:
+            raise ValueError("Select an existing catalog domain.")
+        if nodes[domain].get("background"):
+            self.nodes = nodes
+            return
+        if catalog_version(nodes) != expected_version:
+            raise ValueError(changed)
+        nodes[domain]["background"] = True
+        if not self._save_catalog(path, previous, data):
+            raise ValueError(changed)
+
+    def _save_catalog(
+        self, path: Path, previous: str | None, data: dict[str, Any]
+    ) -> bool:
+        """Format outside the lock. Save only if the file still matches the input."""
+        nodes = checked_catalog(data)
+        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+        text = format_catalog(self.root, path, text, catalog_formatter_setting())
+        with catalog_write_lock(self.folder):
+            if catalog_text(path) != previous:
+                return False
+            atomic(path.resolve(), text)
+            self.nodes = nodes
+            return True
 
     def confirm_task_domains(self, task: str, domains: list[str]) -> list[str]:
         """Save the user's classification independently of lookup labels.

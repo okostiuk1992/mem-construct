@@ -327,6 +327,22 @@ Resolve conflicts and confirm retractions in the UI before you retry a blocked i
 
 ## Maintain the catalog
 
+On **Metrics**, select **Analyze skew** beside **Active memories by domain**.
+The heat map counts saved assignments. The analysis checks which domains the current catalog matches together.
+It uses the first prompt from up to 50 recent hook tasks and the claims of active and candidate memories.
+The analysis uses the same sample for all date filters.
+
+Analysis needs at least five matching texts. A domain must match alongside another foreground domain at least twice.
+The judge receives catalog details and aggregate counts. Prompts and claims stay local.
+For each suggestion, MemConstruct replays the recent task prompts with only that domain set to background.
+The table compares the current and proposed matches. The average includes tasks with no matching domain.
+The replay honors explicit domain tags and excludes memory claims.
+It skips prompts with invalid tags or saved text that reaches the 2,000-character limit.
+The table reports the number of skipped prompts.
+
+Review each reason. To accept a suggestion, select **Mark as background**. Confirm the catalog change.
+Future prompts match that domain automatically only when no specific domain matches. Memories keep their saved domains.
+
 ```mermaid
 flowchart LR
     R["Reminder line"] --> A{"What waits?"}

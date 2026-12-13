@@ -4229,6 +4229,84 @@ function chartCounts(events, keys) {
   return [...counts].sort((a,b) => b[1] - a[1]);
 }
 
+function domainImpact(name, { tasks, skipped, current, background, changed, lost }) {
+  const skippedNote = skipped
+    ? h("p", { class: "muted" }, `The replay skipped ${counted(skipped, "prompt", "prompts")} with invalid tags or potentially incomplete text.`)
+    : null;
+  if (!tasks) {
+    return skippedNote || h("p", { class: "muted" }, "No recent task prompts are available for this comparison.");
+  }
+  const row = (label, value) => h("tr", {}, h("th", { scope: "row" }, label),
+    h("td", { class: "n" }, value(current)), h("td", { class: "n" }, value(background)));
+  const changes = changed
+    ? `${counted(changed, "task", "tasks")} would change domains. `
+      + (lost ? `${counted(lost, "task", "tasks")} would lose all matches.` : "No task would lose all matches.")
+    : "Every task would keep its current domains.";
+  return h("div", { class: "domain-impact" },
+    h("table", {},
+      h("caption", { class: "visually-hidden" }, `Effect of marking ${name} as background`),
+      h("thead", {}, h("tr", {}, ["Recent tasks", "Current", "Background"].map(label => h("th", { scope: "col" }, label)))),
+      h("tbody", {},
+        row("Tasks matching this domain", entry => `${entry.matching_tasks} / ${tasks}`),
+        row("Average domains per task", entry => entry.average_domains.toFixed(2)),
+        row("Tasks without a domain", entry => entry.unmatched_tasks))),
+    h("p", {}, changes), skippedNote);
+}
+
+function domainSkew(digest) {
+  const judge = state.judge;
+  const results = h("div", { class: "results", role: "status" });
+  const analyze = h("button", { type: "button", id: "analyze-skew",
+    title: `${judge} receives catalog details and counts of domain matches.` }, `Analyze skew with ${judge}`);
+  const close = h("button", { type: "button", onclick: () => {
+    results.replaceChildren();
+    analyze.focus();
+  } }, "Dismiss");
+
+  function proposal({ id, name, matched, shared, reason, impact }, { labeled, version }) {
+    const apply = h("button", { type: "button", "aria-label": `Mark as background — ${name}` }, "Mark as background");
+    apply.onclick = () => act(apply, async () => {
+      if (!window.confirm(`Mark ${name} (${id}) as background in the project catalog?\n\n`
+        + "Future prompts will match it automatically only when no specific domain matches. Memories keep their saved domains.")) {
+        return;
+      }
+      await projectApi("catalog/domains/background", { body: { id, version } }, digest);
+      if (state.digest !== digest) { return; }
+      state.catalog = null;
+      if (!results.isConnected || state.view !== "metrics") { return; }
+      await render("#analyze-skew");
+      say(`${name} is now a background domain.`);
+    });
+    return h("div", { class: "result" },
+      h("div", { class: "grid2" },
+        h("section", { class: "domain-reason" },
+          h("div", { class: "actions" }, h("h3", {}, name), h("code", {}, id)),
+          h("p", {}, reason),
+          h("p", { class: "muted" }, `This domain matched ${matched} of ${labeled} texts (${percent(matched / labeled)}). `
+            + `Other domains also matched ${shared} of them.`)),
+        domainImpact(name, impact)),
+      h("div", { class: "actions" }, apply));
+  }
+
+  analyze.onclick = () => act(analyze, async () => {
+    results.replaceChildren(h("div", { class: "actions" }, spinner(), `${judge} is checking domain usage…`));
+    try {
+      const report = await projectApi("catalog/domains/analyze", { body: {} }, digest);
+      results.replaceChildren(
+        h("div", { class: "actions" }, h("strong", {}, report.message), close),
+        h("p", { class: "muted" }, `The catalog matched ${report.labeled} recent task prompts and memory claims.`),
+        ...report.suggestions.map(item => proposal(item, report)));
+    } catch (error) {
+      results.replaceChildren(h("div", { class: "actions" }, h("p", {}, error.message), close));
+    }
+  });
+  return [
+    h("div", { class: "card-head" }, h("h2", {}, "Active memories by domain"), analyze),
+    h("p", { class: "muted" }, "Each memory counts in every assigned domain. Stronger colors indicate more memories."),
+    results,
+  ];
+}
+
 function metricCharts(events, memories, days, catalog) {
   const digest = state.digest;
   const href = filters => "#/" + digest + "/activity?" + new URLSearchParams({ days, ...filters });
@@ -4277,6 +4355,7 @@ function metricCharts(events, memories, days, catalog) {
       h("p", { class: "muted" }, "No matching lookups."));
   }
   const coverage = new Map(catalog.domains.map(d => [d.id, 0]));
+  const background = new Set(catalog.domains.filter(d => d.background).map(d => d.id));
   for (const item of memories.filter(r => r.status === "active")) {
     for (const id of domains(item)) coverage.set(id, (coverage.get(id) || 0) + 1);
   }
@@ -4290,17 +4369,17 @@ function metricCharts(events, memories, days, catalog) {
       bars("Most recalled memories", chartCounts(lookups, e => e.ids).slice(0, 5), id => "#" + id + " · " + (titles.get(id) || "Memory"),
         memory => ({ memory, action: "delivery" })),
       bars("Lookups by agent", chartCounts(lookups, e => [e.agent]), agent => agent, agent => ({ agent, series: "Lookups" }))),
-    h("h2", {}, "Active memories by domain"),
-    h("p", { class: "muted" }, "Current counts include each memory in every assigned domain. Stronger colors indicate more memories."),
+    domainSkew(digest),
     h("div", { class: "heat-map" }, [...coverage].map(([id, count]) =>
       h("a", { class: "heat-" + (count === 0 ? 0 : count < 3 ? 1 : count < 10 ? 2 : 3),
-        href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, domainName(id), h("strong", {}, String(count))))));
+        href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) },
+      h("span", {}, domainName(id), background.has(id) && h("small", {}, "Background")), h("strong", {}, String(count))))));
 }
 
 async function metricsView() {
   const days = reportRange();
   const [data, memories, agentTasks, catalog] = await Promise.all([projectApi("metrics" + (days ? "?days=" + days : "")),
-    projectApi("records?visibility=all"), projectApi("tasks"), loadCatalog()]);
+    projectApi("records?visibility=all"), projectApi("tasks"), loadCatalog(true)]);
   const r = data.report;
   const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
   const activity = data.activity.filter(entry => inRange(entry.created, days));

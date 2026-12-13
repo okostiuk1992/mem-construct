@@ -183,25 +183,37 @@ class CatalogScopeProblems(TypedDict):
     background_scoped_records: list[BackgroundScopedRecord]
 
 
-def catalog_scope_problems(
-    store: Store, recent: int = RECENT_TASKS
-) -> CatalogScopeProblems:
-    """Find broad domains, and records that keep a background scope beside another.
+class CatalogSample(TypedDict):
+    prompts: list[str]
+    labels: list[list[str]]
+    stored: list[tuple[int, list[str]]]
 
-    The recent task prompts and the texts of the records show how the catalog labels
-    the work of the project.
-    """
+
+def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
+    """Compare current catalog matches on prompts and claims with saved record scopes."""
     # A reminder runs in Git hooks, so read the records without their delivery counts.
     records = [
         r for r in store.record_summaries() if r["status"] in VERIFIABLE_STATUSES
     ]
-    texts = [*store.recent_prompts(recent), *(r["text"] for r in records)]
-    stored = [(int(r["id"]), list(json.loads(r["scopes"]))) for r in records]
+    prompts = store.recent_prompts(recent)
+    texts = [*prompts, *(r["text"] for r in records)]
     return {
-        "broad_domains": broad_domains(
-            store.nodes, (catalog_labels(store, text) for text in texts)
+        "prompts": prompts,
+        "labels": [catalog_labels(store, text) for text in texts],
+        "stored": [(int(r["id"]), list(json.loads(r["scopes"]))) for r in records],
+    }
+
+
+def catalog_scope_problems(
+    store: Store, recent: int = RECENT_TASKS
+) -> CatalogScopeProblems:
+    """Find broad domains and records that keep a background scope beside another."""
+    sample = catalog_sample(store, recent)
+    return {
+        "broad_domains": broad_domains(store.nodes, sample["labels"]),
+        "background_scoped_records": background_scoped_records(
+            store.nodes, sample["stored"]
         ),
-        "background_scoped_records": background_scoped_records(store.nodes, stored),
     }
 
 

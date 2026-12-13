@@ -863,6 +863,13 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .heat-map { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(150px,100%),1fr)); gap: 6px; }
 .heat-map a { padding: 12px; border: 1px solid var(--rule); border-radius: 7px; color: var(--ink); text-decoration: none; display: flex; justify-content: space-between; gap: 6px; overflow-wrap: anywhere; }
 .heat-map a:hover { text-decoration: underline; }
+.heat-map strong { flex: none; font-variant-numeric: tabular-nums; }
+.heat-map small { display: block; font-weight: 500; }
+.domain-reason, .domain-impact { display: grid; align-content: start; gap: 8px; }
+.domain-impact { min-width: 0; overflow-x: auto; }
+.domain-impact th, .domain-impact td { padding: 6px; text-align: right; }
+.domain-impact th:first-child { text-align: left; white-space: normal; }
+.domain-impact thead th { font-weight: 600; }
 .heat-1 { background: var(--ours-soft); }
 .heat-2 { background: color-mix(in srgb, var(--ours) 25%, var(--sheet)); }
 .heat-3 { background: color-mix(in srgb, var(--ours) 40%, var(--sheet)); }

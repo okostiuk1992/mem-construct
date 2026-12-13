@@ -53,13 +53,8 @@ class RetrievalTests(ProjectFixture):
             self.s.edit(mid, "verify", "Checked.", example=example)
             ids.append(mid)
         self.s.start("read", "Check carton weights.")
-        # The first lookup has one slot. A follow-up search with two slots shows that
-        # duplicate evidence takes one slot.
-        self.s.recall("read", "Apply the folio weight convention.", "initial")
-        with patch.object(self.s, "_adaptive_action", return_value="recall2"):
-            records = self.s.recall("read", "Apply the folio weight convention.")[
-                "records"
-            ]
+        # Duplicate evidence takes one slot of a lookup.
+        records = self.s.recall("read", "Apply the folio weight convention.")["records"]
         self.assertCountEqual(
             [r["example"] for r in records], ["Box 3 weighs 8.", "Box 9 weighs 12."]
         )

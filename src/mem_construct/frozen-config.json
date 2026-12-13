@@ -37,7 +37,7 @@
     "MEMORY_RETRIEVAL": "hybrid",
     "MEMORY_VECTOR_GUARD": "on",
     "MEMORY_ADAPTIVE_INITIAL": "fixed",
-    "MEMORY_ADAPTIVE_POLICY": "ucb",
+    "MEMORY_ADAPTIVE_POLICY": "fixed",
     "MEMORY_INITIAL_SKIP": "empty",
     "MEMORY_FIRST_LOOKUP_MARGIN": "1.25"
   },

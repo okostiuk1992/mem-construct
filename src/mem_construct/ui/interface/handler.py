@@ -1057,7 +1057,7 @@ class Handler(BaseHTTPRequestHandler):
             )
 
     def record_outcome(self, digest: str, body: dict) -> TaskListItem:
-        """Record or change the verdict of a task. The verdict trains the recall policy."""
+        """Record or change the verdict of a task."""
         task = text_value(body, "task", 200)
         verdict = choice_value(body, "verdict", VERDICTS)
         evidence = text_value(body, "evidence", 4000)

@@ -2730,17 +2730,17 @@ function verdictHelp() {
   return [
     h("p", {}, "A verdict records whether a task reached its goal. Agents do not read verdicts."),
     h("p", {}, h("strong", {}, "What a verdict changes")),
-    list("It trains the recall policy. The policy chooses how to answer a repeat lookup in a task of the same kind. The first lookup of a task does not use the policy.",
-      "It adds the task to the pass rate of each memory that the task received. Metrics shows the pass rates."),
+    list("It adds the task to the pass rate of each memory that the task received. Metrics shows the pass rates.",
+      "It changes no lookup. Each lookup uses a fixed rule."),
     h("p", {}, h("strong", {}, "How to decide")),
     list("Rate the end result of the chat, not each prompt.",
       "Pass: the task reached its goal, and a test, a check, or your review shows it.",
       "Fail: the task did not reach its goal, a check failed, or you abandoned the work.",
-      "Dismiss: you cannot tell the result, or the task was only a question. A dismissed task trains nothing.",
+      "Dismiss: you cannot tell the result, or the task was only a question. A dismissed task adds to no pass rate.",
       "Judge the result of the task, not its memories. A failed task can have correct memories.",
       "Write what you checked as the evidence."),
     h("p", {}, h("strong", {}, "When a verdict is optional")),
-    list("A chat that you corrected until it worked gives the policy little information. Its verdict is optional.",
+    list("A chat that you corrected until it worked says little about its memories. Its verdict is optional.",
       "A verdict is most useful for a run without follow-up prompts, and for work that you abandoned."),
     h("p", {}, "Delete permanently removes the task."),
   ];
@@ -4059,7 +4059,7 @@ function judgeAction(task, reload) {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
     const effect = `${state.judge} reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
       + `Your ${state.judge} provider receives that text, and the transcript can hold sensitive data. `
-      + `${state.judge} runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and trains nothing until you decide. `
+      + `${state.judge} runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and changes no pass rate until you decide. `
       + `If the evidence shows neither the result nor a defect, ${state.judge} proposes nothing.`;
     if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
       say(`${state.judge} did not run.`);

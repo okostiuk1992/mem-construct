@@ -27,7 +27,7 @@ FIXED_SETTINGS: dict[str, str] = {
 DEFAULT_CATALOG = ".memory/domains.json"
 # The recall size limit in bytes, when MEMORY_RECALL_TOKEN_BUDGET is not set.
 DEFAULT_RECALL_TOKEN_BUDGET = 2048
-# The score margin of the first lookup. frozen-config.json holds its value.
+# The score margin of a lookup. frozen-config.json holds its value.
 FIRST_LOOKUP_MARGIN_SETTING = "MEMORY_FIRST_LOOKUP_MARGIN"
 # Phase 2 tuned this similarity on the dev split for the selected embedder.
 VECTOR_MIN_SIMILARITY = 0.35
@@ -83,8 +83,15 @@ PROFILES: dict[str, dict[str, str]] = {
 }
 
 
+# An earlier freeze used these values. A shell or a settings file of an earlier version
+# can still set them, so they stay valid. They select the frozen behavior.
+RETIRED_VALUES = {"MEMORY_ADAPTIVE_POLICY": ("ucb",)}
+
+
 def fixed_setting_problem(key: str, value: str) -> str | None:
     """Name the problem when a value differs from the frozen configuration."""
+    if value in RETIRED_VALUES.get(key, ()):
+        return None
     if key in FIXED_SETTINGS and value != FIXED_SETTINGS[key]:
         return (
             f"{key}={value} is not supported. mem-construct runs only the frozen "

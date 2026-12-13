@@ -256,7 +256,7 @@ def task(cwd: str | Path, prompt: str, task_id: str, *, trace: Path) -> dict[str
         f'mcp_servers.{SERVER}.default_tools_approval_mode="approve"',
     ]
 
-    # Follow-up searches run in the MCP process, so it needs the same policy settings.
+    # Follow-up searches run in the MCP process, so it needs the same settings.
     for key in FORWARDED:
         if key in os.environ:
             opts += [

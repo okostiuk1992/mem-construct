@@ -83,6 +83,9 @@ class FixedSettingTests(unittest.TestCase):
                     Store(self.root, self.state)
         with patch.dict(os.environ, FIXED_SETTINGS):
             Store(self.root, self.state)
+        # A shell or an agent configuration of an earlier freeze can still set ucb.
+        with patch.dict(os.environ, {"MEMORY_ADAPTIVE_POLICY": "ucb"}):
+            Store(self.root, self.state)
 
     def test_a_settings_file_keeps_only_the_frozen_values(self):
         # A guarded file of an earlier version names the frozen values. It still loads.
@@ -100,6 +103,9 @@ class FixedSettingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "MEMORY_RETRIEVAL=lexical"):
             read_settings(self.folder)
+        retired = {"MEMORY_ADAPTIVE_POLICY": "ucb"}
+        atomic(self.folder / SETTINGS_FILE, settings_text("default", retired))
+        self.assertEqual(read_settings(self.folder)["settings"], retired)
 
 
 if __name__ == "__main__":

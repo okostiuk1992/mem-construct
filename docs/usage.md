@@ -320,7 +320,7 @@ Resolve conflicts and confirm retractions in the UI before you retry a blocked i
 | Command | Effect |
 |---|---|
 | `memc scope ID DOMAIN_ID` | Changes the domains of a record. |
-| `memc pin ID` / `memc unpin ID` | Prevents the recall policy from merging or forgetting the record automatically, or removes that protection. |
+| `memc pin ID` / `memc unpin ID` | Puts a record first among the related memories that the Agent Sessions view suggests for a domain, or removes that priority. No lookup merges or forgets a record automatically. |
 | `memc forget ID` | Removes a record from recall. Its history stays. |
 | `memc restore ID` | Puts a forgotten record back to its previous status. |
 | `memc trace` | Shows the event history. |
@@ -430,7 +430,7 @@ Agents can use `update_task_summary` and `get_task_summary` through MCP.
 After an upgrade, reconnect the MCP server to load the new tools. Restart a running `memc ui` process to load updated handlers.
 Use `record_milestone` for an intermediate assessment with the status `passed`, `partial`, or `blocked`.
 A milestone records its evidence and the assessed summary revision and repository snapshot.
-Milestones do not finalize the task or train the recall policy.
+Milestones do not finalize the task or record a verdict.
 
 The CLI provides the same operations:
 

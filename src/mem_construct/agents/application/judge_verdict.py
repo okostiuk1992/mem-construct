@@ -134,7 +134,7 @@ def save_judge_verdict(
     verdict: JudgeVerdict,
     assessment_context: AssessmentContext | None = None,
 ) -> dict[str, object]:
-    """Keep the verdict of the judge as a pending proposal. It trains nothing yet.
+    """Keep the verdict of the judge as a pending proposal. It is not a verdict yet.
 
     An unproven verdict is not a proposal. The task keeps its current state.
     """

@@ -4,7 +4,6 @@ import sys
 import unittest
 
 from mem_construct.classification.domain.catalog import classify
-from mem_construct.memory.domain.policy import ucb_action
 from test_store import ProjectFixture
 
 
@@ -123,16 +122,6 @@ class StoreImprovementTests(ProjectFixture):
         self.s.edit(mid, "forget")
         self.assertEqual(json.loads(self.cli("recheck").stdout), [])
         self.assertNotEqual(self.cli("recheck", str(mid)).returncode, 0)
-
-
-class PolicyDecisionTests(unittest.TestCase):
-    def test_ucb_tries_an_action_without_evidence(self):
-        known = {
-            "recall1": {"n": 2, "rate": 1.0, "cost": 80},
-            "recall2": {"n": 2, "rate": 1.0, "cost": 40},
-        }
-        available = ["recall1", "recall2", "recall3"]
-        self.assertEqual(ucb_action(known, available), "recall3")
 
 
 if __name__ == "__main__":

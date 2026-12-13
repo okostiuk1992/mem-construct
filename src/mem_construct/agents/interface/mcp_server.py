@@ -118,7 +118,7 @@ def serve(project: str) -> None:
 
     @server.tool(structured_output=False)
     def record_milestone(task: str, title: str, evidence: str, status: str) -> str:
-        """Record one milestone as passed, partial, or blocked. Give concrete evidence. Milestones do not confirm task success or train recall."""
+        """Record one milestone as passed, partial, or blocked. Give concrete evidence. Milestones do not confirm task success or record a verdict."""
         return compact_json(
             Store(project).record_milestone(task, title, evidence, status)
         )

@@ -537,7 +537,7 @@ class SummaryStore(ReportStore):
     def record_milestone(
         self, task: str, title: str, evidence: str, status: str
     ) -> Milestone:
-        """Record an immutable assessment without training the recall policy."""
+        """Record an immutable assessment. It is not a verdict."""
         if (
             not title.strip()
             or not evidence.strip()

@@ -331,7 +331,7 @@ class TaskSummaryTests(ProjectFixture):
         )
         self.assertTrue(self.s.verdict_proposals()[0]["stale"])
 
-    def test_milestones_are_immutable_and_do_not_train(self):
+    def test_milestones_are_immutable_and_do_not_record_a_verdict(self):
         first = self.s.record_milestone("old", "UI", "UI checks pass.", "passed")
         self.assertEqual(
             self.s.record_milestone("old", "UI", "UI checks pass.", "passed"), first

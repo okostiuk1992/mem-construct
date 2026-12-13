@@ -1,4 +1,4 @@
-"""Run the use cases of the memory context, and adapt the published MemCon bandit for coding tasks.
+"""Run the use cases of the memory context.
 
 Store owns the transactions and the SQLite persistence of records, tasks, lookups, and verdicts.
 """
@@ -27,7 +27,7 @@ from mem_construct.memory.domain.labels import (
     RECALL_SOURCE,
     RECALL_TAG_SOURCE,
 )
-from mem_construct.memory.domain.policy import RankKey, ucb_action, within_margin
+from mem_construct.memory.domain.policy import RankKey, within_margin
 from mem_construct.memory.domain.sources import (
     SOURCE_DELIVERY_BYTES,
     linked_source,
@@ -47,10 +47,11 @@ from mem_construct.memory.application.store_tasks import MODE
 from mem_construct.memory.application.store_verdicts import VerdictStore
 
 
-# With MEMORY_ADAPTIVE_INITIAL=fixed, the first lookup of a task with candidates picks
-# up to three records. It keeps the records within FIRST_LOOKUP_MARGIN of the first one.
-# frozen-config.json records the evidence.
-FIRST_LOOKUP_ACTION = "recall3"
+# With MEMORY_ADAPTIVE_INITIAL=fixed and MEMORY_ADAPTIVE_POLICY=fixed, each lookup with
+# candidates picks up to three records. It keeps the records within FIRST_LOOKUP_MARGIN
+# of the first one. A stuck lookup uses RETRY_ACTION. frozen-config.json records the evidence.
+MARGIN_ACTION = "recall3"
+RETRY_ACTION = "retry"
 SAVED_QUERY_MAX_CHARS = 2000
 
 
@@ -210,13 +211,10 @@ class Store(VerdictStore):
         query: str,
         scopes: Iterable[str],
         use_domains: bool,
-        procedure: bool,
         focused: bool = False,
         requested: Collection[str] = (),
     ) -> list[dict[str, Any]]:
-        scored = self._scored_rank(
-            query, scopes, use_domains, procedure, focused, requested
-        )
+        scored = self._scored_rank(query, scopes, use_domains, focused, requested)
         return [record for _, record in scored]
 
     def _scored_rank(
@@ -224,7 +222,6 @@ class Store(VerdictStore):
         query: str,
         scopes: Iterable[str],
         use_domains: bool,
-        procedure: bool,
         focused: bool = False,
         requested: Collection[str] = (),
     ) -> list[tuple[RankKey, dict[str, Any]]]:
@@ -341,8 +338,7 @@ class Store(VerdictStore):
             if use_domains and (exact or related):
                 score += 2 if exact else 0.65
             if score or ids & eligible_scopes:
-                bonus = int(procedure and r["kind"] == "procedure")
-                ranked.append((len(matched_refs), score + bonus, r["id"], dict(r)))
+                ranked.append((len(matched_refs), score, r["id"], dict(r)))
 
         # Identical evidence can enter the store from independent tasks.
         unique: dict[
@@ -353,26 +349,6 @@ class Store(VerdictStore):
             unique.setdefault(key, ((refs, score), record))
 
         return list(unique.values())
-
-    def _credited(
-        self, task_state: str, available: Sequence[str]
-    ) -> dict[str, dict[str, Any]]:
-        # Attribute one verified outcome per task and action. Ignore searches after that verdict.
-        rows = self.db.execute(
-            """WITH credited AS (
-            SELECT DISTINCT e.task,e.action,o.success,c.uncached FROM events e
-            JOIN outcomes o ON o.task=e.task LEFT JOIN costs c ON c.task=e.task
-            WHERE e.state=? AND (SELECT count(*) FROM events prev
-                WHERE prev.task=e.task AND prev.seq<=e.seq)<=o.steps)
-            SELECT action,count(*) AS n,avg(success) AS rate,
-                CASE WHEN count(uncached)=count(*) THEN avg(uncached) END AS cost
-            FROM credited GROUP BY action""",
-            (task_state,),
-        )
-        return {r["action"]: dict(r) for r in rows if r["action"] in available}
-
-    def _adaptive_action(self, task_state: str, available: Sequence[str]) -> str:
-        return ucb_action(self._credited(task_state, available), available)
 
     def _select(
         self,
@@ -512,7 +488,7 @@ class Store(VerdictStore):
         only when the vector search can deliver a record.
         """
         scopes, _, prefer = self._lookup_scopes(labels, query, 0)
-        if self._rank(query, scopes, True, False, True, prefer):
+        if self._rank(query, scopes, True, True, prefer):
             return False
         return not self._shares_informative_word(query)
 
@@ -533,7 +509,7 @@ class Store(VerdictStore):
                 )
 
             scopes, _, prefer = scratch._lookup_scopes(labels, prompt, 0)
-            ranked = scratch._scored_rank(prompt, scopes, True, False, True, prefer)
+            ranked = scratch._scored_rank(prompt, scopes, True, True, prefer)
             if not ranked and scratch._fallback_can_run(labels, prompt):
                 scratch._open_vectors()
                 scratch.index_vectors()
@@ -634,66 +610,30 @@ class Store(VerdictStore):
             parts = [labels["kind"], min(seq, 2), bool(stuck), min(size // 10, 5)]
             state = json.dumps(parts + [mode, bool(cover)])
 
-            scored = self._scored_rank(query, scopes, True, False, True, prefer)
+            scored = self._scored_rank(query, scopes, True, True, prefer)
             candidates = [record for _, record in scored]
-            available = ["recall1", "recall2", "recall3"]
-            if any(r["kind"] == "procedure" for r in candidates):
-                available.append("procedure")
-            if stuck:
-                available.append("retry")
-            if not cover and (seq or stuck):
-                dup = self.db.execute("""SELECT min(id) AS keep,max(id) AS drop_id FROM memories
-                     LEFT JOIN examples ON memory=id WHERE status='active' AND pinned=0
-                     GROUP BY text,scopes,kind,verified HAVING count(*)>1 LIMIT 1""").fetchone()
-                if dup:
-                    available.append("consolidate")
-                stale = self.db.execute(
-                    "SELECT id FROM memories WHERE status='superseded' AND pinned=0 LIMIT 1"
-                ).fetchone()
-                if stale:
-                    available.append("forget")
-            available.append("skip")
-
             if cover:
                 action = "cover"
-            elif not seq and not stuck and candidates:
-                # The first lookup sends the best ranked record and the records within
-                # the margin, with no policy choice. It skips only when the shipped
+            elif stuck:
+                action = RETRY_ACTION
+            elif candidates:
+                # A lookup sends the best ranked record and the records within the
+                # margin, with no policy choice. It skips only when the shipped
                 # ranking finds no record.
-                action = FIRST_LOOKUP_ACTION
-            elif not seq and not stuck:
-                action = "skip"
+                action = MARGIN_ACTION
             else:
-                if stuck:
-                    available.remove("retry")
-                    available.insert(0, "retry")
-                action = self._adaptive_action(state, available)
-
-            if action == "consolidate":
-                self.db.execute(
-                    "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
-                    tuple(dup),
-                )
-                self._drop_vector(dup[1])
-            if action == "forget":
-                self.db.execute(
-                    "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
-                    (stale[0],),
-                )
-                self._drop_vector(stale[0])
+                action = "skip"
 
             ranked = candidates
-            if action == "retry" and not candidates:
+            if action == RETRY_ACTION and not candidates:
                 initial = self.db.execute(
                     "SELECT result FROM events WHERE task=? ORDER BY seq LIMIT 1",
                     (task,),
                 ).fetchone()
                 if initial:
                     retry_query = query + " " + json.loads(initial[0]).get("query", "")
-                    ranked = self._rank(retry_query, scopes, True, False, True)
-            if action in ("procedure", "forget", "consolidate"):
-                ranked = self._rank(query, scopes, True, action == "procedure", True)
-            if action == "retry" and seq and ranked:
+                    ranked = self._rank(retry_query, scopes, True, True)
+            if action == RETRY_ACTION and seq and ranked:
                 seen = {
                     r[0]
                     for r in self.db.execute(
@@ -714,9 +654,9 @@ class Store(VerdictStore):
                 elif ranked[0]["id"] in seen and fresh:
                     ranked = [ranked[0], *fresh]
 
-            count = {"recall1": 1, "recall3": 3, "cover": 1, "skip": 0}.get(action, 2)
+            count = {MARGIN_ACTION: 3, RETRY_ACTION: 2, "cover": 1, "skip": 0}[action]
             records = self._select(ranked, count, prefer) if count else []
-            if not seq and action == FIRST_LOOKUP_ACTION:
+            if action == MARGIN_ACTION:
                 keys = {record["id"]: key for key, record in scored}
                 kept = within_margin(
                     [keys[r["id"]] for r in records], FIRST_LOOKUP_MARGIN

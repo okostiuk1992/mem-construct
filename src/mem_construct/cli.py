@@ -462,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
         "verdicts",
         description="Review the verdicts that the judge agent proposed. Request runs the judge "
         "agent on a task and saves its verdict as a proposal. Confirm or change records "
-        "a verdict, which trains the recall policy. Reject records none.",
+        "a verdict. Reject records none.",
     )
     p.add_argument("action", choices=("list", "request", "confirm", "change", "reject"))
     p.add_argument("task", nargs="?")
@@ -702,7 +702,9 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                         try:
                             installed = manage_skills(root, agent, "install", None)
                         except (OSError, ValueError) as exc:
-                            print(f"Setup is complete. Skill installation stopped. {exc}")
+                            print(
+                                f"Setup is complete. Skill installation stopped. {exc}"
+                            )
                         else:
                             print(json.dumps(installed))
                 print("Run memc ui to open the local dashboard.")

@@ -357,7 +357,7 @@ class VerdictStore(SummaryStore):
     ) -> dict[str, object]:
         """Record the verdict that the judge agent proposes for a task.
 
-        The proposal trains no recall policy. The user confirms, changes, or rejects it.
+        The proposal changes no pass rate. The user confirms, changes, or rejects it.
         A new judge run can replace the proposal until the user decides.
         """
         if not evidence.strip() or type(success) is not bool:

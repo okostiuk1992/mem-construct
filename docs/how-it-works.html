@@ -99,7 +99,7 @@
         <rect class="d-box" x="200" y="360" width="560" height="80" rx="6"/>
         <text class="d-t" x="216" y="386">Store · ~/.local/state/mem-construct/&lt;repository&gt;/store.sqlite3</text>
         <text class="d-s" x="216" y="408">Records, examples and checks · FTS5 index · sqlite-vec vectors</text>
-        <text class="d-s" x="216" y="426">Tasks, events, outcomes, UCB policy · settings.json beside it</text>
+        <text class="d-s" x="216" y="426">Tasks, events, outcomes · settings.json beside it</text>
         <path class="d-line" d="M760 400 H870 V216" marker-end="url(#ah)"/>
         <text class="d-s" x="776" y="394">index vectors</text>
 
@@ -141,14 +141,14 @@
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook asks once</h3><p>With <code>MEMORY_SUBMIT_REMINDER=on</code>, the default, the stop hook keeps the agent working once when the task changed or committed files and submitted nothing. The agent then submits what a test proved, or it stops. The hook never asks again in the same task.</p></div></li>
       <li><div><h3>A person or a check opens the gate</h3><p><code>memc review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
-      <li><div><h3>The policy learns from the verdict</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The UCB policy updates the value of each action that the follow-up searches of the task used.</p></div></li>
+      <li><div><h3>The verdict records the result</h3><p><code>memc outcome TASK pass|fail</code> records the verdict and the uncached input tokens of the task. The verdict adds the task to the pass rate of each memory that the task received. It changes no lookup.</p></div></li>
     </ol>
   </section>
 
   <section aria-labelledby="recall">
     <span class="eyebrow">Recall in detail</span>
     <h2 id="recall">From a prompt to 2,048 bytes</h2>
-    <p>The first lookup is deterministic search. A learned choice applies only to follow-up searches. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
+    <p>The first lookup is deterministic search. A follow-up search uses the same rule. No model reads the records at lookup time. A lookup takes a few milliseconds, plus one embedding call when the fallback runs.</p>
     <div class="figure diagram" role="img" aria-label="Recall pipeline. The query becomes terms and exact references. FTS5 ranks active records with BM25. Records of the task's domains, their parents and their children join the candidates. Scoring puts exact references first, boosts domain matches, and keeps one slot for each piece of evidence. The first lookup sends one record, or one record for each domain, plus up to two records within a score margin of 1.25. The byte budget keeps complete records only. A record from a document then brings the other parts of the document and a linked amendment, up to 8,192 bytes. When the ranking finds nothing on the first lookup, the guard checks for an informative word, and otherwise the vector fallback sends the nearest active record with cosine similarity of at least 0.35.">
       <svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
         <defs>
@@ -206,25 +206,9 @@
   </section>
 
   <section aria-labelledby="policy">
-    <span class="eyebrow">The learned choice</span>
-    <h2 id="policy">How the policy picks a follow-up action</h2>
-    <p>The first lookup has no policy choice. It sends the best ranked record and up to two more records within a score margin. A later record stays when it matches at least as many references as the first one, and its score times 1.25 reaches the first score. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records, and it did not settle on a depth in six 100-task runs. From 2026-11-28 to 2026-11-29, the first lookup sent one record. In the live VibeMemBench runs M1 and M2 of memory-harness, the margin caused no measurable loss, and it fixed one case that one record missed.</p>
-    <p>Follow-up searches still use the UCB rule of MemCon. The actions are one, two, or three records, a retry, procedure ranking, consolidation, forgetting, and a skip. The reward uses the verdicts that <code>outcome</code> records, and the efficiency term uses uncached input tokens.</p>
-    <div class="formula">score(a) = (1.5 × pass_rate(a) − 0.5)                 # +1 on pass, −0.5 on fail
-         + 0.3 × max(0, 1 − tokens(a) / tokens_max)  # efficiency bonus
-         + 1.4 × √( ln N / n(a) )                     # UCB exploration, c = 1.4
-an action without a verdict scores +∞, so the policy tries it first</div>
-    <p>The policy keeps separate values for each state. A state has these parts:</p>
-    <ul class="plain">
-      <li>the task kind and the mode;</li>
-      <li>the lookup number, capped at 2;</li>
-      <li>the stuck flag;</li>
-      <li>the store size, in steps of ten records;</li>
-      <li>whether the task covers several domains.</li>
-    </ul>
-    <div class="callout">
-      <p><b>Limit.</b> MemCon reports convergence after about 30 episodes for each state. Few tasks need a follow-up search, so most states have few judged tasks, and the policy mostly explores. The recorded evaluations measure the ranking rules, not a converged policy.</p>
-    </div>
+    <span class="eyebrow">The fixed rule</span>
+    <h2 id="policy">How a lookup picks its records</h2>
+    <p>No lookup has a policy choice. Each lookup sends the best ranked record and up to two more records within a score margin. A later record stays when it matches at least as many references as the first one, and its score times 1.25 reaches the first score. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records, and it did not settle on a depth in six 100-task runs. From 2026-11-28 to 2026-11-29, the first lookup sent one record. In the live VibeMemBench runs M1 and M2 of memory-harness, the margin caused no measurable loss, and it fixed one case that one record missed. Until 2026-12-13, a UCB policy chose the action of each follow-up search from task verdicts. Almost every interactive verdict is a pass, so the policy had no signal. A follow-up search now uses the rule of the first lookup. A <code>stuck=true</code> search sends up to two records and prefers the unseen records.</p>
   </section>
 
   <section aria-labelledby="gate">
@@ -268,7 +252,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
         <thead><tr><th>Kind</th><th>Use it for</th><th>Extra condition before recall</th></tr></thead>
         <tbody>
           <tr><td><code>fact</code></td><td>A true statement about the code or its environment</td><td>None</td></tr>
-          <tr><td><code>procedure</code></td><td>Steps that worked in this repository</td><td>None. The policy can rank procedures first.</td></tr>
+          <tr><td><code>procedure</code></td><td>Steps that worked in this repository</td><td>None.</td></tr>
           <tr><td><code>decision</code></td><td>A choice that the team made, and why</td><td>None</td></tr>
           <tr><td><code>fix</code></td><td>A verified repair of a known defect</td><td>None</td></tr>
           <tr><td><code>rule</code></td><td>A business rule</td><td>A concrete example that a verifier confirmed</td></tr>
@@ -286,10 +270,10 @@ an action without a verdict scores +∞, so the policy tries it first</div>
       <table>
         <thead><tr><th>Part</th><th>Module</th><th>What it does</th></tr></thead>
         <tbody>
-          <tr><td>Store</td><td><code>memory/application/store*.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, outcomes, and the policy table. Only the store uses the database.</td></tr>
+          <tr><td>Store</td><td><code>memory/application/store*.py</code></td><td>Owns every rule of verification and persistence: tasks, records, examples, checks, events, and outcomes. Only the store uses the database.</td></tr>
           <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
           <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
-          <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The UCB rule that selects the action of a follow-up search.</td></tr>
+          <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The score margin that selects the records of a lookup.</td></tr>
           <tr><td>Checks</td><td><code>memory/application/checks.py</code></td><td>Verifies a record when a check that the user chose to run passes.</td></tr>
           <tr><td>Review</td><td><code>memory/interface/review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
           <tr><td>Classifier</td><td><code>classification/domain/catalog.py</code></td><td>Checks a domain catalog and labels a task with keyword rules and module names. It does no I/O.</td></tr>
@@ -304,7 +288,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>
           <tr><td>Web UI</td><td><code>ui/</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
           <tr><td>Headless runner</td><td><code>agents/interface/codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
-          <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value.</td></tr>
+          <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value, except the retired value <code>MEMORY_ADAPTIVE_POLICY=ucb</code>.</td></tr>
         </tbody>
       </table>
     </div>
@@ -317,9 +301,9 @@ an action without a verdict scores +∞, so the policy tries it first</div>
           <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with the vector fallback.</td></tr>
           <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
           <tr class="hl"><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>fixed</code></td><td>The first lookup has no policy choice.</td></tr>
-          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>ucb</code></td><td>Follow-up searches use the UCB rule.</td></tr>
+          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>fixed</code></td><td>A follow-up search uses the rule of the first lookup. The retired value <code>ucb</code> still loads.</td></tr>
           <tr><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
-          <tr class="hl"><td><code>MEMORY_FIRST_LOOKUP_MARGIN</code></td><td><code>1.25</code></td><td>The first lookup adds up to two records within this score margin of the best one.</td></tr>
+          <tr class="hl"><td><code>MEMORY_FIRST_LOOKUP_MARGIN</code></td><td><code>1.25</code></td><td>Each lookup adds up to two records within this score margin of the best one.</td></tr>
           <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td><code>off</code></td><td>Fixed by the package. The store learns no wording from tasks.</td></tr>
         </tbody>
       </table>
@@ -332,7 +316,7 @@ an action without a verdict scores +∞, so the policy tries it first</div>
     <h2 id="refs">Papers and tools</h2>
     <h3>Papers that shape the design</h3>
     <ol class="refs">
-      <li><b>MemCon.</b> Jiang et al., "Memory as a Controlled Process: Learned Adaptive Memory Management for LLM Agents". <a href="https://arxiv.org/abs/2607.13591">arXiv:2607.13591</a>, code at <a href="https://github.com/ericjiang18/MemCon">ericjiang18/MemCon</a>. Source of the UCB action selection, the reward of +1 and −0.5 with an efficiency bonus, and the discounted credit.</li>
+      <li><b>MemCon.</b> Jiang et al., "Memory as a Controlled Process: Learned Adaptive Memory Management for LLM Agents". <a href="https://arxiv.org/abs/2607.13591">arXiv:2607.13591</a>, code at <a href="https://github.com/ericjiang18/MemCon">ericjiang18/MemCon</a>. Until 2026-12-13, the source of the UCB action selection and its reward of +1 and −0.5 with an efficiency bonus.</li>
       <li><b>UCB1.</b> Auer, Cesa-Bianchi and Fischer, "Finite-time Analysis of the Multiarmed Bandit Problem", Machine Learning 47, 2002. <a href="https://doi.org/10.1023/A:1013689704352">doi:10.1023/A:1013689704352</a>. The exploration bonus that MemCon uses.</li>
       <li><b>ReasoningBank.</b> Ouyang et al., ICLR 2026. <a href="https://arxiv.org/abs/2509.25140">arXiv:2509.25140</a>. Memory distilled from judged trajectories. A later study of web agents found that over half of the success-labeled entries came from failed trajectories (<a href="https://arxiv.org/abs/2606.15017">arXiv:2606.15017</a>). That result is the reason for the verification gate.</li>
       <li><b>G-Memory.</b> Zhang et al., NeurIPS 2025. <a href="https://arxiv.org/abs/2506.07398">arXiv:2506.07398</a>. Insights from failures led to the <code>pitfall</code> kind, and links between tasks and records led to <code>stats</code>.</li>

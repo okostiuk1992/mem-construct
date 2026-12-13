@@ -68,7 +68,7 @@ Confirm each finding against project rules. The checker reports possible issues 
 
 ## How it works
 
-MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a policy adapted from MemCon. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
+MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a fixed lookup rule. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
 For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
 [How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](https://okostiuk1992.github.io/mem-construct/frozen-diff.html) shows what changed.
@@ -162,7 +162,7 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 | `default` | `MEMORY_SUBMIT_REMINDER=on` and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
 | `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`, `MEMORY_SUBMIT_REMINDER=on`, and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
 
-A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values.
+A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values or the retired value `MEMORY_ADAPTIVE_POLICY=ucb`.
 
 `--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and `MEMORY_SOCKET`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
 
@@ -239,7 +239,7 @@ A submission is a candidate, so it waits for `review` like other candidates. The
 
 ### Task verdicts
 
-A verdict trains the recall policy, so an agent cannot record or propose one. The agent that did the task does not judge its own work. The judge agent proposes a verdict only when you ask for it.
+A verdict adds the task to the pass rate of each memory that the task received, so an agent cannot record or propose one. The agent that did the task does not judge its own work. The judge agent proposes a verdict only when you ask for it.
 
 With `MEMORY_AGENT_VERDICTS=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
 
@@ -247,7 +247,7 @@ A later commit to a pending change requests an updated summary. A turn in which 
 
 Summary requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
 
-A proposed verdict trains nothing until you decide. Review it on the **Task verdicts** page of the UI, or with the `verdicts` command:
+A proposed verdict changes no pass rate until you decide. Review it on the **Task verdicts** page of the UI, or with the `verdicts` command:
 
 ```sh
 mem-construct verdicts list
@@ -337,7 +337,7 @@ mem-construct report
 
 An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report. Agents do not record verdicts. Without `outcome` or the **Task verdicts** page of the UI, the `outcomes` section stays at zero.
 
-Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history. Completion of a Codex turn alone earns no reward.
+Use `verify ID 'evidence'` for an explicit user verdict. Add `--replaces OLD_ID` to supersede an older record. Use `scope ID DOMAIN_ID` to correct its scope. The CLI also supports `pin`, `unpin`, `forget`, `restore`, and `trace`. Forgetting removes a record from retrieval and preserves its audit history. Completion of a Codex turn alone records no verdict.
 
 Use `review` to decide on the candidates one by one:
 
@@ -378,7 +378,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Projects | A table of the stores, the most recently changed first. Each row shows the repository, its active records, and one count for each kind of work. Amber counts candidates to review, pink counts tasks that need a verdict, and blue counts alias proposals. Select a project to open its Memories page. Select a colored count to open its queue. |
 | Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, with the recommendation of the judge, or with its proposed check. You can also edit the example or the domains, reject the candidate, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page remembers your tab and filters for each project. By default, it opens **To review** if candidates wait, or **Active** otherwise. |
 | Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict trains the recall policy. |
+| Task verdicts | **Needs a verdict** shows current tasks with a missing verdict or a pending proposal. **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to record a verdict or decide on a proposal. The recorded verdict adds the task to the pass rate of each memory that the task received. |
 | [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Metrics | An overview, task outcomes by delivered record, and **Metric details**. A pass rate shows association only. |
 
@@ -431,16 +431,16 @@ MemConstruct runs only the configuration in `src/mem_construct/frozen-config.jso
 | `MEMORY_RETRIEVAL` | `hybrid` |
 | `MEMORY_VECTOR_GUARD` | `on` |
 | `MEMORY_ADAPTIVE_INITIAL` | `fixed` |
-| `MEMORY_ADAPTIVE_POLICY` | `ucb` |
+| `MEMORY_ADAPTIVE_POLICY` | `fixed` |
 | `MEMORY_INITIAL_SKIP` | `empty` |
 | `MEMORY_FIRST_LOOKUP_MARGIN` | `1.25` |
 | `MEMORY_LEARNED_WORDING` | `off` |
 
-You do not need to set these settings. The store refuses another value in the environment or in the settings file, and it names the frozen value.
+You do not need to set these settings. The store refuses another value in the environment or in the settings file, and it names the frozen value. The retired value `MEMORY_ADAPTIVE_POLICY=ucb` is the one exception.
 
 The keyword rules label each task with a kind and domains. Each task label records its source in `kind_source` and `scope_source`, and `classifier_override` names `rules-modules`. When the keywords find no domain, or only background domains, a Python module whose name matches a domain ID, name, or alias supplies the scope. The label then has `scope_source` set to `module_name`. A filename alone does not establish a domain when the keywords find one.
 
-The first lookup of a task uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. The first lookup returns the best ranked record, or one record for each domain. It adds up to two more records within the score margin. A later record stays when it matches at least as many references as the first record, and its score times 1.25 reaches the first score. It skips only when the shipped ranking finds no record. The UCB policy chooses the action of a follow-up search. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true` to request an unseen alternative.
+A lookup uses the domains of the task. Domain matches raise the rank of a record. When a prompt names several domains, the lookup selects a rule for each domain when available. A shared rule can cover several domains. Each lookup returns the best ranked record, or one record for each domain. It adds up to two more records within the score margin. A later record stays when it matches at least as many references as the first record, and its score times 1.25 reaches the first score. It skips only when the shipped ranking finds no record. A follow-up search uses the same rule. No policy learns from verdicts. The retired value `MEMORY_ADAPTIVE_POLICY=ucb` still loads and selects this rule. Follow-up searches can name a different domain or search the whole project by a verified reference. Use `@domain(ID)` to request a specific catalog entry. If a search returns an unsuitable rule, Codex can repeat the query with `stuck=true`. That lookup sends up to two records and prefers the records that the task has not seen.
 
 When the shipped ranking finds no record on the first lookup, an embedder fallback delivers the nearest active record if its cosine similarity is at least 0.35. Set `MEMORY_VECTOR_MIN_SIMILARITY` to change this cutoff. The guard skips the fallback when an informative word of the request occurs in an active record. The shipped ranking rejects such a word when it is too common, and the task then usually needs no memory. Stop words, instruction words, file names, and one-letter words do not count. The event history records the similarity of each fallback record in `vector_scores`.
 
@@ -450,7 +450,7 @@ Set `MEMORY_RECALL_TOKEN_BUDGET` to limit the record list per search. The defaul
 
 A record can name a source document and its part number, for example one part of a past conversation. When a search delivers a record with a source, it also delivers the other active parts of that source, in part order. Then it adds the source that the first source links to, for example a later conversation that amends it. The link rule ranks the other sources with BM25 and needs a score of at least 1.5 times the next score. A delivery with sources holds at most 8,192 serialized bytes. Records without a source keep the 2,048-byte limit.
 
-A policy that learns needs many judged tasks in the same store. The MemCon paper reports convergence in about 30 episodes per state. Each recorded evaluation starts with an empty store and runs 4 to 7 tasks in it. Thus they measure the ranking rules, not a learned policy.
+Until 2026-12-13, a UCB policy adapted from MemCon chose the action of a follow-up search from task verdicts. In interactive use almost every verdict is a pass, so the policy had no signal and rotated through its actions.
 
 Codex receives each verified rule with its scope and confirmed example. A matching rule or example reference completes the lookup. Codex can still search for missing requirements, contract changes, or conflicting evidence. The headless runner appends the task ID and verified records to the user request as JSON reference data. The prompt hook uses the same record format. Use `inspect` to retrieve a record's source revision.
 

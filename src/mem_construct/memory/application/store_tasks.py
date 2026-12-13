@@ -655,7 +655,7 @@ class TaskStore(CatalogStore):
             effects.append(
                 "Keep the memory records and remove their links to this task."
             )
-        effects.append("Keep other tasks and the trained recall policy.")
+        effects.append("Keep other tasks.")
         effects.append("External transcripts, files, and backups remain unchanged.")
         return {
             "task": task,

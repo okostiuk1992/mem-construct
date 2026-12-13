@@ -708,7 +708,8 @@ async function render(focus, live = false) {
       const selector = detail
         ? `button[aria-controls^="${detail}-detail-"][aria-expanded="true"]`
         : route.record ? "#candidate-claim" : focus;
-      const target = $(selector, content) || heading;
+      const narrow = detail === "record" && window.matchMedia?.("(max-width: 979px)")?.matches;
+      const target = (narrow && $(".inspector button", content)) || $(selector, content) || heading;
       if (target && target === heading) { target.tabIndex = -1; }
       target?.focus();
     }
@@ -1955,6 +1956,7 @@ async function recordsView(linkedRecord) {
   }
 
   let records = null;
+  let outcomes = {};
   // The records that you selected for a domain revalidation.
   const revalidate = new Set();
   let loadedDomain = "";
@@ -1981,6 +1983,7 @@ async function recordsView(linkedRecord) {
     }
     if (load !== loadNumber) { return; }
     settledLoad = load;
+    outcomes = {};
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     loadedDomain = params.get("domain") || "";
     paint();
@@ -2024,7 +2027,7 @@ async function recordsView(linkedRecord) {
     }
     if (state.recordTab === "archived") {
       issueFilter.hidden = true;
-      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved));
+      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved, null, outcomes));
       return;
     }
     const current = visible.filter(isCurrentRecord);
@@ -2044,7 +2047,7 @@ async function recordsView(linkedRecord) {
     }
     table.replaceChildren(
       toolbar,
-      recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate));
+      recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate, outcomes));
   }
 
   function domainIssues(current, count) {
@@ -2123,11 +2126,15 @@ function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
   const label = isOpen ? "Hide details" : openLabel;
   return h("button", {
     id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
-    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
+    "aria-controls": kind === "record" && !isOpen ? null : `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
     onclick: (event) => {
       event.stopPropagation();
       toggle();
-      document.getElementById(buttonId)?.focus({ preventScroll: true });
+      if (kind === "record" && !isOpen && window.matchMedia("(max-width: 979px)").matches) {
+        $(".inspector button")?.focus();
+      } else {
+        document.getElementById(buttonId)?.focus({ preventScroll: true });
+      }
     },
   }, kind === "record" ? h("span", { class: "expand-arrow", "aria-hidden": "true" }) : label);
 }
@@ -2143,15 +2150,19 @@ function recordDomainIssue(record) {
 }
 
 // With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
-function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null) {
+function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null, outcomes = {}) {
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
+  let inspector = null;
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
     const toggle = () => {
       state.openRecord = isOpen ? null : record.id;
       paint();
+      if (!isOpen && window.matchMedia("(max-width: 979px)").matches) {
+        $(".inspector")?.scrollIntoView({ block: "start" });
+      }
     };
     const boxId = `record-select-${record.id}`;
     const box = selection && isCurrentRecord(record) ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select memory ${record.id}`,
@@ -2176,14 +2187,47 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
         record.status === "active" && reviewSuggested(record) && !record.check_failed ? tag("Review suggested", "candidate") : null));
     row.addEventListener("click", toggle);
     body.append(row);
-    body.append(h("tr", { class: "detail", id: `record-detail-${record.id}`, hidden: !isOpen },
-      isOpen ? h("td", { colspan: 3 + Number(showStatus) + Number(Boolean(selection)) }, recordDetail(record, reload, onDomainsSaved)) : null));
+    if (isOpen) {
+      const close = () => {
+        toggle();
+        document.getElementById("record-toggle-" + record.id)?.focus();
+      };
+      const detail = recordDetail(record, reload, onDomainsSaved);
+      const actions = $(".inspector-actions", detail);
+      inspector = h("aside", { class: "inspector", id: "record-detail-" + record.id, "aria-label": "Memory inspector" },
+        resizeHandle("detailWidth", 470, 320, 800, "Inspector width", -1),
+        h("div", { class: "inspector-body" },
+          h("header", { class: "team-heading" }, h("h2", {}, "Memory #" + record.id),
+            tag(recordStatusLabel(record.status), record.status),
+            h("button", { onclick: close }, "Close")),
+          detail,
+          record.status === "candidate" && Boolean(record.revision_of) && revisionComparison(record),
+          memoryConnections(record, records, outcomes), actions));
+    }
   }
-  return h("div", { class: "table-wrap" }, h("table", { class: "stack memory-table" },
+  const list = h("div", { class: "table-wrap" }, h("table", { class: "stack memory-table" },
     h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
       ["Memory", ...(showStatus ? ["Status"] : []), "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
+  return inspector ? h("div", { class: "inspect-layout" }, list, inspector) : list;
+}
+
+function memoryConnections(record, records, outcomes) {
+  const digest = state.digest;
+  const ids = new Set(domains(record).filter(id => id !== "unknown" && id !== "project"));
+  const related = records.filter(other => other.id !== record.id && other.status === "active" &&
+    domains(other).some(id => ids.has(id))).slice(0, 5);
+  const stats = h("p", { class: "muted", role: outcomes.request ? null : "status" }, "Loading task outcomes…");
+  outcomes.request ??= projectApi("metrics", undefined, digest).then(data => data.stats);
+  outcomes.request.then(rows => {
+    const row = rows.find(s => s.id === record.id);
+    stats.textContent = row?.tasks ? row.passed + " passed · " + row.failed + " failed · " + row.unjudged +
+      " without a verdict. These outcomes do not show causation." : "No tasks received this memory.";
+  }).catch(error => { outcomes.request = null; stats.textContent = error.message; });
+  return h("section", {}, h("h3", {}, "Task outcomes after delivery"), stats,
+    related.length ? [h("h3", {}, "Related memories in this list"),
+      h("ul", {}, related.map(other => h("li", {}, recordReference(other.id, other.text))))] : null);
 }
 
 function verificationEvidence(record) {
@@ -2539,7 +2583,7 @@ function recordDetail(record, reload, onDomainsSaved) {
     verificationEvidence(record),
     duplicateCallout(record),
     notes,
-    h("div", { class: "actions" },
+    h("div", { class: "actions inspector-actions" },
       button("Copy as Markdown", "", async () => {
         await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
         say("Memory copied.");

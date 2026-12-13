@@ -929,7 +929,8 @@ function organizeProject(p) {
   const error = h("p", { role: "alert" });
   dialog.append(h("div", { class: "dialog-body" }, h("h2", {}, "Organize project"),
     h("code", {}, p.root), name.label, group.label,
-    h("label", {}, pin, " Pin to the top"), h("label", {}, hide, " Hide from the default list"),
+    h("label", { class: "check-option" }, pin, "Pin to the top"),
+    h("label", { class: "check-option" }, hide, "Hide from the default list"),
     h("p", { class: "muted" }, "These settings affect only this dashboard. Hidden projects still collect memories and appear in quick search."),
     error, h("div", { class: "actions" }, h("button", { onclick: () => dialog.close() }, "Cancel"),
       h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {

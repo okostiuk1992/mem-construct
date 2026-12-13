@@ -345,6 +345,11 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.
 
+### Agent Sessions
+
+[Agent Sessions](https://github.com/okostiuk1992/agent-sessions) is a local page for recent Claude Code, Codex and Antigravity chats on a Mac.
+Connect it to review a chat together with its memories and task verdicts. See [Review a chat with Agent Sessions](docs/usage.md#review-a-chat-with-agent-sessions).
+
 ### Menu bar app
 
 On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits, in the colors of the Projects page. The menu lists the projects with work. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.

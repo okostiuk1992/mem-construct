@@ -83,15 +83,13 @@ PROFILES: dict[str, dict[str, str]] = {
 }
 
 
-# An earlier freeze used these values. A shell or a settings file of an earlier version
-# can still set them, so they stay valid. They select the frozen behavior.
-RETIRED_VALUES = {"MEMORY_ADAPTIVE_POLICY": ("ucb",)}
+# Earlier freezes held these settings. A shell or a settings file of an earlier version
+# can still set them, so each stays a valid name with any value. No code reads them.
+RETIRED_SETTINGS: tuple[str, ...] = tuple(FROZEN["retired_settings"]["names"])
 
 
 def fixed_setting_problem(key: str, value: str) -> str | None:
     """Name the problem when a value differs from the frozen configuration."""
-    if value in RETIRED_VALUES.get(key, ()):
-        return None
     if key in FIXED_SETTINGS and value != FIXED_SETTINGS[key]:
         return (
             f"{key}={value} is not supported. mem-construct runs only the frozen "
@@ -101,12 +99,11 @@ def fixed_setting_problem(key: str, value: str) -> str | None:
 
 
 def retired_setting_warnings(settings: dict[str, str]) -> list[str]:
-    """Name each setting that holds a retired value, and the frozen value in effect."""
+    """Name each retired setting that is set. A retired setting has no effect."""
     return [
-        f"{key}={value} is a retired value. It has no effect. "
-        f"mem-construct uses {key}={FIXED_SETTINGS[key]}."
-        for key, value in settings.items()
-        if value in RETIRED_VALUES.get(key, ())
+        f"{key} is a retired setting. It has no effect. Remove it."
+        for key in RETIRED_SETTINGS
+        if key in settings
     ]
 
 

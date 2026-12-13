@@ -12,6 +12,7 @@ from mem_construct.workspace.infrastructure.project import store_folder
 from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
     PROFILE_SETTINGS,
+    RETIRED_SETTINGS,
     SETTINGS_FILE,
     VECTOR_MIN_SIMILARITY,
     read_settings,
@@ -73,9 +74,6 @@ class FixedSettingTests(unittest.TestCase):
             ("MEMORY_MODE", "fixed"),
             ("MEMORY_CLASSIFIER", "laya"),
             ("MEMORY_RETRIEVAL", "lexical"),
-            ("MEMORY_ADAPTIVE_POLICY", "greedy"),
-            ("MEMORY_ADAPTIVE_INITIAL", "three"),
-            ("MEMORY_INITIAL_SKIP", "learned"),
             ("MEMORY_LEARNED_WORDING", "on"),
         ):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}):
@@ -83,8 +81,15 @@ class FixedSettingTests(unittest.TestCase):
                     Store(self.root, self.state)
         with patch.dict(os.environ, FIXED_SETTINGS):
             Store(self.root, self.state)
-        # A shell or an agent configuration of an earlier freeze can still set ucb.
-        with patch.dict(os.environ, {"MEMORY_ADAPTIVE_POLICY": "ucb"}):
+        # A shell of an earlier version can still set a retired setting, with any value.
+        retired = {
+            "MEMORY_ADAPTIVE_POLICY": "ucb",
+            "MEMORY_ADAPTIVE_INITIAL": "learned",
+            "MEMORY_INITIAL_SKIP": "learned",
+        }
+        self.assertEqual(set(retired), set(RETIRED_SETTINGS))
+        self.assertFalse(set(retired) & set(FIXED_SETTINGS))
+        with patch.dict(os.environ, retired):
             Store(self.root, self.state)
 
     def test_a_settings_file_keeps_only_the_frozen_values(self):
@@ -103,7 +108,7 @@ class FixedSettingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "MEMORY_RETRIEVAL=lexical"):
             read_settings(self.folder)
-        retired = {"MEMORY_ADAPTIVE_POLICY": "ucb"}
+        retired = {name: "fixed" for name in RETIRED_SETTINGS}
         atomic(self.folder / SETTINGS_FILE, settings_text("default", retired))
         self.assertEqual(read_settings(self.folder)["settings"], retired)
 

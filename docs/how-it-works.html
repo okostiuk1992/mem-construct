@@ -288,7 +288,7 @@
           <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>
           <tr><td>Web UI</td><td><code>ui/</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
           <tr><td>Headless runner</td><td><code>agents/interface/codex.py</code></td><td>Runs one Codex turn with the same memory context, for benchmarks.</td></tr>
-          <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value, except the retired value <code>MEMORY_ADAPTIVE_POLICY=ucb</code>.</td></tr>
+          <tr><td>Frozen configuration</td><td><code>frozen-config.json</code></td><td>The one source of the frozen settings, model revisions, and evidence. The store refuses any other value. Three retired settings load with any value and have no effect.</td></tr>
         </tbody>
       </table>
     </div>
@@ -300,9 +300,6 @@
           <tr><td><code>MEMORY_CLASSIFIER</code></td><td><code>rules-modules</code></td><td>Keyword rules, then module names. No model.</td></tr>
           <tr><td><code>MEMORY_RETRIEVAL</code></td><td><code>hybrid</code></td><td>FTS5 ranking with the vector fallback.</td></tr>
           <tr><td><code>MEMORY_VECTOR_GUARD</code></td><td><code>on</code></td><td>The fallback skips when an informative query word occurs in an active record.</td></tr>
-          <tr class="hl"><td><code>MEMORY_ADAPTIVE_INITIAL</code></td><td><code>fixed</code></td><td>The first lookup has no policy choice.</td></tr>
-          <tr><td><code>MEMORY_ADAPTIVE_POLICY</code></td><td><code>fixed</code></td><td>A follow-up search uses the rule of the first lookup. The retired value <code>ucb</code> still loads.</td></tr>
-          <tr><td><code>MEMORY_INITIAL_SKIP</code></td><td><code>empty</code></td><td>The first lookup skips only when the ranking finds no record.</td></tr>
           <tr class="hl"><td><code>MEMORY_FIRST_LOOKUP_MARGIN</code></td><td><code>1.25</code></td><td>Each lookup adds up to two records within this score margin of the best one.</td></tr>
           <tr><td><code>MEMORY_LEARNED_WORDING</code></td><td><code>off</code></td><td>Fixed by the package. The store learns no wording from tasks.</td></tr>
         </tbody>

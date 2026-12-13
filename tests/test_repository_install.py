@@ -209,8 +209,7 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(
             retired["warnings"],
             [
-                "MEMORY_ADAPTIVE_POLICY=ucb is a retired value. It has no effect. "
-                "mem-construct uses MEMORY_ADAPTIVE_POLICY=fixed."
+                "MEMORY_ADAPTIVE_POLICY is a retired setting. It has no effect. Remove it."
             ],
         )
         self.assertEqual(

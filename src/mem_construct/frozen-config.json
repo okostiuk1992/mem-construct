@@ -42,10 +42,15 @@
     "MEMORY_CLASSIFIER": "rules-modules",
     "MEMORY_RETRIEVAL": "hybrid",
     "MEMORY_VECTOR_GUARD": "on",
-    "MEMORY_ADAPTIVE_INITIAL": "fixed",
-    "MEMORY_ADAPTIVE_POLICY": "fixed",
-    "MEMORY_INITIAL_SKIP": "empty",
     "MEMORY_FIRST_LOOKUP_MARGIN": "1.25"
+  },
+  "retired_settings": {
+    "names": [
+      "MEMORY_ADAPTIVE_INITIAL",
+      "MEMORY_ADAPTIVE_POLICY",
+      "MEMORY_INITIAL_SKIP"
+    ],
+    "note": "Earlier freezes held these settings with the values fixed, fixed and empty. Each named a choice that a freeze removed, and no code reads them. A settings file or the environment can still set them, with any value. They have no effect."
   },
   "defaults_in_use": {
     "MEMORY_VECTOR_MIN_SIMILARITY": 0.35,

@@ -47,9 +47,9 @@ from mem_construct.memory.application.store_tasks import MODE
 from mem_construct.memory.application.store_verdicts import VerdictStore
 
 
-# With MEMORY_ADAPTIVE_INITIAL=fixed and MEMORY_ADAPTIVE_POLICY=fixed, each lookup with
-# candidates picks up to three records. It keeps the records within FIRST_LOOKUP_MARGIN
-# of the first one. A stuck lookup uses RETRY_ACTION. frozen-config.json records the evidence.
+# Each lookup with candidates picks up to three records. It keeps the records within
+# FIRST_LOOKUP_MARGIN of the first one. A stuck lookup uses RETRY_ACTION.
+# frozen-config.json records the evidence.
 MARGIN_ACTION = "recall3"
 RETRY_ACTION = "retry"
 SAVED_QUERY_MAX_CHARS = 2000

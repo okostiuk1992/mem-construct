@@ -269,6 +269,10 @@ run("paintProjectSwitcher(state.projects[0])");
 assert.deepEqual(select.children, [], "no repaint while the user picks a project");
 run("state.allProjects = true; paintProjectSwitcher(state.projects[0], true)");
 assert.equal(select.children.length, 8, "More projects shows all of them");
+run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; state.allProjects=false; paintProjectSwitcher(list[0],true)");
+assert.deepEqual(labels(),["",context.list[0].digest,"more"]);
+run("state.allProjects=true;paintProjectSwitcher(list[0],true)");
+assert.deepEqual(labels(),["",context.list[0].digest,context.list[1].digest]);
 """
         )
 

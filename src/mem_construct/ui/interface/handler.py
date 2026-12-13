@@ -71,6 +71,7 @@ from mem_construct.ui.infrastructure.check_runs import run_command
 from mem_construct.ui.infrastructure.projects import (
     Project,
     list_projects,
+    reconnect_project,
     view_preferences,
     workspace_preferences,
 )
@@ -299,6 +300,11 @@ class Handler(BaseHTTPRequestHandler):
                 payload,
             )
             return self.send_json(HTTPStatus.OK, response)
+        if parts == ["reconnect"] and not get:
+            root = self.body().get("root")
+            with self.server.store_lock:
+                project = reconnect_project(self.server.state, digest, root)
+            return self.send_json(HTTPStatus.OK, project)
         if parts == ["preferences"]:
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:

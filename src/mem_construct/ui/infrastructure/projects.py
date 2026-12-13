@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import subprocess
 from pathlib import Path
 from typing import TypedDict, cast
 
@@ -12,6 +13,7 @@ from mem_construct.workspace.infrastructure.project import (
     STORE_DIGEST,
     STORE_FILE,
     read_project,
+    record_project,
     store_digest,
 )
 from mem_construct.memory.domain.records import (
@@ -199,7 +201,30 @@ def list_projects(state: Path) -> list[Project]:
     )
 
 
+class ProjectDisplay(TypedDict):
+    label: str
+    group: str
+    pinned: bool
+    hidden: bool
+
+
+def valid_display(key: str, item: object) -> bool:
+    return (
+        bool(STORE_DIGEST.fullmatch(key))
+        and isinstance(item, dict)
+        and set(item) == {"label", "group", "pinned", "hidden"}
+        and all(
+            isinstance(item[k], str) and len(item[k]) <= 80 for k in ("label", "group")
+        )
+        and all(isinstance(item[k], bool) for k in ("pinned", "hidden"))
+    )
+
+
 class Workspace(TypedDict, total=False):
+    display: dict[str, ProjectDisplay]
+    recent: list[str]
+    sort: str
+    query: str
     last: str
     navWidth: int
     detailWidth: int
@@ -210,6 +235,23 @@ def checked_workspace(data: object) -> Workspace:
         raise ValueError("Supply the workspace preferences as an object.")
     widths = {"navWidth": (190, 340), "detailWidth": (320, 800)}
     for key, value in data.items():
+        if (
+            key == "display"
+            and isinstance(value, dict)
+            and all(valid_display(k, v) for k, v in value.items())
+        ):
+            continue
+        if (
+            key == "recent"
+            and isinstance(value, list)
+            and len(value) <= 20
+            and all(isinstance(k, str) and STORE_DIGEST.fullmatch(k) for k in value)
+        ):
+            continue
+        if key == "sort" and value in ("opened", "recent", "name", "active", "pending"):
+            continue
+        if key == "query" and isinstance(value, str) and len(value) <= 200:
+            continue
         if key == "last" and isinstance(value, str) and STORE_DIGEST.fullmatch(value):
             continue
         if key in widths and type(value) is int:
@@ -228,6 +270,36 @@ def workspace_preferences(state: Path, changes: dict | None) -> Workspace:
     except FileNotFoundError:
         saved = Workspace()
     if changes is not None:
-        saved.update(checked_workspace(changes))
+        patch = checked_workspace(changes)
+        if "display" in patch:
+            patch["display"] = {**saved.get("display", {}), **patch["display"]}
+        if "last" in patch:
+            last = patch["last"]
+            recent = saved.get("recent", [])
+            patch["recent"] = [last, *(k for k in recent if k != last)][:20]
+        saved.update(patch)
         atomic(path, json.dumps(saved))
     return saved
+
+
+def reconnect_project(state: Path, digest: str, path: object) -> Project:
+    """Restore a missing project record only for its original Git common folder."""
+    if (
+        not STORE_DIGEST.fullmatch(digest)
+        or not isinstance(path, str)
+        or not Path(path).is_absolute()
+    ):
+        raise ValueError("Supply the original repository's absolute path.")
+    folder = state / digest
+    if (
+        folder.is_symlink()
+        or (folder / STORE_FILE).is_symlink()
+        or not (folder / STORE_FILE).is_file()
+        or describe_project(folder)["available"]
+    ):
+        raise ValueError("Select a disconnected store with an existing database.")
+    try:
+        record_project(path, folder)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("Select a Git worktree in the original repository.") from exc
+    return describe_project(folder)

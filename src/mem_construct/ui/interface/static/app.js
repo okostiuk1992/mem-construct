@@ -480,7 +480,7 @@ function currentProject() {
 }
 
 function projectLabel(project) {
-  return project.name || `Store ${project.digest.slice(0, 12)}`;
+  return displayFor(project).label || project.name || `Store ${project.digest.slice(0, 12)}`;
 }
 
 // The header, the project switcher, and the tabs.
@@ -497,9 +497,11 @@ function paintProjectSwitcher(project, force = false) {
   const select = $("#project-select");
   // A repaint would close the list or move the highlight while the user picks a project.
   if (!force && document.activeElement === select) { return; }
-  const available = state.projects.filter((p) => p.available);
-  const shown = state.allProjects ? available : available.filter((p, i) => i < RECENT_PROJECTS || p === project);
-  const label = (p) => available.some((other) => other !== p && other.name === p.name) ? p.root : projectLabel(p);
+  const available = state.projects.filter(p => p.available);
+  const recent = available.filter(p => !displayFor(p).hidden);
+  const shown = state.allProjects ? available : recent.filter((p, i) => i < RECENT_PROJECTS || p === project);
+  if (project?.available && !shown.includes(project)) shown.push(project);
+  const label = (p) => available.some((other) => other !== p && projectLabel(other) === projectLabel(p)) ? p.root : projectLabel(p);
   const hiddenCount = available.length - shown.length;
   const options = [h("option", { value: "" }, "All projects"), ...shown.map((p) => h("option", { value: p.digest }, label(p)))];
   if (hiddenCount) { options.push(h("option", { value: MORE_PROJECTS }, `More projects… (${hiddenCount})`)); }
@@ -679,7 +681,11 @@ async function render(focus, live = false) {
         h("a", { href: "#/projects" }, "All projects"), " / ",
         h("a", { href: "#/" + route.digest + "/overview" }, projectLabel(project)),
         title && state.view !== "overview" && " / " + title));
-      if (!live && state.workspace.last !== route.digest) saveWorkspace({ last: route.digest });
+      if (!live && state.workspace.last !== route.digest) {
+        const recent = state.workspace.recent || [];
+        state.workspace.recent = [route.digest, ...recent.filter(d => d !== route.digest)].slice(0, 20);
+        saveWorkspace({ last: route.digest });
+      }
     }
     paintView(content, live, projects);
     painted = true;
@@ -896,13 +902,61 @@ function changeAge(seconds) {
   return new Date(seconds * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+function displayFor(project) {
+  return state.workspace.display?.[project.digest] || {};
+}
+
+function organizeProject(p) {
+  const item = displayFor(p);
+  const name = textField("Display name", item.label || p.name);
+  const group = textField("Workspace", item.group);
+  name.input.maxLength = group.input.maxLength = 80;
+  const pin = h("input", { type: "checkbox", checked: item.pinned });
+  const hide = h("input", { type: "checkbox", checked: item.hidden });
+  const dialog = h("dialog", { "aria-label": "Organize project", onclose: () => dialog.remove() });
+  const error = h("p", { role: "alert" });
+  dialog.append(h("div", { class: "dialog-body" }, h("h2", {}, "Organize project"),
+    h("code", {}, p.root), name.label, group.label,
+    h("label", {}, pin, " Pin to the top"), h("label", {}, hide, " Hide from the default list"),
+    h("p", { class: "muted" }, "These settings affect only this dashboard. Hidden projects still collect memories and appear in quick search."),
+    error, h("div", { class: "actions" }, h("button", { onclick: () => dialog.close() }, "Cancel"),
+      h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
+        const label = name.input.value.trim();
+        const value = { label: label === p.name ? "" : label, group: group.input.value.trim(), pinned: pin.checked, hidden: hide.checked };
+        try {
+          const saved = await api("workspace", { body: { display: { [p.digest]: value } } });
+          state.workspace.display = saved.display;
+          projectList.group = "";
+          dialog.close();
+          await render();
+        } catch (e) { error.textContent = e.message; }
+      }) }, "Save"))));
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function repairProject(p) {
+  const root = textField("Absolute path to the original Git worktree", p.root);
+  const result = h("span", { role: "alert" });
+  return h("details", {}, h("summary", {}, "Reconnect store"),
+    h("p", {}, "MemConstruct checks the Git folder before it restores the project record. A new clone has a different identity."),
+    root.label, h("button", { onclick: event => act(event.currentTarget, async () => {
+      const updated = await projectApi("reconnect", { body: { root: root.input.value } }, p.digest);
+      if (updated.available) { await render(); say("Reconnected the store."); }
+      else result.textContent = updated.problem;
+    }) }, "Check and reconnect"), result);
+}
+
 function projectRow(p, peers) {
   const route = "#/" + p.digest + "/";
   const date = new Date(p.changed * 1000);
   return h("tr", {},
     h("td", {}, h("div", { class: "project-identity" },
       projectIcon("M3 5h7l2 2h9v13H3zM3 10h18"),
-      h("div", {}, h("a", { href: route + "overview" }, projectLabel(p)), projectPath(p, peers)))),
+      h("div", {}, h("a", { href: route + "overview" }, projectLabel(p)),
+        displayFor(p).pinned && tag("Pinned", "pinned"), projectPath(p, peers),
+        displayFor(p).group && tag(displayFor(p).group),
+        h("button", { class: "quiet organize", "aria-label": "Organize " + projectLabel(p), onclick: () => organizeProject(p) }, "Organize")))),
     h("td", {}, projectHealth(p)),
     ...projectQueues.map(queue => h("td", { "data-label": queue.column },
       workCount(p, queue.path, queue.count(p), queue.kind, queue.name))),
@@ -926,10 +980,19 @@ function projectSessions(projects) {
 }
 
 // Keep the list controls when live updates replace the page or the user returns from a queue.
-const projectList = { query: "", sort: "recent", queue: null, helpOpen: false };
+const projectList = { query: "", sort: "recent", group: "", hidden: false, queue: null, helpOpen: false };
+
+let searchTimer;
+function rememberSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => saveWorkspace({ query: projectList.query }), 250);
+}
 
 function projectsView() {
-  const projects = state.projects.filter(p => p.available);
+  const all = state.projects.filter(p => p.available);
+  if (projectList.group && !all.some(p => displayFor(p).group === projectList.group)) projectList.group = "";
+  const projects = all.filter(p => (projectList.hidden || !displayFor(p).hidden) &&
+    (!projectList.group || displayFor(p).group === projectList.group));
   const offline = state.projects.filter(p => !p.available);
   const section = h("section", { class: "projects-home" },
     h("header", { class: "projects-title" }, h("div", {}, h("h1", {}, "All projects"),
@@ -942,14 +1005,25 @@ function projectsView() {
   }
 
   if (!projects.length) { projectList.queue = null; }
-  const search = h("input", { type: "search", placeholder: "Name or path", "aria-label": "Search projects by name or path",
-    value: projectList.query, oninput: () => { projectList.query = search.value; paint(); } });
-  const sort = h("select", { "aria-label": "Sort projects", onchange: () => { projectList.sort = sort.value; paint(); } },
+  const search = h("input", { type: "search", maxlength: 200, placeholder: "Name or path", "aria-label": "Search projects by name or path",
+    value: projectList.query, oninput: () => { projectList.query = search.value; rememberSearch(); paint(); } });
+  const sort = h("select", { "aria-label": "Sort projects", onchange: () => { projectList.sort = sort.value; saveWorkspace({ sort: sort.value }); paint(); } },
     h("option", { value: "recent" }, "Recent first"), h("option", { value: "name" }, "Name A–Z"),
     h("option", { value: "pending" }, "Most pending"), h("option", { value: "active" }, "Active count"));
+  sort.append(h("option", { value: "opened" }, "Recently opened"));
   sort.value = projectList.sort;
+  const groups = [...new Set(all.map(p => displayFor(p).group).filter(Boolean))].sort();
+  const group = h("select", { "aria-label": "Workspace", onchange: () => { projectList.group = group.value; render(); } },
+    h("option", { value: "" }, "All workspaces"), groups.map(value => h("option", { value }, value)));
+  group.value = projectList.group;
+  const hidden = h("button", { "aria-pressed": String(projectList.hidden), onclick: () => {
+    projectList.hidden = !projectList.hidden; render();
+  } }, projectList.hidden ? "Hide hidden projects" : "Include hidden");
+  const recency = p => (state.workspace.recent || []).indexOf(p.digest);
+  const opened = p => recency(p) === -1 ? Infinity : recency(p);
   const total = p => projectQueues.reduce((n, queue) => n + queue.count(p), 0);
   const order = {
+    opened: (a, b) => opened(a) - opened(b) || b.changed - a.changed,
     recent: (a, b) => b.changed - a.changed,
     name: (a, b) => projectLabel(a).localeCompare(projectLabel(b), undefined, { numeric: true }),
     pending: (a, b) => total(b) - total(a),
@@ -972,6 +1046,7 @@ function projectsView() {
   const status = h("span", { class: "muted", role: "status" });
   const reset = h("button", { id: "clear-projects", onclick: () => {
     projectList.query = search.value = "";
+    rememberSearch();
     projectList.queue = null;
     paint();
     search.focus();
@@ -979,9 +1054,9 @@ function projectsView() {
 
   function paint() {
     const query = projectList.query.trim().toLowerCase();
-    const matches = p => [projectLabel(p), p.root, p.digest].some(value => value?.toLowerCase().includes(query));
+    const matches = p => [projectLabel(p), p.name, p.root, p.digest, displayFor(p).group].some(value => value?.toLowerCase().includes(query));
     const shown = projects.filter(p => matches(p) && (!projectList.queue || projectList.queue.count(p)));
-    shown.sort(order[projectList.sort]);
+    shown.sort((a, b) => Number(!!displayFor(b).pinned) - Number(!!displayFor(a).pinned) || order[projectList.sort](a, b));
     cards.forEach((card, i) => card.setAttribute("aria-pressed", String(projectQueues[i] === projectList.queue)));
     reset.hidden = !query && !projectList.queue;
     status.textContent = reset.hidden ? "" : shown.length + " of " + projects.length + " projects";
@@ -998,11 +1073,11 @@ function projectsView() {
       results.append(h("details", { class: "disconnected", open: Boolean(query) || !projects.length },
         h("summary", {}, "Disconnected stores (" + unavailable.length + ")"),
         unavailable.map(p => h("div", {}, h("strong", {}, p.name || "Store without a project record"), projectPath(p, offline),
-          h("p", {}, p.problem), (p.records.active || total(p)) ?
+          h("p", {}, p.problem), repairProject(p), (p.records.active || total(p)) ?
             h("span", { class: "muted" }, p.records.active + " active · " +
             p.records.candidate + " to review · " + p.pending_verdicts + " verdicts · " + p.pending_aliases + " aliases") : null))));
     } else if (!shown.length) {
-      results.append(empty(projects.length ? "No projects match these filters." : "No stores match this search."));
+      results.append(empty(all.length ? "No projects match these filters." : "No stores match this search."));
     }
   }
 
@@ -1010,7 +1085,7 @@ function projectsView() {
   sort.hidden = !projects.length;
   section.append(h("div", { class: "filters project-controls" },
     h("label", {}, projectIcon("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"), search),
-    status, reset, sort), results);
+    status, reset, sort, groups.length ? group : null, all.some(p => displayFor(p).hidden) && hidden), results);
   paint();
   return section;
 }
@@ -4167,6 +4242,8 @@ async function startWorkspace(nav) {
   const hash = location.hash;
   try {
     state.workspace = await api("workspace");
+    projectList.query = state.workspace.query || "";
+    projectList.sort = state.workspace.sort || "recent";
     const last = state.workspace.last;
     if (last && (!hash || hash === "#/resume")) {
       await loadProjects();

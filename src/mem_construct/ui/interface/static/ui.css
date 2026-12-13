@@ -808,3 +808,7 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
   }
   .resize-handle:is(:hover, :focus-visible) { background: var(--ours-soft); box-shadow: inset -2px 0 var(--ours); }
 }
+
+.project-identity .organize { font-size: .79rem; padding: 2px 6px; color: var(--ours); }
+.project-controls select + select { margin-left: 0; }
+.project-identity .tag { overflow-wrap: anywhere; white-space: normal; }

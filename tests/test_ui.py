@@ -995,11 +995,32 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertLess(rows[0]["last_verified"], rows[1]["last_verified"])
         self.assertGreater(rows[0]["last_update"], rows[1]["last_update"])
 
+    def test_project_organization_and_repair(self) -> None:
+        path = "api/workspace"
+        item = {"label": "Local", "group": "Team", "pinned": True, "hidden": False}
+        patch = {"display": {self.digest: item}, "query": "local", "sort": "opened"}
+        self.assertEqual(self.request("POST", path, patch).json(), patch)
+        self.assertEqual(
+            self.request("POST", path, {"display": {"bad": item}}).status, 400
+        )
+        self.assertEqual(self.request("GET", path).json(), patch)
+        record = self.s.folder / PROJECT_FILE
+        record.unlink(missing_ok=True)
+        other = self.base / "another"
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.assertEqual(
+            self.api("POST", "reconnect", {"root": str(other)}).status, 400
+        )
+        self.assertFalse(record.exists())
+        root = {"root": str(self.root)}
+        self.assertTrue(self.api("POST", "reconnect", root).json()["available"])
+        self.assertEqual(self.api("POST", "reconnect", root).status, 400)
+
     def test_workspace_preferences(self) -> None:
         path = "api/workspace"
         self.assertEqual(self.request("GET", path).json(), {})
         self.request("POST", path, {"last": self.digest})
-        saved = {"last": self.digest, "navWidth": 215}
+        saved = {"last": self.digest, "navWidth": 215, "recent": [self.digest]}
         self.assertEqual(self.request("POST", path, {"navWidth": 215}).json(), saved)
         for bad in ({"last": "../"}, {"detailWidth": 0}, {"path": "x"}):
             self.assertEqual(self.request("POST", path, bad).status, 400)

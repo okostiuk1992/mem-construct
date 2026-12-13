@@ -36,6 +36,15 @@ await context.executeTaskSelection("other","dismiss",[{id:"two"}]);
 assert.equal(JSON.stringify(context.calls),JSON.stringify([[true,"project"],[false,"project"],[true,"other"]]));
 """)
 
+    def test_project_organization(self) -> None:
+        self.run_frontend(r"""
+const page=vm.runInContext('state.workspace.display={b:{label:"Second",pinned:true,group:"Work"},c:{hidden:true}};state.projects=["a","b","c"].map(digest=>({digest,name:digest,available:true,records:{active:1,candidate:0}}));projectsView()',context);
+const links=nodes(page).filter(n=>n.attrs.href?.endsWith("overview"));
+assert.deepEqual(links.map(text).map(s=>s.trim()),["Second","a"]);
+assert.match(text(page),/Work/);
+assert.match(text(page),/Include hidden/);
+""")
+
     def test_project_badges_open_the_corresponding_queues(self) -> None:
         self.run_frontend(r"""
 const digest="a".repeat(64);

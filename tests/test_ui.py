@@ -1016,6 +1016,28 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         self.assertTrue(self.api("POST", "reconnect", root).json()["available"])
         self.assertEqual(self.api("POST", "reconnect", root).status, 400)
 
+    def test_preview_uses_real_recall_without_recording_lookups(self) -> None:
+        active = self.record("Refunds round to cents.", "r")
+        candidate = self.candidate("Refund claims need evidence.")
+        archived = self.candidate("Retired policy.")
+        self.s.edit(archived, "forget")
+        before = self.s.trace_tables()
+        result = self.api("POST", "recall-preview", {"prompt": "refund"}).json()
+        miss = self.api("POST", "recall-preview", {"prompt": "zqxvu"}).json()
+        self.assertEqual(miss["scopes"], ["unknown"])
+        self.assertEqual(self.s.trace_tables(), before)
+        self.assertEqual(result["delivery"], self.s.recall("old", "refund")["records"])
+        self.assertEqual(result["ranking"][0]["id"], active)
+        self.assertEqual(result["omitted"], 1)
+        self.assertNotIn(archived, [row["id"] for row in result["ranking"]])
+        self.assertFalse(
+            next(r for r in result["ranking"] if r["id"] == candidate)["selected"]
+        )
+        for bad in ("", " " * 44, 1, "a" * 2001):
+            self.assertEqual(
+                self.api("POST", "recall-preview", {"prompt": bad}).status, 400
+            )
+
     def test_workspace_preferences(self) -> None:
         path = "api/workspace"
         self.assertEqual(self.request("GET", path).json(), {})

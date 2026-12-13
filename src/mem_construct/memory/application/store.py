@@ -3,13 +3,17 @@
 Store owns the transactions and the SQLite persistence of records, tasks, lookups, and verdicts.
 """
 
+import copy
 import json
+import sqlite3
+from contextlib import closing
 import re
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    classify,
     rule_labels,
     scope_text,
     tagged_scopes,
@@ -142,6 +146,20 @@ def add_fitting_parts(
         ids.add(part["id"])
         used += cost
     return kept
+
+
+PREVIEW_EXCLUSIONS = 5
+
+
+class RecallPreview(TypedDict):
+    omitted: int
+    scopes: list[str]
+    source: str
+    ranking: list[dict[str, Any]]
+    delivery: list[dict[str, Any]]
+    size: int
+    budget: int
+    action: str
 
 
 class Store(VerdictStore):
@@ -496,6 +514,71 @@ class Store(VerdictStore):
         if self._rank(query, scopes, True, False, True, prefer):
             return False
         return not self._shares_informative_word(query)
+
+    def preview_recall(self, prompt: str) -> RecallPreview:
+        """Run the first lookup in an isolated copy. Discard its task and events."""
+        if not prompt.strip():
+            raise ValueError("Supply a sample prompt.")
+        labels = classify(prompt, self.nodes)
+        scratch = copy.copy(self)
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            self.db.backup(db)
+            scratch.db = db
+            task = uuid.uuid4().hex
+            with db:
+                db.execute(
+                    "INSERT INTO tasks VALUES(?,?,?)", (task, json.dumps(labels), MODE)
+                )
+
+            scopes, _, prefer = scratch._lookup_scopes(labels, prompt, 0)
+            ranked = scratch._scored_rank(prompt, scopes, True, False, True, prefer)
+            if not ranked and scratch._fallback_can_run(labels, prompt):
+                scratch._open_vectors()
+                scratch.index_vectors()
+            result = scratch.recall(task, prompt)
+            scores = {r["id"]: key for key, r in ranked}
+            positions = {memory: index for index, memory in enumerate(scores)}
+            delivered = result["records"]
+            chosen = {r["id"] for r in delivered}
+            included = json.dumps(sorted(chosen | scores.keys()))
+            rows = db.execute(
+                """SELECT id,status,text FROM memories WHERE id IN (SELECT value FROM json_each(?))
+                OR id IN (SELECT id FROM memories WHERE status IN ('active','candidate')
+                    AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY id DESC LIMIT ?) ORDER BY id""",
+                (included, included, PREVIEW_EXCLUSIONS),
+            )
+            ranking: list[dict[str, Any]] = []
+            for row in rows:
+                key = scores.get(row["id"])
+                selected = row["id"] in chosen
+                if row["status"] != "active":
+                    reason = "Only active memories qualify."
+                elif str(row["id"]) in result.get("vector_scores", {}):
+                    reason = "The vector search selected this memory."
+                elif selected and not key:
+                    reason = "The delivered source includes this memory."
+                elif selected:
+                    reason = "The memory met the ranking and delivery rules."
+                elif key:
+                    reason = "The selection limit, score margin, domain coverage or byte budget excluded this match."
+                else:
+                    reason = "The search found no distinct eligible match."
+                ranking.append(
+                    {**dict(row), "key": key, "reason": reason, "selected": selected}
+                )
+            ranking.sort(key=lambda item: positions.get(item["id"], len(positions)))
+            return RecallPreview(
+                omitted=db.execute("SELECT count(*) FROM memories").fetchone()[0]
+                - len(ranking),
+                scopes=scopes,
+                source=str(labels["scope_source"]),
+                ranking=ranking,
+                delivery=delivered,
+                size=delivery_bytes(delivered),
+                budget=recall_token_budget(),
+                action=result["action"],
+            )
 
     def recall(
         self, task: str, query: str, event: str | None = None, stuck: bool = False

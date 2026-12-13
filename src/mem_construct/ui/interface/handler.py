@@ -305,6 +305,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store_lock:
                 project = reconnect_project(self.server.state, digest, root)
             return self.send_json(HTTPStatus.OK, project)
+        if parts == ["recall-preview"] and not get:
+            prompt = text_value(self.body(), "prompt", 2000)
+            if not prompt:
+                raise ValueError("Supply a sample prompt.")
+            with self.server.open_store(digest, vectors=False) as store:
+                preview = store.preview_recall(prompt)
+            return self.send_json(HTTPStatus.OK, preview)
         if parts == ["preferences"]:
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:

@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -4216,6 +4216,36 @@ async function metricsView() {
   return section;
 }
 
+function recallView() {
+  const digest = state.digest;
+  const prompt = textField("Sample prompt", "", { multiline: true, rows: 4 });
+  prompt.input.maxLength = 2000;
+  const result = h("div", { "aria-live": "polite" });
+  const button = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
+    const query = prompt.input.value;
+    result.replaceChildren(h("p", { class: "muted" }, "Checking the first lookup…"));
+    try {
+      const data = await projectApi("recall-preview", { body: { prompt: query } }, digest);
+      if (digest !== state.digest || prompt.input.value !== query) return;
+      const matches = data.ranking.filter(row => row.key);
+      result.replaceChildren(h("h2", {}, "First lookup"),
+        facts([["Detected domains", data.scopes.join(", ") + " · " + data.source],
+          ["Context", data.size + " bytes · Initial budget " + data.budget + " bytes"],
+          ["Delivery order", data.delivery.length ? data.delivery.map(r => [recordReference(r.id), " "]) : "No memories qualified."]]),
+        h("p", { class: "muted" }, "Reference matches take priority over the search score. Source expansion can add context after selection."),
+        h("h2", {}, counted(matches.length, "ranked match", "ranked matches")),
+        h("p", { class: "muted" }, "The list includes delivered memories and up to five unranked examples. " + data.omitted + " other memories are hidden."),
+        h("div", {}, data.ranking.map((r, i) => h("div", { class: "result" },
+          r.key && tag("Rank " + (i + 1)), " ", recordReference(r.id, r.text), " ", tag(r.selected ? "Delivered" : "Excluded", r.selected ? "active" : ""),
+          h("p", { class: "muted" }, r.key && (r.key[0] + " reference matches · Score " + r.key[1].toFixed(3) + " · "), r.reason)))));
+    } catch (error) { result.replaceChildren(h("p", { class: "callout" }, error.message)); }
+  }) }, "Preview recall");
+  prompt.input.addEventListener("input", () => result.replaceChildren());
+  return h("section", { class: "reading-column" }, h("h1", {}, "Recall explorer"),
+    h("p", { class: "muted" }, "Try a prompt on a temporary copy. This preview leaves your tasks and retrieval statistics unchanged."),
+    prompt.label, h("div", { class: "actions" }, button), result);
+}
+
 function settingsView() {
   const local = currentProject();
   const preference = (title, key, options) => h("label", {}, h("span", {}, title),
@@ -4310,6 +4340,7 @@ const RENDERERS = {
   projects: projectsView,
   inbox: inboxView,
   overview: overviewView,
+  recall: recallView,
   activity: activityView,
   settings: settingsView,
   review: reviewView,

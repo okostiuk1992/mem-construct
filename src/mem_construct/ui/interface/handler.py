@@ -3,17 +3,24 @@
 import hashlib
 import hmac
 import json
+import os
 import shlex
 import sqlite3
 import subprocess
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler
-from importlib import resources
+from importlib import metadata, resources
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from mem_construct.agents.infrastructure.install import (
+    installation_status,
+    profile_problems,
+)
+from mem_construct.agents.infrastructure.install_common import AGENTS
+from mem_construct.workspace.infrastructure.project import git
 from mem_construct.ui.interface.sharing import sharing_request
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
 from mem_construct.memory.application.checks import accept_check
@@ -25,6 +32,8 @@ from mem_construct.memory.domain.records import (
 from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
+    recall_token_budget,
+    vector_min_similarity,
     judge_agent_setting,
 )
 from mem_construct.agents.application.summarize_task import (
@@ -317,6 +326,10 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.open_store(digest, vectors=False) as store:
                 root, records = store.root, store.records()
             return self.send_json(HTTPStatus.OK, evidence_changes(root, records))
+        if parts == ["diagnostics"]:
+            if not get:
+                self.body()
+            return self.send_json(HTTPStatus.OK, self.diagnostics(digest, not get))
         if parts == ["preferences"]:
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:
@@ -735,6 +748,47 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError as exc:
                     results.append({"id": proposal, "error": str(exc)})
         return results
+
+    def diagnostics(self, digest: str, run: bool) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            settings = {
+                k: os.environ[k]
+                for k in ("MEMORY_SOCKET", "MEMORY_CATALOG")
+                if k in os.environ
+            }
+            problems = profile_problems(settings, store.root) if run else []
+            integrity = store.check_integrity() if run else []
+            agents = {}
+            for agent in AGENTS:
+                installed, error = installation_status(store.root, agent)
+                agents[agent] = (
+                    "Check failed"
+                    if error
+                    else "Configured"
+                    if installed
+                    else "Setup required"
+                )
+            budget, threshold = recall_token_budget(), vector_min_similarity()
+        source = Path(__file__).resolve().parents[4]
+        commit = None
+        if (source / ".git").exists() and (source / "src/mem_construct").is_dir():
+            try:
+                commit = git(source, "rev-parse", "--short=12", "HEAD")
+            except subprocess.CalledProcessError:
+                commit = None
+        try:
+            version = metadata.version("mem-construct")
+        except metadata.PackageNotFoundError:
+            version = None
+        return {
+            "agents": agents,
+            "problems": problems,
+            "integrity": integrity,
+            "budget": budget,
+            "threshold": threshold,
+            "version": version,
+            "commit": commit,
+        }
 
     def metrics(self, digest: str, days: int | None) -> dict:
         with self.server.open_store(digest, vectors=False) as store:

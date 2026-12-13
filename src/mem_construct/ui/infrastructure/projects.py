@@ -228,6 +228,8 @@ class Workspace(TypedDict, total=False):
     sort: str
     query: str
     last: str
+    startup: str
+    theme: str
     navWidth: int
     detailWidth: int
 
@@ -253,6 +255,10 @@ def checked_workspace(data: object) -> Workspace:
         if key == "sort" and value in ("opened", "recent", "name", "active", "pending"):
             continue
         if key == "query" and isinstance(value, str) and len(value) <= 200:
+            continue
+        if key == "startup" and value in ("projects", "resume", "inbox"):
+            continue
+        if key == "theme" and value in ("auto", "dark", "light"):
             continue
         if key == "last" and isinstance(value, str) and STORE_DIGEST.fullmatch(value):
             continue

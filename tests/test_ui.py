@@ -1066,6 +1066,26 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
             self.api("GET", "evidence").json()["changed"], {str(memory): ["refunds.py"]}
         )
 
+    def test_project_diagnostics(self) -> None:
+        with patch(
+            "mem_construct.ui.interface.handler.profile_problems",
+            return_value=["Worker offline."],
+        ):
+            result = self.api("POST", "diagnostics", {}).json()
+        self.assertEqual(result["integrity"], [])
+        self.assertEqual(result["problems"], ["Worker offline."])
+        self.assertIn("codex", result["agents"])
+        self.assertNotIn("settings", result)
+        self.assertEqual(
+            self.request(
+                "POST", "api/workspace", {"startup": "inbox", "theme": "dark"}
+            ).status,
+            200,
+        )
+        self.assertEqual(
+            self.request("POST", "api/workspace", {"startup": "untrusted"}).status, 400
+        )
+
     def test_workspace_preferences(self) -> None:
         path = "api/workspace"
         self.assertEqual(self.request("GET", path).json(), {})

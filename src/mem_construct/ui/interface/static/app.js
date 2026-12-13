@@ -4294,21 +4294,55 @@ function recallView() {
     prompt.label, h("div", { class: "actions" }, button), result);
 }
 
-function settingsView() {
+async function settingsView() {
   const local = currentProject();
   const preference = (title, key, options) => h("label", {}, h("span", {}, title),
     h("select", { onchange: event => rememberView({ [key]: event.target.value }) },
       options.map(([value, name]) => h("option", { value, selected: state.preferences?.[key] === value }, name))));
+  const digest = local.digest;
+  const [info, catalog] = await Promise.all([projectApi("diagnostics"), loadCatalog()]);
+  const report = h("div", { role: "status" });
+  const agentNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+  const agents = data => facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value]));
+  const installed = h("div", {}, agents(info));
+  const run = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
+    report.textContent = "Checking SQLite, agent files and the embedding worker…";
+    try {
+      const result = await projectApi("diagnostics", { body: {} }, digest);
+      installed.replaceChildren(agents(result));
+      report.replaceChildren(facts([
+        ["SQLite quick check", result.integrity.length ? result.integrity.join(" · ") : "Passed"],
+        ["Vector extension, worker and catalog", result.problems.length ? result.problems.join(" · ") : "Passed"],
+      ]), h("p", {}, "See Agents for the latest hook and MCP configuration checks."));
+    } catch (error) { report.textContent = error.message; }
+  }) }, "Run diagnostics");
+  const startup = h("select", { onchange: event => saveWorkspace({ startup: event.target.value }) },
+    [["resume", "Last project"], ["projects", "All projects"], ["inbox", "Inbox"]].map(([value,label]) =>
+      h("option", { value, selected: value === (state.workspace.startup || "resume") }, label)));
+  const panel = (name, ...items) => h("details", { class: "section-disclosure", open: name === "General" },
+    h("summary", {}, name), h("div", { class: "disclosure-body" }, items));
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
     facts([["Project", [local.root, " ", copyButton("path", local.root)]], ["Review agent", state.judge]]),
-    h("h2", {}, "Project preferences"),
-    h("p", { class: "muted" }, "These choices apply to this project. Changing a view updates its preference."),
-    preference("Memory sort order", "memorySort", memorySorts),
-    preference("Task view", "taskFilter", [["needs", "Needs a verdict"], ["all", "Current"], ["dismissed", "Dismissed"]]),
-    h("h2", {}, "Keyboard shortcuts"),
-    facts([["J / K", "Focus the next or previous row."], ["Enter / Escape", "Open the focused row or close its details."],
-      ["⌘K or Ctrl + K", "Search this project or switch pages."],
-      ["Alt + V", "Enter proof for the current candidate."], ["Alt + S", "Skip the current candidate."]]));
+    panel("General", h("label", {}, "Open at startup", startup),
+      h("p", {}, "Select the theme in the header. Use Check for Updates and Restart to Update in the macOS menu bar."),
+      h("h3", {}, "Project preferences"), preference("Memory sort order", "memorySort", memorySorts),
+      preference("Task view", "taskFilter", [["needs", "Needs a verdict"], ["all", "Current"], ["dismissed", "Dismissed"]]),
+      h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
+        ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
+        ["Alt + V / R / S", "Focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next Inbox item."]])),
+    panel("Agents", installed, h("p", {}, "These checks inspect the hook and MCP files in this worktree. They cannot confirm a live agent session."),
+      h("p", {}, "Gemini CLI has no configuration check in this installer. Antigravity has its own integration.")),
+    panel("Memory", facts([["Verification", "Only active memories qualify for recall."],
+      ["Initial recall budget", info.budget + " bytes"], ["Minimum vector similarity", String(info.threshold)]]),
+      h("a", { href: "#/" + digest + "/recall" }, "Test a prompt")),
+    panel("Domains", h("code", {}, catalog.catalog), copyButton("catalog path", catalog.catalog),
+      h("p", {}, counted(catalog.domains.length, "domain", "domains") + " in the project catalog."),
+      h("a", { href: "#/" + digest + "/aliases" }, "View domains and aliases")),
+    panel("Integrations", h("p", {}, local.linked_sessions ? "Agent Sessions has linked chats." : "No recent linked chats were detected."),
+      projectSessions([local]), h("p", {}, "The Agents section shows the MCP configuration for each supported agent.")),
+    panel("Diagnostics", run, report, h("p", {}, "For a report on all worktrees, run memc doctor from the repository."), copyButton("command", "memc doctor")),
+    panel("About", facts([["Package version", info.version || "Unavailable"], ["Source checkout", info.commit || "No Git metadata"]]),
+      h("a", { href: "https://github.com/okostiuk1992/mem-construct/releases", target: "_blank", rel: "noopener noreferrer" }, "Release notes")));
 }
 
 function paletteMatches(choices, commands, query) {
@@ -4402,7 +4436,8 @@ const RENDERERS = {
 
 // The theme follows the system setting until the user selects one.
 
-function applyTheme(theme) {
+function applyTheme(theme, persist = true) {
+  if (persist) saveWorkspace({ theme });
   if (theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = theme;
   try {
@@ -4483,8 +4518,12 @@ async function startWorkspace(nav) {
     state.workspace = await api("workspace");
     projectList.query = state.workspace.query || "";
     projectList.sort = state.workspace.sort || "recent";
+    if (state.workspace.theme) applyTheme(state.workspace.theme, false);
     const last = state.workspace.last;
-    if (last && (!hash || hash === "#/resume")) {
+    const startup = state.workspace.startup || "resume";
+    const restore = (!hash || hash === "#/resume") && location.hash === hash;
+    if (restore && startup === "inbox") history.replaceState(null, "", "#/inbox");
+    if (restore && startup === "resume" && last) {
       await loadProjects();
       if (location.hash === hash && state.projects.some(p => p.digest === last && p.available)) {
         history.replaceState(null, "", "#/" + last + "/overview");

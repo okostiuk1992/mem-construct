@@ -22,6 +22,12 @@ TRACE_TABLES = ("tasks", "events", "outcomes", "policy", "costs")
 
 
 class ReportStore(SharingStore):
+    def check_integrity(self) -> list[str]:
+        """Run the SQLite quick check without changing the store."""
+        return [
+            row[0] for row in self.db.execute("PRAGMA quick_check") if row[0] != "ok"
+        ]
+
     def project_activity(self) -> list[dict[str, Any]]:
         """List local memory changes and team transfers in reverse chronological order."""
         return [

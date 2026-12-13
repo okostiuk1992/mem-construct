@@ -1,11 +1,17 @@
 {
   "version": 1,
   "name": "harness-filenames+minilm-l6-guarded",
-  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision, the source delivery of the 2026-11-27 decision, and the first-lookup score margin of the 2026-11-29 decision. Phase 5 compares it with other memory systems. It is not the default.",
-  "frozen": "2026-11-29",
-  "code_commit": "b7a3b15a21eff212160fbf376cbc76845de217e6",
-  "tag": "frozen/guarded-margin-2026-11-29",
+  "description": "The configuration that passed the Phase 4 gate, with the first-lookup skip rule of the 2026-11-24 decision, the source delivery of the 2026-11-27 decision, the first-lookup score margin of the 2026-11-29 decision, and the same margin rule on follow-up searches of the 2026-12-13 decision. Phase 5 compares it with other memory systems. It is not the default.",
+  "frozen": "2026-12-13",
+  "code_commit": "159e4de6ae05416c4c3ff093f31cf08ceb6360fa",
+  "tag": "frozen/guarded-fixed-followup-2026-12-13",
   "previous": [
+    {
+      "frozen": "2026-11-29",
+      "code_commit": "b7a3b15a21eff212160fbf376cbc76845de217e6",
+      "tag": "frozen/guarded-margin-2026-11-29",
+      "note": "This freeze let the UCB policy choose the action of each follow-up search from task verdicts, with MEMORY_ADAPTIVE_POLICY=ucb. Reports that name this tag used it. The kept sde-bench stores hold first lookups only, so their reports also describe the next freeze."
+    },
     {
       "frozen": "2026-11-28",
       "code_commit": "68777c43ebff23dba4f9506b41b8f3a42c2c7125",
@@ -159,6 +165,20 @@
         "results/m2-margin-2026-11-29.md",
         "results/sdebench-margin-2026-11-28.md",
         "results/sdebench-freeze-replay-2026-11-29.md",
+        "results/finalist-screens.md"
+      ]
+    },
+    "follow_up_margin_rule_against_ucb": {
+      "runs": "No agent run. Read-only counts on three interactive stores with 140 tasks, a replay of ucb_action on the sde-bench results of T2, C1, C2, E1, E2 and B2, and the memory-harness delivery checks before and after 159e4de.",
+      "verdicts": "The interactive stores hold 91 pass verdicts and 1 fail verdict. Each tried action thus has a pass rate near 1.0, and the policy rotated: later lookups used recall1 579 times, recall2 381 times, recall3 209 times and skip 148 times.",
+      "need_signals": "The stores hold no stuck lookup. 8 of 140 tasks have an agent recall. The prompt hook made each other later lookup.",
+      "corrections": "In a replay on sde-bench, each arm solved every attempt, so a solved reward gave the policy no preference. A zero-corrections reward chose the arm with fewer corrections in 61% to 100% of 2,000 seeds. An interactive chat has no test oracle for that count. On 100 labelled later turns, 36 were machine messages and 2 to 7 of the 64 user turns were corrections. A judge run on 10 transcripts counted corrections in 1.",
+      "unchanged_deliveries": "make live-deliveries, make screen-built and make eval-retrieval deliver the same records before and after 159e4de. The 1,068 kept sde-bench project-memory stores of T2, C1, C2, E1, E2, G1 and B2 hold one lookup for each task and no later lookup.",
+      "gap": "The checks exercise first lookups. No live run measures follow-up searches with the margin rule. The earlier freezes measured the margin on first lookups only.",
+      "review": "Two reviewer passes and three cross-model passes found no defect in the lookup code. The last cross-model pass left one README wording finding. Its fix, 992dc5c, has no review pass.",
+      "decision": "On 2026-12-13 the user approved the margin rule for follow-up searches, a retry for each stuck search, and this freeze.",
+      "sources": [
+        "results/followup-fixed-2026-12-13.md",
         "results/finalist-screens.md"
       ]
     }

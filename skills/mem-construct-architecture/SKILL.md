@@ -45,7 +45,8 @@ Do not prescribe new services, repositories, or layers solely to match a DDD pat
 Compare architecture tests with the rules they claim to enforce.
 For each significant gap, propose the smallest test and one example that should fail.
 Give a valid example that should pass. Distinguish tests you ran from tests you only inspected.
-Run authorized tests only in an isolated environment without production data, credentials, or external effects.
+Run tests only when the user's request or standing instructions authorize them.
+Use an isolated copy without production data, credentials, or external effects. Keep generated files outside the reviewed checkout.
 If you cannot run them safely, describe the check and its limitations.
 
 ## Report the evidence

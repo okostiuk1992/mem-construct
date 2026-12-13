@@ -95,6 +95,7 @@ from mem_construct.workspace.infrastructure.settings import (
     catalog_setting,
     judge_agent_setting,
     read_settings,
+    retired_setting_warnings,
 )
 from mem_construct.memory.application.store import Store
 
@@ -1214,7 +1215,10 @@ def run_doctor(c: StoreCommand) -> object:
         "command": cli_command(),
         **command_state(tuple(agent for agent in AGENTS if current.get(agent))),
         "problems": problems,
-        "warnings": catalog_warnings(effective, store.root),
+        "warnings": [
+            *catalog_warnings(effective, store.root),
+            *retired_setting_warnings(effective),
+        ],
         "pending_aliases": len(store.alias_proposals()),
         "worktrees": states,
     }

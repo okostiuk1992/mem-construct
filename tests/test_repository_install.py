@@ -198,6 +198,21 @@ class RepositoryInstallTests(RepositoryFixture):
             ).stdout
         )
         self.assertEqual(doctor["domains"], ["x"])
+        self.assertEqual(doctor["warnings"], [])
+
+        # A retired value still loads, and doctor says that it has no effect.
+        retired = json.loads(
+            self.cli(
+                self.main, "doctor", env={**self.env, "MEMORY_ADAPTIVE_POLICY": "ucb"}
+            ).stdout
+        )
+        self.assertEqual(
+            retired["warnings"],
+            [
+                "MEMORY_ADAPTIVE_POLICY=ucb is a retired value. It has no effect. "
+                "mem-construct uses MEMORY_ADAPTIVE_POLICY=fixed."
+            ],
+        )
         self.assertEqual(
             doctor["settings"]["overridden"]["MEMORY_CATALOG"]["settings file"],
             str(self.catalog.resolve()),

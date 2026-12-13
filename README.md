@@ -162,7 +162,7 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 | `default` | `MEMORY_SUBMIT_REMINDER=on` and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
 | `guarded` | `MEMORY_DOMAIN_PROPOSALS=on`, `MEMORY_SUBMIT_REMINDER=on`, and `MEMORY_AGENT_VERDICTS=on`. The frozen configuration applies. |
 
-A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values or the retired value `MEMORY_ADAPTIVE_POLICY=ucb`.
+A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values or the retired value `MEMORY_ADAPTIVE_POLICY=ucb`. `doctor` warns about a retired value.
 
 `--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and `MEMORY_SOCKET`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
 

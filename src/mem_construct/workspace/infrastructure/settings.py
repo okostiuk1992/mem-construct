@@ -100,6 +100,16 @@ def fixed_setting_problem(key: str, value: str) -> str | None:
     return None
 
 
+def retired_setting_warnings(settings: dict[str, str]) -> list[str]:
+    """Name each setting that holds a retired value, and the frozen value in effect."""
+    return [
+        f"{key}={value} is a retired value. It has no effect. "
+        f"mem-construct uses {key}={FIXED_SETTINGS[key]}."
+        for key, value in settings.items()
+        if value in RETIRED_VALUES.get(key, ())
+    ]
+
+
 def check_fixed_settings() -> None:
     """Refuse an environment value that differs from the frozen configuration."""
     for key in FIXED_SETTINGS:

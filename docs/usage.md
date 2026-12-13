@@ -94,17 +94,33 @@ memc ui
 
 `memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`. The tables update when a store changes. On macOS, `make tray` adds a menu bar icon that shows the work that waits.
 
-1. Select a project on the **Projects** page or in the header.
-2. On **Memories**, select **To review** and decide on each candidate. Accept it with a proof, with the recommendation of the judge, or with its proposed check. You can also reject it or skip it.
-3. On **Memories**, select **Active** and filter the memories. Select a row to verify, pin, change the domains, archive, or recheck the memory.
-4. On **Aliases**, select one or more proposals. Then accept or reject them.
-5. On **Metrics**, read the counts of the store and the pass rate of each memory.
+Select a project name on **Projects** to open its **Overview**.
+Select a colored count to open the corresponding queue.
+On **Overview**, select a memory health count to see the matching active memories.
+A memory can appear in several counts. A failed recheck flags the memory for review and leaves its verification state unchanged.
+
+Select **Navigation** to collapse the sidebar or open the menu on a small screen.
+Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias proposals.
+The search includes memories, tasks, and proposals only from the current project.
+Use **Settings** to choose the memory sort order and task view for this project.
+
+- Use **Review queue** to verify, reject, or skip a candidate. **To review** opens the same queue.
+- On **Memories**, select a row to inspect the evidence or change the memory.
+- On **Domains & aliases**, expand **Project domains** to see domain IDs. Select proposals to accept or reject them.
+- On **Metrics**, select a count to see the corresponding events in **Activity**.
+  Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
+  **Current coverage** always describes the current store.
 
 The UI calls a record a memory. The CLI and the store use the word record.
-On **Projects**, select a colored count to open the corresponding queue.
-By default, **Memories** opens **To review** if candidates wait, or **Active** otherwise.
-The app saves your memory tab, task view, and filter selections in each project’s local `ui-preferences.json` file.
-It remembers search text only while the page stays open. Direct links open their targets without replacing your preferences.
+The app stores view preferences in each project’s local `ui-preferences.json` file.
+On **Memories**, use **Saved filters** to save up to 20 searches with their filters and sort orders.
+Only named filters save your search text to disk. Direct links open their targets without replacing your preferences.
+Select active memories and choose **Export selected** to review them in **Team sharing**.
+
+In the review queue, press `Alt+V` to enter proof. Press `Alt+S` to skip a candidate.
+The page keeps draft proof and examples for each project and memory version until you reload or close it.
+After a rejection, you have up to 12 seconds to select **Undo rejection**.
+You can also restore the candidate from **Archived**.
 
 On **To review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
 A recommendation never activates a memory. You decide whether to accept it. You can request another review after any recommendation.
@@ -152,9 +168,9 @@ Review the claim and deletion effects. Type the displayed confirmation phrase be
 Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
 Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
-In the table, select **Show details** to expand a compact claim and read its verification evidence.
+Select the arrow in a memory row to read its verification evidence.
 Domain names appear in the table. Expanded details retain the technical domain IDs.
-The **Automated check** column distinguishes **Suggested check**, **Previously passed**, and **No check**.
+The **Check** column shows **Suggested check**, **Previously passed**, **Verified with proof**, **Check failed**, or **No check**.
 A previous success does not establish that the check passes now.
 Details show the actual verification proof and the recorded successful command and revision.
 
@@ -466,6 +482,7 @@ memc outcome TASK pass 'All settlement checks passed.'
 ### Task and review history
 
 By default, Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+Filter tasks by search text, domain, agent, or start date. Older tasks can lack the agent name or start date.
 
 Select up to 20 tasks in either view. Each action shows how many selected tasks it can process.
 You can clear individual checkboxes in the review dialog before you confirm.

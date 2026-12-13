@@ -61,28 +61,18 @@ code { overflow-wrap: anywhere; }
 
 /* The header and the page tabs. */
 .bar {
-  max-width: var(--layout-width); margin: 0 auto; padding-block: 16px;
+  max-width: 1460px; margin: 0 auto; padding-block: 16px; border-bottom: 1px solid var(--rule);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px;
 }
 .brand { font: 700 1.375rem/1.2 var(--display); color: var(--ink); text-decoration: none; }
 .header-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; min-width: 0; }
 .live { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 0.86rem; }
-.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--add); box-shadow: 0 0 6px var(--add); }
+.live::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--add); }
 .live.off::before { background: var(--del); box-shadow: none; }
 :is(.switcher, .theme) { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; min-width: 0; }
 .header-controls label { color: var(--muted); flex: none; }
 .switcher select { width: min(240px, 45vw); text-overflow: ellipsis; }
 .theme select { width: auto; }
-.tabs {
-  max-width: var(--layout-width); margin: 0 auto; display: flex; flex-wrap: wrap; gap: 4px;
-  border-bottom: 1px solid var(--rule);
-}
-.tabs a {
-  padding: 7px 12px; text-decoration: none; color: var(--ink); white-space: nowrap;
-  display: inline-flex; gap: 6px; align-items: center; border-bottom: 2px solid transparent; margin-bottom: -1px;
-}
-.tabs a:hover { background: var(--sheet); }
-.tabs a[aria-current="page"] { border-color: var(--ours); }
 /* A badge counts one kind of work that waits for the user, in the color of that kind. */
 .count:empty { display: none; }
 .count {
@@ -97,8 +87,6 @@ code { overflow-wrap: anywhere; }
   .header-controls { width: 100%; gap: 12px; }
   .switcher { flex: 1; }
   .switcher select { width: 100%; }
-  .tabs { gap: 2px; }
-  .tabs a { padding-inline: 6px; font-size: 0.875rem; }
 }
 main { max-width: var(--layout-width); margin: 0 auto; padding-block: 24px 72px; }
 main[aria-busy="true"] { opacity: 0.55; transition: opacity 0.2s 0.15s; }
@@ -630,4 +618,42 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 @media (max-width: 760px) {
   .metric-groups { grid-template-columns: minmax(0, 1fr); }
   #quick-search kbd { display: none; }
+}
+
+.workspace { max-width: 1460px; margin-inline: auto; }
+.workspace main { width: 100%; min-width: 0; }
+.tabs { padding-block: 20px; }
+.tabs svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+.nav-group { display: grid; gap: 3px; margin-top: 20px; }
+.nav-group:last-child { padding-top: 14px; border-top: 1px solid var(--rule); }
+.nav-group strong { color: var(--muted); font-size: .79rem; font-weight: 500; margin: 0 10px 4px; }
+.tabs a, #nav-toggle { display: flex; align-items: center; gap: 10px; padding: 9px 10px; text-decoration: none; border: 0; color: var(--ink); border-radius: 7px; }
+.tabs a:hover, #nav-toggle:hover { background: var(--sheet); }
+.tabs a[aria-current] { color: var(--ours); background: var(--ours-soft); font-weight: 600; }
+.tabs .count { margin-left: auto; }
+@media (min-width: 980px) {
+  .workspace:has(.tabs:not([hidden])) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(20px, 2.4vw, 36px); }
+  .tabs { position: sticky; top: 0; align-self: start; width: 220px; padding-right: 14px; max-height: 100dvh; overflow-y: auto; border-right: 1px solid var(--rule); }
+  #nav-toggle { color: var(--muted); }
+  .tabs.compact { width: 54px; }
+  .tabs.compact span, .tabs.compact strong { display: none; }
+  .tabs.compact a { width: 38px; }
+  .memories .filters { grid-auto-columns: minmax(0, 1fr); }
+  .memories .filters > :last-child { min-width: 0; }
+}
+@media (max-width: 979px) {
+  .tabs { padding: 6px 0; border-bottom: 1px solid var(--rule); }
+  .tabs.compact #nav-links { display: none; }
+  .tabs #nav-links { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 14px; }
+  .nav-group { align-content: start; margin-top: 4px; }
+  .nav-group:last-child { border: none; padding-top: 20px; }
+  .tabs a { padding: 9px 6px; gap: 6px; }
+  .workspace main { padding-top: 16px; }
+}
+@media (max-width: 600px) {
+  .bar { gap: 10px; padding-block: 10px; }
+  .header-controls { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
+  .switcher select { width: 100%; }
+  .live { position: absolute; right: 16px; top: 14px; }
+  .tabs a { font-size: .82rem; }
 }

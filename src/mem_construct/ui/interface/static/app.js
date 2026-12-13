@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "activity", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
+const VIEWS = ["projects", "overview", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -419,7 +419,6 @@ function projectLabel(project) {
 
 // The header, the project switcher, and the tabs.
 
-// The page that the main tabs show. The review queue and the memory table are one page.
 function currentPage() {
   return ["review", "records"].includes(state.view) ? "memories" : state.view;
 }
@@ -448,25 +447,29 @@ function updateChrome() {
   paintProjectSwitcher(project);
   $(".tabs").hidden = !inProject;
   if (!inProject) { return; }
-  const page = currentPage();
+  const page = state.view;
   for (const link of document.querySelectorAll(".tabs a")) {
     const view = link.dataset.view;
     if (view !== "projects") { link.href = `#/${project.digest}/${view}`; }
     if (view === page) { link.setAttribute("aria-current", "page"); }
     else { link.removeAttribute("aria-current"); }
   }
+  updateNavigationCounts(project);
+  state.repaintMemoryTabs?.();
+}
+
+function updateNavigationCounts(project) {
   const counts = {
-    memories: project ? project.records.candidate : 0,
-    aliases: project ? project.pending_aliases : 0,
-    tasks: project ? project.pending_verdicts : 0,
+    review: project.records.candidate,
+    aliases: project.pending_aliases,
+    tasks: project.pending_verdicts,
     sharing: teamCounts.get(project.digest),
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const key = badge.dataset.count;
-    const n = key === page ? 0 : counts[key];
+    const n = key === state.view ? 0 : counts[key];
     badge.textContent = n ? String(n) : "";
   }
-  state.repaintMemoryTabs?.();
 }
 
 // Save explicit choices in order. Links can temporarily override them.
@@ -594,7 +597,8 @@ async function render(focus, live = false) {
     paintView(content, live, projects);
     painted = true;
     const heading = $("h1", content);
-    const title = heading?.textContent;
+    if (state.view === "overview") { updateNavigationCounts(project); }
+    const title = state.view === "overview" ? "Overview" : heading?.textContent;
     document.title = [title, route.digest ? projectLabel(project) : null, "MemConstruct"].filter(Boolean).join(" · ");
     const detail = route.task ? "task" : route.record && route.view === "records" ? "record" : null;
     if (!live && (focus || route.record || detail)) {
@@ -1412,6 +1416,9 @@ function recordReference(id, label = `Memory #${id}`) {
   } }, label);
 }
 
+const memorySorts = [["id", "Memory ID"], ["last_update", "Recently updated"],
+  ["last_verified", "Last verified"], ["last_recall", "Last recalled"], ["deliveries", "Most recalled"]];
+
 async function recordsView(linkedRecord) {
   if (linkedRecord) {
     state.recordTab = "all";
@@ -1427,9 +1434,7 @@ async function recordsView(linkedRecord) {
   const catalog = await loadCatalog();
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
-  const sort = h("select", {}, [["id", "Memory ID"], ["last_update", "Recently updated"],
-    ["last_verified", "Last verified"], ["last_recall", "Last recalled"], ["deliveries", "Most recalled"]]
-    .map(([value, name]) => h("option", { value }, name)));
+  const sort = h("select", {}, memorySorts.map(([value, name]) => h("option", { value }, name)));
   sort.value = state.preferences?.memorySort || "id";
   sort.addEventListener("change", () => { rememberView({ memorySort: sort.value }); paintRows(); });
   const table = h("div", {});
@@ -2149,7 +2154,10 @@ async function aliasesView() {
   const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
-  section.append(h("div", { class: "alias-outcome" }));
+  section.append(h("details", { class: "team-help" }, h("summary", {}, `Project domains (${catalog.domains.length})`),
+    h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
+      domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
+    h("div", { class: "alias-outcome" }));
   if (!proposals.length) {
     section.append(empty("No pending alias proposals. New suggestions will appear here for approval."));
     return section;
@@ -3734,6 +3742,22 @@ async function metricsView() {
   return section;
 }
 
+function settingsView() {
+  const local = currentProject();
+  const preference = (title, key, options) => h("label", {}, h("span", {}, title),
+    h("select", { onchange: event => rememberView({ [key]: event.target.value }) },
+      options.map(([value, name]) => h("option", { value, selected: state.preferences?.[key] === value }, name))));
+  return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
+    facts([["Project", local.root], ["Review agent", state.judge]]),
+    h("h2", {}, "Project preferences"),
+    h("p", { class: "muted" }, "These choices apply to this project. Changing a view updates its preference."),
+    preference("Memory sort order", "memorySort", memorySorts),
+    preference("Task view", "taskFilter", [["needs", "Needs a verdict"], ["all", "Current"], ["dismissed", "Dismissed"]]),
+    h("h2", {}, "Keyboard shortcuts"),
+    facts([["⌘K or Ctrl + K", "Search this project or switch pages."],
+      ["Alt + V", "Enter proof for the current candidate."], ["Alt + S", "Skip the current candidate."]]));
+}
+
 async function openSearch() {
   if ($("dialog[open]")) { return; }
   const project = state.view === "projects" ? null : currentProject();
@@ -3749,7 +3773,7 @@ async function openSearch() {
   const choices = [];
   if (project?.available) {
     for (const link of document.querySelectorAll(".tabs a[data-view]")) {
-      choices.push(["Page", link.firstChild.textContent.trim(), link.hash]);
+      choices.push(["Page", link.title, link.hash]);
     }
   }
   for (const item of state.projects.filter(p => p.available)) {
@@ -3798,6 +3822,7 @@ const RENDERERS = {
   projects: projectsView,
   overview: overviewView,
   activity: activityView,
+  settings: settingsView,
   review: reviewView,
   records: recordsView,
   aliases: aliasesView,
@@ -3834,7 +3859,27 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return;
     }
-    location.hash = digest ? `#/${digest}/${state.view === "projects" ? "memories" : currentPage()}` : "#/projects";
+    location.hash = digest ? `#/${digest}/${state.view === "projects" ? "overview" : currentPage()}` : "#/projects";
+  });
+  const nav = $(".tabs");
+  const toggle = $("#nav-toggle");
+  const small = window.matchMedia("(max-width: 979px)");
+  let compact = false;
+  function showNav(expanded) {
+    nav.classList.toggle("compact", !expanded);
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.title = expanded ? "Collapse navigation" : "Expand navigation";
+    toggle.setAttribute("aria-label", toggle.title);
+  }
+  showNav(!small.matches);
+  small.addEventListener("change", () => showNav(!small.matches && !compact));
+  toggle.addEventListener("click", () => {
+    const expand = nav.classList.contains("compact");
+    if (!small.matches) { compact = !expand; }
+    showNav(expand);
+  });
+  nav.addEventListener("click", event => {
+    if (small.matches && event.target.closest("a")) { showNav(false); }
   });
   $("#quick-search").addEventListener("click", openSearch);
   document.addEventListener("keydown", event => {

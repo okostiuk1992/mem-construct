@@ -5,8 +5,8 @@
   --ours: #5646d0; --ours-soft: #ebe8fd; --theirs: #24599f; --theirs-soft: #e2ecfa;
   --gate: #8a5300; --gate-soft: #fdf0dc;
   --add: #0f6e4f; --add-soft: #dcf3ea; --del: #a52f2a; --del-soft: #fbe3e2;
-  --to-review: #c98500; --to-judge: #b544ab; --to-approve: #2f6cc0;
-  --to-review-ink: #111; --to-judge-ink: #fff; --to-approve-ink: #fff;
+  --to-review: #c98500; --to-approve: #2f6cc0;
+  --to-review-ink: #111; --to-approve-ink: #fff;
   --display: -apple-system, BlinkMacSystemFont, Inter, system-ui, sans-serif;
   --body: var(--display);
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -20,8 +20,8 @@
     --ours: #9a8cf5; --ours-soft: #24203f; --theirs: #86b6f6; --theirs-soft: #1c2a3d;
     --gate: #f5b041; --gate-soft: #3a2a12;
     --add: #4fd1a5; --add-soft: #173a2e; --del: #f0716c; --del-soft: #3d1f20;
-    --to-review: #f5b041; --to-judge: #e07ad8; --to-approve: #86b6f6;
-    --to-judge-ink: #111; --to-approve-ink: #111;
+    --to-review: #f5b041; --to-approve: #86b6f6;
+    --to-approve-ink: #111;
     color-scheme: dark;
   }
 }
@@ -30,8 +30,8 @@
   --ours: #9a8cf5; --ours-soft: #24203f; --theirs: #86b6f6; --theirs-soft: #1c2a3d;
   --gate: #f5b041; --gate-soft: #3a2a12;
   --add: #4fd1a5; --add-soft: #173a2e; --del: #f0716c; --del-soft: #3d1f20;
-  --to-review: #f5b041; --to-judge: #e07ad8; --to-approve: #86b6f6;
-  --to-judge-ink: #111; --to-approve-ink: #111;
+  --to-review: #f5b041; --to-approve: #86b6f6;
+  --to-approve-ink: #111;
   color-scheme: dark;
 }
 
@@ -80,7 +80,6 @@ code { overflow-wrap: anywhere; }
   display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; text-align: center;
   font: 600 0.75rem/18px var(--body); background: var(--kind); color: var(--kind-ink);
 }
-.count.to-judge, [data-count="tasks"] { --kind: var(--to-judge); --kind-ink: var(--to-judge-ink); }
 .count.to-approve, [data-count="aliases"] { --kind: var(--to-approve); --kind-ink: var(--to-approve-ink); }
 .count.zero { background: transparent; color: var(--muted); font-weight: 400; }
 @media (max-width: 520px) {
@@ -137,7 +136,7 @@ label > span:first-child { color: var(--muted); }
 .candidate-heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .candidate-text { white-space: pre-wrap; }
 .candidate-content details > p { margin-block-start: 8px; }
-.verdict-form, .decision { display: grid; gap: 12px; border-top: 1px solid var(--rule); padding-top: 16px; }
+.decision { display: grid; gap: 12px; border-top: 1px solid var(--rule); padding-top: 16px; }
 .decision { min-width: 0; }
 .decision textarea { font-size: 1rem; field-sizing: content; min-block-size: 3lh; max-block-size: 10lh; }
 .review-actions { display: grid; gap: 10px; border-block-start: 1px solid var(--rule); padding-block-start: 12px; }
@@ -154,15 +153,13 @@ label > span:first-child { color: var(--muted); }
 .results > .result { width: 100%; }
 .disclosure-body { display: grid; gap: 10px; margin-block-start: 10px; }
 .section-disclosure { border-block-start: 1px solid var(--rule); padding-block-start: 10px; }
-.verdict-form > div:first-child { display: grid; gap: 4px; }
-.verdict-recovery {
+.assessment-recovery {
   display: grid; gap: 8px; min-width: 0; padding: 14px 16px;
   background: var(--gate-soft); border: 1px solid var(--gate); border-radius: 6px;
 }
-.verdict-recovery h3 { color: var(--gate); }
-.verdict-recovery p { max-width: 70ch; }
-.verdict-recovery .actions { margin-top: 4px; }
-.verdict-recovery .quiet { background: var(--sheet); }
+.assessment-recovery h3 { color: var(--gate); }
+.assessment-recovery p { max-width: 70ch; }
+.assessment-recovery .actions { margin-top: 4px; }
 .actions .spacer { flex: 1 1 0; }
 .check { display: grid; gap: 8px; justify-items: start; }
 code.command { background: var(--sheet); border: 1px solid var(--rule); padding: 3px 8px; border-radius: 4px; white-space: pre-wrap; }
@@ -389,7 +386,6 @@ body:has(.projects-home) .live { position: static; }
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 14px;
   text-align: left; padding: 19px 21px; background: var(--sheet); border-radius: 13px;
 }
-.queue-card.to-judge { --tone: var(--to-judge); --wash: color-mix(in srgb, var(--tone) 12%, var(--sheet)); }
 .queue-card.to-approve { --tone: var(--theirs); --wash: var(--theirs-soft); }
 .queue-card:is([aria-pressed=true], :not(:disabled):hover) { border-color: var(--tone); }
 .queue-card[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--tone); background: var(--wash); }

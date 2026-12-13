@@ -871,25 +871,68 @@ class ReportTests(ProjectFixture):
         self.assertTrue(recalled.pop(refund))
         self.assertEqual(set(recalled.values()), {None})
 
-    def test_cli_verdict_records_the_claude_code_cost(self):
+    def test_cli_verdicts_record_the_claude_code_cost(self):
         config = self.base / "claude"
         log = config / "projects" / "repo" / "sid.jsonl"
         log.parent.mkdir(parents=True)
         usage = {"input_tokens": 40, "cache_creation_input_tokens": 2}
-        message = {"id": "m1", "stop_reason": "end_turn", "usage": usage}
-        rows = [
-            {"type": "user", "sessionId": "sid", "promptId": "p1"},
-            {"type": "assistant", "sessionId": "sid", "message": message},
-        ]
+        rows = []
+        for task in "abcd":
+            message = {"id": task, "stop_reason": "end_turn", "usage": usage}
+            rows.append({"type": "user", "sessionId": "sid", "promptId": task})
+            rows.append({"type": "assistant", "sessionId": "sid", "message": message})
+            self.s.start(task, "Fix the refund export.")
+            self.s.record_host_turn(task, "sid", task, str(log))
         log.write_text("\n".join(map(json.dumps, rows)))
-        self.s.start("a", "Fix the refund export.")
-        self.s.record_host_turn("a", "sid", "p1", str(log))
-        self.s.propose_outcome("a", True, "Tests pass.")
 
+        def cost(task: str) -> int | None:
+            row = self.s.db.execute(
+                "SELECT uncached FROM costs WHERE task=?", (task,)
+            ).fetchone()
+            return row and row["uncached"]
+
+        for task in "abc":
+            self.s.propose_outcome(task, True, "Tests pass.")
         with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
             self.cli("verdicts", "confirm", "a")
-        row = self.s.one("SELECT uncached FROM costs WHERE task='a'")
-        self.assertEqual(row["uncached"], 42)
+            self.assertEqual(cost("a"), 42)
+            # A rejected proposal records no cost. A changed verdict records it.
+            self.cli("verdicts", "reject", "b")
+            self.assertIsNone(cost("b"))
+            self.cli("verdicts", "change", "c", "It fails.")
+            self.assertEqual(cost("c"), 42)
+            # Without a usage argument, outcome reads the host transcript.
+            self.cli("outcome", "d", "pass", "Tests pass.")
+            self.assertEqual(cost("d"), 42)
+            # A corrected verdict replaces the cost. An unknown total keeps it.
+            with self.s.db:
+                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='d'")
+            self.cli("outcome", "d", "fail", "A bug.")
+            self.assertEqual(cost("d"), 42)
+            with self.s.db:
+                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='d'")
+            log.unlink()
+            self.cli("outcome", "d", "fail", "A bug.")
+            self.assertEqual(cost("d"), 1)
+
+    def test_a_confirmation_refuses_a_replaced_proposal(self) -> None:
+        self.s.start("a", "Fix the refund export.")
+        self.s.propose_outcome("a", True, "Tests passed.")
+
+        def proposal() -> object:
+            return next(t for t in self.s.task_list() if t["id"] == "a")[
+                "proposed_verdict"
+            ]
+
+        original = proposal()
+        self.s.propose_outcome("a", False, "The export failed.")
+        with self.assertRaisesRegex(ValueError, "proposal changed"):
+            self.s.decide_verdict(
+                "a", "confirm", None, None, expected_proposal=original
+            )
+        self.assertEqual(self.s.report()["outcomes"]["failed"], 0)
+        self.s.decide_verdict("a", "confirm", None, None, expected_proposal=proposal())
+        self.assertEqual(self.s.report()["outcomes"]["failed"], 1)
 
     def test_proposed_verdicts_count_only_after_a_decision(self):
         for task in ("a", "b", "c"):

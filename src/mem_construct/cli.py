@@ -484,7 +484,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "summary-draft",
         description="Generate a task summary draft with the judge agent. It receives the task "
-        "evidence and transcripts. Apply or discard the draft on the Task verdicts page.",
+        "evidence and transcripts. Apply or discard the draft on the Tasks page.",
     )
     p.add_argument("task")
     p.add_argument("--run", type=float, help=argparse.SUPPRESS)

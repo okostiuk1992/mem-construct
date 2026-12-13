@@ -47,20 +47,21 @@ assert.match(text(page),/Include hidden/);
 
     def test_inbox_scopes_and_advances_review_links(self) -> None:
         self.run_frontend(r"""
-vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1},pending_verdicts:1}));projectApi=async(path,options,digest)=>path==="overview"?{activity:[]}:path.startsWith("records")?[{status:"candidate",id:4,text:digest}]:[{id:"a&b"}]',context);
+vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1}}));projectApi=async(path,options,digest)=>path==="overview"?{activity:[]}:path.startsWith("records")?[{status:"candidate",id:4,text:digest}]:[]',context);
 vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
 const links=nodes(await context.inboxView()).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
-assert.equal(links.length,4);
-assert.ok(links[1].includes("a%26b"));
-context.location.hash=links[1];
-assert.equal(context.advanceInbox(links[0]),false);
-assert.equal(context.advanceInbox(links[1]),true);
-assert.equal(context.location.hash,links[2]);
-assert.ok(links[2].startsWith("#/b/review?record=4"));
+// A task without a verdict is not an Inbox item.
+assert.equal(links.length,2);
+assert.ok(links[0].startsWith("#/a/review?record=4"));
+context.location.hash=links[0];
+assert.equal(context.advanceInbox(links[1]),false);
+assert.equal(context.advanceInbox(links[0]),true);
+assert.equal(context.location.hash,links[1]);
+assert.ok(links[1].startsWith("#/b/review?record=4"));
 vm.runInContext('projectApi=async()=>[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
 await context.reviewView(4);
 context.skip();
-assert.equal(context.location.hash,links[3]);
+assert.equal(context.location.hash,"#/inbox");
 """)
 
     def test_activity_reset_with_no_hash_filters(self) -> None:
@@ -106,18 +107,19 @@ assert.ok(context.activityMatches(event,new URLSearchParams("q=refund")));
 const digest="a".repeat(64);
 context.digest=digest;
 const page=vm.runInContext(`
-const project={digest,available:true,name:"Repo",records:{candidate:2,active:3},pending_aliases:1,pending_verdicts:4,changed:1};
+const project={digest,available:true,name:"Repo",records:{candidate:2,active:3},pending_aliases:1,changed:1};
 state.projects=[project,{...project,digest:"blocked",available:false}];
 projectsView()`,context);
 const links=nodes(page).filter(n=>n.tag==="a"&&n.attrs.class?.startsWith("count "));
 assert.ok(links.every(n=>n.attrs["aria-label"]));
-assert.deepEqual(links.map(n=>n.attrs.href),["review","tasks?filter=needs","aliases"].map(path=>"#/"+digest+"/"+path));
-context.location.hash=links[1].attrs.href;
-vm.runInContext('state.preferences={taskFilter:"dismissed"}; taskSelections.set(state.digest,{q:"old query"}); restoreView(parseHash())',context);
-assert.equal(vm.runInContext("state.taskFilter",context),"needs");
-assert.equal(vm.runInContext("taskSelections.has(state.digest)",context),false);
+// A count of tasks without a verdict is not a badge.
+assert.deepEqual(links.map(n=>n.attrs.href),["review","aliases"].map(path=>"#/"+digest+"/"+path));
+// A link or a preference of an earlier version names the removed view. It opens Current.
+context.location.hash="#/"+digest+"/tasks?filter=needs";
+vm.runInContext('state.preferences={taskFilter:"needs"}; restoreView(parseHash())',context);
+assert.equal(vm.runInContext("state.taskFilter",context),"all");
 context.location.hash="#/"+digest+"/tasks";
-vm.runInContext("restoreView(parseHash())",context);
+vm.runInContext('state.preferences={taskFilter:"dismissed"}; restoreView(parseHash())',context);
 assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
 """)
 
@@ -125,9 +127,9 @@ assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
         self.run_frontend(r"""
 const page=vm.runInContext(`
 const first={name:"Zulu",digest:"one",root:"/Users/sam/work/Zulu",changed:23,available:true,
- records:{candidate:2,active:7},pending_aliases:0,pending_verdicts:0};
+ records:{candidate:2,active:7},pending_aliases:0};
 state.projects=[first,{...first,name:"Alpha",digest:"two",root:"/srv/alpha",changed:8,
- records:{candidate:0,active:2},pending_verdicts:3,failed_checks:1,linked_sessions:true},
+ records:{candidate:0,active:2},pending_aliases:3,failed_checks:1,linked_sessions:true},
  {...first,available:false,digest:"off",name:null,problem:"Missing folder",linked_sessions:true}];
 projectsView()`,context);
 const byId=id=>nodes(page).find(n=>n.attrs.id===id);
@@ -153,13 +155,13 @@ for(const [key,expected] of [["name","two"],["pending","two"],["active","one"],[
   sort.attrs.onchange();
   assert.equal(order()[0],"#/"+expected+"/overview");
 }
-byId("filter-tasks").attrs.onclick();
+byId("filter-aliases").attrs.onclick();
 assert.deepEqual(order(),["#/two/overview"]);
 const input=nodes(page).find(n=>n.tag==="input");
 input.value="SAM";
 input.attrs.oninput();
 assert.match(text(page),/No projects match/);
-byId("filter-tasks").attrs.onclick();
+byId("filter-aliases").attrs.onclick();
 assert.deepEqual(order(),["#/one/overview"]);
 assert.equal(nodes(context.projectsView()).find(n=>n.tag==="input").value,"SAM");
 byId("clear-projects").attrs.onclick();
@@ -201,7 +203,7 @@ assert.equal(next.open,true);
 assert.match(text(section),/Proposed memories \(1\)/);
 """)
 
-    def test_task_views_show_pending_current_and_dismissed_tasks(self) -> None:
+    def test_task_views_show_current_and_dismissed_tasks(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({});
@@ -214,9 +216,10 @@ projectApi=async()=>[
 taskTable=rows=>{globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext("tasksView()",context);
-assert.deepEqual(Array.from(context.rows,r=>r.id),["pending"]);
+// The page opens in Current. It has no view of the tasks without a verdict.
+assert.ok(!nodes(view).some(n=>n.tag==="button"&&/verdict/i.test(n.textContent)));
 const current=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Current (2)");
-current.attrs.onclick();
+assert.equal(current.attrs["aria-pressed"],"true");
 assert.deepEqual(Array.from(context.rows,r=>r.id),["pending","judged"]);
 const dismissed=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Dismissed (2)");
 dismissed.attrs.onclick();
@@ -301,12 +304,13 @@ const click=async(view,label)=>{
 };
 const proposal={status:"pending",success:false,reason:"The export failed.",check:["make","test"]};
 const pending=table({proposed_verdict:proposal});
-assert.match(text(pending),/The export failed[\s\S]*make test/);
-await click(pending,"Confirm fail");
-assert.deepEqual(calls.pop(),["tasks/verdict-decision",{
-  task:"task",decision:"confirm",evidence:"",expected_proposal:proposal
-}]);
-assert.doesNotMatch(text(table({proposed_verdict:{...proposal,stale:true}})),/Confirm fail/);
+assert.match(text(pending),/Assessed fail[\s\S]*The export failed[\s\S]*make test/);
+// An assessment has no decision. It records no verdict.
+assert.ok(!nodes(pending).some(n=>n.tag==="button"&&/Confirm|Change to|Reject/.test(text(n))));
+assert.equal(calls.length,0);
+const stale=table({proposed_verdict:{...proposal,stale:true}});
+assert.match(text(stale),/Stale assessment/);
+assert.doesNotMatch(text(stale),/make test/);
 assert.doesNotMatch(text(table({dismissed:true})),/Assess with|Dismiss task/);
 assert.doesNotMatch(text(table({verdict:{success:true}})),/Assess with|Dismiss task/);
 const missing=table({});
@@ -715,7 +719,9 @@ assert.match(text(detail),/Review memory #7: Pending claim/);
 assert.match(text(detail),/Memory #8\s+Verified\s+Verified claim/);
 """)
 
-    def test_inline_review_and_task_verdict_use_independent_actions(self) -> None:
+    def test_inline_review_accepts_a_memory_in_a_task_without_verdict_controls(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
@@ -723,12 +729,11 @@ const makeField=textField;
 textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
 state.catalog={domains:[]};
 loadCatalog=async()=>state.catalog;
-let taskVerdict;
 let improved=false;
 recordAssistanceDialog=(_record,_reviewed,options)=>{improved=true;return options.reload();};
 projectApi=async(path,options)=>{
   calls.push([path,options?.body]);
-  if(path==="tasks?visibility=all")return [{id:"task",delivered:[],scopes:[],verdict:taskVerdict}];
+  if(path==="tasks?visibility=all")return [{id:"task",delivered:[],scopes:[]}];
   if(path.startsWith("tasks/produced"))return [
     {id:7,status:"candidate",preview:"Verify this claim."},
     {id:8,status:"candidate",preview:"Leave this claim pending."},
@@ -736,7 +741,6 @@ projectApi=async(path,options)=>{
   ];
   if(path==="records/7/review")return {id:7,status:"candidate",kind:"fact",text:improved?"Improved claim. Full text.":"Verify this claim.",preview:improved?"Improved claim.":"Verify this claim.",scopes:"[]",record_version:improved?"v2":"v1"};
   if(path==="records/7/verify")return {id:7,status:"active",text:"Improved claim.",revision_of:9};
-  if(path==="tasks/outcome")taskVerdict={success:true,evidence:options.body.evidence};
 };
 `,context);
 const task=await vm.runInContext('tasksView("task")',context);
@@ -751,31 +755,23 @@ assert.doesNotMatch(text(disclosure.children[0]),/Full text/);
 const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
 const proofInput=nodes(proof).find(n=>n.tag==="input");
 proofInput.value="Checked against the source.";
-let focusRestored=false;
-proofInput.focus=()=>{focusRestored=true;};
-context.document.activeElement=proofInput;
-
-const verdict=nodes(task).find(n=>n.id==="verdict-evidence-task");
-verdict.value="The task passed its test.";
-const pass=findButton("Pass");
-await pass.attrs.onclick({currentTarget:pass});
-assert.ok(nodes(task).includes(proof));
-assert.equal(focusRestored,true);
-assert.equal(disclosure.open,true);
+// The task has no verdict control. The memory review is the only decision.
+assert.ok(!findButton("Pass")&&!findButton("Fail"));
+assert.ok(!nodes(task).some(n=>n.id==="verdict-evidence-task"));
 const accept=findButton("Accept with proof");
 await accept.attrs.onclick({currentTarget:accept});
 assert.deepEqual(calls.map(([path])=>path),[
   "tasks?visibility=all","tasks/produced?task=task","records/7/review","records/7/review",
-  "tasks/outcome","tasks?visibility=all","records/7/verify"
+  "records/7/verify"
 ]);
-assert.equal(calls[6][1].record_version,"v2");
-assert.equal(calls[6][1].proof,"Checked against the source.");
+assert.equal(calls[4][1].record_version,"v2");
+assert.equal(calls[4][1].proof,"Checked against the source.");
 assert.match(text(task),/Proposed memories \(1\)/);
 assert.match(text(task),/Memory #7\s+Verified\s+Improved claim/);
 assert.match(text(task),/Memory #9\s+Superseded/);
 assert.match(text(task),/Review memory #8: Leave this claim pending/);
 assert.equal(nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #8")).open,true);
-assert.match(text(task),/Task verdict\s+pass/);
+assert.doesNotMatch(text(task),/Task verdict/);
 """)
 
     def test_reopening_a_task_reads_newly_submitted_memories(self) -> None:
@@ -1022,7 +1018,7 @@ assert.match(text(view),/Cannot dismiss/);
 assert.deepEqual(nodes(view).filter(n=>n.attrs.id?.startsWith("task-select-")&&n.checked).map(n=>n.attrs.id),["task-select-second"]);
 """)
 
-    def test_apply_draft_and_advance_to_the_next_pending_task(self) -> None:
+    def test_apply_draft_saves_the_domains_and_records_no_verdict(self) -> None:
         self.run_frontend(r"""
 const requests=[];context.requests=requests;
 vm.runInContext(`
@@ -1034,12 +1030,10 @@ const first={id:"first",delivered:[],scopes:[],summary_draft:{status:"ready",sta
   domain_suggestions:[{id:"r",reason:"Refunds."},{id:"s",reason:"Shipping."}]}};
 const second={id:"second",delivered:[],scopes:[],proposed_verdict:{status:"pending",success:true,evidence:"Tests passed."}};
 projectApi=async(path,options)=>{
-  if(path==="tasks?visibility=all"){return [first,{id:"hidden",dismissed:true},{id:"done",verdict:{success:true}},second];}
+  if(path==="tasks?visibility=all"){return [first,{id:"hidden",dismissed:true},{id:"done",delivered:[],scopes:[],verdict:{success:true}},second];}
   if(path.startsWith("tasks/produced")){return [];}
   requests.push(options.body);
   if(requests.length===1){throw new Error("Save failed.");}
-  if(path==="tasks/outcome"){first.verdict={success:false};}
-  if(path==="tasks/verdict-decision"){second.verdict={success:true};second.proposed_verdict=null;}
 };
 `,context);
 const view=await vm.runInContext("tasksView()",context);
@@ -1047,47 +1041,17 @@ const click=async label=>{
   const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
   await button.attrs.onclick({currentTarget:button});
 };
-const [all,r,s,ui]=nodes(view).filter(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-"));
-all.checked=true;all.attrs.onchange();
-ui.checked=true;
-await click("Apply draft & fail");
+// The only checkboxes are the domain choices. No control records a verdict.
+const boxes=nodes(view).filter(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-"));
+assert.equal(boxes.length,3);
+boxes[0].checked=true;boxes[0].attrs.onchange();
+await click("Apply draft");
 assert.equal(vm.runInContext("state.openTask",context),"first");
-await click("Apply draft & fail");
-assert.deepEqual(requests[1],{task:"first",verdict:"fail",evidence:"UI checked.",draft_started:42,scopes:["r","s"]});
-assert.equal(vm.runInContext("state.openTask",context),"second");
-assert.doesNotMatch(text(view),/Apply draft & pass/);
-await click("Confirm pass");
-assert.equal(vm.runInContext("state.openTask",context),null);
-assert.match(text(view),/No tasks need a verdict/);
-""")
-
-    def test_ui_checked_supplies_evidence_for_manual_verdicts(self) -> None:
-        self.run_frontend(r"""
-const requests=[],warnings=[];
-context.requests=requests;context.warnings=warnings;
-vm.runInContext(`projectApi=async(path,options)=>requests.push([path,options.body]);
-say=(message,error)=>{if(error){warnings.push(message);}};`,context);
-for(const [label,verdict] of [["Pass","pass"],["Fail","fail"],["Change to fail",null]]){
-  const task={id:"task",proposed_verdict:verdict?null:{status:"pending",success:true}};
-  const form=context.verdictForm(task,()=>{});
-  const box=nodes(form).find(n=>n.attrs.type==="checkbox");
-  const button=nodes(form).find(n=>n.tag==="button"&&text(n).trim()===label);
-  const submit=()=>button.attrs.onclick({currentTarget:button});
-  assert.match(text(form),/UI checked/);
-  assert.ok(!box.attrs.checked);
-  await submit();
-  assert.equal(requests.length,0);
-  assert.match(warnings.pop(),/evidence/);
-  box.checked=true;
-  await submit();
-  assert.deepEqual(requests.pop(),verdict
-    ? ["tasks/outcome",{task:"task",verdict,evidence:"UI checked."}]
-    : ["tasks/verdict-decision",{task:"task",decision:"change",evidence:"UI checked."}]);
-  nodes(form).find(n=>n.id==="verdict-evidence-task").value="Checked the menu.";
-  await submit();
-  assert.equal(requests.pop()[1].evidence,"Checked the menu.");
-  assert.equal(warnings.length,0);
-}
+await click("Apply draft");
+assert.deepEqual(requests[1],{task:"first",action:"apply",started:42,scopes:["r","s"]});
+assert.equal(vm.runInContext("state.openTask",context),"first");
+assert.doesNotMatch(text(view),/Apply draft &|UI checked/);
+assert.ok(!nodes(view).some(n=>n.tag==="button"&&/^(Pass|Fail|Confirm|Change to)/.test(text(n).trim())));
 """)
 
     def test_summary_draft_shows_changes_and_sends_apply(self) -> None:

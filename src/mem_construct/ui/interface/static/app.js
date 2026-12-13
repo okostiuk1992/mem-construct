@@ -21,7 +21,7 @@ const state = {
   // The tab of the memory table: "active", "archived", or "all".
   recordTab: "active",
   openTask: null,
-  taskFilter: "needs",
+  taskFilter: "all",
   preferences: null,
   // issue: show only the records with this domain issue, "missing" or "changed".
   filters: { status: "", kind: "", domain: "", q: "", issue: null },
@@ -536,7 +536,6 @@ function updateNavigationCounts(project) {
   const counts = {
     review: project.records.candidate,
     aliases: project.pending_aliases,
-    tasks: project.pending_verdicts,
     sharing: teamCounts.get(project.digest),
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
@@ -564,8 +563,8 @@ function rememberView(changes) {
 function restoreView(route) {
   const saved = state.preferences || {};
   if (route.view === "tasks") {
-    if (route.needs) { taskSelections.delete(state.digest); }
-    state.taskFilter = route.needs ? "needs" : saved.taskFilter || "needs";
+    // A link of an earlier version can name the removed Needs a verdict view.
+    state.taskFilter = saved.taskFilter === "dismissed" ? "dismissed" : "all";
   }
   if (route.view === "memories" || route.view === "records") {
     if (linkedHealth()) {
@@ -589,7 +588,7 @@ function parseHash() {
     const task = view === "tasks" ? params.get("task") : null;
     const recordId = view === "records" || view === "review" ? params.get("record") : null;
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
-    return { digest: parts[0], view, task, needs: params.get("filter") === "needs", record: Number.isSafeInteger(record) ? record : null };
+    return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
   }
   return { digest: null, view: parts[0] === "inbox" ? "inbox" : "projects" };
 }
@@ -620,7 +619,7 @@ async function render(focus, live = false) {
     state.openTask = null;
     state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
     state.recordTab = "active";
-    state.taskFilter = "needs";
+    state.taskFilter = "all";
   }
   state.view = route.view;
   if (!live) {
@@ -736,7 +735,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.pending_verdicts, p.failed_checks, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.failed_checks, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -871,8 +870,6 @@ function workCount(project, view, n, kind, label) {
 const projectQueues = [
   { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
     count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
-  { id: "tasks", name: "Task verdicts", column: "Verdicts", path: "tasks?filter=needs", kind: "to-judge",
-    count: p => p.pending_verdicts, icon: "M3 6l2 2 3-4m3 2h10M3 13l2 2 3-4m3 2h10M3 20h18" },
   { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
     count: p => p.pending_aliases, icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
 ];
@@ -893,7 +890,7 @@ function projectHealth(p) {
     return h("span", { class: "project-health pending" }, "Needs review");
   }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No pending reviews, verdicts, alias proposals or failed memory checks." }, "All clear")
+    title: "No pending reviews, alias proposals or failed memory checks." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -993,12 +990,6 @@ async function projectInbox(project) {
       else if (r.check_failed) add("Failed check", "records?record=" + r.id, r.text, dates.get("check failed" + r.id));
     }
   }
-  if (project.pending_verdicts) {
-    for (const t of await get("tasks?visibility=current")) {
-      if (needsVerdict(t)) add("Task verdict", "tasks?task=" + encodeURIComponent(t.id) + "&filter=needs",
-        t.summary?.title || t.first_query || t.id, t.started);
-    }
-  }
   if (project.pending_aliases) {
     for (const a of await get("aliases")) add("Alias", "aliases?alias=" + a.id, a.alias + " → " + a.domain, null);
   }
@@ -1017,7 +1008,7 @@ async function inboxView() {
     catch (error) { problems.push(h("p", { class: "callout" }, projectLabel(p) + " · " + error.message)); }
   }
   if (run !== state.renderCount) return section;
-  const priority = ["Failed check", "Memory review", "Task verdict", "Alias"];
+  const priority = ["Failed check", "Memory review", "Alias"];
   const group = h("select", { "aria-label": "Group inbox by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Project", "Priority", "Age"].map(key => h("option", { value: key }, key)));
   group.value = inboxGroup;
@@ -1180,7 +1171,7 @@ function projectsView() {
         unavailable.map(p => h("div", {}, h("strong", {}, p.name || "Store without a project record"), projectPath(p, offline),
           h("p", {}, p.problem), repairProject(p), (p.records.active || total(p)) ?
             h("span", { class: "muted" }, p.records.active + " active · " +
-            p.records.candidate + " to review · " + p.pending_verdicts + " verdicts · " + p.pending_aliases + " aliases") : null))));
+            p.records.candidate + " to review · " + p.pending_aliases + " aliases") : null))));
     } else if (!shown.length) {
       results.append(empty(all.length ? "No projects match these filters." : "No stores match this search."));
     }
@@ -1235,7 +1226,6 @@ async function overviewView() {
   const active = records.filter(record => record.status === "active");
   const actions = [
     ["Memories to verify", project.records.candidate, "review", "Review memories"],
-    ["Tasks awaiting a verdict", project.pending_verdicts, "tasks?filter=needs", "Review tasks"],
     ["Alias proposals", project.pending_aliases, "aliases", "Review aliases"],
     ["Local changes to share", data.changes, "sharing", "Team sharing"]
   ].filter(([, count]) => count);
@@ -1960,7 +1950,6 @@ async function recordsView(linkedRecord) {
   }
 
   let records = null;
-  let outcomes = {};
   // The records that you selected for a domain revalidation.
   const revalidate = new Set();
   let loadedDomain = "";
@@ -1987,7 +1976,6 @@ async function recordsView(linkedRecord) {
     }
     if (load !== loadNumber) { return; }
     settledLoad = load;
-    outcomes = {};
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     loadedDomain = params.get("domain") || "";
     paint();
@@ -2031,7 +2019,7 @@ async function recordsView(linkedRecord) {
     }
     if (state.recordTab === "archived") {
       issueFilter.hidden = true;
-      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved, null, outcomes));
+      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved));
       return;
     }
     const current = visible.filter(isCurrentRecord);
@@ -2051,7 +2039,7 @@ async function recordsView(linkedRecord) {
     }
     table.replaceChildren(
       toolbar,
-      recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate, outcomes));
+      recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate));
   }
 
   function domainIssues(current, count) {
@@ -2154,7 +2142,7 @@ function recordDomainIssue(record) {
 }
 
 // With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
-function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null, outcomes = {}) {
+function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null) {
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
@@ -2207,7 +2195,7 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
             h("button", { onclick: close }, "Close")),
           detail,
           record.status === "candidate" && Boolean(record.revision_of) && revisionComparison(record),
-          memoryConnections(record, records, outcomes), actions));
+          memoryConnections(record, records), actions));
     }
   }
   const list = h("div", { class: "table-wrap" }, h("table", { class: "stack memory-table" },
@@ -2218,21 +2206,12 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
   return inspector ? h("div", { class: "inspect-layout" }, list, inspector) : list;
 }
 
-function memoryConnections(record, records, outcomes) {
-  const digest = state.digest;
+function memoryConnections(record, records) {
   const ids = new Set(domains(record).filter(id => id !== "unknown" && id !== "project"));
   const related = records.filter(other => other.id !== record.id && other.status === "active" &&
     domains(other).some(id => ids.has(id))).slice(0, 5);
-  const stats = h("p", { class: "muted", role: outcomes.request ? null : "status" }, "Loading task outcomes…");
-  outcomes.request ??= projectApi("metrics", undefined, digest).then(data => data.stats);
-  outcomes.request.then(rows => {
-    const row = rows.find(s => s.id === record.id);
-    stats.textContent = row?.tasks ? row.passed + " passed · " + row.failed + " failed · " + row.unjudged +
-      " without a verdict. These outcomes do not show causation." : "No tasks received this memory.";
-  }).catch(error => { outcomes.request = null; stats.textContent = error.message; });
-  return h("section", {}, h("h3", {}, "Task outcomes after delivery"), stats,
-    related.length ? [h("h3", {}, "Related memories in this list"),
-      h("ul", {}, related.map(other => h("li", {}, recordReference(other.id, other.text))))] : null);
+  return related.length ? h("section", {}, h("h3", {}, "Related memories in this list"),
+    h("ul", {}, related.map(other => h("li", {}, recordReference(other.id, other.text))))) : null;
 }
 
 function verificationEvidence(record) {
@@ -2688,7 +2667,7 @@ async function aliasesView() {
   return section;
 }
 
-// Tasks and their verdicts.
+// Tasks and their assessments.
 
 // One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
 const BULK_DELETE_MAX = 500;
@@ -2701,9 +2680,8 @@ function paintKeepingFocus(paint, id) {
   document.getElementById(id)?.focus();
 }
 
-function verdictTag(verdict) {
-  if (!verdict) return tag("no verdict");
-  return verdict.success ? tag("pass", "active") : tag("fail", "forgotten");
+function assessmentTag(assessment) {
+  return assessment.success ? tag("pass", "active") : tag("fail", "forgotten");
 }
 
 const taskSelections = new Map();
@@ -2725,36 +2703,27 @@ function inRange(date, days) {
   return Boolean(date) && Date.parse(date.replace(" ", "T") + "Z") >= Date.now() - Number(days) * 86400000;
 }
 
-function verdictHelp() {
+function assessmentHelp() {
   const list = (...items) => h("ul", {}, items.map(item => h("li", {}, item)));
   return [
-    h("p", {}, "A verdict records whether a task reached its goal. Agents do not read verdicts."),
-    h("p", {}, h("strong", {}, "What a verdict changes")),
-    list("It adds the task to the pass rate of each memory that the task received. Metrics shows the pass rates.",
-      "It changes no lookup. Each lookup uses a fixed rule."),
-    h("p", {}, h("strong", {}, "How to decide")),
-    list("Rate the end result of the chat, not each prompt.",
-      "Pass: the task reached its goal, and a test, a check, or your review shows it.",
-      "Fail: the task did not reach its goal, a check failed, or you abandoned the work.",
-      "Dismiss: you cannot tell the result, or the task was only a question. Dismissing a task moves it to Dismissed and keeps any existing verdict.",
-      "Judge the result of the task, not its memories. A failed task can have correct memories.",
-      "Write what you checked as the evidence."),
-    h("p", {}, h("strong", {}, "When a verdict is optional")),
-    list("A chat that you corrected until it worked says little about its memories. Its verdict is optional.",
-      "A verdict is most useful for a run without follow-up prompts, and for work that you abandoned."),
-    h("p", {}, "Delete permanently removes the task."),
+    h("p", {}, "A task is one chat. This page shows its summary, its domains, its memories, and its assessments."),
+    h("p", {}, h("strong", {}, "What an assessment is")),
+    list("The judge agent reads the task evidence. It says whether the task reached its goal, and why.",
+      "An assessment records no verdict. It changes no lookup and no memory.",
+      "An assessment becomes stale when the task changes after it. Request a new one."),
+    h("p", {}, h("strong", {}, "Dismissed tasks")),
+    list("Dismiss a task that was only a question. You can restore it from Dismissed.",
+      "Delete permanently removes a dismissed task."),
   ];
 }
 
 async function tasksView(linkedTask) {
-  const inboxHash = location.hash;
   const run = state.renderCount;
-  const section = h("section", {}, pageIntro(h("h1", {}, "Task verdicts"), "How verdicts work", verdictHelp()));
+  const section = h("section", {}, pageIntro(h("h1", {}, "Tasks"), "How assessments work", assessmentHelp()));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
   const filters = [
-    ["needs", "Needs a verdict", needsVerdict, "No tasks need a verdict."],
     ["all", "Current", (task) => !task.dismissed, "No current tasks."],
     ["dismissed", "Dismissed", (task) => task.dismissed, "No dismissed tasks."],
   ];
@@ -2834,7 +2803,7 @@ async function tasksView(linkedTask) {
         if (checked.length && (!job || job.finished)) {
           toolbar.append(...taskBulkActions(checked, chosen, load, outcome));
         }
-        list.replaceChildren(...[key === "all" ? catalogChangePrompt(shown) : null, toolbar,
+        list.replaceChildren(...[catalogChangePrompt(shown), toolbar,
           taskTable(shown, load, paint, chosen, REVALIDATE_MAX, taskMemories)].filter(Boolean));
         return;
       }
@@ -2861,25 +2830,16 @@ async function tasksView(linkedTask) {
     return h("div", { class: "actions task-bulk-actions" }, toggleAll, selected.size > 0 && remove);
   }
 
-  async function load(taskId, completed) {
+  async function load(taskId) {
     const request = ++loadNumber;
     const [fetched] = await Promise.all([projectApi("tasks?visibility=all"), loadCatalog()]);
     if (run !== state.renderCount || request !== loadNumber) { return; }
-    if (linkedTask && tasks.some(t => t.id === linkedTask && needsVerdict(t)) &&
-        !fetched.some(t => t.id === linkedTask && needsVerdict(t)) && advanceInbox(inboxHash)) return;
-    const advance = completed && state.taskFilter === "needs" && state.openTask === completed;
-    if (advance) {
-      const index = tasks.findIndex(task => task.id === completed);
-      const pending = new Set(fetched.filter(task => matchesFilters(task) && needsVerdict(task)).map(task => task.id));
-      const next = tasks.slice(index + 1).find(task => pending.has(task.id));
-      state.openTask = next?.id ?? pending.values().next().value ?? null;
-    }
     tasks = fetched;
     taskFilters();
     if (openMemories && !tasks.some(task => task.id === openMemories.task)) { openMemories = undefined; }
     const present = new Set(tasks.filter((task) => task.dismissed).map((task) => task.id));
     for (const id of selected) { if (!present.has(id)) { selected.delete(id); } }
-    const current = new Set(tasks.filter(task => state.taskFilter === "needs" ? needsVerdict(task) : !task.dismissed).map(task => task.id));
+    const current = new Set(tasks.filter(task => !task.dismissed).map(task => task.id));
     for (const id of chosen) { if (!current.has(id)) { chosen.delete(id); } }
     if (taskId) {
       const task = tasks.find(item => item.id === taskId);
@@ -2891,11 +2851,6 @@ async function tasksView(linkedTask) {
       }
     }
     paint();
-    if (advance && state.openTask) {
-      const toggle = document.getElementById(`task-toggle-${encodeURIComponent(state.openTask)}`);
-      toggle?.focus({ preventScroll: true });
-      toggle?.closest("tr")?.scrollIntoView({ block: "start" });
-    }
   }
   state.repaintDomains.task = paint;
   await load(linkedTask);
@@ -2903,7 +2858,7 @@ async function tasksView(linkedTask) {
   return section;
 }
 
-// A proposal of the judge agent that waits for your decision, or null.
+// The current assessment of the judge agent, or null.
 function pendingProposal(task) {
   const proposal = task.proposed_verdict;
   return proposal && proposal.status === "pending" ? proposal : null;
@@ -2913,37 +2868,17 @@ function verdictName(verdict) {
   return verdict.success ? "pass" : "fail";
 }
 
-// A dismissed task needs no verdict. A pending proposal waits for your decision.
-function needsVerdict(task) {
-  return !task.dismissed && (!task.verdict || Boolean(pendingProposal(task)));
-}
-
-function confirmVerdictButton(task, reload, evidence) {
-  const proposal = pendingProposal(task);
-  const verdict = verdictName(proposal);
-  return h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
-    await projectApi("tasks/verdict-decision", { body: {
-      task: task.id, decision: "confirm", evidence: evidence?.value || "", expected_proposal: proposal,
-    } });
-    say(`You confirmed ${verdict} for task ${task.id.slice(0, 8)}.`);
-    refreshChrome();
-    return reload(undefined, task.id);
-  }) }, `Confirm ${verdict}`);
-}
-
 function taskQuickActions(task, proposal, reload, readyDraft) {
-  if (!needsVerdict(task)) { return null; }
-  const actions = { class: "row-meta task-quick", onclick: event => event.stopPropagation() };
+  if (task.dismissed) { return null; }
   if (proposal) {
     return h("div", { class: "task-proposal" },
       h("p", {}, proposal.reason || proposal.evidence),
-      proposal.stale ? null : [
-        proposal.check ? h("p", {}, "Run this command before you confirm. ",
-          h("code", { class: "command" }, shellLine(proposal.check))) : null,
-        h("div", actions, confirmVerdictButton(task, reload)),
-      ]);
+      proposal.stale || !proposal.check ? null
+        : h("p", {}, "Check: ", h("code", { class: "command" }, shellLine(proposal.check))));
   }
-  if (readyDraft) { return null; }
+  // The store accepts no new assessment for a task with a recorded verdict.
+  if (readyDraft || task.verdict) { return null; }
+  const actions = { class: "row-meta task-quick", onclick: event => event.stopPropagation() };
   return h("div", actions, judgeAction(task, reload), dismissButton(task, reload));
 }
 
@@ -3045,10 +2980,10 @@ async function taskBulkDialog(digest, label, tasks, action, run) {
     groups.map(({ ids, tasks }, index) => h("option", { value: String(index) },
       `${ids.map(domainName).join(", ") || "Unclassified"} (${tasks.length})`))) : null;
   const intro = {
-    dismiss: "You can restore these tasks from Dismissed. Their memories and verdicts stay unchanged.",
-    draft: "Review the summary changes. Applying these drafts keeps the current domains and verdicts.",
+    dismiss: "You can restore these tasks from Dismissed. Their memories and assessments stay unchanged.",
+    draft: "Review the summary changes. Applying these drafts keeps the current domains.",
     domains: "Review the differences. Each selected task will use the same suggested domains.",
-    judge: "Each command runs once in a new temporary folder. The provider receives the task summary, first query, commits, and transcript. Transcripts can contain sensitive data. You decide each proposed verdict later.",
+    judge: "Each command runs once in a new temporary folder. The provider receives the task summary, first query, commits, and transcript. Transcripts can contain sensitive data. An assessment records no verdict.",
   };
   const dialog = h("dialog", { class: "delete-task-dialog summary-dialog", "aria-labelledby": "bulk-title" },
     h("div", { class: "dialog-body" }, title, h("p", {}, intro[action]),
@@ -3136,7 +3071,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     const isOpen = state.openTask === task.id;
     const proposal = pendingProposal(task);
     const readyDraft = hasReadyDraft(task);
-    const label = readyDraft ? "Review draft" : proposal ? "Review" : needsVerdict(task) ? "Enter verdict" : "Show details";
+    const label = readyDraft ? "Review draft" : proposal ? "Show assessment" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
@@ -3174,9 +3109,8 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
         },
       }, "Edit domains")),
       revalidationResult(TASK_DOMAINS, task, reload)),
-    h("td", { "data-label": "Verdict" }, h("span", { class: "tags" },
-      task.verdict || !proposal ? verdictTag(task.verdict) : null,
-      proposal ? tag(proposal.stale ? "Stale proposal" : `Proposed ${verdictName(proposal)}`, "candidate") : null,
+    h("td", { "data-label": "Assessment" }, h("span", { class: "tags" },
+      proposal ? tag(proposal.stale ? "Stale assessment" : `Assessed ${verdictName(proposal)}`, "candidate") : null,
       readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
       isOpen ? null : taskQuickActions(task, proposal, reload, readyDraft)));
@@ -3189,7 +3123,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      ["Task", "Domains", "Verdict"].map((t) => h("th", { scope: "col" }, t)))),
+      ["Task", "Domains", "Assessment"].map((t) => h("th", { scope: "col" }, t)))),
     body));
 }
 
@@ -3516,20 +3450,17 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
 
 function taskDetail(task, reload, taskMemories = producedMemories) {
   const proposal = pendingProposal(task);
-  const stale = proposal?.stale;
-  const choices = draftChoices(task);
-  const verdict = verdictForm(task, reload, choices);
-  const history = verdictHistory(task);
+  const history = assessmentHistory(task);
+  const assess = proposal ? null : judgeAction(task, reload);
   return h("div", { class: "detail-content" },
-    needsVerdict(task) && !proposal && !hasReadyDraft(task) ? verdict : null,
     h("div", {}, copyButton("task ID", task.id)),
     sessionSlot(task.id, true),
     taskSummary(task),
-    summaryDraft(task, reload, choices),
+    summaryDraft(task, reload),
     taskActions(task, reload),
-    stale ? verdict : null,
-    proposal || !history ? proposedVerdict(task) : null,
-    stale || (needsVerdict(task) && !proposal && !hasReadyDraft(task)) ? null : verdict,
+    assessmentRecovery(task, reload),
+    proposal || !history ? taskAssessment(task) : null,
+    assess ? h("div", { class: "actions" }, assess) : null,
     taskMemories(task.id),
     history,
     task.milestones?.length ? h("details", { class: "section-disclosure" },
@@ -3542,7 +3473,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
         task.first_query ? ["First query", task.first_query] : null,
         ["Lookups", task.lookups],
         ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
-        proposal && task.verdict ? ["Current verdict evidence", task.verdict.evidence] : null,
+        task.verdict ? ["Recorded verdict", `${verdictName(task.verdict)} · ${task.verdict.evidence}`] : null,
         task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
       ]))),
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
@@ -3760,10 +3691,10 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }
 
-// The actions on the task as a whole. A final verdict or a lost assessment worktree
-// blocks a reassessment, not a summary update.
+// The actions on the task as a whole. A recorded verdict or a lost assessment
+// worktree blocks a reassessment, not a summary update.
 function taskActions(task, reload) {
-  const blocked = task.verdict ? "This task already has a final verdict. You can update its summary only."
+  const blocked = task.verdict ? "This task has a recorded verdict. You can update its summary only."
     : task.proposed_verdict?.snapshot_unavailable ? "Restore the assessment worktree before requesting reassessment." : null;
   return h("div", { class: "actions" },
     h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload, false) }, "Update summary"),
@@ -3836,7 +3767,7 @@ function updateSummaryDialog(task, reload, reassess) {
           } });
           const effect = `Your ${state.judge} provider receives ${preview.prompt_chars} characters of task evidence and context. `
             + `This can include sensitive data. ${state.judge} runs read-only in an empty temporary folder. `
-            + (preview.reassess ? `After you apply the summary, a second ${state.judge} run proposes a verdict. You must decide that verdict separately.` : "The generated summary waits for your review and Apply.");
+            + (preview.reassess ? `After you apply the summary, a second ${state.judge} run assesses the task. The assessment records no verdict.` : "The generated summary waits for your review and Apply.");
           if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
             status.textContent = "Generation was cancelled. Nothing was saved.";
             return;
@@ -3859,8 +3790,8 @@ function updateSummaryDialog(task, reload, reassess) {
           resetProposal();
           status.textContent = result.reassess
             ? pendingProposal(task) && !task.proposed_verdict.stale
-              ? "No changes proposed. The existing pending verdict is unchanged. Cancel to review it in the task."
-              : "No changes proposed. Cancel and use the task assessment action to request a verdict."
+              ? "No changes proposed. The existing assessment is unchanged. Cancel to read it in the task."
+              : "No changes proposed. Cancel and use the task assessment action to request an assessment."
             : "No changes proposed. Update the context and generate again, or cancel without changing the summary.";
         }
       } else {
@@ -3881,7 +3812,7 @@ function updateSummaryDialog(task, reload, reassess) {
           ? `The summary was saved, but the domains were not: ${domainError} Use Edit domains to save them.`
           : result.reassessment_error
           ? `The summary was saved, but reassessment failed: ${result.reassessment_error}. Close this dialog to retry assessment from the task.`
-          : reassess ? "The summary was saved. Review the pending verdict proposal in the task." : "The summary was saved.";
+          : reassess ? "The summary was saved. Read the assessment in the task." : "The summary was saved.";
         reload();
         refreshChrome();
       }
@@ -3927,14 +3858,14 @@ function taskMilestones(task) {
         h("code", { title: milestone.code_snapshot }, milestone.code_snapshot.slice(0, 12))))));
 }
 
-function verdictHistory(task) {
+function assessmentHistory(task) {
   if (!task.verdict_history?.length) {
     return null;
   }
   return h("details", {},
-    h("summary", {}, `Decision history (${task.verdict_history.length})`),
+    h("summary", {}, `Assessment history (${task.verdict_history.length})`),
     h("ol", {}, task.verdict_history.map((assessment) => h("li", {},
-      h("p", {}, tag(assessment.status), ` Proposed ${verdictName(assessment)}`),
+      h("p", {}, tag(assessment.status), ` Assessed ${verdictName(assessment)}`),
       facts([
         assessment.reason ? ["Reason", assessment.reason] : null,
         ["Assessment evidence", assessment.evidence],
@@ -3947,108 +3878,22 @@ function verdictHistory(task) {
       ])))));
 }
 
-// One set of verdict buttons. A pending proposal gets a decision. Without it, you
-// record the verdict yourself.
-function verdictForm(task, reload, choices = []) {
+// A stale assessment or a lost worktree needs a new run.
+function assessmentRecovery(task, reload) {
   const proposal = pendingProposal(task);
-  const short = task.id.slice(0, 8);
-  const evidence = textField(
-    proposal ? "Your evidence: what you checked. Confirm uses the evidence of the judge if you write none." : "Evidence: what you checked",
-    !proposal && task.verdict ? task.verdict.evidence : "", { multiline: true, rows: 2 });
-  evidence.input.id = `verdict-evidence-${task.id}`;
-  const uiChecked = h("input", { type: "checkbox" });
-  const ownEvidence = () => {
-    if (evidence.input.value.trim()) { return evidence.input.value; }
-    if (uiChecked.checked) { return "UI checked."; }
-    evidence.input.focus();
-    throw new Error("Enter evidence or select UI checked.");
-  };
-  const record = (verdict, applyDraft = false) => (event) => act(event.currentTarget, async () => {
-    const body = { task: task.id, verdict, evidence: ownEvidence() };
-    if (applyDraft) {
-      body.draft_started = task.summary_draft.started;
-      body.scopes = selectedDomains(choices);
-    }
-    try {
-      await projectApi("tasks/outcome", { body });
-    } catch (error) {
-      if (error.recover !== "regenerate") { throw error; }
-      say(error.message, true);
-      return reload();
-    }
-    say(`Task ${short} has the verdict ${verdict}.`);
-    refreshChrome();
-    return reload(undefined, task.id);
-  });
-  const decide = (decision) => (event) => act(event.currentTarget, async () => {
-    const proof = decision === "change" ? ownEvidence() : evidence.input.value;
-    await projectApi("tasks/verdict-decision", { body: { task: task.id, decision, evidence: proof } });
-    if (proposal?.stale && decision === "reject") {
-      say("Proposal rejected. Use the verdict form to record your decision.");
-      refreshChrome();
-      await reload();
-      document.getElementById(evidence.input.id)?.focus();
-      return;
-    }
-    say(`You chose ${decision} for the proposed verdict of task ${short}.`);
-    refreshChrome();
-    return reload(undefined, decision === "reject" ? undefined : task.id);
-  });
-  if (proposal?.stale) {
-    const unavailable = proposal.snapshot_unavailable;
-    const reassess = unavailable ? null : judgeAction(task, reload);
-    return h("div", { class: "verdict-recovery" },
-      h("h3", {}, unavailable ? "Assessment worktree unavailable" : "The proposed verdict is out of date"),
-      h("p", {}, unavailable
-        ? "MemConstruct cannot open the worktree used for the assessment."
-        : "The task changed after the assessment."),
-      unavailable && !task.verdict ? h("p", {}, "Restore the worktree and refresh this page to reassess the task.") : null,
-      h("p", {}, "To use your own evidence, reject the proposal and enter your verdict."),
-      h("div", { class: "actions" },
-        reassess,
-        h("button", { type: "button", class: reassess ? null : "primary", onclick: decide("reject") }, "Reject and enter verdict")));
-  }
-
-  let buttons;
-  if (proposal) {
-    const opposite = proposal.success ? "fail" : "pass";
-    buttons = [
-      confirmVerdictButton(task, reload, evidence.input),
-      h("button", { type: "button", onclick: decide("change") }, `Change to ${opposite}`),
-      h("button", { type: "button", onclick: decide("reject") }, "Reject the proposal"),
-    ];
-  } else if (task.verdict) {
-    // The button of the current verdict saves new evidence. The other button changes the verdict.
-    const current = verdictName(task.verdict);
-    const opposite = task.verdict.success ? "fail" : "pass";
-    buttons = [
-      h("button", { type: "button", class: "primary", onclick: record(current) }, "Update evidence"),
-      h("button", { type: "button", onclick: record(opposite) }, `Change to ${opposite}`),
-    ];
-  } else {
-    // The judge agent is the usual way to a verdict. Pass and Fail record your own.
-    buttons = [
-      judgeAction(task, reload),
-      h("button", { type: "button", onclick: record("pass") }, "Pass"),
-      h("button", { type: "button", onclick: record("fail") }, "Fail"),
-    ];
-    if (hasReadyDraft(task)) {
-      buttons.push(
-        h("button", { type: "button", class: "primary", onclick: record("pass", true) }, "Apply draft & pass"),
-        h("button", { type: "button", onclick: record("fail", true) }, "Apply draft & fail"),
-      );
-    }
-  }
-  return h("div", { class: "verdict-form" },
-    h("div", {},
-      h("h2", {}, proposal ? "Decide on the proposed verdict" : "Task verdict",
-        !proposal && task.verdict ? [" ", verdictTag(task.verdict)] : null),
-      h("label", { class: "check-option" }, uiChecked, "UI checked")),
-    evidence.label,
-    h("div", { class: "actions" }, buttons));
+  // A recorded verdict blocks a new assessment. The task actions explain it.
+  if (!proposal?.stale || task.verdict) { return null; }
+  const unavailable = proposal.snapshot_unavailable;
+  return h("div", { class: "assessment-recovery" },
+    h("h3", {}, unavailable ? "Assessment worktree unavailable" : "The assessment is out of date"),
+    h("p", {}, unavailable
+      ? "MemConstruct cannot open the worktree used for the assessment."
+      : "The task changed after the assessment."),
+    unavailable ? h("p", {}, "Restore the worktree and refresh this page to reassess the task.")
+      : h("div", { class: "actions" }, judgeAction(task, reload)));
 }
 
-// The judge agent rates a task on request. Its verdict waits as a proposal for your decision.
+// The judge agent assesses a task on request. An assessment records no verdict.
 function judgeAction(task, reload) {
   const proposal = pendingProposal(task);
   if (task.verdict || (proposal && !proposal.stale)) {
@@ -4059,15 +3904,15 @@ function judgeAction(task, reload) {
     const preview = await projectApi(`tasks/judge?task=${encodeURIComponent(task.id)}`);
     const effect = `${state.judge} reads ${preview.prompt_chars} characters of this task: its summary, first query, commits, and transcript. `
       + `Your ${state.judge} provider receives that text, and the transcript can hold sensitive data. `
-      + `${state.judge} runs read-only in an empty temporary folder. Its verdict becomes a pending proposal and changes no pass rate until you decide. `
-      + `If the evidence shows neither the result nor a defect, ${state.judge} proposes nothing.`;
+      + `${state.judge} runs read-only in an empty temporary folder. Its assessment records no verdict and changes no lookup. `
+      + `If the evidence shows neither the result nor a defect, ${state.judge} saves no assessment.`;
     if (!(await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect))) {
       say(`${state.judge} did not run.`);
       return;
     }
-    say(`${state.judge} judges the task. This can take a few minutes.`);
+    say(`${state.judge} assesses the task. This can take a few minutes.`);
     await projectApi("tasks/judge", { body: { task: task.id, confirmation: preview.confirmation } });
-    say(`${state.judge} proposed a verdict for task ${task.id.slice(0, 8)}. Review it below.`);
+    say(`${state.judge} assessed task ${task.id.slice(0, 8)}. Read the assessment below.`);
     refreshChrome();
     reload();
   });
@@ -4080,26 +3925,26 @@ function judgeAction(task, reload) {
   ];
 }
 
-// A proposed verdict counts only after the user confirms or changes it.
-function proposedVerdict(task) {
+// The latest assessment of the judge agent. It records no verdict.
+function taskAssessment(task) {
   const proposal = task.proposed_verdict;
   if (!proposal) return null;
   const pending = proposal.status === "pending";
   return h("div", { class: pending && !proposal.stale ? "card inset current" : "card inset" },
-    h("div", { class: "card-head" }, h("h3", {}, "Proposed verdict"),
-      h("span", { class: "tags" }, verdictTag(proposal), tag(proposal.status, pending ? "candidate" : ""),
+    h("div", { class: "card-head" }, h("h3", {}, "Assessment"),
+      h("span", { class: "tags" }, assessmentTag(proposal), pending ? null : tag(proposal.status),
         pending && proposal.stale ? tag("stale", "candidate") : null)),
     facts([
       ["Assessment scope", proposal.code_snapshot
         ? h("span", {}, `Summary revision ${proposal.summary_revision} · Turn revision ${proposal.turn_revision} · Snapshot `,
           h("code", { title: proposal.code_snapshot }, proposal.code_snapshot.slice(0, 12)))
-        : "This older proposal has no recorded revision or code snapshot."],
+        : "This older assessment has no recorded revision or code snapshot."],
       !pending ? ["Historical snapshot", "This recorded decision applies to the saved assessment. MemConstruct does not check its current freshness."] : null,
       proposal.reason ? ["Reason", h("p", {}, proposal.reason)] : null,
       ["Evidence", h("p", {}, proposal.evidence)],
       ["Check", proposal.check
         ? h("div", { class: "check" }, h("code", { class: "command" }, shellLine(proposal.check)),
-          pending && !proposal.stale ? h("p", { class: "muted" }, "Run this command yourself before you confirm.") : null)
+          pending && !proposal.stale ? h("p", { class: "muted" }, "Run this command yourself to check the assessment.") : null)
         : optional(null)],
     ]));
 }
@@ -4671,13 +4516,12 @@ async function metricsView() {
   const [data, memories, agentTasks, catalog] = await Promise.all([projectApi("metrics" + (days ? "?days=" + days : "")),
     projectApi("records?visibility=all"), projectApi("tasks"), loadCatalog(true)]);
   const r = data.report;
-  const tasks = r.tasks, retrieval = r.retrieval, records = r.records, outcomes = r.outcomes, reminders = r.reminders;
+  const tasks = r.tasks, retrieval = r.retrieval, records = r.records, reminders = r.reminders;
   const activity = data.activity.filter(entry => inRange(entry.created, days));
   const groups = [
     ["Memory changes", [["Submitted", "submitted"], ["Verified", "verified"], ["Superseded", "superseded"], ["Archived", "archived"]]],
     ["Recall", [["Lookups with delivery", "delivery"], ["Lookups without delivery", "no delivery"]]],
-    ["Automated checks", [["Passed rechecks", "check passed"], ["Failed rechecks", "check failed"]]],
-    ["Task verdicts", [["Passed tasks", "passed"], ["Failed tasks", "failed"]]]
+    ["Automated checks", [["Passed rechecks", "check passed"], ["Failed rechecks", "check failed"]]]
   ];
   const section = h("section", {}, reportHeader("Metrics", days),
     h("p", { class: "muted" }, "Select a count to inspect its activity. Date filters exclude events without a recorded date."),
@@ -4693,26 +4537,19 @@ async function metricsView() {
       .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },
         label + " (" + memories.filter(item => item.status === "active" && matches(item)).length + ")"))));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
-  section.append(h("h2", {}, "Task outcomes by delivered memory"));
-  if (used.length) {
-    section.append(h("p", { class: "muted" }, "Pass rates show association only. They count tasks with a verdict and use deliveries before that verdict."));
-  }
+  section.append(h("h2", {}, "Tasks by delivered memory"));
   section.append(used.length
     ? h("div", { class: "table-wrap" }, h("table", { class: "stack" },
-      h("thead", {}, h("tr", {}, ["Memory", "Status", "Tasks", "Passed", "Failed", "No verdict", "Pass rate"].map((t) => h("th", { scope: "col" }, t)))),
+      h("thead", {}, h("tr", {}, ["Memory", "Status", "Tasks"].map((t) => h("th", { scope: "col" }, t)))),
       h("tbody", {}, used.map((s) => h("tr", {},
         h("td", {}, h("p", { class: "record-claim" }, s.text),
           h("div", { class: "row-meta" }, recordReference(s.id), h("code", { class: "muted" }, s.kind))),
         h("td", { "data-label": "Status" }, tag(recordStatusLabel(s.status), s.status)),
-        h("td", { class: "n", "data-label": "Tasks" }, s.tasks),
-        h("td", { class: "n", "data-label": "Passed" }, s.passed),
-        h("td", { class: "n", "data-label": "Failed" }, s.failed),
-        h("td", { class: "n", "data-label": "No verdict" }, s.unjudged),
-        h("td", { class: "n", "data-label": "Pass rate" }, percent(s.pass_rate)))))))
+        h("td", { class: "n", "data-label": "Tasks" }, s.tasks))))))
     : empty("No deliveries match this period."));
   section.append(
     h("details", { class: "section-disclosure" }, h("summary", {}, "All-time metric details"),
-      smallTable("Summary", [["Tasks with a verdict", `${outcomes.judged} of ${tasks.total}`],
+      smallTable("Summary", [["Tasks", tasks.total],
         ["Hook lookups with a delivery", `${retrieval.hook_lookups_with_records} of ${retrieval.hook_lookups}`],
         ["Candidate acceptance", percent(records.acceptance_rate)]]),
       h("div", { class: "disclosure-body grid2 metric-details" },
@@ -4723,13 +4560,10 @@ async function metricsView() {
           ["Tasks with repeat searches", retrieval.tasks_with_repeat_searches],
           ["Active memories never delivered", retrieval.active_records_never_delivered],
         ]),
-        smallTable("Review and verdicts", [
+        smallTable("Review", [
           ["Candidates reviewed", `${records.accepted} accepted · ${records.rejected} rejected`],
           ["Active memories with a saved check", records.active_with_check],
           ["Active and candidate memories without a domain", records.without_domain],
-          ["Task verdicts", `${outcomes.passed} pass · ${outcomes.failed} fail`],
-          ["Proposed verdicts", `${r.verdict_proposals.confirmed} confirmed · ${r.verdict_proposals.changed} changed · ${r.verdict_proposals.rejected} rejected · ${r.verdict_proposals.pending} pending`],
-          ["Agreement with proposed verdicts", percent(r.verdict_proposals.agreement_rate)],
           ["Submissions after a reminder", `${reminders.with_submission} of ${reminders.sent}`],
         ]),
         smallTable("Memories by status", Object.entries(records.by_status).map(([status, count]) => [recordStatusLabel(status), count])),
@@ -4866,7 +4700,7 @@ async function settingsView() {
     panel("General", h("label", {}, "Open at startup", startup),
       h("p", {}, "Select the theme in the header. Use Check for Updates and Restart to Update in the macOS menu bar."),
       h("h3", {}, "Project preferences"), preference("Memory sort order", "memorySort", memorySorts),
-      preference("Task view", "taskFilter", [["needs", "Needs a verdict"], ["all", "Current"], ["dismissed", "Dismissed"]]),
+      preference("Task view", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]]),
       h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
         ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
         ["Alt + V / R / S", "Focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next Inbox item."]])),

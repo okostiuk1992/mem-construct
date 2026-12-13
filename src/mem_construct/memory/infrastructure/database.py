@@ -265,7 +265,8 @@ def store_summary(folder: Path) -> StoreSummary:
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
             ).fetchone()[0]
         if {"tasks", "outcomes"} <= tables:
-            # The rule matches the "Needs a verdict" view of the Tasks page.
+            # A task waits for a verdict when it is not dismissed, and it has no verdict
+            # or a pending proposal.
             # An older store has no proposals, no dismissal tables, and no dismissed task.
             waiting = "NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.task=t.id)"
             if "proposed_outcomes" in tables:

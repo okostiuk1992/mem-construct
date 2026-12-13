@@ -19,14 +19,13 @@
   function usage(slot, data) {
     slot.hidden = !data.usage?.length;
     if (slot.hidden) { slot.replaceChildren(); return; }
-    const headings = ["Agent", "Chats", "Tokens today", "Delivered", "Created", "Verified", "Verdicts", "Pass rate"];
-    const rows = data.usage.map(({agent, sessions, tokens, stats, pass_rate}) => {
-      const values = [agent, sessions, tokens.toLocaleString(), stats.delivered, stats.created, stats.verified,
-        stats.passed + " passed · " + stats.failed + " failed", pass_rate == null ? "—" : pass_rate + "%"];
+    const headings = ["Agent", "Chats", "Tokens today", "Delivered", "Created", "Verified"];
+    const rows = data.usage.map(({agent, sessions, tokens, stats}) => {
+      const values = [agent, sessions, tokens.toLocaleString(), stats.delivered, stats.created, stats.verified];
       return h("tr", {}, values.map((value, i) => h("td", { "data-label": headings[i] }, String(value))));
     });
     slot.replaceChildren(h("h2", {}, "Linked chats · Last 24 hours"),
-      h("p", { class: "muted" }, "Today’s tokens include sub-agents in this repository. Memory counts cover linked tasks. Pass rates include only tasks with verdicts. These figures show association only."),
+      h("p", { class: "muted" }, "Today’s tokens include sub-agents in this repository. Memory counts cover linked tasks. These figures show association only."),
       h("div", { class: "table-wrap" }, h("table", { class: "stack" },
         h("thead", {}, h("tr", {}, headings.map(label => h("th", { scope: "col" }, label)))), h("tbody", {}, rows))));
   }
@@ -53,7 +52,7 @@
       const links = candidates.map(({id}) => h("a", { href: "#/" + state.digest + "/review?record=" + id }, "Review #" + id));
       children.unshift(h("strong", {}, "Session review"));
       children.push(...links, h("a", { href: "#/" + state.digest + "/sharing" }, "Review sharing options"),
-        h("span", { class: "muted" }, "Check the changes in the chat. Decide on each memory and the task verdict separately. Mark only chats in Ready for review as reviewed in Agent Sessions."));
+        h("span", { class: "muted" }, "Check the changes in the chat. Decide on each memory separately. Mark only chats in Ready for review as reviewed in Agent Sessions."));
     }
     const paths = new Set(keys.flatMap(key => data.sessions[key].files || []));
     if (paths.size) {

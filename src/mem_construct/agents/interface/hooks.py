@@ -295,7 +295,7 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
         lines.append(
             "Codex drafts a summary of this conversation and suggests its domains "
             "when the turn ends. "
-            "Apply it on the Task verdicts page."
+            "Apply it on the Tasks page."
         )
     return " ".join(line for line in lines if line) or None
 

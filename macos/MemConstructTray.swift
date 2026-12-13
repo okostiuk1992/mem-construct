@@ -11,7 +11,6 @@ struct Project: Decodable {
     let available: Bool
     let records: [String: Int]
     let pending_aliases: Int
-    let pending_verdicts: Int
 }
 
 struct Work {
@@ -23,7 +22,6 @@ struct Work {
 
 let works = [
     Work(heading: "To review", view: "review", color: NSColor(red: 0.96, green: 0.69, blue: 0.25, alpha: 1)) { $0.records["candidate", default: 0] },
-    Work(heading: "Task verdicts", view: "tasks", color: NSColor(red: 0.88, green: 0.48, blue: 0.85, alpha: 1)) { $0.pending_verdicts },
     Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases },
 ]
 

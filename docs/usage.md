@@ -443,7 +443,7 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
 When agent verdicts are on, the stop hook asks the agent once to update the summary after a turn that adds commits.
 A turn that only pushes does not get this request.
-The Task verdicts page shows the latest summary and the milestone assessments.
+The Tasks page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
 Select **Suggest with Codex** or **Suggest with Claude** to review suggestions and their reasons from the available task evidence.
@@ -451,9 +451,9 @@ Use **Propose new domain** in a task or record editor to draft a catalog entry f
 You can edit the domain name, ID, and description.
 Use **Create domain** to add the entry to the project catalog.
 Select **Save domains** to store the confirmed selection for this task.
-The dialog shows the original lookup domains. Task verdicts are recorded independently.
+The dialog shows the original lookup domains.
 
-To revalidate domains, select up to 20 tasks in **Current** or **Needs a verdict**.
+To revalidate domains, select up to 20 tasks in **Current**.
 Select **Revalidate domains**. The judge suggests the domains of each task in the background, one task at a time.
 The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
 Each task row shows the result. When the judge agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
@@ -470,7 +470,7 @@ Domains confirmed before this version have no catalog version, so they also coun
 Select **Revalidate** in that notice to revalidate up to 20 of those tasks at once.
 
 Select **Update summary** to ask the judge agent for a proposed replacement.
-Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new verdict proposal.
+Enter corrections or additional evidence in the dialog. Select optional reassessment when you also need a new assessment.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
 The same request asks the judge for the catalog domains of the task, as the push draft does.
 The dialog lists the suggested domains and their reasons.
@@ -480,13 +480,13 @@ If the domain run fails, **Generate again** keeps the summary proposal and retri
 The proposal distinguishes user-reported validation from tool results.
 If another update changes the saved revision or the proposal expires, select **Generate again**.
 The dialog preserves your context and reassessment choice. Comparisons highlight changed fields and collapse unchanged fields.
-An identical summary has no Apply action. Review the existing pending verdict or use the task assessment action when available.
-Optional reassessment runs after the summary is applied. It produces a pending verdict and never confirms success automatically.
+An identical summary has no Apply action. Read the existing assessment or use the task assessment action when available.
+Optional reassessment runs after the summary is applied. It produces an assessment and records no verdict.
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
 
 A `git push` of an agent starts a summary draft when the turn ends.
-The draft goes to the latest review of the conversation, where you decide the verdict.
+The draft goes to the latest review of the conversation.
 It starts after the agent saved its own summary update, so you can apply it.
 The judge agent receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
 It receives no additional context. A session without a task starts no draft.
@@ -514,7 +514,7 @@ New verdict proposals identify the summary revision and repository snapshot that
 The snapshot includes uncommitted changes. It identifies repository state without storing file contents in the proposal.
 The snapshot ignores the domain catalog. An accepted alias or a domain edit does not make a proposal stale.
 A proposal without a change review is an exception. Each commit, also a catalog-only commit, makes it stale.
-If the assessed state changes, the proposal becomes stale. Request another assessment before confirming or changing its verdict.
+If the assessed state changes, the assessment becomes stale. Request another assessment.
 Older proposals without this context remain visible as unversioned proposals.
 A rejected proposal can receive another assessment. The rejection remains in its assessment history.
 If the assessed worktree is unavailable, restore that worktree before requesting another assessment.
@@ -547,39 +547,35 @@ memc outcome TASK pass 'All settlement checks passed.'
 
 ### Task and review history
 
-By default, Task verdicts opens in **Needs a verdict**. Select **Current** to see all tasks except dismissed tasks.
+By default, Tasks opens in **Current**, which shows all tasks except dismissed tasks. The UI records no task verdict.
 Filter tasks by search text, domain, agent, or start date. Older tasks can lack the agent name or start date.
 
 Select up to 20 tasks in either view. Each action shows how many selected tasks it can process.
 You can clear individual checkboxes in the review dialog before you confirm.
 
 - **Dismiss selected** moves the tasks to **Dismissed**. You can restore them later.
-- **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains and verdicts unchanged.
+- **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains unchanged.
 - **Request assessments** shows each command and the size of its input.
-  One confirmation starts the listed assessments in sequence. Review each proposed verdict separately.
+  One confirmation starts the listed assessments in sequence. An assessment records no verdict.
 - **Accept domains** groups tasks with the same set of suggested domains after domain revalidation.
   Select a group. Review the current domains, suggested domains, and reasons for each task before you confirm.
 
 The app reports failures by task. It keeps failed tasks selected for another attempt.
 
 Select **Review draft** on a task row to go directly to its ready draft.
-For a current proposal, the row shows the judge’s reason or evidence. Run any listed check before you confirm.
-**Confirm pass** or **Confirm fail** records the verdict with the judge’s evidence.
-Select **Review** to inspect the full proposal or change the verdict.
-For tasks without a draft or proposal, you can request an assessment or dismiss the task from the row.
-Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request a verdict proposal.
-The agent that did the task does not propose a verdict. Select **Pass** or **Fail** to record your own verdict.
-If you checked the UI, you can select **UI checked** before you record your verdict or change a proposal.
-If you leave the evidence field empty, the app records “UI checked.” as evidence.
-For a ready draft without a verdict or pending proposal, select **Apply draft & pass** or **Apply draft & fail**.
-The app saves the summary, selected domains, and verdict together. **Pass** and **Fail** alone leave the draft unchanged.
-After you record a verdict, **Needs a verdict** opens the next pending task. After the last task, it returns to the first pending task.
+For a current assessment, the row shows the judge’s reason or evidence, and the check that the judge names.
+Select **Show assessment** to read the full assessment. Run a listed check yourself.
+For tasks without a draft or an assessment, you can request an assessment or dismiss the task from the row.
+Select **Assess with Codex** or **Assess with Claude**, as the judge agent setting selects, to request an assessment.
+The agent that did the task does not assess its own work. An assessment records no verdict and changes no lookup.
+A task with a recorded verdict shows that verdict under **Task metadata**. The store accepts no new assessment for it. Only the `outcome` and `verdicts` commands record a verdict.
+For a ready draft, select **Apply draft**. The app saves the summary and the selected domains together.
 Under **Proposed memories**, the first pending memory opens automatically.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
-You can record the verdict while memories are pending. Pending memories also appear on **Memories**, under **To review**.
+Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
-**Dismissed** preserves the summaries, assessments, and verdicts of dismissed tasks.
-**Restore** returns a dismissed task to **Current** with its existing verdict.
+**Dismissed** preserves the summaries and assessments of dismissed tasks.
+**Restore** returns a dismissed task to **Current**.
 
 For a dismissed task, open **Permanent removal** and select **Review deletion…**.
 Review the task and the records that the store will keep.
@@ -602,12 +598,11 @@ MemConstruct matches the Git common directory, agent and recorded session ID. Li
 A task without a matching host turn has no conversation link.
 
 Open a linked task to check the conversation and review pending memories.
-Record the verdict separately. Use **Team sharing** to select verified memories for export.
+Use **Team sharing** to select verified memories for export.
 Return to Agent Sessions to mark the chat reviewed.
 
 **Metrics** shows today's reported tokens for linked chats, including sub-agents.
 The memory counts cover the linked tasks, which can span several days.
-Only tasks with verdicts contribute to the pass rate. The rate cannot establish whether a memory improved the result.
 
 The apps exchange metadata through a private socket in `~/.memconstruct-links`.
 Agent Sessions sends repository hashes, session identifiers, statuses, token totals and relative paths for up to 30 overlapping files per chat.

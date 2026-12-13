@@ -95,7 +95,8 @@ class CompanionTests(ProjectFixture):
         self.row["status"] = "waiting"
         project = self.link.exchange(self.request)["projects"][self.digest]
         self.assertEqual(project["sessions"]["codex:sid"]["status"], "waiting")
-        self.assertEqual([item["count"] for item in project["attention"]], [1, 2])
+        # A task without a verdict is not an attention item.
+        self.assertEqual([item["count"] for item in project["attention"]], [1])
 
     def test_subagent_source(self) -> None:
         self.row["parent"] = "claude:parent"

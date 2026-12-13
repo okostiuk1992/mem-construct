@@ -108,6 +108,7 @@ class Project(TypedDict):
     problem: str | None
     records: dict[str, int]
     pending_aliases: int
+    # No page shows this count. A menu bar app of an earlier version requires the field.
     pending_verdicts: int
     failed_checks: int
     linked_sessions: bool

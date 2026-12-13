@@ -300,11 +300,6 @@ class Companion:
                             "review",
                         ),
                         (
-                            "Tasks awaiting a verdict",
-                            project["pending_verdicts"],
-                            "tasks?filter=needs",
-                        ),
-                        (
                             "Failed memory checks",
                             project["failed_checks"],
                             "records?health=failed",

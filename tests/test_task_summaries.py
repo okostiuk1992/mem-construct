@@ -208,9 +208,8 @@ class TaskSummaryTests(ProjectFixture):
         self.s.record_host_turn("old", "session", "second", None)
         self.assertTrue(self.s.summary_draft("old")["stale"])
         with self.assertRaises(SummaryChangedError):
-            self.s.outcome("old", True, "Checked.", draft_started=run)
+            self.s.apply_summary_draft("old", run)
         self.assertIsNone(self.s.task_summary("old"))
-        self.assertEqual(self.s.report()["outcomes"]["passed"], 0)
         with self.s.db:
             self.s.db.execute(
                 """INSERT INTO change_reviews(task,source_task,tree,turn_revision)

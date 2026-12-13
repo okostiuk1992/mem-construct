@@ -256,48 +256,6 @@ class HandlerTests(ProjectFixture):
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
 
-    def test_apply_summary_and_verdict_together(self) -> None:
-        run = self.s.claim_summary_draft("old")
-        suggestions = [{"id": "r", "reason": "Refunds changed."}]
-        self.s.save_summary_draft(
-            "old", run, self.refund_summary(), 0, None, suggestions
-        )
-        body = {
-            "task": "old",
-            "verdict": "pass",
-            "evidence": "UI checked.",
-            "draft_started": run,
-            "scopes": ["r"],
-        }
-
-        def submit(**extra: object) -> Response:
-            return self.api("POST", "tasks/outcome", {**body, **extra})
-
-        self.assertEqual(submit(draft_started=True).status, 400)
-        self.assertEqual(submit(draft_started=run + 1).status, 400)
-        self.assertEqual(submit(evidence="").status, 400)
-        self.assertEqual(submit(scopes=["s"]).status, 400)
-        self.assertIsNotNone(self.s.summary_draft("old"))
-        self.assertIsNone(self.s.task_summary("old"))
-        self.assertEqual(self.s.report()["outcomes"]["passed"], 0)
-
-        saved = submit().json()
-        self.assertEqual(saved["verdict"], {"success": True, "evidence": "UI checked."})
-        self.assertEqual(saved["confirmed_domains"], ["r"])
-        self.assertEqual(saved["summary"]["revision"], 1)
-        self.assertIsNone(saved["summary_draft"])
-        self.assertEqual(submit(verdict="fail").status, 400)
-        self.assertEqual(self.s.report()["outcomes"]["passed"], 1)
-
-    def test_combined_verdict_respects_a_new_proposal(self) -> None:
-        run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, self.refund_summary(), 0, None, [])
-        self.s.propose_outcome("old", True, "Tests passed.")
-        with self.assertRaisesRegex(ValueError, "verdict changed"):
-            self.s.outcome("old", False, "UI checked.", draft_started=run)
-        self.assertIsNotNone(self.s.summary_draft("old"))
-        self.assertIsNone(self.s.task_summary("old"))
-
     def refund_summary(self) -> dict[str, object]:
         return {
             "title": "Fix the refund export",
@@ -1155,7 +1113,7 @@ class HandlerTests(ProjectFixture):
         self.assertEqual(moved.status, 301)
         self.assertEqual(moved.headers["location"], f"/{self.server.token}/")
 
-    def test_stale_proposal_shows_available_verdict_actions(self):
+    def test_stale_assessment_shows_its_recovery_actions(self):
         # Node is required for this view-function check; no browser is started.
         node = shutil.which("node")
         if node is None:
@@ -1170,23 +1128,23 @@ vm.runInContext("state.judge = \"Codex\";", context);
 vm.runInContext("h = (tag, attrs, ...children) => ({tag, attrs, children});", context);
 const proposal = {status: "pending", success: true, stale: true, snapshot_unavailable: true};
 const task = {id: "task", verdict: null, proposed_verdict: proposal};
-const unavailable = context.verdictForm(task, () => {});
+const unavailable = context.assessmentRecovery(task, () => {});
 proposal.snapshot_unavailable = false;
-const available = context.verdictForm(task, () => {});
+const available = context.assessmentRecovery(task, () => {});
 proposal.stale = false;
-const fresh = context.verdictForm(task, () => {});
-const recorded = context.verdictForm({id: "task", verdict: {success: true, evidence: "Checked."}}, () => {});
-const unrecorded = context.verdictForm({id: "task", verdict: null}, () => {});
+const fresh = context.assessmentRecovery(task, () => {});
+const recorded = context.judgeAction({id: "task", verdict: {success: true, evidence: "Checked."}}, () => {});
+const unrecorded = context.judgeAction({id: "task", verdict: null}, () => {});
 const actions = context.taskActions({id: "task", verdict: null, proposed_verdict: null, dismissed: false}, () => {});
 proposal.status = "rejected";
 proposal.snapshot_unavailable = true;
 const rejectedUnavailable = context.judgeAction(task, () => {});
-const historical = context.proposedVerdict(task);
+const historical = context.taskAssessment(task);
 task.proposed_verdict.reason = "The final full run exited 1.";
-const reasoned = context.proposedVerdict(task);
+const reasoned = context.taskAssessment(task);
 task.verdict_history = [{status: "rejected", success: true, reason: "Earlier reason.", evidence: "Earlier evidence.", decision_evidence: "The result was incomplete."}];
-const history = context.verdictHistory(task);
-const noHistory = context.verdictHistory({});
+const history = context.assessmentHistory(task);
+const noHistory = context.assessmentHistory({});
 const review = context.proposedReview({accept: false, stale: false, reason: "No check ran.", evidence: "Review evidence."});
 const reviewHistory = context.reviewHistoryList([{event: "recommendation", accept: true, reason: "The test ran.", evidence: "History evidence.", record_version: null, record_snapshot: null}]);
 process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, unrecorded, actions, rejectedUnavailable, historical, reasoned, history, noHistory, review, reviewHistory}));
@@ -1201,33 +1159,21 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
         views = json.loads(result.stdout)
         unavailable = json.dumps(views["unavailable"])
         self.assertIn("Assessment worktree unavailable", unavailable)
-        self.assertIn("Reject and enter verdict", unavailable)
         self.assertNotIn("Reassess with Codex", unavailable)
         available = json.dumps(views["available"])
-        self.assertIn("The proposed verdict is out of date", available)
+        self.assertIn("The assessment is out of date", available)
         self.assertIn("Reassess with Codex", available)
-        self.assertIn("Reject and enter verdict", available)
-        for stale_view in (unavailable, available):
-            self.assertNotIn("Confirm pass", stale_view)
-            self.assertNotIn("Change to fail", stale_view)
-            self.assertNotIn("textarea", stale_view)
-        fresh = json.dumps(views["fresh"])
-        self.assertIn("Confirm pass", fresh)
-        self.assertIn("Change to fail", fresh)
-        self.assertIn("textarea", fresh)
-        # A recorded pass offers new evidence for pass, and a change only to fail.
-        recorded = json.dumps(views["recorded"])
-        self.assertIn("Update evidence", recorded)
-        self.assertIn("Change to fail", recorded)
-        self.assertNotIn("Change to pass", recorded)
+        # A current assessment needs no recovery.
+        self.assertIsNone(views["fresh"])
+        # An earlier version recorded a verdict. The store accepts no new assessment.
+        self.assertIsNone(views["recorded"])
         unrecorded = json.dumps(views["unrecorded"])
-        self.assertIn('"Pass"', unrecorded)
-        self.assertNotIn("Update evidence", unrecorded)
-        # The judge agent is the first verdict action of a task without a verdict.
         self.assertIn("Assess with Codex", unrecorded)
-        # Dismiss acts on the task, so it sits with the task actions, not the verdict.
-        for verdict_view in (unavailable, available, fresh, recorded, unrecorded):
-            self.assertNotIn("Dismiss task", verdict_view)
+        # No view records a verdict.
+        for view in (unavailable, available, unrecorded, json.dumps(views["actions"])):
+            for control in ("Confirm pass", "Change to fail", "Reject", "textarea"):
+                self.assertNotIn(control, view)
+            self.assertNotIn('"Pass"', view)
         self.assertIn("Dismiss task", json.dumps(views["actions"]))
         rejected = views["rejectedUnavailable"]
         self.assertTrue(rejected[0]["attrs"]["disabled"])
@@ -1238,7 +1184,7 @@ process.stdout.write(JSON.stringify({unavailable, available, fresh, recorded, un
             "does not check its current freshness", json.dumps(views["historical"])
         )
         self.assertEqual(views["history"]["tag"], "details")
-        self.assertIn("Decision history (1)", json.dumps(views["history"]))
+        self.assertIn("Assessment history (1)", json.dumps(views["history"]))
         self.assertIn("The result was incomplete.", json.dumps(views["history"]))
         # The deciding reason shows before the evidence, when the judge gave one.
         self.assertNotIn('"Reason"', json.dumps(views["historical"]))
@@ -2300,7 +2246,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
 
     # Metrics and the benchmark report.
 
-    def test_tasks_list_and_verdicts(self):
+    def test_tasks_list_and_no_verdict_endpoint(self):
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")
         self.s.recall("new", "refund rounding again")
@@ -2315,26 +2261,12 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertIsNone(first["verdict"])
         self.assertEqual((tasks[1]["lookups"], tasks[1]["first_query"]), (0, None))
 
-        def verdict(body):
-            return self.api("POST", "tasks/outcome", body)
-
-        reply = verdict({"task": "new", "verdict": "pass", "evidence": "Tests pass."})
-        self.assertEqual(reply.status, 200, reply.body)
-        self.assertEqual(
-            reply.json()["verdict"], {"success": True, "evidence": "Tests pass."}
-        )
-        changed = verdict({"task": "new", "verdict": "fail", "evidence": "A bug."})
-        self.assertEqual(changed.json()["verdict"]["success"], False)
-        self.assertEqual(self.s.report()["outcomes"]["failed"], 1)
-
-        self.assertEqual(verdict({"task": "new", "verdict": "pass"}).status, 400)
-        self.assertEqual(
-            verdict({"task": "new", "verdict": "maybe", "evidence": "x"}).status, 400
-        )
-        self.assertEqual(
-            verdict({"task": "nope", "verdict": "pass", "evidence": "x"}).status, 404
-        )
-        self.assertEqual(verdict({"verdict": "pass", "evidence": "x"}).status, 400)
+        # The UI records no verdict. Its earlier endpoints are gone.
+        body = {"task": "new", "verdict": "pass", "evidence": "Tests pass."}
+        self.assertEqual(self.api("POST", "tasks/outcome", body).status, 404)
+        body = {"task": "new", "decision": "confirm"}
+        self.assertEqual(self.api("POST", "tasks/verdict-decision", body).status, 404)
+        self.assertEqual(self.s.report()["outcomes"]["judged"], 0)
 
     def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
         verified = self.record("Refunds round down.", "r")
@@ -2997,10 +2929,6 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             )
         self.assertEqual(reply.status, 200, reply.body)
         self.assertTrue(reply.json()["proposed_verdict"]["stale"])
-        refused = self.api(
-            "POST", "tasks/verdict-decision", {"task": "new", "decision": "confirm"}
-        )
-        self.assertEqual(refused.status, 400, refused.body)
         self.assertEqual(self.api("GET", "tasks/judge?task=new").status, 200)
 
     def test_proposal_dialog_recovery_comparison_and_history(self):
@@ -3462,7 +3390,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertTrue(reply.json()["dismissed"])
         self.s.record_stop("nope", False)  # An unknown task is ignored.
 
-    def test_the_badge_counts_the_tasks_that_need_a_verdict(self):
+    def test_the_project_counts_the_tasks_without_a_verdict(self):
         def pending() -> int:
             return self.request("GET", "api/projects").json()[0]["pending_verdicts"]
 
@@ -3487,31 +3415,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             )
         self.assertEqual(pending(), 2)
 
-    def test_row_confirmation_refuses_a_replaced_proposal(self) -> None:
-        self.s.propose_outcome("new", True, "Tests passed.")
-
-        def proposal() -> dict[str, object]:
-            tasks = self.api("GET", "tasks").json()
-            return next(t for t in tasks if t["id"] == "new")["proposed_verdict"]
-
-        def confirm(expected: object) -> Response:
-            return self.api(
-                "POST",
-                "tasks/verdict-decision",
-                {"task": "new", "decision": "confirm", "expected_proposal": expected},
-            )
-
-        original = proposal()
-        self.s.propose_outcome("new", False, "The export failed.")
-        self.assertEqual(confirm(None).status, 400)
-        self.assertEqual(confirm(original).status, 400)
-        self.assertEqual(self.s.report()["outcomes"]["failed"], 0)
-        saved = confirm(proposal()).json()
-        self.assertEqual(
-            saved["verdict"], {"success": False, "evidence": "The export failed."}
-        )
-
-    def test_proposed_verdict_review(self):
+    def test_an_assessment_shows_in_the_task_list(self):
         self.s.propose_outcome("new", True, "Tests pass.", ["make", "test"])
         projects = self.request("GET", "api/projects").json()
         self.assertEqual(projects[0]["pending_verdicts"], 2)  # "old" has no verdict.
@@ -3534,66 +3438,6 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             },
         )
         self.assertIsNone(task["verdict"])
-
-        def decide(body):
-            return self.api("POST", "tasks/verdict-decision", body)
-
-        self.assertEqual(decide({"task": "new", "decision": "maybe"}).status, 400)
-        self.assertEqual(decide({"task": "new", "decision": "change"}).status, 400)
-        reply = decide({"task": "new", "decision": "change", "evidence": "It fails."})
-        self.assertEqual(reply.status, 200, reply.body)
-        task = reply.json()
-        self.assertEqual(task["verdict"], {"success": False, "evidence": "It fails."})
-        self.assertEqual(task["proposed_verdict"]["status"], "changed")
-        self.assertEqual(decide({"task": "new", "decision": "confirm"}).status, 400)
-
-    def test_verdicts_record_the_claude_code_cost_by_default(self):
-        config = self.base / "claude"
-        log = config / "projects" / "repo" / "sid.jsonl"
-        log.parent.mkdir(parents=True)
-        usage = {"input_tokens": 40, "cache_creation_input_tokens": 2}
-        rows = []
-        for task in ("new", "old"):
-            message = {"id": task, "stop_reason": "end_turn", "usage": usage}
-            rows.append({"type": "user", "sessionId": "sid", "promptId": task})
-            rows.append({"type": "assistant", "sessionId": "sid", "message": message})
-            self.s.record_host_turn(task, "sid", task, str(log))
-        log.write_text("\n".join(map(json.dumps, rows)))
-
-        def cost(task):
-            query = "SELECT uncached FROM costs WHERE task=?"
-            row = self.s.db.execute(query, (task,)).fetchone()
-            return row and row["uncached"]
-
-        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}):
-            body = {"task": "new", "verdict": "pass", "evidence": "Tests pass."}
-            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
-            self.assertEqual(cost("new"), 42)
-
-            self.s.propose_outcome("old", True, "Tests pass.")
-            body = {"task": "old", "decision": "reject"}
-            self.assertEqual(
-                self.api("POST", "tasks/verdict-decision", body).status, 200
-            )
-            self.assertIsNone(cost("old"))
-            self.s.propose_outcome("old", True, "Tests pass.")
-            body = {"task": "old", "decision": "change", "evidence": "It fails."}
-            self.assertEqual(
-                self.api("POST", "tasks/verdict-decision", body).status, 200
-            )
-            self.assertEqual(cost("old"), 42)
-
-            # A correction replaces the cost. An unknown total keeps it.
-            with self.s.db:
-                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='new'")
-            body = {"task": "new", "verdict": "fail", "evidence": "A bug."}
-            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
-            self.assertEqual(cost("new"), 42)
-            with self.s.db:
-                self.s.db.execute("UPDATE costs SET uncached=1 WHERE task='new'")
-            log.unlink()
-            self.assertEqual(self.api("POST", "tasks/outcome", body).status, 200)
-            self.assertEqual(cost("new"), 1)
 
     def test_metric_period_excludes_older_and_undated_deliveries(self) -> None:
         memory = self.record("Refunds round down.", "r")

@@ -60,7 +60,6 @@ from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_improvement,
 )
-from mem_construct.agents.interface.codex import host_uncached_tokens
 from mem_construct.agents.application.judge_verdict import (
     build_judge_prompt,
     prepare_judge,
@@ -80,7 +79,6 @@ from mem_construct.agents.infrastructure.judge import (
 )
 from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.application.store_verdicts import (
-    VERDICT_DECISIONS,
     ProducedMemory,
     TaskListItem,
 )
@@ -130,7 +128,6 @@ EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
 MAX_RECORD_ID = 2**63 - 1
 CHECK_PURPOSES = ("proposed", "saved")
-VERDICTS = ("pass", "fail")
 BODY_MAX_BYTES = 64_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
@@ -438,10 +435,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.decide_summary_draft(digest, self.body())
             )
-        if parts == ["tasks", "outcome"] and not get:
-            return self.send_json(
-                HTTPStatus.OK, self.record_outcome(digest, self.body())
-            )
         if parts == ["tasks", "delete-preview"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.preview_task_deletion(digest, self.body())
@@ -464,10 +457,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.judge_tasks(digest, self.body()))
         if parts == ["tasks", "judge"] and not get:
             return self.send_json(HTTPStatus.OK, self.judge_task(digest, self.body()))
-        if parts == ["tasks", "verdict-decision"] and not get:
-            return self.send_json(
-                HTTPStatus.OK, self.decide_verdict(digest, self.body())
-            )
 
         if len(parts) >= 2 and parts[0] == "records":
             digits = parts[1].lstrip("0")
@@ -1056,41 +1045,8 @@ class Handler(BaseHTTPRequestHandler):
                 pending["tasks"], expected_effects_version=pending["effects_version"]
             )
 
-    def record_outcome(self, digest: str, body: dict) -> TaskListItem:
-        """Record or change the verdict of a task."""
-        task = text_value(body, "task", 200)
-        verdict = choice_value(body, "verdict", VERDICTS)
-        evidence = text_value(body, "evidence", 4000)
-        if task is None or verdict is None:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a verdict.")
-        if evidence is None:
-            raise HTTPProblem(
-                HTTPStatus.BAD_REQUEST, "Give evidence: what you checked."
-            )
-
-        started = body.get("draft_started")
-        if "draft_started" in body and (
-            isinstance(started, bool) or not isinstance(started, (int, float))
-        ):
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give the draft start time.")
-        domains = scopes_value(body) if body.get("scopes", []) != [] else []
-
-        with self.server.open_store(digest, vectors=False) as store:
-            if not any(item["id"] == task for item in store.task_list()):
-                raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Task {task} does not exist.")
-            cost = host_uncached_tokens(store, task)
-            store.outcome(
-                task,
-                verdict == "pass",
-                evidence,
-                cost,
-                draft_started=started,
-                domains=domains,
-            )
-            return next(item for item in store.task_list() if item["id"] == task)
-
     def dismiss_task(self, digest: str, body: dict) -> TaskListItem:
-        """Hide a task that needs no verdict, or show it again."""
+        """Move a task to Dismissed, or restore it."""
         task = text_value(body, "task", 200)
         dismissed = body.get("dismissed")
         if task is None or not isinstance(dismissed, bool):
@@ -1143,7 +1099,7 @@ class Handler(BaseHTTPRequestHandler):
             current = next(item for item in store.task_list() if item["id"] == task)
             if reassess and current["verdict"]:
                 raise ValueError(
-                    "This task already has a final verdict. Update its summary only."
+                    "This task has a recorded verdict. Update its summary only."
                 )
             if (
                 reassess
@@ -1511,25 +1467,6 @@ class Handler(BaseHTTPRequestHandler):
             save_judge_verdict(
                 store, task, verdict, assessment_context=prepared.assessment_context
             )
-
-    def decide_verdict(self, digest: str, body: dict) -> TaskListItem:
-        """Confirm, change, or reject the verdict that the judge agent proposed."""
-        task = text_value(body, "task", 200)
-        decision = choice_value(body, "decision", VERDICT_DECISIONS)
-        evidence = text_value(body, "evidence", 4000)
-        if task is None or decision is None:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task and a decision.")
-
-        expected = body.get("expected_proposal")
-        if "expected_proposal" in body and not isinstance(expected, dict):
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give the proposal you reviewed.")
-
-        with self.server.open_store(digest, vectors=False) as store:
-            cost = host_uncached_tokens(store, task) if decision != "reject" else None
-            store.decide_verdict(
-                task, decision, evidence, cost, expected_proposal=expected
-            )
-            return next(item for item in store.task_list() if item["id"] == task)
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:
         expect = choice_value(body, "expect", EXPECTED_STATUSES)

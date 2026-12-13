@@ -360,6 +360,7 @@ flowchart LR
 1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Reject others with `memc aliases reject 4`.
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
+   Propose corrections to aliases or `shared_modules` for review.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records` before changing its scope with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
@@ -367,12 +368,10 @@ flowchart LR
 
 ## Keep the knowledge correct
 
-```sh
-memc recheck
-```
-
-Without IDs, `memc recheck` runs all stored checks for active records. Use `memc recheck ID` to select one record.
-Review the stored command first. Maintain requires separate approval before running it.
+In the UI, select **Recheck** on an active memory with a saved check.
+Review the command and working directory before you confirm execution. Maintain requires separate approval for each check.
+For manual CLI use, `memc recheck ID` runs the stored check for one active record.
+Without IDs, `memc recheck` runs all stored checks for active records.
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
 Investigate the cause before deciding whether to forget or replace a record.
 

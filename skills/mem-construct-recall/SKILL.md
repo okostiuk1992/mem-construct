@@ -44,4 +44,4 @@ An empty result means this lookup returned no records. Continue with repository 
 If unrelated memories recur across separate tasks, identify the affected record IDs and domains.
 Suggest domain analysis with `mem-construct-maintain` or `memc catalog-check` if the skill is unavailable.
 Continue the current task. Do not start a health review for a single miss or repeated retries.
-Require explicit approval for each catalog or alias change.
+Require explicit approval for each catalog, alias, or memory change, including scope changes.

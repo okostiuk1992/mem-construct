@@ -116,4 +116,4 @@ Obtain permission before sending catalog details and aggregate counts to the con
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.
 Suggest `mem-construct-maintain` for a full review if available.
-Require explicit approval for each catalog or alias change. Diagnosis alone never authorizes edits.
+Require explicit approval for each catalog, alias, or memory change, including scope changes. Diagnosis alone never authorizes edits.

@@ -2,9 +2,72 @@
   "version": 1,
   "domains": [
     {
-      "id": "task-verdict-eligibility",
-      "name": "Task Verdict Eligibility",
-      "description": "Rules that determine which tasks with pending verdict proposals appear in verdict queues and contribute to badge counts."
+      "id": "memory",
+      "name": "Memory",
+      "aliases": [
+        "recall",
+        "retrieval",
+        "verification"
+      ]
+    },
+    {
+      "id": "classification",
+      "name": "Classification",
+      "aliases": [
+        "catalog",
+        "domains",
+        "aliases"
+      ]
+    },
+    {
+      "id": "embedding",
+      "name": "Embedding",
+      "aliases": [
+        "vectors"
+      ]
+    },
+    {
+      "id": "workspace",
+      "name": "Workspace",
+      "aliases": [
+        "settings"
+      ]
+    },
+    {
+      "id": "agents",
+      "name": "Agents",
+      "aliases": [
+        "hooks",
+        "codex",
+        "MCP"
+      ]
+    },
+    {
+      "id": "ui",
+      "name": "Ui",
+      "aliases": [
+        "MemConstructTray",
+        "make_icon",
+        "tray"
+      ]
+    },
+    {
+      "id": "cli",
+      "name": "Cli",
+      "aliases": [
+        "install",
+        "update"
+      ]
+    },
+    {
+      "id": "architecture",
+      "name": "Architecture",
+      "aliases": [
+        "check_architecture"
+      ]
     }
+  ],
+  "shared_modules": [
+    "shared"
   ]
 }

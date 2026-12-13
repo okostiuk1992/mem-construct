@@ -3033,7 +3033,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const history = verdictHistory(task);
   return h("div", { class: "detail-content" },
     needsVerdict(task) && !proposal && !hasReadyDraft(task) ? verdict : null,
-    sessionSlot(task.id),
+    sessionSlot(task.id, true),
     taskSummary(task),
     summaryDraft(task, reload, choices),
     taskActions(task, reload),
@@ -4532,6 +4532,6 @@ function teamIcon(name) {
   return svg;
 }
 
-function sessionSlot(task) {
-  return task ? h("span", { "data-sessions": task, hidden: true }) : null;
+function sessionSlot(task, review = false) {
+  return task ? h("span", { "data-sessions": task, "data-finish": review, hidden: true }) : null;
 }

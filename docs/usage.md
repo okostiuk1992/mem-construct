@@ -524,3 +524,24 @@ The records keep their IDs, content, and verification status. Permanent deletion
 Open a memory on **Memories** to read its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
 **Skip** hides a candidate temporarily. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
 Archiving a candidate does not accept or reject a task verdict.
+
+## Review a chat with Agent Sessions
+
+Run `memc ui` and Agent Sessions under the same local account.
+Open **Overview** to see chats from the last 24 hours.
+MemConstruct matches the Git common directory, agent and recorded session ID. Linked worktrees share the same repository.
+A task without a matching host turn has no conversation link.
+
+Open a linked task to check the conversation and review pending memories.
+Record the verdict separately. Use **Team sharing** to select verified memories for export.
+Return to Agent Sessions to mark the chat reviewed.
+
+**Metrics** shows today's reported tokens for linked chats, including sub-agents.
+The memory counts cover the linked tasks, which can span several days.
+Only tasks with verdicts contribute to the pass rate. The rate cannot establish whether a memory improved the result.
+
+The apps exchange metadata through a private socket in `~/.memconstruct-links`.
+Agent Sessions sends repository hashes, session identifiers, statuses, token totals and relative paths for up to 30 overlapping files per chat.
+MemConstruct returns counts, task identifiers, verdicts, navigation keys and short verified claims for matching file domains.
+The connection excludes prompts, transcripts, proofs and the UI token.
+Set `MEMC_SESSION_LINK=0` before you start either app to disable the connection.

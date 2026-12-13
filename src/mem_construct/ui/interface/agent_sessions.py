@@ -2,8 +2,6 @@
 
 import hashlib
 import json
-import webbrowser
-from urllib.parse import quote
 import logging
 import os
 import secrets
@@ -11,28 +9,28 @@ import socket
 import sqlite3
 import threading
 import time
+import webbrowser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TypedDict
+from urllib.parse import quote
 
-from mem_construct.memory.infrastructure.database import (
-    session_tasks,
-    task_memory,
-    TaskMemory,
-)
 from mem_construct.classification.domain.catalog import path_scopes
 from mem_construct.classification.infrastructure.catalog_files import read_catalog
+from mem_construct.memory.infrastructure.database import (
+    TaskMemory,
+    failed_memory_checks,
+    related_memories,
+    session_tasks,
+    task_memory,
+)
+from mem_construct.ui.infrastructure.projects import describe_project
+from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 from mem_construct.workspace.infrastructure.settings import (
     DEFAULT_CATALOG,
     read_settings,
 )
-from mem_construct.memory.infrastructure.database import (
-    failed_memory_checks,
-    related_memories,
-)
-from mem_construct.ui.infrastructure.projects import describe_project
-from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 
 LIMIT = 2_000_000
 LOG = logging.getLogger(__name__)
@@ -278,6 +276,17 @@ class Companion:
                     for key, group in tasks.items()
                 },
                 "verdicts": {t: value["verdict"] for t, value in memory.items()},
+                "review": {
+                    task: [
+                        {
+                            "id": mid,
+                            "link": target(digest + "/review?record=" + str(mid)),
+                        }
+                        for mid in value["candidates"]
+                    ]
+                    for task, value in memory.items()
+                },
+                "sharing": target(digest + "/sharing"),
                 "overview": target(digest + "/overview"),
             }
         self.routes = routes

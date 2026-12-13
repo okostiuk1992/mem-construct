@@ -1,9 +1,11 @@
 import json
-from unittest.mock import patch
 import socket
+from unittest.mock import patch
 
 from test_store import ProjectFixture
+
 from mem_construct.ui.interface.agent_sessions import Companion
+from mem_construct.ui.interface.server import UIServer
 from mem_construct.workspace.infrastructure.project import store_folder
 
 
@@ -127,3 +129,36 @@ class CompanionTests(ProjectFixture):
         self.assertEqual(report()["pass_rate"], 50)
         self.assertEqual(report()["tokens"], 1234)
         self.assertEqual(report()["sessions"], 1)
+
+    def test_review_keeps_decisions_separate(self) -> None:
+        mid = self.s.submit("old", "A candidate.", "Evidence.", ["s"])["id"]
+        self.s.submit("new", "An unrelated candidate.", "Evidence.", ["s"])
+        project = self.link.exchange(self.request)["projects"][self.digest]
+        self.assertEqual(list(project["review"]), ["old"])
+        link = project["review"]["old"][0]["link"]
+        self.assertEqual(
+            self.link.routes[link], self.digest + "/review?record=" + str(mid)
+        )
+        self.assertEqual(project["verdicts"]["old"], "unjudged")
+        self.s.outcome("old", True, "The tests passed.")
+        updated = self.link.exchange(self.request)["projects"][self.digest]
+        self.assertEqual(updated["review"], project["review"])
+        self.assertEqual(updated["verdicts"]["old"], "pass")
+        self.s.edit(mid, "verify", "Confirmed.")
+        self.assertEqual(
+            self.link.exchange(self.request)["projects"][self.digest]["review"]["old"],
+            [],
+        )
+        self.assertNotIn(link, self.link.routes)
+
+    def test_expired_snapshot(self) -> None:
+        self.link.exchange(self.request)
+        with patch("time.monotonic", return_value=float("inf")):
+            self.assertEqual(self.link.project(self.digest), {})
+
+    def test_server_uses_its_own_token(self) -> None:
+        with UIServer(self.link.state) as server:
+            self.assertEqual(server.companion.url, server.url())
+            self.assertNotIn(
+                server.token, json.dumps(server.companion.exchange(self.request))
+            )

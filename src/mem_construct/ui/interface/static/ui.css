@@ -666,3 +666,6 @@ section[data-sessions] summary { cursor:pointer; padding:4px 0 }
 section[data-sessions] details a { display:inline-block; padding:4px 0 }
 
 section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16px }
+
+[data-finish]:not([hidden]) { background:var(--paper); padding:12px 14px; border-radius:10px; border:1px solid var(--rule) }
+[data-finish] .muted { flex-basis:100% }

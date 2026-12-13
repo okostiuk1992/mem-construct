@@ -1,6 +1,8 @@
 """Serve the memory tools to an agent over the stdio MCP transport."""
 
 import sys
+from contextlib import closing
+from io import BytesIO
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
@@ -16,7 +18,18 @@ from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
     domain_proposals_setting,
 )
-from mem_construct.memory.application.store import Store
+from mem_construct.agents.application.suggest_task_domains import task_domains
+from mem_construct.classification.domain.catalog import catalog_overlaps
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_coverage,
+    shared_modules,
+)
+from mem_construct.memory.application.store import Store, SAVED_QUERY_MAX_CHARS
+from mem_construct.memory.interface.exchange import parse_exchange
+from mem_construct.memory.interface.review import catalog_scope_problems
+from mem_construct.workspace.infrastructure.project import store_exists
+
+MAX_PREVIEW_CHARS = 1_000_000
 
 
 def serve(project: str) -> None:
@@ -114,6 +127,116 @@ def serve(project: str) -> None:
     def inspect(memory: int) -> str:
         """Read a record and its verification evidence from this project."""
         return compact_json(Store(project).inspect(memory))
+
+    read = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+
+    def existing_store() -> Store:
+        if not store_exists(project):
+            raise ValueError("Run memc init in this repository first.")
+        return Store(project, vectors=False)
+
+    @server.tool(structured_output=False, annotations=read)
+    def memory_health() -> str:
+        """Review project memory counts and recall statistics. Counts cannot establish relevance."""
+        with closing(existing_store()) as store:
+            report = store.report()
+            return compact_json({key: report[key] for key in ("records", "retrieval")})
+
+    @server.tool(structured_output=False, annotations=read)
+    def analyze_domains() -> str:
+        """Find broad domains, overlapping aliases, missing modules and stored scope issues without sending prompts to a judge."""
+        with closing(existing_store()) as store:
+            modules = shared_modules(store.catalog_path())
+            return compact_json(
+                {
+                    "overlaps": catalog_overlaps(store.nodes),
+                    **catalog_coverage(store.root, store.nodes, modules),
+                    **catalog_scope_problems(store),
+                }
+            )
+
+    @server.tool(structured_output=False, annotations=read)
+    def simulate_domains(domain: str, prompt: str, background: bool = True) -> str:
+        """Compare matches on a sanitized task before and after changing one domain priority in memory only."""
+        with closing(existing_store()) as store:
+            if (
+                domain not in store.nodes
+                or not prompt.strip()
+                or len(prompt) > SAVED_QUERY_MAX_CHARS
+            ):
+                raise ValueError("Supply a catalog domain ID and a short task prompt.")
+            proposed = {
+                **store.nodes,
+                domain: {**store.nodes[domain], "background": background},
+            }
+            return compact_json(
+                {
+                    "current": sorted(task_domains(prompt, store.nodes)),
+                    "proposed": sorted(task_domains(prompt, proposed)),
+                }
+            )
+
+    @server.tool(structured_output=False, annotations=read)
+    def review_stale() -> str:
+        """List active memory IDs with a failed check or an older domain catalog. Verify each claim before changing it."""
+        with closing(existing_store()) as store:
+            return compact_json(
+                [
+                    {
+                        "id": row["id"],
+                        "check_failed": bool(row["check_failed"]),
+                        "catalog_changed": row["scopes_catalog_changed"],
+                    }
+                    for row in store.records()
+                    if row["status"] == "active"
+                    and (row["check_failed"] or row["scopes_catalog_changed"])
+                ]
+            )
+
+    @server.tool(structured_output=False, annotations=read)
+    def preview_import(jsonl: str) -> str:
+        """Check pasted JSONL for conflicts. This preview reads no file and imports no records."""
+        if not jsonl.strip() or len(jsonl) > MAX_PREVIEW_CHARS:
+            raise ValueError(
+                "Supply a nonempty JSONL sample of at most 1000000 characters."
+            )
+        exchange = parse_exchange(BytesIO(jsonl.encode()))
+        with closing(existing_store()) as store:
+            if exchange.legacy:
+                plan = store.preview_records(
+                    [c["record"] for c in exchange.changes if c["record"]]
+                )
+            else:
+                plan = store.preview_team(exchange.changes)
+            return compact_json(
+                [
+                    {
+                        "status": item["status"],
+                        "reason": item["reason"],
+                        "lineage": item["change"]["lineage"],
+                        "revision": item["change"]["revision"],
+                        "memory": item["memory"],
+                    }
+                    for item in plan["items"]
+                ]
+            )
+
+    @server.tool(structured_output=False, annotations=read)
+    def preview_export(memories: list[int]) -> str:
+        """Preview selected changes with automatic redaction. Review the content for secrets before sharing. Nothing is sent to Git."""
+        if not memories or any(mid < 1 for mid in memories):
+            raise ValueError("Select positive memory IDs.")
+        with closing(existing_store()) as store:
+            return compact_json(
+                [
+                    {
+                        "memory": item["memory"],
+                        "status": item["status"],
+                        "record": item["change"]["record"],
+                    }
+                    for item in store.prepare_export(memories, redacted=True)
+                ]
+            )
 
     if ask_aliases:
 

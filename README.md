@@ -27,7 +27,10 @@ Run `memc ui` to open the dashboard.
 To connect an agent during setup, use `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
 The [install guide](docs/install.md#quick-install) explains agent settings, Python requirements, and optional vector search.
 
-## Free skills on Agensi
+## Six project skills
+
+Run `memc skills install --all` for Codex or Antigravity. Use `memc skills install --all --agent claude` for Claude Code.
+See [skill management and MCP previews](docs/install.md#manage-project-skills) for individual installation and updates.
 
 Choose a skill to get instructions for your coding agent. Setup and Onboard can guide installation on macOS or Linux. Recall and Learn need the MemConstruct CLI or MCP server.
 
@@ -37,6 +40,8 @@ Choose a skill to get instructions for your coding agent. Setup and Onboard can 
 | [Recall](https://agensi.io/skills/memconstruct-recall) | Find the verified refund rule and compare it with the current tests. |
 | [Learn](https://agensi.io/skills/memconstruct-learn) | Submit the rounding rule with the boundary test result for review. |
 | [Onboard](https://agensi.io/skills/memconstruct-onboard) | Import our team’s JSONL export and guide me through local review. |
+| [Maintain](skills/mem-construct-maintain/SKILL.md) | Review project memory health. |
+| [Architecture](skills/mem-construct-architecture/SKILL.md) | Check the refund workflow for dependencies across bounded contexts. |
 
 ## Review project architecture
 

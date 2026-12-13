@@ -53,6 +53,12 @@ jobs:
           test "$(memc list)" = "[]"
           memc init --agent codex
           test -f .codex/config.toml
+          memc skills install --all
+          test "$(find .agents/skills -name SKILL.md | wc -l)" -eq 6
+          python -I -B .agents/skills/mem-construct-architecture/check_architecture.py --help
+          memc skills update
+          memc skills remove architecture
+          test ! -e .agents/skills/mem-construct-architecture
           python - <<'PY'
           from importlib.resources import files
           package = files("mem_construct")

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MemConstruct · Verified project memory for coding agents</title>
-  <meta name="description" content="Give coding agents verified project rules across tasks. Install MemConstruct from PyPI, get four free Agensi skills, or import your team's shared memories.">
+  <meta name="description" content="Give coding agents verified project rules across tasks. Install MemConstruct from PyPI, explore six free skills, or import your team's shared memories.">
   <link rel="stylesheet" href="article.css">
   <link rel="stylesheet" href="home.css">
 </head>
@@ -45,7 +45,7 @@
       </figure>
     </section>
     <section id="skills" aria-labelledby="skills-heading">
-      <h2 id="skills-heading">Four free skills on Agensi</h2>
+      <h2 id="skills-heading">Six free skills for your project</h2>
       <p>Choose a skill to see how your agent would handle a refund rule in a sample project.</p>
       <div class="showcase">
         <nav aria-label="Skill examples">
@@ -53,6 +53,8 @@
           <a href="#recall">Recall</a>
           <a href="#learn">Learn</a>
           <a href="#onboard">Onboard</a>
+          <a href="#maintain">Maintain</a>
+          <a href="#architecture">Architecture</a>
         </nav>
         <article id="setup">
           <div>
@@ -102,6 +104,30 @@
             <p>The new repository imported one candidate and skipped zero duplicates. Run <code>memc review</code> to check it locally.</p>
           </div>
         </article>
+        <article id="maintain">
+          <div>
+            <h3>MemConstruct Maintain</h3>
+            <p>Investigate unrelated results, missed domains and memories that need another check. You approve each change.</p>
+            <a href="https://github.com/okostiuk1992/mem-construct/tree/main/skills/mem-construct-maintain">View Maintain on GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>Why do shipping rules keep appearing on refund tasks?</q>
+            <code>memc skills install maintain</code>
+            <p>The agent finds an overlapping alias and compares matches on sample tasks before suggesting a correction.</p>
+          </div>
+        </article>
+        <article id="architecture">
+          <div>
+            <h3>MemConstruct Architecture</h3>
+            <p>Review a project or pull request for dependency cycles and unclear ownership. This standalone skill works without MemConstruct.</p>
+            <a href="https://github.com/okostiuk1992/mem-construct/tree/main/skills/mem-construct-architecture">Get Architecture on GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <div class="example">
+            <q>Which module should own refund rounding?</q>
+            <code>memc skills install architecture</code>
+            <p>The agent traces the rule through checkout and billing. It identifies duplicate decisions and suggests a boundary test.</p>
+          </div>
+        </article>
       </div>
     </section>
     <section class="details" id="team-onboarding" aria-labelledby="team-heading">
@@ -130,7 +156,7 @@
         <details open>
           <summary>What do I install?</summary>
           <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Then run <code>memc init</code> in your Git repository.</p>
-          <p>Agensi provides the agent instructions. Recall and Learn need the CLI or MCP server.</p>
+          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.3.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
         </details>
         <details>

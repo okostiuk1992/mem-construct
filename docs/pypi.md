@@ -40,6 +40,17 @@ The `memc ui` command opens the review dashboard.
 To connect one agent, run `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
 This updates local agent configuration and Git exclusions. Review the project trust settings when you restart the agent.
 
+## Install project skills
+
+Run `memc skills install --all` in your repository for Codex or Antigravity.
+For Claude Code, run `memc skills install --all --agent claude`.
+The package includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
+For a standalone architecture review, install only Architecture with `memc skills install architecture`.
+Use `memc skills list` to check installation. Run `memc skills update` after upgrading MemConstruct.
+See [project skills and MCP previews](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#manage-project-skills) for details.
+
+## Search options
+
 The base package uses full-text search without an embedding worker.
 For vector search, install `mem-construct[embeddings]` and follow the [worker instructions](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md).
 

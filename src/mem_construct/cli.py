@@ -35,6 +35,11 @@ from mem_construct.agents.interface.codex import (
 )
 from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
 from mem_construct.agents.infrastructure.install_common import AGENTS
+from mem_construct.agents.infrastructure.skills import (
+    NAMES,
+    manage_skills,
+    skill_directory,
+)
 from mem_construct.agents.infrastructure.install import (
     COMMAND_NAMES,
     agent_paths,
@@ -126,6 +131,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--project", default=".")
     sub = parser.add_subparsers(dest="op", required=True)
+
+    skills = sub.add_parser("skills", help="Manage bundled skills in this worktree.")
+    actions = skills.add_subparsers(dest="action", required=True)
+    for action in ("list", "install", "update", "remove"):
+        command = actions.add_parser(action)
+        command.add_argument("--agent", choices=AGENTS, default="codex")
+        command.set_defaults(name=None)
+        if action == "install":
+            selection = command.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--all", action="store_true")
+            selection.add_argument("name", nargs="?", choices=NAMES)
+        elif action == "remove":
+            command.add_argument("name", choices=NAMES)
 
     init = sub.add_parser("init", help="Prepare local memory for a Git repository.")
     mode = init.add_mutually_exclusive_group()
@@ -577,6 +595,14 @@ def run_catalog_draft(a: argparse.Namespace, parser: argparse.ArgumentParser) ->
         parser.exit(1, f"mem-construct catalog-draft: {exc}\n")
 
 
+def run_skills(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    try:
+        root = Path(git(a.project, "rev-parse", "--show-toplevel"))
+        print(json.dumps(manage_skills(root, a.agent, a.action, a.name)))
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"memc skills: {exc}\n")
+
+
 def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     """Prepare a local store and optionally connect one agent."""
     interactive = a.interactive
@@ -623,6 +649,18 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                         print("Keep these local files out of commits.")
                         print(json.dumps(result["not_ignored"]))
                 first_memory(store)
+                if agent:
+                    folder = skill_directory(agent)
+                    print(
+                        f"\n3. Install six bundled skills in {folder} for this worktree."
+                    )
+                    print("Git can track these files. You can also install them later.")
+                    try:
+                        answer = input("Install all six skills? [y/N] > ")
+                    except EOFError:
+                        answer = ""
+                    if answer.strip().lower() in ("y", "yes"):
+                        print(json.dumps(manage_skills(root, agent, "install", None)))
                 print("Run memc ui to open the local dashboard.")
                 return
     except (EOFError, KeyboardInterrupt):
@@ -687,6 +725,7 @@ def run_install(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
 DIRECT_COMMANDS: dict[
     str, Callable[[argparse.Namespace, argparse.ArgumentParser], None]
 ] = {
+    "skills": run_skills,
     "init": run_init,
     "demo": run_demo,
     "worker": run_worker,

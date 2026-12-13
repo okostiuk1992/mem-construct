@@ -44,13 +44,53 @@ Run `memc init` in a terminal in your own repository.
 3. Check the evidence. Answer `y` only if it confirms the fact. Describe what you checked.
    Without confirmation and proof, the candidate stays out of recall. Run `memc review` to verify it later.
 
-If the project already has a verified memory, the wizard skips the last two steps.
+4. If you selected an agent, answer `y` to install all six bundled skills. Press Enter to skip installation.
+
+If the project already has a verified memory, the wizard skips steps 2 and 3.
 Enter `q` at the agent prompt to quit before setup. An interruption after setup preserves completed steps.
 Enter the same fact and evidence to resume a pending setup memory.
 
 For scripts, use `memc init --non-interactive` to get JSON.
 The CLI also defaults to JSON with redirected input or output, or with an explicit `--agent`.
 Use `--interactive` to request prompts explicitly.
+
+### Manage project skills
+
+MemConstruct 0.3.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
+Use `memc skills list` in the target Git worktree to see each installation status.
+These commands use the files in the installed package. They do not download skills or configure hooks.
+
+| Command | Effect |
+| --- | --- |
+| `memc skills install --all` | Install all six skills. |
+| `memc skills install architecture` | Install Architecture and its checker only. |
+| `memc skills update` | Refresh installed copies after a package upgrade. |
+| `memc skills remove architecture` | Remove the managed Architecture copy. |
+
+Codex and Antigravity share `.agents/skills` in this worktree. The default agent is Codex.
+For Claude Code, append `--agent claude` to each command. For example, run `memc skills install --all --agent claude`.
+Claude Code uses `.claude/skills`. Git can track these directories.
+Review the changes before committing them. Restart the agent to load the skills.
+
+The installer refuses to overwrite modified or unmanaged directories. Move your custom copy outside the destination before reinstalling.
+Use `memc skills list` after an interrupted operation. If the installer reports a backup, inspect it before restoring the directory to the displayed destination.
+Repeat the command to finish any remaining skills.
+
+### Preview memory changes through MCP
+
+Use these tools on an initialized project. They leave the catalog, memories, and sharing history unchanged.
+
+| Tool | Purpose |
+| --- | --- |
+| `memory_health()` | Review record counts and retrieval statistics. |
+| `analyze_domains()` | Find broad domains, overlapping aliases, missing modules, and saved scope issues. |
+| `simulate_domains(domain, prompt, background=True)` | Compare automatic matches on one sanitized prompt with the proposed priority. |
+| `review_stale()` | Identify active records with failed checks or outdated catalog references. |
+| `preview_import(jsonl)` | Check supplied JSONL text for conflicts without opening a file. |
+| `preview_export(memories)` | Review selected memory IDs and their redacted content before sharing. |
+
+Only pass content that the agent may read. Automatic redaction can miss sensitive information.
+Use the UI to confirm changes or run saved checks. A preview never grants approval.
 
 ### Connect an agent
 

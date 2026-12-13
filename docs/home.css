@@ -90,4 +90,6 @@ details p { margin: 10px 0; }
   header { flex-direction: column; align-items: start; gap: 12px; }
   header nav { width: 100%; justify-content: space-between; }
   .showcase { padding-inline: 16px; }
+  .showcase nav { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .showcase nav a { justify-content: center; padding-block: 12px; }
 }

@@ -247,7 +247,8 @@ Select **Ask Codex** or **Ask Claude** to assess a candidate or active memory.
 The judge can recommend acceptance, request verification or recommend rejection. A recommendation alone never activates a memory.
 Review the exact request before sending it. It can contain transcript excerpts, related claims, checks and evidence.
 You can include your local note or excerpts from the latest local commit.
-If the judge needs more evidence, you can [create a verification test](docs/usage.md#create-a-verification-test).
+If the assessment says **Needs verification** without repository evidence, select **Verify against repository**.
+If an assessment with repository evidence says **Needs verification**, you can [create a verification test](docs/usage.md#create-a-verification-test).
 Review the code before running it. The test runs with your permissions in a disposable checkout and can access files and the network.
 A passing result supplies evidence. You decide separately whether to commit, push or accept the candidate.
 

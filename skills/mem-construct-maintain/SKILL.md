@@ -112,7 +112,8 @@ Do not run new recall queries during the review. They record lookup events.
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
 Check failed rechecks on the project overview when available.
-In 0.5.0, compare related claims from `memc inspect ID` with their conditions, exceptions and examples.
+In 0.5.0, run `memc inspect ID` for each relevant ID in `related`.
+Compare the claims, conditions, exceptions, verified examples and proofs.
 Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.
 For an optional external review, ask the user to inspect the exact request before sending it.
 Generated tests run with the user’s permissions. Leave test execution, commits and pushes to separate user decisions.

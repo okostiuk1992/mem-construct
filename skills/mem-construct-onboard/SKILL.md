@@ -8,6 +8,15 @@ description: Guide a developer through joining a project with shared MemConstruc
 Use a local shell on macOS or Linux. Resume at the first incomplete step.
 Use absolute paths for shell variables. Set them again in each new shell.
 
+Before opening an older store with 0.4.0, confirm that the user has backed up the state directory.
+The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+Stop if the migration lacks approval. Do not upgrade the CLI without permission.
+
+Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0.
+Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.
+Explain how to disable drafts with `MEMORY_SUMMARY_ON_PUSH=off` before the first push.
+After installation, check `hook_updates` in the worktree entry from `memc doctor`. Ask before refreshing hooks.
+
 ## 1. Identify the team project
 
 Reuse the requested checkout when available. Set `project` to its root.

@@ -8,10 +8,21 @@ description: Retrieve verified MemConstruct records for a coding task, missing r
 Use the target Git repository. Keep secrets and private transcripts out of queries.
 MemConstruct records lookup events in the repository's local store.
 
+Before opening an older store with 0.4.0, confirm that the user has backed up the state directory.
+The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+Stop if the migration lacks approval. Do not upgrade the CLI without permission.
+
 1. Check the prompt hook's `Project memory` packet first. Its rows contain the ID, kind, domains, claim, and confirmed example.
 2. If the packet answers the question, use it directly. Otherwise, describe the missing behavior with specific module names or domain terms.
 3. Reuse the current task ID. With the project's `mem-construct` MCP server, call `recall(task, query)`.
 4. If a failure blocks progress, include the latest relevant failure in the query. Set `stuck=true` for that lookup.
+
+## Narrow the search
+
+In 0.4.0, use `@domain(refunds)` only if `refunds` is a known domain ID. Substitute the relevant ID.
+With one explicit domain, the score margin permits up to three ranked records before source expansion.
+A stuck search permits up to two and prefers unseen records on a retry.
+With several explicit domains, coverage takes priority. Follow-up searches use fixed rules independently of task verdicts.
 
 ## CLI access
 

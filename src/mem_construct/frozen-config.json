@@ -6,9 +6,11 @@
   "code_commit": "159e4de6ae05416c4c3ff093f31cf08ceb6360fa",
   "tag": "frozen/guarded-fixed-followup-2026-12-13",
   "post_freeze": {
+    "date": "2026-12-14",
+    "repository": "mem-construct",
     "code_commit": "7af6028cd1eb4996ab3b90d5097c93f147dd3c40",
     "note": "Searches with one explicit domain tag now keep close scores within the margin. The original freeze predates this change.",
-    "evidence": "tests/test_retrieval.py covers single-tag lookups and stuck retries. The 1,242 retained benchmark targets had no follow-up searches or explicit domain tags. See memory-harness/results/followup-fixed-2026-12-13.md. These runs do not measure either change."
+    "evidence": "mem-construct/tests/test_retrieval.py covers single-tag lookups and stuck retries. The 1,242 retained benchmark targets had no follow-up searches or explicit domain tags. See results/followup-fixed-2026-12-13.md at memory-harness commit 3fe66a7. These runs measure neither the follow-up rule nor the single-tag change."
   },
   "previous": [
     {

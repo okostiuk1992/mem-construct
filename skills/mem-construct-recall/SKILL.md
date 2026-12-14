@@ -8,9 +8,9 @@ description: Retrieve verified MemConstruct records for a coding task, missing r
 Use the target Git repository. Keep secrets and private transcripts out of queries.
 MemConstruct records lookup events in the repository's local store.
 
-Before opening an older store with 0.4.0, confirm that the user has backed up the state directory.
-The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
-Stop if the migration lacks approval. Do not upgrade the CLI without permission.
+Use the installed version for routine recall. Do not upgrade the CLI during a lookup.
+Before an upgrade to 0.4.0, follow the [backup instructions](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040) with user approval.
+A prompt hook can open the store and permanently delete task verdict data before this skill runs.
 
 1. Check the prompt hook's `Project memory` packet first. Its rows contain the ID, kind, domains, claim, and confirmed example.
 2. If the packet answers the question, use it directly. Otherwise, describe the missing behavior with specific module names or domain terms.

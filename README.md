@@ -341,8 +341,9 @@ Search matches the verified claim and its confirmed example. An exact reference 
 
 If Codex retries a prompt event, the hook follows any verified replacement and omits forgotten records. The event history preserves the original delivery.
 
-**Upgrade warning** — The first time MemConstruct opens each store, it permanently deletes task verdicts, proposals, verdict history, and associated token costs.
-Back up the store before upgrading if you need that data. The migration preserves tasks, summaries, milestones, memory proofs, and memory review history.
+Before upgrading, [stop agents and back up the state directory](docs/install.md#upgrade-to-040).
+The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+The migration preserves tasks, summaries, milestones, memory proofs and memory review history.
 The CLI no longer accepts `outcome` or `verdicts`.
 
 ## Web UI
@@ -448,4 +449,4 @@ The image build downloads dependencies. The container runs the tests without net
 
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
 
-`src/mem_construct/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. Its commits, tags, and evidence paths refer to the memory-harness repository.
+`src/mem_construct/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package. The December freeze identifies the MemConstruct code commit and the memory-harness tag. The `post_freeze` entry distinguishes subsequent MemConstruct changes from the memory-harness audit.

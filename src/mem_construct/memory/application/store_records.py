@@ -129,6 +129,9 @@ class ImportResult(TypedDict):
 
 
 class ProposedReview(TypedDict):
+    review_head: NotRequired[str]
+    repository_changed: NotRequired[bool]
+    needs_verification: NotRequired[bool]
     retained_current: NotRequired[bool]
     record_version: str | None
     stale: bool
@@ -353,6 +356,7 @@ class RecordStore(TaskStore):
         delivered it. A candidate also has the review that a judge proposed for it, or None.
         """
         records = []
+        current_head = self.head()
         current = self.current_catalog_version()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
@@ -406,7 +410,7 @@ class RecordStore(TaskStore):
             )
             record["record_version"] = _record_version(record)
             if record["status"] == "candidate":
-                record = self._include_candidate_review(record)
+                record = self._include_candidate_review(record, current_head)
             else:
                 self._suggest_missing_domains(record)
                 record["review_history"] = self.record_review_history(record["id"])
@@ -425,7 +429,11 @@ class RecordStore(TaskStore):
                 "SELECT id FROM memories WHERE status='candidate' ORDER BY id"
             )
         ]
-        return [self._include_candidate_review(self.inspect(memory)) for memory in ids]
+        current_head = self.head()
+        return [
+            self._include_candidate_review(self.inspect(memory), current_head)
+            for memory in ids
+        ]
 
     def read_record_review(self, memory: int) -> dict[str, Any] | None:
         """Return the record, its preview, and any pending review for one ID."""
@@ -434,12 +442,14 @@ class RecordStore(TaskStore):
             return None
         record["preview"] = record_preview(record["text"])
         if record["status"] == "candidate":
-            return self._include_candidate_review(record)
+            return self._include_candidate_review(record, self.head())
         if record["status"] == "active":
             record["related"] = self.related_memories(memory, record["text"])
         return record
 
-    def _include_candidate_review(self, record: dict[str, Any]) -> dict[str, Any]:
+    def _include_candidate_review(
+        self, record: dict[str, Any], current_head: str
+    ) -> dict[str, Any]:
         """Include the current recommendation and review history of a candidate."""
         memory = record["id"]
         self._suggest_missing_domains(record)
@@ -448,7 +458,7 @@ class RecordStore(TaskStore):
         ).fetchone()
         return {
             **record,
-            "proposed_review": self._proposed_review(proposal, record)
+            "proposed_review": self._proposed_review(proposal, record, current_head)
             if proposal
             else None,
             "review_history": self.record_review_history(memory),
@@ -493,16 +503,25 @@ class RecordStore(TaskStore):
         return row["memory"], round(1 - row["distance"], 4)
 
     def _proposed_review(
-        self, proposal: sqlite3.Row, record: dict[str, Any]
+        self, proposal: sqlite3.Row, record: dict[str, Any], current_head: str
     ) -> ProposedReview:
         version = proposal["record_version"]
-        return ProposedReview(
+        result = ProposedReview(
             accept=bool(proposal["accept"]),
             reason=proposal["reason"],
             evidence=proposal["evidence"],
             record_version=version,
             stale=version is not None and version != record["record_version"],
         )
+
+        if proposal["needs_verification"]:
+            result["needs_verification"] = True
+        if head := proposal["review_head"]:
+            result["review_head"] = head
+            if head != current_head:
+                result["repository_changed"] = True
+                result["stale"] = True
+        return result
 
     def record_review_history(self, memory: int) -> list[dict[str, Any]]:
         return [
@@ -521,8 +540,8 @@ class RecordStore(TaskStore):
 
     def _archive_legacy_review(self, memory: int) -> None:
         self.db.execute(
-            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason)
-            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot,reason FROM proposed_reviews
+            """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason,needs_verification,review_head)
+            SELECT memory,'recommendation',accept,evidence,record_version,record_snapshot,reason,needs_verification,review_head FROM proposed_reviews
             WHERE memory=? AND NOT EXISTS(SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation')""",
             (memory, memory),
         )
@@ -1475,10 +1494,14 @@ class RecordStore(TaskStore):
         evidence: str,
         *,
         reason: str | None = None,
+        needs_verification: bool = False,
+        review_head: str | None = None,
         expected_version: str | None = None,
         record_snapshot: RecordSnapshot | None = None,
     ) -> ProposedReview:
         """Archive recommendations without letting late results replace current advice."""
+        if type(needs_verification) is not bool or (accept and needs_verification):
+            raise ValueError("An uncertain recommendation cannot accept a memory.")
         if type(accept) is not bool or not evidence.strip():
             raise ValueError("Supply a decision and the evidence for it.")
         if expected_version is not None and (
@@ -1487,6 +1510,7 @@ class RecordStore(TaskStore):
             raise ValueError("Supply the assessed record version.")
         if record_snapshot is not None and expected_version is None:
             raise ValueError("Supply the version captured with the assessed snapshot.")
+        current_head = self.head()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             record = self.inspect(memory)
@@ -1508,39 +1532,68 @@ class RecordStore(TaskStore):
             self._archive_legacy_review(memory)
             archived = self.db.execute(
                 """SELECT 1 FROM record_review_history WHERE memory=? AND event='recommendation'
-                AND accept=? AND evidence=? AND record_version IS ? AND record_snapshot IS ? LIMIT 1""",
-                (memory, accept, evidence, version, serialized),
+                AND accept=? AND needs_verification=? AND review_head IS ? AND evidence=? AND record_version IS ? AND record_snapshot IS ? LIMIT 1""",
+                (
+                    memory,
+                    accept,
+                    needs_verification,
+                    review_head,
+                    evidence,
+                    version,
+                    serialized,
+                ),
             ).fetchone()
             if not archived:
                 self.db.execute(
-                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason)
-                    VALUES(?,'recommendation',?,?,?,?,?)""",
-                    (memory, accept, evidence, version, serialized, reason),
+                    """INSERT INTO record_review_history(memory,event,accept,evidence,record_version,record_snapshot,reason,needs_verification,review_head)
+                    VALUES(?,'recommendation',?,?,?,?,?,?,?)""",
+                    (
+                        memory,
+                        accept,
+                        evidence,
+                        version,
+                        serialized,
+                        reason,
+                        needs_verification,
+                        review_head,
+                    ),
                 )
             previous = self.db.execute(
                 "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
             ).fetchone()
-            late = version != record["record_version"]
+            late = version != record["record_version"] or (
+                review_head is not None and review_head != current_head
+            )
             if (
                 late
                 and previous is not None
                 and previous["record_version"] == record["record_version"]
+                and (
+                    not previous["review_head"]
+                    or previous["review_head"] == current_head
+                )
             ):
-                retained = self._proposed_review(previous, record)
+                retained = self._proposed_review(previous, record, current_head)
                 retained["retained_current"] = True
                 return retained
             self.db.execute(
-                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot,reason)
-                VALUES(?,?,?,?,?,?)
+                """INSERT INTO proposed_reviews(memory,accept,evidence,record_version,record_snapshot,reason,needs_verification,review_head)
+                VALUES(?,?,?,?,?,?,?,?)
                 ON CONFLICT(memory) DO UPDATE SET accept=excluded.accept,evidence=excluded.evidence,
                 record_version=excluded.record_version,record_snapshot=excluded.record_snapshot,
-                reason=excluded.reason""",
-                (memory, accept, evidence, version, serialized, reason),
+                reason=excluded.reason,needs_verification=excluded.needs_verification,review_head=excluded.review_head""",
+                (
+                    memory,
+                    accept,
+                    evidence,
+                    version,
+                    serialized,
+                    reason,
+                    needs_verification,
+                    review_head,
+                ),
             )
-            return ProposedReview(
-                accept=accept,
-                reason=reason,
-                evidence=evidence,
-                record_version=version,
-                stale=late,
-            )
+            saved = self.db.execute(
+                "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
+            ).fetchone()
+            return self._proposed_review(saved, record, current_head)

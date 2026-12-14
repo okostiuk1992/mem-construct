@@ -129,21 +129,30 @@ You can also restore the candidate from **Archived**.
 
 Select **Ask Codex** or **Ask Claude** on a candidate or active memory. The judge setting selects the provider.
 
-- **Review** saves a candidate recommendation. For active memories, the dialog shows advice without changing the saved review history.
-- **Improve** proposes changes to the claim, evidence, example, and check. Clear **Apply** beside each change you want to omit.
-- **Compare** explains possible duplicates, conflicts, and complementary rules among the supplied matches. Compare their conditions before deciding what to keep.
-- **Suggest verification** proposes a test or a manual procedure with expected results. It never runs a command.
-
+One request reviews the claim, compares related memories, suggests verification steps and proposes edits.
 Add context if necessary. Select **Include my note** only if you want to send the local note with this request.
-Expand **Exact request to the model** before confirming. The request can include task transcripts, similar active claims, and saved checks.
-The dialog separates missing evidence from open questions. A recommendation never activates a memory.
+Select **Include repository evidence** to search the latest local commit of the open project.
+MemConstruct searches for identifiers from the claim and context in source files, tests, configuration and documentation.
+It collects excerpts from up to eight files, recent history and relevant changes since the task started, when available.
+The search excludes uncommitted changes. It does not fetch remote changes or run tests.
+Review **Exact request to the model** before you select **Send request**.
+The request can contain sensitive information from excerpts, transcripts, similar active claims and saved checks.
+If a current task summary draft contains validation results, the request identifies them as unapproved reports.
 
-Expand **Unchanged fields** when you need the complete context.
-An identical proposal shows **No changes proposed** and offers no Apply action.
-Select **Apply improvements** to save the proposal, or **Cancel** to leave the content unchanged.
-Apply keeps the record as a candidate. It does not run the proposed check or make the record available for retrieval.
-If the candidate changes or the proposal expires, select **Generate again**.
-The dialog preserves your additional context and request choice. A temporary model failure lets you retry the same request.
+- **Accept** means the evidence supports the claim.
+- **Needs verification** means the evidence is incomplete or ambiguous.
+- **Reject** means the evidence contradicts the claim or the memory has no reusable value.
+
+MemConstruct saves the recommendation for a candidate. It leaves active memories unchanged.
+After a new commit, reopen the review to see which recommendations need an update.
+A push alone does not send repository excerpts to a provider.
+Select **Verify against repository** to prepare a fresh request with repository evidence.
+Select **Ask again** to change the context. The dialog keeps the previous assessment while you wait.
+
+Select **Improve memory** to compare and edit proposed changes when available.
+Clear **Apply** beside each change you want to omit. Select **Apply selected changes** to update a candidate.
+For an active memory, select **Create revision candidate** to save a separate candidate.
+Neither action executes a check or activates the candidate.
 
 Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
 **Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.

@@ -1,9 +1,14 @@
 """Generate candidate record improvements without applying or checking them."""
 
 import json
+from typing import TypedDict
 
 from mem_construct.agents.infrastructure.judge import (
     ACCEPTED_RECOMMENDATION_NOTE,
+    REVIEW_SCHEMA,
+    JudgeReview,
+    parse_review,
+    load_reply,
     GAP_SCHEMA,
     GAP_FIELDS,
     GAP_INSTRUCTIONS,
@@ -124,3 +129,48 @@ def parse_record_improvement(text: str) -> ImprovementReply:
 def run_record_improvement(judge: JudgeAgent, prompt: str) -> ImprovementReply:
     """Generate one proposal without applying it or executing its proposed check."""
     return parse_record_improvement(run_agent(judge, prompt, IMPROVEMENT_SCHEMA))
+
+
+class RecordAssessment(TypedDict):
+    review: JudgeReview
+    comparison: str
+    verification: str
+    proposal: RecordImprovement | None
+
+
+ASSESSMENT_FIELDS = ["review", "comparison", "verification", "proposal"]
+ASSESSMENT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "review": REVIEW_SCHEMA,
+        "comparison": {"type": "string"},
+        "verification": {"type": "string"},
+        "proposal": {"anyOf": [IMPROVEMENT_SCHEMA, {"type": "null"}]},
+    },
+    "required": ASSESSMENT_FIELDS,
+    "additionalProperties": False,
+}
+
+
+def run_record_assessment(judge: JudgeAgent, prompt: str) -> RecordAssessment:
+    reply = load_reply(run_agent(judge, prompt, ASSESSMENT_SCHEMA))
+    if not isinstance(reply, dict) or set(reply) != set(ASSESSMENT_FIELDS):
+        raise RuntimeError("Return a review, comparison, verification and proposal.")
+    for key in ("comparison", "verification"):
+        if not isinstance(reply[key], str) or len(reply[key]) > EVIDENCE_MAX_CHARS:
+            raise RuntimeError("Return a short comparison and verification procedure.")
+    proposal = None
+    if reply["proposal"] is not None:
+        change = parse_record_improvement(json.dumps(reply["proposal"]))
+        proposal = RecordImprovement(
+            text=change["text"],
+            evidence=change["evidence"],
+            example=change["example"],
+            check=change["check"],
+        )
+    return RecordAssessment(
+        review=parse_review(json.dumps(reply["review"])),
+        comparison=reply["comparison"].strip(),
+        verification=reply["verification"].strip(),
+        proposal=proposal,
+    )

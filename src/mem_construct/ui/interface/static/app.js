@@ -424,7 +424,7 @@ function confirmCheck(preview, effect) {
     $("#check-title").textContent = preview.prompt ? "Send this request to " + preview.agent + "?" : "Run this command?";
     $("#check-run").textContent = preview.prompt ? "Send request" : "Run the command";
     prompt.hidden = !preview.prompt;
-    prompt.open = false;
+    prompt.open = Boolean(preview.expand);
     $("pre", prompt).textContent = preview.prompt || "";
   }
   $("#check-cwd").textContent = preview.cwd;
@@ -1434,6 +1434,7 @@ function recommendationProof(proposal) {
 }
 
 function recommendationHint(proposal, hasButton) {
+  if (proposal.repository_changed) { return "The repository changed after this review. Request a fresh assessment."; }
   if (proposal.stale) {
     return `The candidate changed after this review. Ask ${state.judge} for a new review on To review, or verify it independently.`;
   }
@@ -1442,13 +1443,26 @@ function recommendationHint(proposal, hasButton) {
     : "Close this dialog to accept the recommendation or to enter your own proof.";
 }
 
-// The assistance dialog shows a recommendation without the button. The card behind the dialog has it.
+function inlineCode(value) {
+  return String(value || "").split(/(`[^`\n]+`)/g).map((part, i) =>
+    i % 2 ? h("code", { class: "inline-code" }, part.slice(1, -1)) : part);
+}
+
+function decisionLabel(review) {
+  return review.needs_verification ? "Needs verification" : review.accept ? "Accept" : "Reject";
+}
+
+function decisionTag(review) {
+  return tag(decisionLabel(review), review.stale || review.needs_verification ? "candidate" : review.accept ? "active" : "forgotten");
+}
+
 function proposedReview(proposal, acceptButton = null) {
   return h("div", { class: "section-disclosure card-body" },
     h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? `Earlier ${state.judge} recommendation` : `${state.judge} recommendation`),
-      tag(proposal.accept ? "Accept" : "Reject", proposal.stale ? "candidate" : proposal.accept ? "active" : "forgotten")),
-    proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), proposal.reason) : null,
-    h("p", {}, proposal.evidence),
+      decisionTag(proposal)),
+    proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), inlineCode(proposal.reason)) : null,
+    h("p", {}, inlineCode(proposal.evidence)),
+    proposal.review_head ? h("small", { class: "muted" }, "Reviewed at " + proposal.review_head.slice(0, 10)) : null,
     h("p", { class: "muted" }, recommendationHint(proposal, Boolean(acceptButton))),
     acceptButton && canAcceptRecommendation(proposal) ? h("div", { class: "actions" }, acceptButton) : null);
 }
@@ -1472,10 +1486,11 @@ function recordReviewHistory(record) {
 
 function reviewHistoryList(entries) {
   return h("ol", {}, entries.map((entry) => h("li", {},
-      h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${entry.accept ? "accept" : "reject"}`
+      h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${decisionLabel(entry).toLowerCase()}`
         : entry.event === "accepted" ? "Memory accepted" : "Memory rejected"),
       entry.reason ? h("p", {}, h("strong", {}, "Reason: "), entry.reason) : null,
-      h("p", {}, entry.evidence),
+      h("p", {}, inlineCode(entry.evidence)),
+      entry.review_head ? h("small", { class: "muted" }, "Reviewed at " + entry.review_head.slice(0, 10) + " · ") : null,
       h("small", { class: "muted" }, entry.record_version ? `Memory version ${entry.record_version.slice(0, 12)}` : "Version not recorded."),
       entry.record_snapshot ? h("details", {}, h("summary", {}, "Assessed content"), assessedRecordContent(entry.record_snapshot))
         : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry."))));
@@ -1514,17 +1529,22 @@ function proposalComparison(current, proposed, fields, labels = ["Current", "Pro
       continue;
     }
     let control = tag("changed", "candidate");
+    let proposedValue = proposalFieldValue(key, after);
     if (choices) {
       const box = h("input", { type: "checkbox", "aria-label": "Apply " + label });
       box.checked = true;
-      choices.set(key, box);
+      const value = key === "check" && after ? JSON.stringify(after) : after || "";
+      const editor = h("textarea", { rows: key === "example" ? 3 : 5, "aria-label": "Proposed " + label, value });
+      proposedValue = [editor, key === "check" ? h("small", {}, "Use a JSON array of command arguments. Leave it empty to remove the check.") : null];
+      box.onchange = () => { editor.disabled = !box.checked; };
+      choices.set(key, { box, editor, value });
       control = h("label", { class: "assist-choice" }, box, "Apply");
     }
     changed.push(h("section", { class: "proposal-field" },
       h("div", { class: "card-head" }, h("h3", {}, label), control),
       h("div", { class: "proposal-values" },
         h("div", {}, h("strong", {}, labels[0]), proposalFieldValue(key, before)),
-        h("div", { class: "proposal-new" }, h("strong", {}, labels[1]), proposalFieldValue(key, after)))));
+        h("div", { class: "proposal-new" }, h("strong", {}, labels[1]), proposedValue))));
   }
   return { changed: changed.length, node: h("div", { class: "proposal-diff" },
     changed.length ? changed : h("p", {}, labels[1] === "Proposed" ? "No changes proposed." : "These fields have not changed."),
@@ -1535,177 +1555,204 @@ function assistanceGaps(result) {
   return [["missing_evidence", "Missing evidence"], ["questions", "Open questions"]]
     .filter(([key]) => result?.[key])
     .map(([key, title]) => h("section", { class: "card-body" }, h("h3", {}, title),
-      h("p", { class: "proposal-text" }, result[key])));
+      h("p", { class: "proposal-text" }, inlineCode(result[key]))));
+}
+
+function assessmentSummary(result) {
+  const review = result.review;
+  return h("div", { class: "assessment-summary" },
+    h("div", { class: "actions" }, decisionTag(review),
+      h("strong", {}, inlineCode(review.reason))),
+    h("small", { class: "muted" }, "Reviewed at " + result.review_head.slice(0, 10)
+      + (result.includedRepository ? " · Includes repository excerpts" : " · No repository excerpts")),
+    [["Evidence", review.evidence], ["Related memories", result.comparison],
+      ["Suggested verification", result.verification]].filter(([, value]) => value)
+      .map(([title, value]) => h("section", { class: "card-body" },
+        h("h3", {}, title), h("p", { class: "proposal-text" }, inlineCode(value)))),
+    assistanceGaps(review));
+}
+
+function selectedChanges(choices) {
+  const fields = [];
+  const edits = {};
+  for (const [key, { box, editor, value }] of choices) {
+    if (!box.checked) { continue; }
+    fields.push(key);
+    if (editor.value === value) { continue; }
+    const text = editor.value.trim();
+    if (key === "check" && text) {
+      try { edits.check = JSON.parse(text); }
+      catch { throw new Error("Enter the check as a JSON array of command arguments."); }
+    } else {
+      edits[key] = text || null;
+    }
+  }
+  if (!fields.length) { throw new Error("Select at least one change."); }
+  return { fields, edits };
 }
 
 function recordAssistanceDialog(record, reviewed, options = {}) {
   const digest = state.digest;
-  let judge = state.judge;
   const path = `records/${record.id}/assistance`;
   const revision = record.status === "active";
-  const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
+  const context = textField("Additional context (optional)", "", { multiline: true, rows: 3 });
   context.input.maxLength = 8000;
-  const choices = new Map();
-  const include = h("input", { type: "checkbox" });
-  const actions = [
-    ["review", "Review", revision ? "Check whether the evidence still supports this memory. The result is advisory." : "Check the evidence and save a recommendation. You decide whether to accept it."],
-    ["improve", "Improve", revision ? "Choose which changes to include in a revision candidate. The original stays active." : "Choose changes to the claim, evidence, example or check. The memory stays in review."],
-    ["compare", "Compare", "Compare similar active memories and suggest how to resolve differences. No memories will change."],
-    ["verify", "Suggest verification", "Suggest a test or manual procedure with expected results. No commands will run."],
-  ];
-  const mode = h("select", {}, actions.map(([value, name]) => h("option", { value }, name)));
-  const hint = h("p", { class: "muted" });
-  mode.onchange = () => { hint.textContent = actions.find(([key]) => key === mode.value)?.[2] || ""; };
-  mode.onchange();
+  const note = h("input", { type: "checkbox" });
+  const repository = h("input", { type: "checkbox" });
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const submit = h("button", { type: "button", class: "primary" }, `Ask ${judge}`);
+  const submit = h("button", { type: "button", class: "primary" }, `Ask ${state.judge}`);
+  const request = h("div", { class: "assessment-request" },
+    h("p", { class: "muted" }, "Review the evidence, compare related memories and suggest improvements in one request."),
+    context.label,
+    record.user_note ? h("div", {}, h("label", { class: "assist-choice" }, note, "Include my note"),
+      h("p", { class: "muted candidate-text" }, record.user_note)) : null,
+    h("label", { class: "assist-choice" }, repository, "Include repository evidence"),
+    h("small", { class: "muted" }, "Search the latest local commit for matching source, tests, configuration, documentation and history. Review the excerpts before sending. No checks run."),
+    h("div", { class: "actions" }, submit));
+  const actions = h("div", { class: "actions" });
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, `Ask ${judge} about memory #${record.id}`),
-      h("p", { class: "candidate-text" }, record.text),
-      h("label", {}, h("span", {}, "Request"), mode), hint, context.label,
-      record.user_note ? h("div", {}, h("label", { class: "assist-choice" }, include, "Include my note"),
-        h("p", { class: "muted candidate-text" }, record.user_note)) : null,
-      comparison, status, h("div", { class: "actions" }, cancel, submit)));
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, `Ask ${state.judge} about memory #${record.id}`),
+      h("p", { class: "candidate-text" }, inlineCode(record.text)), request, comparison,
+      status, h("div", { class: "actions assessment-footer" }, actions, cancel)));
   let busy = false;
-  let token = null;
-  let generated = false;
-  let complete = false;
-  let revisionCandidate = null;
-  const resetProposal = () => {
-    token = null;
-    generated = false;
-    choices.clear();
-    include.disabled = false;
-    context.input.disabled = false;
-    mode.disabled = false;
-    submit.textContent = "Generate again";
-  };
-  dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
-  dialog.addEventListener("close", () => dialog.remove());
-  cancel.onclick = () => dialog.close();
-  const onOriginalProject = () => {
+  let previous = null;
+  let preview = null;
+  const originalProject = () => {
     if (digest === state.digest) { return true; }
     dialog.close();
     return false;
   };
-  submit.onclick = async () => {
-    if (!onOriginalProject()) { return; }
-    if (complete) {
-      dialog.close();
-      if (revisionCandidate !== null) {
-        location.hash = `#/${digest}/review?record=${revisionCandidate}`;
+  function lock(value) {
+    busy = value;
+    cancel.disabled = submit.disabled = context.input.disabled = note.disabled = repository.disabled = value;
+    actions.inert = comparison.inert = value;
+  }
+  const action = (label, work, cls = "") => {
+    const button = h("button", { type: "button", class: cls }, label);
+    button.onclick = () => { if (!busy && originalProject()) { return work(); } };
+    return button;
+  };
+  function followUp(inspect) {
+    preview = null;
+    note.checked = false;
+    repository.checked = inspect;
+    request.hidden = false;
+    submit.textContent = `Ask ${state.judge}`;
+    status.textContent = "The previous assessment remains below until you receive a new answer.";
+    context.input.focus();
+    dialog.scrollTop = 0;
+  }
+  async function apply(token, choices) {
+    lock(true);
+    try {
+      const body = { token, ...selectedChanges(choices) };
+      status.textContent = "Saving selected changes…";
+      const result = await projectApi(path + "/apply", { body }, digest);
+      if (!originalProject()) { return; }
+      request.hidden = true;
+      actions.replaceChildren();
+      comparison.replaceChildren();
+      status.textContent = revision
+        ? `Revision candidate #${result.record.id} was created. The original remains active.`
+        : "The updated memory remains a candidate. No check ran.";
+      if (revision) {
+        actions.replaceChildren(action("Review revision candidate", () => {
+          dialog.close();
+          location.hash = `#/${digest}/review?record=${result.record.id}`;
+        }, "primary"));
       }
+      if (options.reload) { options.reload(); } else { render(); }
+      refreshChrome();
+    } catch (error) {
+      if (error.recover === "regenerate") { followUp(false); }
+      status.textContent = error.message;
+    } finally { lock(false); }
+  }
+  function showResult(result, token) {
+    const changed = !revision && reviewed(result.record);
+    const choices = new Map();
+    const diff = result.proposal ? proposalComparison(result.original, result.proposal,
+      [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]], undefined, choices) : null;
+    const buttons = [];
+    const changes = diff?.changed ? h("details", { class: "assessment-edits" },
+      h("summary", {}, `Suggested improvements (${diff.changed})`), diff.node,
+      action(revision ? "Create revision candidate" : "Apply selected changes", () => apply(token, choices), "primary")) : null;
+    if (changed || result.review.stale) {
+      actions.replaceChildren();
+      comparison.replaceChildren(assessmentSummary(result));
+      status.textContent = "The memory or repository changed. Close this dialog and reload the memory.";
+      request.hidden = true;
+      cancel.textContent = "Close";
       return;
     }
-    busy = true;
-    cancel.disabled = true;
-    submit.disabled = true;
-    status.textContent = generated ? "Applying the improvements…" : `Preparing the ${judge} request…`;
-    try {
-      if (!generated) {
-        if (!token) {
-          mode.disabled = context.input.disabled = include.disabled = true;
-          const preview = await projectApi(`${path}/preview`, { body: {
-            mode: mode.value, additional_context: context.input.value,
-            include_note: Boolean(include.checked), record_version: record.record_version,
-            expected_note: include.checked ? record.user_note : undefined,
-          } }, digest);
-          if (!onOriginalProject()) { return; }
-          judge = preview.agent;
-          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters. Review the exact request below before sending it. `
-            + `This can include sensitive data. ${judge} runs read-only in an empty temporary folder. `
-            + (preview.mode === "improve" ? revision
-              ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active memory stays unchanged. No suggested check runs."
-              : "Proposed changes wait for comparison and Apply. No suggested check runs, and the memory remains a candidate."
-              : preview.mode === "review" && !revision ? "Only the recommendation will be saved." : "This advice will not change any memory.");
-          const confirmed = await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect);
-          if (!onOriginalProject()) { return; }
-          if (!confirmed) {
-            status.textContent = `The ${judge} request was cancelled.`;
-            return;
-          }
-          token = preview.token;
-        }
-        status.textContent = `${judge} is reading the supplied evidence. This can take a few minutes.`;
-        const result = await projectApi(`${path}/generate`, { body: { token } }, digest);
-        if (!onOriginalProject()) { return; }
-        if (result.advice || (revision && mode.value === "review")) {
-          const reply = result.advice || result.review;
-          const title = result.advice ? (mode.value === "compare" ? "Comparison" : "Suggested verification")
-            : reply.accept ? "Supported by the evidence" : "Review recommended";
-          comparison.replaceChildren(h("h3", {}, title), h("p", { class: "proposal-text" },
-            reply.recommendation || [reply.reason, reply.evidence].join("\n")), ...assistanceGaps(reply));
-          complete = true;
-          cancel.hidden = true;
-          submit.textContent = "Close";
-          status.textContent = "No memory changed.";
-        } else if (mode.value === "review") {
-          const candidateChanged = reviewed(result.record);
-          comparison.replaceChildren(proposedReview(result.review), ...assistanceGaps(result.review));
-          complete = true;
-          cancel.hidden = true;
-          submit.textContent = "Close";
-          status.textContent = result.review.retained_current
-            ? "A newer recommendation remains current. This older result was saved in Review history."
-              + (candidateChanged ? " The candidate and verification form were reloaded." : "")
-            : candidateChanged
-              ? "The candidate changed during review. Its content and verification form were reloaded. Close this dialog and verify the new version."
-              : "The recommendation is saved. The candidate stays inactive until you accept it.";
-        } else {
-          const difference = proposalComparison(result.original || { text: result.current_record.text, evidence: result.current_record.evidence,
-            example: result.current_record.proposed_example, check: result.current_record.proposed_check }, result.proposal,
-            [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]], undefined, choices);
-          comparison.replaceChildren(difference.node, ...assistanceGaps(result.feedback));
-          if (difference.changed) {
-            generated = true;
-            submit.textContent = revision ? "Create revision candidate" : "Apply improvements";
-            status.textContent = revision
-              ? "Review the changed fields. Apply creates a revision candidate and leaves the active memory unchanged."
-              : "Review the changed fields. Apply keeps the memory as a candidate. Cancel leaves its content unchanged.";
-          } else {
-            resetProposal();
-            status.textContent = "No changes proposed. Update the context and generate again, or cancel without changing the candidate.";
-          }
-        }
-      } else {
-        const fields = [...choices].filter(([, box]) => box.checked).map(([key]) => key);
-        if (!fields.length) { throw new Error("Select at least one change."); }
-        for (const box of choices.values()) { box.disabled = true; }
-        const result = await projectApi(`${path}/apply`, { body: { token, fields } }, digest);
-        if (!onOriginalProject()) { return; }
-        complete = true;
-        cancel.hidden = true;
-        revisionCandidate = revision ? result.record.id : null;
-        submit.textContent = revision ? "Review revision candidate" : "Close";
-        status.textContent = revision
-          ? `Revision candidate #${result.record.id} was created for memory #${record.id}. The original remains active until you accept the revision.`
-          : "The improvements were saved. The memory remains a candidate; no check ran. Verify the updated claim independently.";
-        if (options.reload) { options.reload(); } else { render(); }
-        refreshChrome();
-      }
-    } catch (error) {
-      if (error.status === 400) {
-        for (const box of choices.values()) { box.disabled = false; }
-      }
-      if (error.recover === "regenerate") {
-        resetProposal();
-        comparison.replaceChildren();
-        status.textContent = `${error.message} Select Generate again. Your context and request choice are preserved.`;
-      } else {
-        status.textContent = error.message;
-      }
-    } finally {
-      if (!token) { mode.disabled = context.input.disabled = include.disabled = false; }
-      busy = false;
-      cancel.disabled = false;
-      submit.disabled = false;
+    if (!revision && options.acceptRecommendation && canAcceptRecommendation(result.review)) {
+      buttons.push(action("Accept recommendation", () => { dialog.close(); options.acceptRecommendation.click(); }, "primary"));
     }
+    buttons.push(action("Verify against repository", () => followUp(true)));
+    if (changes) {
+      buttons.push(action("Improve memory", () => {
+        changes.open = true;
+        choices.values().next().value.editor.focus();
+      }));
+    }
+    buttons.push(action("Ask again", () => followUp(false)));
+    if (!revision && options.reject) {
+      buttons.push(action("Reject", () => { dialog.close(); options.reject.click(); }, "danger"));
+    }
+    request.hidden = true;
+    cancel.textContent = "Close";
+    actions.replaceChildren(...buttons);
+    const sections = [assessmentSummary(result), changes || h("p", { class: "muted" }, "No changes proposed.")];
+    if (previous) { sections.push(h("details", {}, h("summary", {}, "Previous assessment"), assessmentSummary(previous))); }
+    comparison.replaceChildren(...sections);
+    previous = result;
+    status.textContent = revision ? "The active memory has not changed. Applying edits creates a revision candidate."
+      : "The recommendation is saved. The candidate stays inactive until you accept it.";
+    dialog.scrollTop = 0;
+    cancel.focus({ preventScroll: true });
+  }
+  dialog.addEventListener("cancel", (event) => { if (busy) { event.preventDefault(); } });
+  dialog.addEventListener("close", () => dialog.remove());
+  cancel.onclick = () => dialog.close();
+  submit.onclick = async () => {
+    if (busy || !originalProject()) { return; }
+    lock(true);
+    const body = {
+      mode: "assess", additional_context: context.input.value, record_version: record.record_version,
+      include_repository: Boolean(repository.checked), include_note: Boolean(note.checked),
+      expected_note: note.checked ? record.user_note : undefined,
+    };
+    status.textContent = "Preparing the request…";
+    try {
+      if (!preview || preview.key !== JSON.stringify(body)) {
+        preview = null;
+        const next = await projectApi(path + "/preview", { body }, digest);
+        if (!originalProject()) { return; }
+        const effect = `Your ${next.agent} provider receives ${next.prompt_chars} characters. Check the exact request for sensitive information. `
+          + (body.include_repository ? `This includes repository evidence at ${next.review_head.slice(0, 10)}. ` : "")
+          + (revision ? "The active memory stays unchanged." : "Only the recommendation is saved.")
+          + " No suggested check runs.";
+        const confirmed = await confirmCheck({ ...next, cwd: "A new empty temporary folder", expand: body.include_repository }, effect);
+        if (!originalProject()) { return; }
+        if (!confirmed) { status.textContent = "Request cancelled."; return; }
+        preview = { ...next, key: JSON.stringify(body) };
+      }
+      status.textContent = `${preview.agent} is reviewing the evidence. This can take a few minutes.`;
+      const result = await projectApi(path + "/generate", { body: { token: preview.token } }, digest);
+      if (!originalProject()) { return; }
+      showResult({ ...result, includedRepository: body.include_repository }, preview.token);
+      preview = null;
+    } catch (error) {
+      if (error.recover === "regenerate" || error.status === 409) { preview = null; }
+      status.textContent = error.message;
+      submit.textContent = preview ? "Retry request" : "Prepare again";
+    } finally { lock(false); }
   };
   document.body.append(dialog);
   dialog.showModal();
-  mode.focus();
+  context.input.focus();
 }
 
 function reviewOwnsFocus(container) {
@@ -1945,7 +1992,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     type: "button",
     onclick: () => recordAssistanceDialog(record, (changed) =>
       refreshReviewedCandidate(record, changed, notes, inline ? refresh : render, acceptRecommendation),
-      inline ? { reload: refresh } : undefined),
+      { reload: inline ? refresh : render, acceptRecommendation, reject }),
   }, `Ask ${state.judge}`);
   const sample = h("div", { class: "review-example" });
   function focusField(input) {
@@ -2756,13 +2803,16 @@ function recordDetail(record, reload, onDomainsSaved) {
     ]),
     verificationEvidence(record),
     record.status === "active" && !record.saved_check && !record.proposed_check
-      ? h("p", { class: "muted" }, "No saved check. Choose Suggest verification to find a suitable test.") : null,
+      ? h("p", { class: "muted" }, "No saved check. Ask for an assessment to find a suitable test.") : null,
     record.status === "active" ? relatedClaims(record) : comparisons(record),
     canVerify && !checkPassed ? recallNote(record) : null,
     notes,
     h("div", { class: "actions inspector-actions" },
       canVerify && !checkPassed ? button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
-        updated => refreshReviewedCandidate(record, updated, notes, reload, acceptRecommendation), { reload })) : null,
+        updated => refreshReviewedCandidate(record, updated, notes, reload, acceptRecommendation), { reload, acceptRecommendation, reject: button("Reject", "danger", async () => {
+          await post("forget", { expect: "candidate" });
+          changed("The candidate was rejected. You can restore it from Archived.");
+        }) })) : null,
       button("Copy as Markdown", "", async () => {
         await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
         say("Memory copied.");

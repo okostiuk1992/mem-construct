@@ -58,6 +58,7 @@ from mem_construct.agents.application.suggest_task_domains import (
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
+    run_record_assessment,
     run_record_improvement,
 )
 from mem_construct.agents.application.judge_record import (
@@ -1225,6 +1226,13 @@ class Handler(BaseHTTPRequestHandler):
         context = text_value(body, "additional_context", 8000) or ""
         if mode is None:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Choose an assistance action.")
+        include_repository = body.get("include_repository", False)
+        if not isinstance(include_repository, bool) or (
+            include_repository and mode != "assess"
+        ):
+            raise ValueError(
+                "Choose whether to include repository evidence in the assessment."
+            )
         include_note = body.get("include_note", False)
         if not isinstance(include_note, bool):
             raise ValueError("Choose whether to include the note.")
@@ -1236,6 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
                 context,
                 include_note,
                 text_value(body, "expected_note", NOTE_MAX_CHARS),
+                include_repository,
             )
             current = find_record(store, memory)
             if (
@@ -1247,6 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
             judge = judge_agent_setting()
         token = self.server.keep_record_preview(
             PendingRecordAssistance(
+                assessment=None,
                 feedback={},
                 digest=digest,
                 memory=memory,
@@ -1264,6 +1274,7 @@ class Handler(BaseHTTPRequestHandler):
             "memory": memory,
             "token": token,
             "mode": mode,
+            "review_head": prepared.review_head,
             "prompt": prepared.prompt,
             **judge_preview(judge, prepared.prompt),
         }
@@ -1276,6 +1287,51 @@ class Handler(BaseHTTPRequestHandler):
         ) as pending:
             if pending["result"] is not None:
                 return pending["result"]
+            if pending["mode"] == "assess":
+                prepared = pending["prepared"]
+                with self.server.open_store(digest, vectors=False) as store:
+                    if (
+                        store.head() != prepared.review_head
+                        or store.inspect(memory)["record_version"]
+                        != prepared.record_version
+                    ):
+                        raise RecordChangedError(
+                            "The project changed. Prepare a new request."
+                        )
+                if pending["assessment"] is not None:
+                    return pending["assessment"]
+                assessment = run_record_assessment(pending["judge"], prepared.prompt)
+                review = assessment["review"]
+                with self.server.open_store(digest, vectors=False) as store:
+                    if (
+                        store.head() != prepared.review_head
+                        or store.inspect(memory)["record_version"]
+                        != prepared.record_version
+                    ):
+                        raise RecordChangedError(
+                            "The project changed during review. Prepare a new request."
+                        )
+                    if pending["current_record"]["status"] == "candidate":
+                        save_record_review(
+                            store,
+                            memory,
+                            review,
+                            expected_version=prepared.record_version,
+                            record_snapshot=prepared.record_snapshot,
+                            review_head=prepared.review_head,
+                        )
+                    current = find_record(store, memory)
+                pending["proposal"] = assessment["proposal"]
+                combined: dict[str, object] = {
+                    **assessment,
+                    "review": {**review, **(current.get("proposed_review") or {})},
+                    "record": current,
+                    "original": current_fields(pending["current_record"]),
+                    "review_head": prepared.review_head,
+                }
+                pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+                pending["assessment"] = combined
+                return combined
             if pending["mode"] in ("compare", "verify"):
                 advice = run_record_advice(pending["judge"], pending["prepared"].prompt)
                 answer: dict[str, object] = {"advice": advice}
@@ -1333,7 +1389,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.claim_record_assistance(
             body.get("token"), digest, memory
         ) as pending:
-            if pending["mode"] != "improve":
+            if pending["mode"] not in ("improve", "assess"):
                 raise HTTPProblem(
                     HTTPStatus.CONFLICT,
                     "A review recommendation cannot replace record content.",
@@ -1349,8 +1405,16 @@ class Handler(BaseHTTPRequestHandler):
                 pending["current_record"],
                 pending["proposal"],
                 body.get("fields", list(pending["proposal"])),
+                body.get("edits", {}) if pending["mode"] == "assess" else {},
             )
             with self.server.open_store(digest, vectors=False) as store:
+                if (
+                    pending["prepared"].review_head
+                    and pending["prepared"].review_head != store.head()
+                ):
+                    raise RecordChangedError(
+                        "The repository changed. Request a fresh assessment."
+                    )
                 if pending["current_record"]["status"] == "active":
                     current = store.create_record_revision(
                         memory,
@@ -1416,7 +1480,27 @@ class Handler(BaseHTTPRequestHandler):
         # Verify and restore index the record, so they need the vector index.
         vectors = operation in ("verify", "restore", "forget")
         with self.server.open_store(digest, vectors=vectors) as store:
-            find_record(store, memory)
+            current = find_record(store, memory)
+            if (
+                operation == "verify"
+                and proof
+                and proof.startswith("Accepted the judge recommendation: ")
+            ):
+                recommendation = current.get("proposed_review")
+                if (
+                    recommendation
+                    and recommendation.get("review_head")
+                    and (
+                        recommendation["stale"]
+                        or not recommendation["accept"]
+                        or proof
+                        != "Accepted the judge recommendation: "
+                        + recommendation["evidence"]
+                    )
+                ):
+                    raise RecordChangedError(
+                        "The recommendation changed. Request a fresh assessment."
+                    )
             store.edit(
                 memory,
                 operation,

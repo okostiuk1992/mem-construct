@@ -376,7 +376,18 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 #check-prompt pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .record-assistance-dialog .assist-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .record-assistance-dialog .assist-choice input { width: auto; }
-.record-assistance-dialog .proposal-comparison { display: grid; gap: 14px; }
+.record-assistance-dialog .proposal-comparison:not(:empty),
+.assessment-summary, .assessment-request:not([hidden]) { display: grid; gap: 14px; min-width: 0; }
+.record-assistance-dialog .dialog-body { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.record-assistance-dialog .candidate-text { margin: 0; }
+.assessment-summary { border-top: 1px solid var(--rule); padding-top: 16px; }
+.assessment-summary .actions strong { flex: 1 1 260px; }
+.assessment-edits { border-block: 1px solid var(--rule); padding-block: 12px; }
+.assessment-edits .proposal-diff { margin-block: 16px; }
+.assessment-edits textarea { width: 100%; resize: vertical; }
+.assessment-footer { justify-content: space-between; }
+.assessment-footer > .actions:empty, .record-assistance-dialog [role="status"]:empty { display: none; }
+.inline-code { background: var(--ours-soft); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }
 .proposal-field { display: grid; gap: 10px; }
 .proposal-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .proposal-values > div { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; background: var(--paper); }

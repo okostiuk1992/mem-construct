@@ -2817,31 +2817,37 @@ const unchanged = {...proposal, text: current.text};
 (async () => {
   context.recordAssistanceDialog({id: 7, record_version: "old"}, () => false);
   const input = find("textarea");
-  const mode = find("select");
+  assert.equal(find("select"), undefined);
   const submit = find("button", "Ask Codex");
+  const assessment = {record: current, original: current, proposal, review_head: "abcd",
+    comparison:"Compare deadlines.", verification:"Read the test.", review:{needs_verification:true,
+      reason:"Missing assertion.", evidence:"Read \x60policy.py\x60.", missing_evidence:"No test", questions:"Which date?"}};
   input.value = "Keep my correction.";
-  mode.value = "improve";
-  answers = [{token: "first", mode: "improve", prompt_chars: 10}, {current_record: current, proposal}];
+  answers = [{token: "first", agent: "Codex", prompt_chars: 10}, assessment];
   await submit.onclick();
-  assert.equal(submit.textContent, "Apply improvements");
+  assert.equal(requests.at(-2).body.mode, "assess");
+  assert.equal(requests.at(-2).body.include_repository, false);
+  assert.ok(find("code", "policy.py"));
+  assert.ok(find("span", "Needs verification"));
+  assert.ok(find("button", "Improve memory"));
+  assert.equal(find("button", "Accept recommendation"), undefined);
   answers = [recovery("The proposal expired.")];
-  await submit.onclick();
-  assert.equal(submit.textContent, "Generate again");
+  await find("button", "Apply selected changes").onclick();
   assert.equal(input.value, "Keep my correction.");
-  assert.equal(mode.value, "improve");
   assert.equal(input.disabled, false);
-  assert.equal(mode.disabled, false);
-  assert.equal(walk(context.dialog).find(node => node.attrs.class === "proposal-comparison").children.length, 0);
-  answers = [{token: "second", mode: "improve", prompt_chars: 10}, new Error("Temporary model failure.")];
+  await find("button", "Verify against repository").onclick();
+  answers = [{token: "second", agent:"Claude", prompt_chars: 10, review_head:"def123"}, new Error("Temporary model failure.")];
   await submit.onclick();
+  assert.equal(requests.at(-2).body.include_repository, true);
+  assert.ok(find("span", "Needs verification"));
   const previews = requests.filter(request => request.path.endsWith("/preview")).length;
-  answers = [{current_record: current, proposal: unchanged}];
+  answers = [{...assessment, proposal: unchanged, original: unchanged}];
   await submit.onclick();
   assert.equal(requests.filter(request => request.path.endsWith("/preview")).length, previews);
   assert.equal(requests.at(-1).body.token, "second");
-  assert.equal(submit.textContent, "Generate again");
+  assert.ok(find("summary", "Previous assessment"));
   assert.match(text(context.dialog), /No changes proposed/);
-  assert.equal(find("button", "Apply improvements"), undefined);
+  assert.equal(find("button", "Apply selected changes"), undefined);
 
   const saved = {title: "Old title", goal: "Goal", current_state: "State", decisions: [], changes: [], validation: [], remaining: [], covered_turn: null};
   context.updateSummaryDialog({id: "task", summary: saved}, () => {});
@@ -2877,40 +2883,33 @@ const unchanged = {...proposal, text: current.text};
   assert.equal(text(context.dialog).includes("The summary was saved."), true);
 
   context.recordAssistanceDialog({id: 42, status: "active", record_version: "old"}, () => false, {revision: true, reload() {}});
-  const revisionMode = find("select");
-  const revisionSubmit = find("button", "Ask Codex");
-  assert.equal(revisionMode.value, "review");
-  assert.equal(revisionMode.children.length, 4);
-  revisionMode.value = "improve";
-  answers = [{token: "revision", mode: "improve", prompt_chars: 10}, {original: {text: current.text, evidence: current.evidence},
-    proposal: {...proposal, evidence: "Extra evidence"}, feedback: {missing_evidence:"No test", questions:"Which date?"}}];
-  await revisionSubmit.onclick();
-  assert.equal(revisionSubmit.textContent, "Create revision candidate");
+  answers = [{token: "revision", agent:"Codex", prompt_chars: 10}, {...assessment,
+    original: {...proposal, text: current.text}, proposal: {...proposal, evidence: "Extra evidence"}}];
+  await find("button", "Ask Codex").onclick();
   assert.ok(find("h3", "Missing evidence"));
   assert.ok(find("h3", "Open questions"));
   const boxes = walk(context.dialog).filter(node => node.attrs["aria-label"]?.startsWith("Apply "));
   assert.equal(boxes.length, 2);
   boxes[1].checked = false;
+  walk(context.dialog).find(n => n.attrs["aria-label"] === "Proposed Claim").value = "My correction.";
   answers = [{record: {id: 43, status: "candidate", revision_of: 42}}];
-  await revisionSubmit.onclick();
+  await find("button", "Create revision candidate").onclick();
   assert.equal(requests.at(-1).body.fields.join(","), "text");
-  assert.equal(revisionSubmit.textContent, "Review revision candidate");
+  assert.equal(requests.at(-1).body.edits.text, "My correction.");
+  assert.ok(find("button", "Review revision candidate"));
   assert.match(text(context.dialog), /original remains active/);
 
-  for (const action of ["compare", "verify"]) {
-    context.recordAssistanceDialog({id:42, status:"active", user_note:"My hint"}, () => false);
-    find("select").value = action;
-    const include = find("input");
-    assert.ok(!include.checked);
-    include.checked = action === "verify";
-    answers = [{token:action,mode:action,agent:"Codex"}, {advice:{recommendation:"Read the test.",questions:"When?"}}];
-    await find("button","Ask Codex").onclick();
-    assert.equal(requests.at(-2).body.include_note, include.checked);
-    assert.equal(requests.at(-2).body.expected_note, include.checked ? "My hint" : undefined);
-    assert.match(text(context.dialog), /Read the test/);
-    assert.ok(find("button","Close"));
-    assert.equal(find("button","Apply improvements"),undefined);
-  }
+  context.recordAssistanceDialog({id:42, status:"active", user_note:"My hint"}, () => false);
+  const include = find("input");
+  assert.ok(!include.checked);
+  include.checked = true;
+  answers = [{token:"note",agent:"Codex"}, {...assessment, proposal:null}];
+  await find("button","Ask Codex").onclick();
+  assert.equal(requests.at(-2).body.expected_note, "My hint");
+  assert.match(text(context.dialog), /Read the test/);
+  assert.ok(find("button","Close"));
+  await find("button","Ask again").onclick();
+  assert.equal(include.checked, false);
 
   const diff = context.proposalComparison({text: "Old", evidence: "Same"}, {text: "New", evidence: "Same"}, [["text", "Claim"], ["evidence", "Evidence"]]);
   assert.equal(diff.changed, 1);
@@ -2989,6 +2988,148 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             "example": "10.005 becomes 10.00.",
             "check": self.marking(),
         }
+
+    def test_combined_assessment_uses_only_confirmed_excerpts(self) -> None:
+        mid = self.candidate("REFUND_LIMIT controls the refund deadline.")
+        path = f"records/{mid}/assistance/"
+        for name in (
+            "refunds.py",
+            "test_refunds.py",
+            "policy.md",
+            "defaults.toml",
+            "secrets.json",
+        ):
+            (self.root / name).write_text(f"REFUND_LIMIT = 42 # {name} example")
+            subprocess.run(["git", "-C", str(self.root), "add", name], check=True)
+        commit(self.root)
+        (self.root / "refunds.py").write_text("REFUND_LIMIT = 999")
+        request = {"mode": "assess"}
+        self.assertNotIn(
+            "REFUND_LIMIT = 42",
+            self.api("POST", path + "preview", request).json()["prompt"],
+        )
+        self.assertEqual(
+            self.api(
+                "POST", path + "preview", {**request, "include_repository": 1}
+            ).status,
+            400,
+        )
+        preview = self.api(
+            "POST", path + "preview", {**request, "include_repository": True}
+        ).json()
+        prompt = preview["prompt"]
+        for name in ("refunds.py", "test_refunds.py", "policy.md", "defaults.toml"):
+            self.assertIn(name + " example", prompt)
+        self.assertNotIn("secrets.json", prompt)
+        self.assertNotIn("REFUND_LIMIT = 999", prompt)
+        token = {"token": preview["token"]}
+        reply = {
+            "review": {
+                "decision": "needs_verification",
+                "reason": "Missing assertion.",
+                "evidence": "Only a default.",
+                "questions": "",
+                "missing_evidence": "Boundary test.",
+            },
+            "comparison": "No related memory.",
+            "verification": "Check day 42.",
+            "proposal": self.record_improvement(),
+        }
+        with patch(
+            "mem_construct.agents.infrastructure.record_improvement.run_agent",
+            return_value=json.dumps(reply),
+        ) as model:
+            result = self.api("POST", path + "generate", token)
+            self.assertEqual(result.status, 200, result.body)
+            self.assertTrue(result.json()["review"]["needs_verification"])
+            self.assertEqual(
+                result.json(), self.api("POST", path + "generate", token).json()
+            )
+            model.assert_called_once()
+            self.assertEqual(model.call_args.args[1], prompt)
+        candidate = self.s.candidates()[0]
+        self.assertTrue(candidate["proposed_review"]["needs_verification"])
+        self.assertFalse(candidate["proposed_review"]["accept"])
+        self.assertEqual(candidate["review_history"][-1]["review_head"], self.s.head())
+        self.assertEqual(
+            self.api(
+                "POST",
+                path + "apply",
+                {**token, "fields": ["text"], "edits": {"example": "oops"}},
+            ).status,
+            400,
+        )
+        applied = self.api(
+            "POST",
+            path + "apply",
+            {**token, "fields": ["text"], "edits": {"text": "Updated deadline."}},
+        )
+        self.assertEqual(applied.json()["record"]["text"], "Updated deadline.")
+        self.assertEqual(self.s.inspect(mid)["status"], "candidate")
+        self.assertFalse(self.marker.exists())
+
+    def test_assessment_includes_only_current_draft_validation(self) -> None:
+        mid = self.candidate()
+        path = f"records/{mid}/assistance/preview"
+        run = self.s.claim_summary_draft("old")
+        summary = {**self.refund_summary(), "validation": ["Day 42 passed."]}
+        self.s.save_summary_draft("old", run, summary, 0, None, [])
+        prompt = self.api("POST", path, {"mode": "assess"}).json()["prompt"]
+        self.assertIn("Day 42 passed.", prompt)
+        self.assertIn("unapproved", prompt)
+        self.s.update_task_summary("old", self.refund_summary(), None)
+        self.assertNotIn(
+            "Day 42 passed.",
+            self.api("POST", path, {"mode": "assess"}).json()["prompt"],
+        )
+
+    def test_assessment_rechecks_the_commit_on_retry_and_apply(self) -> None:
+        mid = self.candidate()
+        token = self.record_assistance_preview(mid, "assess")
+        path = f"records/{mid}/assistance/"
+        reply = {
+            "review": {
+                "decision": "accept",
+                "reason": "Confirmed.",
+                "evidence": "Exact test.",
+            },
+            "comparison": "No matches.",
+            "verification": "Check the limit.",
+            "proposal": self.record_improvement(),
+        }
+        with patch(
+            "mem_construct.agents.infrastructure.record_improvement.run_agent",
+            return_value=json.dumps(reply),
+        ) as model:
+            self.assertEqual(self.api("POST", path + "generate", token).status, 200)
+            commit(self.root)
+            for operation in ("generate", "apply"):
+                response = self.api("POST", path + operation, token)
+                self.assertEqual(response.status, 400, operation)
+                self.assertEqual(response.json()["recover"], "regenerate")
+            model.assert_called_once()
+        self.assertEqual(self.s.inspect(mid)["text"], "Refunds round down.")
+
+    def test_assessment_detects_new_commits(self) -> None:
+        mid = self.candidate()
+        token = self.record_assistance_preview(mid, "assess")
+        self.s.propose_review(mid, True, "Checked.", review_head=self.s.head())
+        commit(self.root)
+        review = self.s.candidates()[0]["proposed_review"]
+        self.assertTrue(review["repository_changed"])
+        self.assertTrue(review["stale"])
+        with patch(
+            "mem_construct.agents.infrastructure.record_improvement.run_agent"
+        ) as model:
+            result = self.api("POST", f"records/{mid}/assistance/generate", token)
+            self.assertEqual(result.status, 400)
+            model.assert_not_called()
+        refused = self.api(
+            "POST",
+            f"records/{mid}/verify",
+            {"proof": "Accepted the judge recommendation: Checked."},
+        )
+        self.assertEqual(refused.status, 400)
 
     def test_assistance_preview_and_read_only_actions(self) -> None:
         mid = self.candidate("Refunds expire after 30 days.")

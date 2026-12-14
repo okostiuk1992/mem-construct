@@ -389,6 +389,13 @@ def migrate_review_versions(db: sqlite3.Connection) -> None:
 
         for table in ("proposed_reviews", "record_review_history"):
             columns = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+            if "review_head" not in columns:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN review_head TEXT")
+            if "needs_verification" not in columns:
+                db.execute(
+                    f"ALTER TABLE {table} ADD COLUMN needs_verification INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK(needs_verification IN (0,1) AND (needs_verification=0 OR accept=0))"
+                )
             if "record_snapshot" not in columns:
                 db.execute(f"ALTER TABLE {table} ADD COLUMN record_snapshot TEXT")
 

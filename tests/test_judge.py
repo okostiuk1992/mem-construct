@@ -26,6 +26,7 @@ from mem_construct.agents.infrastructure.judge import (
 )
 from mem_construct.agents.infrastructure.record_improvement import (
     IMPROVEMENT_INSTRUCTIONS,
+    run_record_assessment,
 )
 from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
@@ -233,6 +234,52 @@ class JudgeTests(ProjectFixture):
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
         self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
         self.assertIn("ASSISTANT: [tool Bash]", call["prompt"])
+
+    def test_combined_assessment_for_both_providers(self) -> None:
+        claude = self.base / "claude"
+        claude.write_text(FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
+        claude.chmod(0o700)
+        response = {
+            "review": {
+                "decision": "needs_verification",
+                "reason": "Ambiguous.",
+                "evidence": "Only broad checks passed.",
+                "questions": "",
+                "missing_evidence": "A boundary test.",
+            },
+            "comparison": "No matches.",
+            "verification": "Check the limit.",
+            "proposal": None,
+        }
+        env = {
+            "FAKE_CODEX_ANSWER": json.dumps(response),
+            "FAKE_CLAUDE_REPLY": json.dumps(
+                {"is_error": False, "structured_output": response}
+            ),
+        }
+        with patch.dict(os.environ, env):
+            codex = run_record_assessment(self.judge, "Review.")
+            args = json.loads(self.log.read_text())["args"]
+            self.assertIn("shell_tool", args)
+            self.assertIn("unified_exec", args)
+            self.assertTrue(codex["review"]["needs_verification"])
+            self.assertFalse(codex["review"]["accept"])
+            self.assertEqual(
+                codex,
+                run_record_assessment(JudgeAgent("claude", str(claude)), "Review."),
+            )
+            args = json.loads(self.log.read_text())["args"]
+            self.assertEqual(args[args.index("--tools") + 1], "")
+        for invalid in (
+            {"comparison": []},
+            {"proposal": {"text": "Missing fields."}},
+            {"review": None},
+        ):
+            with patch.dict(
+                os.environ, {"FAKE_CODEX_ANSWER": json.dumps({**response, **invalid})}
+            ):
+                with self.assertRaises(RuntimeError):
+                    run_record_assessment(self.judge, "Review.")
 
     def test_request_reports_a_failed_or_bad_judge(self):
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):

@@ -39,7 +39,10 @@ REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
         **GAP_SCHEMA,
-        "decision": {"type": "string", "enum": ["accept", "reject"]},
+        "decision": {
+            "type": "string",
+            "enum": ["accept", "reject", "needs_verification"],
+        },
         "reason": {"type": "string"},
         "evidence": {"type": "string"},
     },
@@ -60,7 +63,7 @@ A record is a claim about a project. Later tasks receive an accepted record as a
 Answer accept only when the supplied evidence supports a specific claim that stays true after this task.
 Check the trigger, exceptions, domain, and boundary example against the evidence.
 For related claims, distinguish duplicates, conflicts under the same conditions, and complementary rules.
-Report relevant memory IDs and explain any differences. Reject unresolved contradictions or unsupported exceptions.
+Report relevant memory IDs and explain any differences. Identify contradictions and unsupported exceptions.
 Do not treat a suggested relationship or a proposed command as proof.
 Distinguish explicit user confirmations, observed test results, and inferred conclusions in your evidence.
 User-reported validation is evidence within its stated scope. Do not describe it as a test that an agent ran.
@@ -68,9 +71,9 @@ The latest task summary can correct superseded status, but it is not independent
 {ACCEPTED_RECOMMENDATION_NOTE}
 Do not invent results or infer successful checks from proposed commands.
 Evidence omission is not proof that a check failed. Explain any remaining uncertainty.
-Answer reject when the evidence does not show the claim, the claim contradicts the evidence, or the claim describes only a routine edit.
-In reason, write one sentence that names what decides accept or reject, and why.
-For example: Reject, because the evidence shows one passing run but not that the claim stays true after this task.
+Answer needs_verification when evidence is insufficient, ambiguous or incomplete. Specify what would resolve the uncertainty.
+Answer reject only if evidence contradicts the claim or the memory has no reusable value.
+In reason, give one concise sentence explaining your decision without repeating its label.
 {GAP_INSTRUCTIONS}
 In evidence, write one to three sentences. Name the commands, results, or files that support the decision."""
 
@@ -82,7 +85,7 @@ class ReviewGaps(TypedDict):
 
 class JudgeReview(ReviewGaps):
     accept: bool
-    # What decides accept or reject.
+    needs_verification: NotRequired[bool]
     reason: str
     evidence: str
 
@@ -241,6 +244,8 @@ def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[s
             "--strict-mcp-config",
             "--setting-sources",
             "",
+            "--settings",
+            '{"disableAllHooks":true}',
             "--no-session-persistence",
             "--disable-slash-commands",
         ]
@@ -248,6 +253,12 @@ def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[s
         judge.command,
         "exec",
         "--ephemeral",
+        "--disable",
+        "hooks",
+        "--disable",
+        "shell_tool",
+        "--disable",
+        "unified_exec",
         "--ignore-user-config",
         "--ignore-rules",
         "--skip-git-repo-check",
@@ -334,17 +345,20 @@ def parse_review(text: str) -> JudgeReview:
     if (
         not isinstance(reply, dict)
         or set(reply) != {"decision", "reason", "evidence"}
-        or reply.get("decision") not in ("accept", "reject")
+        or reply.get("decision") not in ("accept", "reject", "needs_verification")
     ):
-        raise RuntimeError("The judge answer has no accept or reject decision.")
+        raise RuntimeError("Return accept or reject or needs_verification.")
 
     reason = reply_reason(reply)
     evidence = reply_evidence(reply)
     if len(evidence) > EVIDENCE_MAX_CHARS:
         raise RuntimeError("The record review evidence exceeds the supported size.")
-    return JudgeReview(
+    review = JudgeReview(
         accept=reply["decision"] == "accept", reason=reason, evidence=evidence, **gaps
     )
+    if reply["decision"] == "needs_verification":
+        review["needs_verification"] = True
+    return review
 
 
 def run_record_judge(judge: JudgeAgent, prompt: str) -> JudgeReview:

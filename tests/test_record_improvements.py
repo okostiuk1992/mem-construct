@@ -191,6 +191,8 @@ class RecordImprovementTests(ProjectFixture):
             self.s.db.execute("ALTER TABLE proposed_reviews DROP COLUMN record_version")
             for table in ("proposed_reviews", "record_review_history"):
                 self.s.db.execute(f"ALTER TABLE {table} DROP COLUMN reason")
+                self.s.db.execute(f"ALTER TABLE {table} DROP COLUMN review_head")
+                self.s.db.execute(f"ALTER TABLE {table} DROP COLUMN needs_verification")
             self.s.db.execute(
                 "INSERT INTO proposed_reviews VALUES(?,0,'Legacy recommendation.')",
                 (memory,),

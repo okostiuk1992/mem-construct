@@ -24,7 +24,7 @@ for (const width of [320, 390, 1280]) {
     assert.ok(box && box.y >= 0 && box.y + box.height <= 740);
     assert.match(await install.innerText(), /0\.4\.0.*Stop.*entire state directory.*uv tool install.*memc demo.*memc init/s);
     await warning.click();
-    assert.match(await page.innerText('#upgrade'), /permanently deletes/);
+    assert.match(await page.innerText('#upgrade'), /permanently deletes.*Stop all MemConstruct processes and hooks.*Back up the entire state directory/s);
     const upgrade = await page.locator('#upgrade').boundingBox();
     assert.ok(upgrade.y >= 0 && upgrade.y < 740);
     assert.match(await warning.innerText(), /entire state directory/);
@@ -64,7 +64,11 @@ for (const width of [320, 390, 1280]) {
     await copy.click();
     await status.filter({ hasText: /manually/ }).waitFor();
     assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');
-    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await page.evaluate(() => {
+      getSelection().removeAllRanges();
+      Object.defineProperty(navigator, 'clipboard', { value: undefined });
+    });
+    assert.equal(await page.evaluate(() => getSelection().toString()), '');
     await copy.click();
     await status.filter({ hasText: /manually/ }).waitFor();
     assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');

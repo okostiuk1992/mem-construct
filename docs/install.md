@@ -13,6 +13,7 @@ To recover the deleted data, stop MemConstruct and restore the backup with the p
 
 By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
 To disable automatic drafts, open the repository store’s `settings.json` before the first agent push.
+Look for `REPOSITORY-ID/settings.json` under the state directory.
 Set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object.
 The agent’s environment overrides this file. You can also export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
 

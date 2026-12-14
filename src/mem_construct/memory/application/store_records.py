@@ -10,7 +10,9 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
     missing_domains,
+    rule_labels,
     scope_ids,
+    terms,
 )
 from mem_construct.embedding.infrastructure.embedder import (
     embed,
@@ -21,6 +23,10 @@ from mem_construct.memory.domain.tasks import (
     domain_review_status,
 )
 from mem_construct.memory.domain.records import (
+    NOTE_MAX_CHARS,
+    RelatedMemory,
+    compose_claim,
+    possible_relation,
     RecordImprovement,
     SharedRecord,
     RecordSnapshot,
@@ -43,6 +49,9 @@ from mem_construct.memory.application.store_connection import (
 from mem_construct.memory.application.store_tasks import TaskStore
 
 
+RELATED_LIMIT = 3
+RELATION_CANDIDATES = 20
+RELATION_TERM_LIMIT = 80
 PRODUCED_MEMORY_PREVIEW = 180
 # A new candidate at least this similar to an active record names it as a possible
 # duplicate. With the shipped embedder, duplicates and distinct records can score alike,
@@ -156,10 +165,101 @@ class RecordStore(TaskStore):
             raise ValueError("Record does not exist.")
         return record
 
+    def inspect_details(self, memory: int) -> dict[str, Any]:
+        """Include local context for an explicit inspection."""
+        record = self.inspect(memory)
+        check = self.db.execute(
+            "SELECT command,revision FROM checks WHERE memory=?", (memory,)
+        ).fetchone()
+        source = self.db.execute(
+            "SELECT source,part FROM record_sources WHERE memory=?", (memory,)
+        ).fetchone()
+        return {
+            **record,
+            "saved_check": json.loads(check["command"]) if check else None,
+            "saved_check_revision": check["revision"] if check else None,
+            "source": dict(source) if source else None,
+            "related": self.related_memories(memory, record["text"]),
+            "review_history": self.record_review_history(memory),
+        }
+
+    def related_memories(self, memory: int, text: str) -> list[RelatedMemory]:
+        """Find active claims for comparison, even without the embedding worker."""
+        words = list(dict.fromkeys(terms(text)))[:RELATION_TERM_LIMIT]
+        if not words:
+            return []
+        rows = self.db.execute(
+            """SELECT m.id,m.text FROM search JOIN memories m ON m.id=search.rowid
+            WHERE search MATCH ? AND m.status='active' AND m.id<>?
+            ORDER BY rank,m.id LIMIT ?""",
+            (" OR ".join(f'"{word}"' for word in words), memory, RELATION_CANDIDATES),
+        )
+        matches: list[RelatedMemory] = []
+        for other, claim in rows:
+            relation = possible_relation(text, claim)
+            if relation:
+                matches.append(RelatedMemory(id=other, text=claim, relation=relation))
+        matches.sort(key=lambda item: item["relation"] == "complement")
+        return matches[:RELATED_LIMIT]
+
+    def save_recall_note(
+        self, memory: int, note: str, previous: str, expected_version: str
+    ) -> str:
+        """Save local context separately from the verified claim and its proof."""
+        if len(note) > NOTE_MAX_CHARS or any(
+            not c.isprintable() and c != "\n" for c in note
+        ):
+            raise ValueError(
+                f"Use at most {NOTE_MAX_CHARS} printable characters or line breaks."
+            )
+        note = note.strip()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if (
+                record["status"] not in VERIFIABLE_STATUSES
+                or record["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The memory changed. Reload it before saving the note."
+                )
+            current = record["user_note"] or ""
+            if current == note:
+                return note
+            if current != previous:
+                raise RecordChangedError("The note changed. Reload it before saving.")
+            if note:
+                self.db.execute(
+                    """INSERT INTO recall_notes(memory,note) VALUES(?,?)
+                    ON CONFLICT(memory) DO UPDATE SET note=excluded.note""",
+                    (memory, note),
+                )
+            else:
+                self.db.execute("DELETE FROM recall_notes WHERE memory=?", (memory,))
+            return note
+
+    def _claim_domains(self, text: str, example: str | None) -> list[str]:
+        ids = rule_labels(text, self.nodes)[1]
+        if ids == ["unknown"] and example:
+            ids = rule_labels(example, self.nodes)[1]
+        return scope_ids(self.nodes, ids)
+
+    def _suggest_missing_domains(self, record: dict[str, Any]) -> None:
+        if record["status"] not in VERIFIABLE_STATUSES or json.loads(
+            record["scopes"]
+        ) != ["unknown"]:
+            return
+        ids = self._claim_domains(
+            record["text"], record["example"] or record["proposed_example"]
+        )
+        if ids != ["unknown"]:
+            record["suggested_domains"] = ids
+
     def _find_record(self, memory: int) -> dict[str, Any] | None:
         row = self.db.execute(
-            """SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            """SELECT m.*, n.note AS user_note, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check FROM memories m
+            LEFT JOIN recall_notes n ON n.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id WHERE m.id=?""",
             (memory,),
@@ -262,7 +362,7 @@ class RecordStore(TaskStore):
             max(CASE WHEN action IN ('verified','check saved','check passed') THEN seq END) AS last_verified,
             max(CASE WHEN action IN ('check failed','check saved','check passed') THEN seq END) AS last_check
             FROM memory_activity GROUP BY memory)
-            SELECT m.*, x.proposed AS proposed_example, x.verified AS example,
+            SELECT m.*, n.note AS user_note, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
             k.revision AS saved_check_revision, s.catalog_version AS scope_catalog,
             dr.status AS review_status, dr.suggestions AS review_suggestions,
@@ -276,6 +376,7 @@ class RecordStore(TaskStore):
             LEFT JOIN memory_activity last ON last.seq=a.last_check
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
+            LEFT JOIN recall_notes n ON n.memory=m.id
             LEFT JOIN examples x ON x.memory=m.id
             LEFT JOIN proposed_checks c ON c.memory=m.id
             LEFT JOIN checks k ON k.memory=m.id
@@ -307,6 +408,7 @@ class RecordStore(TaskStore):
             if record["status"] == "candidate":
                 record = self._include_candidate_review(record)
             else:
+                self._suggest_missing_domains(record)
                 record["review_history"] = self.record_review_history(record["id"])
             records.append(record)
 
@@ -333,11 +435,14 @@ class RecordStore(TaskStore):
         record["preview"] = record_preview(record["text"])
         if record["status"] == "candidate":
             return self._include_candidate_review(record)
+        if record["status"] == "active":
+            record["related"] = self.related_memories(memory, record["text"])
         return record
 
     def _include_candidate_review(self, record: dict[str, Any]) -> dict[str, Any]:
         """Include the current recommendation and review history of a candidate."""
         memory = record["id"]
+        self._suggest_missing_domains(record)
         proposal = self.db.execute(
             "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
         ).fetchone()
@@ -348,6 +453,7 @@ class RecordStore(TaskStore):
             else None,
             "review_history": self.record_review_history(memory),
             "possible_duplicate": self.read_possible_duplicate(memory),
+            "related": self.related_memories(memory, record["text"]),
         }
 
     def read_possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
@@ -601,12 +707,21 @@ class RecordStore(TaskStore):
         check: list[str] | None = None,
         source: str | None = None,
         part: int | None = None,
+        *,
+        applies_when: str | None = None,
+        exceptions: str | None = None,
+        rationale: str | None = None,
     ) -> dict[str, Any]:
         """Record a candidate. A proposed check is stored, and only the user runs it.
 
         A record with a source is one part of a longer document, for example a past
         conversation. A lookup that delivers one part then delivers the other parts too.
         """
+        if applies_when or exceptions or rationale:
+            check_submission(text, evidence, kind, example)
+            text, evidence = compose_claim(
+                text, evidence, applies_when, exceptions, rationale
+            )
         check_submission(text, evidence, kind, example)
         check_source(source, part)
 
@@ -618,6 +733,12 @@ class RecordStore(TaskStore):
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
         ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
+        if (
+            scopes is None
+            and ids == ["unknown"]
+            and labels.get("scope_source") != "explicit_tag"
+        ):
+            ids = self._claim_domains(text, example)
         revision = self.head()
         # The claim alone is compared, so a retry with another example scores the same.
         duplicate = self._nearest_active_record(text.strip())
@@ -1110,6 +1231,7 @@ class RecordStore(TaskStore):
             else 0
             for table in (
                 "examples",
+                "recall_notes",
                 "checks",
                 "proposed_checks",
                 "proposed_reviews",
@@ -1132,6 +1254,8 @@ class RecordStore(TaskStore):
             "Permanently remove this record, its examples, checks, reviews, source links, and search/vector entries.",
             f"Remove its cached content from {len(events)} delivery {'event' if len(events) == 1 else 'events'}; keep the historical delivery IDs.",
         ]
+        if owned["recall_notes"]:
+            effects.append("Delete the local note for agents.")
         if detached:
             effects.append(
                 f"Detach completed revision links from {record_list(detached)}; keep their content and status."

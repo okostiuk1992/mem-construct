@@ -414,6 +414,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--kind", default="fact")
     p.add_argument("--example")
     p.add_argument(
+        "--applies-when", help="Give the condition that makes the claim apply."
+    )
+    p.add_argument("--exceptions", help="List supported exceptions to the claim.")
+    p.add_argument("--rationale", help="Explain the reason that the evidence supports.")
+    p.add_argument(
         "--check-command",
         help="A test command that proves the claim. The user reviews it before it runs.",
     )
@@ -831,7 +836,18 @@ def run_sync(c: StoreCommand) -> object:
 def run_submit(c: StoreCommand) -> object:
     a = c.args
     check = shlex.split(a.check_command) if a.check_command else None
-    return c.store.submit(a.task, a.text, a.evidence, a.scope, a.kind, a.example, check)
+    return c.store.submit(
+        a.task,
+        a.text,
+        a.evidence,
+        a.scope,
+        a.kind,
+        a.example,
+        check,
+        applies_when=a.applies_when,
+        exceptions=a.exceptions,
+        rationale=a.rationale,
+    )
 
 
 def run_recall(c: StoreCommand) -> object:
@@ -1096,7 +1112,7 @@ def run_milestone(c: StoreCommand) -> object:
 
 
 def run_inspect(c: StoreCommand) -> object:
-    return c.store.inspect(c.args.memory)
+    return c.store.inspect_details(c.args.memory)
 
 
 def run_trace(c: StoreCommand) -> object:

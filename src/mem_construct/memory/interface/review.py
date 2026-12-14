@@ -67,6 +67,10 @@ def show(record: dict) -> str:
         f"Evidence: {visible(record['evidence'])}",
     ]
 
+    for match in record.get("related", []):
+        lines.append(
+            f"Possible {match['relation']} with #{match['id']}: {visible(match['text'])}"
+        )
     if record["proposed_example"]:
         lines.append(f"Proposed example: {visible(record['proposed_example'])}")
     if record["proposed_check"]:

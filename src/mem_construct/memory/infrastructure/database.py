@@ -55,6 +55,8 @@ CREATE INDEX IF NOT EXISTS team_event_memory ON team_events(memory);
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(text);
 CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  state TEXT NOT NULL, action TEXT NOT NULL, records TEXT NOT NULL, result TEXT NOT NULL, UNIQUE(task,event));
+CREATE TABLE IF NOT EXISTS recall_notes(
+ memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE, note TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS examples(memory INTEGER PRIMARY KEY REFERENCES memories(id), proposed TEXT, verified TEXT);
 CREATE TABLE IF NOT EXISTS checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL, revision TEXT NOT NULL);

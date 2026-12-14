@@ -329,6 +329,30 @@ For each candidate, `review` shows the claim, the evidence, the proposed example
 
 An agent proposes a check with the `check` argument of the MCP tool `submit`, as an argument list. The CLI takes `submit --check-command`. The harness stores the command and runs it only when you press `c` in `review`. It runs without a shell, in the worktree root. The store refuses a check with a control character. `review` shows each other control character of the agent text as an escape sequence. If another process decides on a record while `review` waits, `review` changes nothing on that record.
 
+Use `--applies-when` and `--exceptions` to include conditions and exceptions in the claim.
+Use `--rationale` for a reason that the evidence supports.
+The MCP tool `submit` accepts `applies_when`, `exceptions`, and `rationale`.
+Reviewers see the complete claim. The rationale stays with the evidence for inspection.
+If the task has no domain, MemConstruct checks the claim and then the example for catalog terms.
+An explicit scope takes priority. For existing unclassified memories, review suggestions under **Edit domains**.
+
+Review compares each candidate with active memories. Similar wording can indicate a duplicate, a conflict, or a complementary rule.
+Compare conditions and examples before accepting a candidate. MemConstruct never merges these suggestions automatically.
+Use `memc inspect ID` to read the evidence, review history, saved check, source information, and possible relationships.
+The **No saved check** filter lists active memories without a reusable verification command.
+
+### Notes for agents
+
+Select **Add note for agents** during review or in the active memory details.
+Enter up to 240 characters. Save an empty note to remove it.
+A note belongs to one local memory. Team exports exclude notes. A replacement has its own note.
+Agents can receive notes during recall and inspection. Omit secrets.
+Notes provide unverified context. They cannot verify a claim or affect search ranking.
+The prompt hook sends notes by memory ID in `user_notes`. MCP and CLI recall use `user_note` on each record.
+Complete claims and examples have priority. If a note does not fit, use `inspect` for the IDs in `omitted_note_ids`.
+
+### Rules and failure causes
+
 Submit a verified failure cause with `--kind pitfall`. For example, a fresh checkout can leave a helper function unchanged that the task must also update. A pitfall needs verification before recall, the same as other records.
 
 Submit business rules with `--kind rule`. An agent can propose an input and expected result with `--example`. A verifier must confirm the example before Codex can retrieve the rule. Review the proposed example with `inspect ID`. Supply the example that the verifier actually checked.

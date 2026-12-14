@@ -8,6 +8,29 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
+    def test_agent_note_editor_uses_the_captured_project_and_previous_note(self) -> None:
+        self.run_frontend(r"""
+const record = {id: 6, status: "active", record_version: "v1", user_note: "First"};
+vm.runInContext('state.digest="original";projectApi=async(path,{body},digest)=>{globalThis.sent={path,body,digest};return {user_note:body.note}};',context);
+const line = context.recallNote(record);
+line.children[0].attrs.onclick();
+vm.runInContext('state.digest="different"',context);
+const field = nodes(context.dialog).find(n=>n.tag==="input");
+assert.equal(field.maxLength,240);
+field.value = "Updated";
+await nodes(context.dialog).find(n=>text(n).trim()==="Save note").onclick();
+assert.equal(context.sent.path,"records/6/note");
+assert.equal(context.sent.digest,"original");
+assert.equal(context.sent.body.previous,"First");
+assert.equal(context.sent.body.record_version,"v1");
+assert.equal(record.user_note,"Updated");
+assert.match(text(line),/Updated/);
+const matches = context.comparisons({text:"Refund after 7 days.",possible_duplicate:{id:5,similarity:0.87},
+  related:[{id:5,relation:"conflict",text:"Refund after 9 days."}]}).filter(Boolean);
+assert.equal(matches.length,1);
+assert.match(text(matches[0]),/Possible conflict with #5/);
+""")
+
     def test_domain_health_distinguishes_older_reports_from_insufficient_evidence(
         self,
     ) -> None:

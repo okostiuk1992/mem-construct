@@ -30,6 +30,7 @@ from mem_construct.memory.interface.review import (
     sample_fingerprint,
 )
 from mem_construct.memory.domain.records import (
+    NOTE_MAX_CHARS,
     KINDS,
     STATUSES,
     RecordChangedError,
@@ -459,6 +460,20 @@ class Handler(BaseHTTPRequestHandler):
             if action == [] and get:
                 with self.server.open_store(digest, vectors=False) as store:
                     return self.send_json(HTTPStatus.OK, find_record(store, memory))
+            if action == ["note"] and not get:
+                body = self.body()
+                if not all(
+                    isinstance(body.get(key), str) for key in ("note", "previous")
+                ):
+                    raise HTTPProblem(
+                        HTTPStatus.BAD_REQUEST, "Supply the new and previous notes."
+                    )
+                note = text_value(body, "note", NOTE_MAX_CHARS) or ""
+                previous = text_value(body, "previous", NOTE_MAX_CHARS) or ""
+                version = text_value(body, "record_version", 128) or ""
+                with self.server.open_store(digest, vectors=False) as store:
+                    saved = store.save_recall_note(memory, note, previous, version)
+                return self.send_json(HTTPStatus.OK, {"user_note": saved})
             if action == ["review"] and get:
                 with self.server.open_store(digest, vectors=False) as store:
                     record = store.read_record_review(memory)

@@ -12,8 +12,11 @@ Skip routine changes, known rules, and speculation. Exclude credentials, private
 ## Prepare one candidate
 
 - State the claim in `text`. In `evidence`, identify the relevant test or file and the observed result.
+- State the condition in `applies_when` and any verified exceptions in `exceptions`. Include `rationale` only when evidence explains the reason.
+- Keep the claim concise. Include only details that change how the agent applies it.
 - Choose `fact` for project behavior or `pitfall` for a demonstrated failure cause.
 - For a business rule, choose `rule`. Include one concrete input and expected result in `example`.
+- Prefer a boundary case that distinguishes the correct result from a plausible mistake.
 - If a test proves the claim, propose its exact command. Use individual arguments without shell operators.
 
 ## Submit through one interface
@@ -21,7 +24,9 @@ Skip routine changes, known rules, and speculation. Exclude credentials, private
 Reuse the task ID from the prompt hook or a previous CLI lookup.
 With the project's `mem-construct` MCP server, call `submit` with `task`, `text`, `evidence`, and `kind`.
 Include `example` for a rule. Pass a proposed test as an argument list in `check`.
-Omit `scopes` to use the task domains.
+Omit `scopes` to use the task domains. If the task lacks a domain, MemConstruct checks the claim and then the example.
+The CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. With older clients, include the conditions and exceptions in the claim.
+Keep the reason in the evidence.
 
 For CLI access, run `memc` in the target repository.
 Only start a task when no current task ID exists. Use a unique ID. Replace the sample task description with a sanitized description of the current task.

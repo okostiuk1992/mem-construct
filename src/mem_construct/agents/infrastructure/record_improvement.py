@@ -59,7 +59,11 @@ Do not invent commands, results, dates, citations, or completed work.
 Use the current task summary to identify superseded task status. It is not independent proof of a reusable record.
 {ACCEPTED_RECOMMENDATION_NOTE}
 Keep that attribution when you use such a proof as evidence.
-Propose a precise claim and the existing evidence that supports it.
+Propose one concise claim with its trigger and critical exceptions. Keep it understandable without the task history.
+Compare related claims. State when each applies and identify unresolved conflicts in the evidence.
+Explain the reason in the evidence only if the source establishes it.
+Prefer an example at a boundary where a different implementation would fail.
+Prefer a focused, repeatable test that checks that boundary. Preserve the exact arguments.
 Give a concrete input and expected result as example when supported; otherwise use null.
 Give a claim-specific command argument list as check only when the supplied evidence supports that command; otherwise use null.
 A proposed check is not an executed check. Do not describe it as passed without execution evidence.

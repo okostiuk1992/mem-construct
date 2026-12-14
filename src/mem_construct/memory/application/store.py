@@ -110,6 +110,7 @@ class RecallResult(TypedDict):
     records: list[dict[str, Any]]
     mode: str
     guidance: NotRequired[str]
+    omitted_note_ids: NotRequired[list[int]]
     # The cosine similarity of each record that the vector fallback delivered.
     vector_scores: NotRequired[dict[str, float]]
 
@@ -435,6 +436,37 @@ class Store(EvidenceStore):
 
         return selected or fit(ranked, count)
 
+    def _attach_notes(self, result: RecallResult) -> None:
+        """Give verified claims priority. Include only complete, current user notes."""
+        records = result["records"]
+        if not records:
+            return
+        notes = dict(
+            self.db.execute(
+                "SELECT memory,note FROM recall_notes WHERE memory IN (SELECT value FROM json_each(?))",
+                (json.dumps([r["id"] for r in records]),),
+            )
+        )
+        if not notes:
+            return
+        remaining = self._delivery_budget(records) - delivery_bytes(records)
+        for record in records:
+            if record["id"] in notes:
+                note = notes[record["id"]]
+                cost = delivery_cost({**record, "user_note": note}) - delivery_cost(
+                    record
+                )
+                if cost <= remaining:
+                    record["user_note"] = note
+                    remaining -= cost
+                else:
+                    result.setdefault("omitted_note_ids", []).append(record["id"])
+
+    def _delivery_budget(self, records: list[dict[str, Any]]) -> int:
+        if self._record_sources([r["id"] for r in records]):
+            return SOURCE_DELIVERY_BYTES
+        return recall_token_budget()
+
     def _replay(self, result: dict[str, Any], mode: str) -> RecallResult:
         # Preserve the historical event. A retried delivery must use current verified evidence.
         refreshed = []
@@ -464,11 +496,12 @@ class Store(EvidenceStore):
                 refreshed.append(current)
 
         # A delivery that holds source parts had the larger budget of a source delivery.
-        sourced = self._record_sources([r["id"] for r in refreshed])
-        budget = SOURCE_DELIVERY_BYTES if sourced else None
-        refreshed = self._select(refreshed, len(refreshed), [], budget)
-        result["mode"] = mode
-        return cast(RecallResult, {**result, "records": refreshed})
+        refreshed = self._select(
+            refreshed, len(refreshed), [], self._delivery_budget(refreshed)
+        )
+        replay = cast(RecallResult, {**result, "mode": mode, "records": refreshed})
+        self._attach_notes(replay)
+        return replay
 
     def _lookup_scopes(
         self, labels: dict[str, Any], query: str, seq: int
@@ -558,7 +591,7 @@ class Store(EvidenceStore):
                 ranking=ranking,
                 delivery=delivered,
                 size=delivery_bytes(delivered),
-                budget=recall_token_budget(),
+                budget=scratch._delivery_budget(delivered),
                 action=result["action"],
             )
 
@@ -724,6 +757,8 @@ class Store(EvidenceStore):
                 ),
             )
 
+            # Keep editable user notes out of the historical event.
+            self._attach_notes(result)
             return result
 
     def _record_sources(self, memories: Sequence[int]) -> dict[int, str]:

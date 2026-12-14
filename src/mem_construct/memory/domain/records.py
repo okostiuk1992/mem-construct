@@ -6,6 +6,7 @@ standard library, so a test or an adapter can check a value without a store.
 
 import hashlib
 import json
+import re
 from typing import NotRequired, TypedDict
 
 
@@ -57,11 +58,78 @@ STATUSES = ("candidate", "active", "superseded", "forgotten")
 # A verification or an acceptance check applies only to a record with one of these statuses.
 VERIFIABLE_STATUSES = ("candidate", "active")
 
+NOTE_MAX_CHARS = 240
 TEXT_MAX_CHARS = 2000
 EVIDENCE_MAX_CHARS = 4000
 EXAMPLE_MAX_CHARS = 320
 # A proposed check is an argument list. The user reads it before it runs.
 CHECK_MAX_PARTS, CHECK_MAX_CHARS = 32, 2000
+
+
+def compose_claim(
+    text: str,
+    evidence: str,
+    applies_when: str | None,
+    exceptions: str | None,
+    rationale: str | None,
+) -> tuple[str, str]:
+    """Keep conditions in the verified claim and the reason in the evidence."""
+    if applies_when and applies_when.strip():
+        text = f"Applies when {applies_when.strip().rstrip('.')}. {text.strip()}"
+    if exceptions and exceptions.strip():
+        text = f"{text.strip()}\nExceptions: {exceptions.strip()}"
+    if rationale and rationale.strip():
+        evidence = f"{evidence.strip()}\nRationale: {rationale.strip()}"
+    return text, evidence
+
+
+class RelatedMemory(TypedDict):
+    id: int
+    text: str
+    relation: str
+
+
+# Compare claims conservatively. Similar wording alone cannot establish a conflict.
+NEGATIONS = frozenset({"not", "never", "no", "cannot", "without"})
+OPPOSITES = (
+    {"up", "down"},
+    {"before", "after"},
+    {"allow", "deny"},
+    {"include", "exclude"},
+    {"enable", "disable"},
+    {"true", "false"},
+    {"minimum", "maximum"},
+)
+COMMON_WORDS = frozenset(
+    "a an and applies are as at be by exceptions for from in is it must of on or the to when with".split()
+)
+
+
+def possible_relation(first: str, second: str) -> str | None:
+    """Suggest a comparison for a reviewer. Never change a record here."""
+    if " ".join(first.split()) == " ".join(second.split()):
+        return "duplicate"
+
+    def subject(claim: str) -> set[str]:
+        return (
+            set(re.findall(r"[^\W\d_]+", claim.casefold())) - COMMON_WORDS - NEGATIONS
+        )
+
+    left, right = subject(first), subject(second)
+    overlap = len(left & right)
+    if overlap < 2 or overlap * 2 < max(len(left), len(right)):
+        return None
+    if left ^ right in OPPOSITES and len(left) == len(right):
+        return "conflict"
+    if left == right:
+        negated = [
+            bool(set(re.findall(r"\w+", s.casefold())) & NEGATIONS)
+            for s in (first, second)
+        ]
+        numbers = [re.findall(r"\d+(?:\.\d+)?", s) for s in (first, second)]
+        if negated[0] != negated[1] or (all(numbers) and numbers[0] != numbers[1]):
+            return "conflict"
+    return "complement"
 
 
 def usable_example(example: str) -> bool:

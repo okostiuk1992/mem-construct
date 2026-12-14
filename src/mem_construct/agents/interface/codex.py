@@ -12,7 +12,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from mem_construct.agents.interface.hooks import MEMORY_POLICY, RULE_USE, memory_data
+from mem_construct.agents.interface.hooks import (
+    MEMORY_POLICY,
+    RULE_USE,
+    memory_data,
+    note_guidance,
+)
 from mem_construct.agents.infrastructure.install_common import FORWARDED, SERVER
 from mem_construct.memory.application.store import Store
 
@@ -142,6 +147,8 @@ def task(cwd: str | Path, prompt: str, task_id: str, *, trace: Path) -> dict[str
                 f"mcp_servers.{SERVER}.env.{key}=" + json.dumps(os.environ[key]),
             ]
     instructions = MEMORY_POLICY + " " + RULE_USE
+    if notes := note_guidance(recalled):
+        instructions += " " + notes
     prompt += "\n\nProject memory:\n" + memory_data(recalled)
     opts += [
         "-c",

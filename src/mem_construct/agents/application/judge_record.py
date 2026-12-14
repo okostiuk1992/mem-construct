@@ -60,6 +60,13 @@ def record_judge_prompt(
         "Captured record version: "
         + str(evidence.get("record_version", "unversioned")),
         "Claim:\n" + bounded_text(record["text"], RECORD_FIELD_MAX_CHARS),
+        "Domains: "
+        + bounded_text(str(record.get("scopes", "")), RECORD_FIELD_MAX_CHARS),
+        "Possible relationships with active memories (unverified comparisons):\n"
+        + bounded_text(
+            json.dumps(evidence.get("related", []), ensure_ascii=False),
+            RECORD_FIELD_MAX_CHARS,
+        ),
         "Evidence of the submitter:\n"
         + bounded_text(record["evidence"], RECORD_FIELD_MAX_CHARS),
         "Verified proof:\n"

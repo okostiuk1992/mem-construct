@@ -265,6 +265,44 @@ class HandlerTests(ProjectFixture):
             "remaining": [],
         }
 
+    def test_save_and_clear_user_note_without_changing_proof(self) -> None:
+        mid = self.candidate()
+        version = self.s.inspect(mid)["record_version"]
+        path = f"records/{mid}/note"
+        body = {"record_version": version, "previous": "", "note": "Check the date."}
+        for invalid in (
+            {"note": True},
+            {"note": "x" * 241},
+            {"note": "a\x00b"},
+            {"previous": None},
+            {"record_version": ""},
+        ):
+            self.assertEqual(self.api("POST", path, {**body, **invalid}).status, 400)
+        self.assertEqual(
+            self.api("POST", path, body).json(), {"user_note": body["note"]}
+        )
+        self.assertEqual(
+            self.api("GET", "candidates").json()[0]["user_note"], body["note"]
+        )
+        self.assertEqual(self.api("POST", path, {**body, "note": ""}).status, 400)
+        self.assertEqual(self.s.inspect(mid)["record_version"], version)
+        active = self.s.edit(mid, "verify", "Read the test.")
+        self.assertEqual(
+            self.api(
+                "POST", path, {**body, "previous": body["note"], "note": ""}
+            ).status,
+            400,
+        )
+        updated = {
+            "previous": body["note"],
+            "note": "",
+            "record_version": active["record_version"],
+        }
+        self.assertEqual(self.api("POST", path, updated).status, 200)
+        saved = self.api("GET", f"records/{mid}").json()
+        self.assertIsNone(saved["user_note"])
+        self.assertEqual(saved["proof"], "Read the test.")
+
     def test_summary_draft_apply_and_discard(self) -> None:
         summary = self.refund_summary()
 

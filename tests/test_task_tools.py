@@ -45,6 +45,56 @@ class TaskToolTests(ProjectFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
+    def test_cli_and_mcp_submit_richer_claims_and_recall_local_notes(self) -> None:
+        result = json.loads(
+            self.cli(
+                "submit",
+                "old",
+                "Round refund amounts.",
+                "Verified by test.",
+                "--applies-when",
+                "the order ships",
+                "--exceptions",
+                "Keep tax.",
+                "--rationale",
+                "Tax code.",
+            )
+        )
+        mid = result["id"]
+        record = self.s.edit(mid, "verify", "Verified by a user.")
+        self.s.save_recall_note(mid, "Local hint.", "", record["record_version"])
+        replies = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [
+                ("inspect", {"memory": mid}),
+                ("recall", {"task": "new", "query": "Round refund amounts."}),
+                (
+                    "submit",
+                    {
+                        "task": "old",
+                        "text": "Keep records.",
+                        "evidence": "Test.",
+                        "applies_when": "an order ships",
+                        "exceptions": "Skip returns.",
+                        "rationale": "Auditing.",
+                    },
+                ),
+            ],
+        )
+        self.assertFalse(any(error for error, _ in replies), replies)
+        inspection, recall, proposed = [json.loads(payload) for _, payload in replies]
+        self.assertIn("Tax code.", inspection["evidence"])
+        self.assertIn("Keep tax.", recall["records"][0]["text"])
+        self.assertIn("order ships", recall["records"][0]["text"])
+        self.assertEqual(recall["records"][0]["user_note"], "Local hint.")
+        self.assertIn("unverified local context", recall["guidance"])
+        self.assertNotIn("Tax code.", str(recall))
+        candidate = json.loads(self.cli("inspect", str(proposed["id"])))
+        self.assertIn("Skip returns.", candidate["text"])
+        self.assertIn("Auditing.", candidate["evidence"])
+        self.assertEqual(candidate["status"], "candidate")
+
     def test_summary_draft_command_claims_its_own_run(self):
         self.s.claim_summary_draft("old")
         self.assertEqual(

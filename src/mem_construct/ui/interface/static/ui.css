@@ -154,6 +154,10 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .duplicate-review { border-inline-start: 3px solid var(--gate); padding-inline-start: 12px; }
 .duplicate-review > summary { color: var(--gate); padding-block: 5px; }
 .duplicate-review > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }
+.duplicate-review.complement { border-color: var(--ours); }
+.duplicate-review.complement > summary { color: var(--ours); }
+.recall-note { display: grid; justify-items: start; gap: 6px; min-width: 0; }
+.recall-note p { max-width: 70ch; overflow-wrap: anywhere; }
 .memory-comparison { display: grid; gap: 14px; margin-block-start: 12px; }
 .memory-comparison mark { color: var(--ink); background: var(--ours-soft); text-decoration: underline var(--ours); text-underline-offset: 3px; }
 .memory-comparison p { margin-block-start: 6px; white-space: pre-wrap; }

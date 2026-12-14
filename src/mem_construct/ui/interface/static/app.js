@@ -1194,6 +1194,7 @@ function reviewSuggested(record) {
 const memoryHealth = [
   ["active", "Verified", record => record.status === "active", "active"],
   ["automated", "Automated check", record => Boolean(record.saved_check), "superseded"],
+  ["unchecked", "No saved check", record => record.status === "active" && !record.saved_check, ""],
   ["review", "Review suggested", reviewSuggested, "candidate"],
   ["failed", "Check failed", record => Boolean(record.check_failed), "forgotten"],
   ["unused", "Never recalled", record => record.deliveries === 0, ""],
@@ -1572,7 +1573,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
           const preview = await projectApi(`${path}/preview`, { body: { mode: mode.value, additional_context: context.input.value } }, digest);
           if (!onOriginalProject()) { return; }
           judge = preview.agent;
-          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of memory and task evidence, plus your context. `
+          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of memory and task evidence, including similar active claims when available, plus your context. `
             + `This can include sensitive data. ${judge} runs read-only in an empty temporary folder. `
             + (preview.mode === "improve" ? revision
               ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active memory stays unchanged. No suggested check runs."
@@ -1673,15 +1674,97 @@ function comparedClaim(text, other) {
   return [words.slice(0, from).join(""), h("mark", {}, words.slice(from, end).join("")), words.slice(end).join("")];
 }
 
-// Show the active memory that a candidate can repeat. Return null when there is none.
+function recallNote(record) {
+  const digest = state.digest;
+  const line = h("div", { class: "recall-note" });
+  const paint = () => line.replaceChildren(
+    h("button", { type: "button", class: "quiet", onclick: edit },
+      record.user_note ? "Edit note for agents" : "Add note for agents"),
+    record.user_note ? h("p", { class: "candidate-text" }, record.user_note) : "");
+  function edit() {
+    const previous = record.user_note || "";
+    const field = textField("Note for agents (optional)", previous, { multiline: true, rows: 3 });
+    field.input.maxLength = 240;
+    const hint = h("p", { class: "muted" });
+    const count = () => { hint.textContent = field.input.value.length + " / " + field.input.maxLength; };
+    field.input.oninput = count;
+    count();
+    const status = h("p", { role: "alert" });
+    const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
+    const save = h("button", { type: "button", class: "primary" }, "Save note");
+    const dialog = h("dialog", { "aria-labelledby": "note-title", onclose: () => dialog.remove() },
+      h("div", { class: "dialog-body" }, h("h2", { id: "note-title" }, "Memory #" + record.id),
+        h("p", {}, "Agents can read this note when they recall the active memory. It stays out of verification and team exports."),
+        field.label, hint, h("p", { class: "muted" }, "Leave the field empty to remove the note. Omit secrets."),
+        status, h("div", { class: "actions" }, cancel, save)));
+    dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
+    save.onclick = async () => {
+      save.disabled = cancel.disabled = field.input.disabled = true;
+      try {
+        const updated = await projectApi("records/" + record.id + "/note", {
+          body: { note: field.input.value, previous, record_version: record.record_version },
+        }, digest);
+        record.user_note = updated.user_note;
+        dialog.close();
+        paint();
+        line.firstElementChild?.focus();
+        say(record.user_note ? "Note saved." : "Note removed.");
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        save.disabled = cancel.disabled = field.input.disabled = false;
+      }
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+    field.input.focus();
+  }
+  paint();
+  return line;
+}
+
+function relatedClaims(record) {
+  const digest = state.digest;
+  const body = h("div", { class: "disclosure-body" });
+  const panel = h("details", { class: "section-disclosure" }, h("summary", {}, "Compare similar claims"), body);
+  panel.ontoggle = async () => {
+    if (!panel.open || body.childElementCount) { return; }
+    body.textContent = "Checking active memories…";
+    try {
+      const current = await projectApi("records/" + record.id + "/review", {}, digest);
+      if (current.record_version !== record.record_version) {
+        body.textContent = "The memory changed. Reload the page.";
+        return;
+      }
+      const matches = comparisons(current).filter(Boolean);
+      body.replaceChildren(...(matches.length ? matches : ["No similar active claims found."]));
+    } catch (error) {
+      body.textContent = error.message;
+    }
+  };
+  return panel;
+}
+
+function comparisons(record) {
+  const matches = record.related || [];
+  const vector = record.possible_duplicate;
+  return [
+    ...matches.map(match => duplicateCallout({ ...record, possible_duplicate: match })),
+    vector && !matches.some(match => match.id === vector.id) ? duplicateCallout(record) : null,
+  ];
+}
+
 function duplicateCallout(record) {
   const match = record.possible_duplicate;
   if (!match) { return null; }
-  return h("details", { class: "duplicate-review" },
-    h("summary", {}, `Possible duplicate of #${match.id}`, h("span", {}, "Compare memories")),
-    h("p", { class: "muted" }, `Similarity score: ${match.similarity.toFixed(2)}. Check the differences before accepting.`),
+  const label = { conflict: "Possible conflict with", complement: "May complement" }[match.relation] || "Possible duplicate of";
+  const active = record.status === "active";
+  const hint = match.similarity != null ? "Similarity score: " + match.similarity.toFixed(2) + ". " : "";
+  return h("details", { class: match.relation === "complement" ? "duplicate-review complement" : "duplicate-review" },
+    h("summary", {}, label + " #" + match.id, h("span", {}, "Compare memories")),
+    h("p", { class: "muted" }, hint + "Compare the conditions and exceptions."),
     h("div", { class: "memory-comparison" },
-      h("div", {}, h("strong", {}, "Proposed"),
+      h("div", {}, h("strong", {}, active ? "This memory" : "Proposed"),
         h("p", { class: "candidate-text" }, comparedClaim(record.text, match.text))),
       h("div", {}, recordReference(match.id, `Active memory #${match.id}`),
         h("p", { class: "candidate-text" }, comparedClaim(match.text, record.text)))));
@@ -1821,6 +1904,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   const fields = h("div", { class: "verification-fields" },
     rule || record.proposed_example ? example.label
       : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
+    h("p", { class: "muted" }, "Check when the claim applies and test a boundary case. Cite the file, test result, or user confirmation."),
     proof.label);
   const close = h("button", { type: "button", onclick: () => {
     setVerification(false);
@@ -1841,7 +1925,8 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         h(inline ? "h3" : "h2", { id: "candidate-claim", tabindex: "-1" }, `Memory #${record.id}`), tag(record.kind)),
       record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
       h("p", { class: "candidate-text" }, record.text),
-      duplicateCallout(record),
+      comparisons(record),
+      recallNote(record),
       record.revision_of ? revisionComparison(record) : null,
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
@@ -2142,9 +2227,16 @@ function recordDomainsEditor(record, onSaved, expect) {
     });
     return onSaved(saved);
   }));
-  const contents = [picker.node, h("div", { class: "actions" }, save), newDomain.node];
+  const suggestions = record.suggested_domains || [];
+  const select = suggestions.length ? h("button", { type: "button", class: "quiet", onclick: () => {
+    for (const id of suggestions) {
+      const domain = state.catalog.domains.find(item => item.id === id);
+      if (domain) { picker.addDomain(domain); }
+    }
+  } }, "Select suggested domains") : null;
+  const contents = [select, picker.node, h("div", { class: "actions" }, save), newDomain.node];
   const editor = h("details", { class: expect ? "domain-editor" : "section-disclosure" },
-    h("summary", {}, "Edit domains"),
+    h("summary", {}, "Edit domains", suggestions.length ? " · Suggested " + suggestions.map(domainName).join(", ") : ""),
     expect ? contents : h("div", { class: "disclosure-body" }, contents));
   refreshDomainsOnOpen(editor, picker);
   return { node: editor, save };
@@ -2610,7 +2702,10 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.proposed_check ? ["Suggested check", commandList(record.proposed_check)] : null,
     ]),
     verificationEvidence(record),
-    duplicateCallout(record),
+    record.status === "active" && !record.saved_check && !record.proposed_check
+      ? h("p", { class: "muted" }, "No saved check. Use More actions → Propose revision to provide a test command and its observed result.") : null,
+    record.status === "active" ? relatedClaims(record) : comparisons(record),
+    canVerify && !checkPassed ? recallNote(record) : null,
     notes,
     h("div", { class: "actions inspector-actions" },
       button("Copy as Markdown", "", async () => {
@@ -4488,7 +4583,7 @@ async function metricsView() {
         h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
           h("strong", {}, String(activity.filter(event => event.action === action).length)))))))),
     h("h2", {}, "Current coverage"),
-    h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unused"].includes(key))
+    h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unchecked","unused"].includes(key))
       .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },
         label + " (" + memories.filter(item => item.status === "active" && matches(item)).length + ")"))));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);

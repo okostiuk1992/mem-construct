@@ -5,9 +5,10 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 
 ## Upgrade to 0.4.0
 
-**Before upgrading to 0.4.0**, stop all agents, the UI and other processes that use MemConstruct.
+**If your store predates 0.4.0**, stop all agents, the UI and other processes that use MemConstruct.
 Back up the entire state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default).
-The first store access, including a hook or `memc doctor`, permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+The first access with 0.4.0 or later permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+A hook or `memc doctor` can trigger this migration.
 MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and memory reviews.
 To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
 
@@ -73,7 +74,7 @@ Use `--interactive` to request prompts explicitly.
 
 ### Manage project skills
 
-MemConstruct 0.4.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
+MemConstruct 0.5.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
 Use `memc skills list` in the target Git worktree to see each installation status.
 These commands use the files in the installed package. They do not download skills or configure hooks.
 
@@ -146,6 +147,10 @@ Keep the worker running while you use vector search. Start the worker before you
 Read the [upgrade warning](#upgrade-to-040) before you update an existing installation.
 
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
+After upgrading, run `memc skills update` for existing Codex or Antigravity skills.
+For Claude Code, run `memc skills update --agent claude`. Restart the UI and connected agents.
+Version 0.5.0 adds local notes and [optional verification tests](usage.md#create-a-verification-test).
+
 Before removal, disconnect each agent you configured in each worktree.
 For example, run `memc uninstall --agent codex --no-git-hooks` for Codex.
 Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. The local stores remain on disk.

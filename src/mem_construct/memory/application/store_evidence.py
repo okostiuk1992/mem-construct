@@ -355,6 +355,7 @@ class EvidenceStore(SummaryStore):
             "record": record,
             "record_version": record["record_version"],
             "record_snapshot": _record_snapshot(record),
+            "verification_runs": self.verification_runs(memory),
             "related": related,
             "task_summary": self.task_summary(task) if task else None,
             "transcripts": self._task_transcripts(task),

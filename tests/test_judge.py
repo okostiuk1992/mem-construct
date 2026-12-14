@@ -28,6 +28,7 @@ from mem_construct.agents.infrastructure.record_improvement import (
     IMPROVEMENT_INSTRUCTIONS,
     run_record_assessment,
 )
+from mem_construct.agents.infrastructure.verification import generate_test
 from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
     judge_agent_setting,
@@ -300,6 +301,64 @@ class JudgeTests(ProjectFixture):
             ):
                 with self.assertRaises(RuntimeError):
                     run_record_assessment(self.judge, "Review.")
+
+    def test_test_drafts_use_both_providers_and_restrict_files_and_runners(
+        self,
+    ) -> None:
+        claude = self.base / "claude"
+        claude.write_text(FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
+        claude.chmod(0o700)
+        test = {"path": "tests/limit.test.js", "content": "assert.equal(limit, 42);"}
+        reply = {"reason": "Exercise the limit.", "runner": "node", "files": [test]}
+        with patch.dict(
+            os.environ,
+            {
+                "FAKE_CODEX_ANSWER": json.dumps(reply),
+                "FAKE_CLAUDE_REPLY": json.dumps(
+                    {"is_error": False, "structured_output": reply}
+                ),
+            },
+        ):
+            draft = generate_test(self.judge, "Test.")
+            self.assertEqual(
+                draft, generate_test(JudgeAgent("claude", str(claude)), "Test.")
+            )
+            self.assertEqual(
+                draft.command, ["node", "--test", "--test-reporter=tap", test["path"]]
+            )
+        for bad in (
+            {"command": ["sh"]},
+            {"runner": "sh"},
+            {"runner": "pytest"},
+            {"files": [test, test]},
+            {
+                "files": [
+                    test,
+                    {"path": "tests/fixtures/setup.py", "content": "print(1)"},
+                ]
+            },
+            *(
+                {"files": [{**test, "path": name}]}
+                for name in (
+                    "src/app.js",
+                    "/tests/limit.test.js",
+                    "tests/../limit.test.js",
+                    ".git/tests/limit.test.js",
+                    "tests/hook.sh",
+                )
+            ),
+        ):
+            with (
+                self.subTest(bad=bad),
+                patch.dict(
+                    os.environ, {"FAKE_CODEX_ANSWER": json.dumps({**reply, **bad})}
+                ),
+            ):
+                with self.assertRaises(ValueError):
+                    generate_test(self.judge, "Test.")
+        existing = {"reason": "The exact test exists.", "runner": "none", "files": []}
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(existing)}):
+            self.assertEqual(generate_test(self.judge, "Test.").command, [])
 
     def test_request_reports_a_failed_or_bad_judge(self):
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):

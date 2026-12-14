@@ -1,6 +1,8 @@
 """Hold the confirmations and the previews that wait for the user."""
 
-from typing import TypeVar, TypedDict
+from typing import NotRequired, TypeVar, TypedDict
+
+from mem_construct.ui.application.verification import Verification
 
 from mem_construct.memory.domain.records import (
     RecordImprovement,
@@ -82,6 +84,7 @@ class PendingSummary(PendingProposal):
 
 
 class PendingRecordAssistance(PendingProposal):
+    verification: NotRequired[Verification]
     assessment: dict[str, object] | None
     feedback: dict[str, str]
     memory: int

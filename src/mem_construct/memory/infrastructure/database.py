@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS checks(memory INTEGER PRIMARY KEY REFERENCES memories
  command TEXT NOT NULL, revision TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS host_turns(task TEXT REFERENCES tasks(id),session TEXT,turn TEXT,transcript TEXT,agent TEXT,
  PRIMARY KEY(session,turn));
+CREATE TABLE IF NOT EXISTS verification_runs(
+ memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ run_id TEXT NOT NULL, evidence TEXT NOT NULL, PRIMARY KEY(memory,run_id));
 CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  command TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),

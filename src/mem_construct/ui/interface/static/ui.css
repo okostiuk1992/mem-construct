@@ -385,6 +385,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .assessment-edits { border-block: 1px solid var(--rule); padding-block: 12px; }
 .assessment-edits .proposal-diff { margin-block: 16px; }
 .assessment-edits textarea { width: 100%; resize: vertical; }
+.verification-test { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.verification-test pre { max-height: 36vh; overflow: auto; margin: 0; white-space: pre; }
+.verification-test .test-diff { background: var(--sheet); padding: 14px; border: 1px solid var(--rule); border-radius: 6px; }
 .assessment-footer { justify-content: space-between; }
 .assessment-footer > .actions:empty, .record-assistance-dialog [role="status"]:empty { display: none; }
 .inline-code { background: var(--ours-soft); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }

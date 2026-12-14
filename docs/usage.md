@@ -159,6 +159,41 @@ A push alone does not send repository excerpts to a provider.
 Select **Verify against repository** to prepare a fresh request with repository evidence.
 Select **Ask again** to change the context. The dialog keeps the previous assessment while you wait.
 
+### Create a verification test
+
+If a review with repository evidence says **Needs verification**, select **Create verification test**.
+Review the exact request before sending it to Codex or Claude.
+The provider uses the same committed excerpts. The search can miss existing coverage.
+If the provider identifies a suitable test or lacks sufficient context, it can return an explanation without a patch.
+
+Review the new file contents and command. Check that the assertions exercise the claim and its exceptions.
+MemConstruct supports one new Python test for unittest or pytest, or one new JavaScript test for Node.js.
+It permits up to three new JSON, CSV or text fixtures beside the test in a `fixtures` directory.
+MemConstruct determines the command from the runner and test path.
+
+Select **Run test and save result** only if you trust the displayed code and the repository.
+The test runs with your permissions and can access files and the network.
+MemConstruct creates a disposable Git checkout of the reviewed commit. It excludes local edits and does not install dependencies.
+Python ignores editable installation hooks and searches the checkout and its `src` directory.
+The unittest runner uses only the standard library and checked-out code. The pytest runner also loads installed dependencies.
+If the test fails, check whether an assertion contradicts the claim or the environment prevented verification.
+A failed or inconclusive run cannot create a commit.
+
+After a passing run, select **Create local commit** to save only the reviewed additions on a new `codex/verify-…` branch.
+MemConstruct uses a temporary index and Git plumbing. This operation does not run commit hooks.
+Your working tree, index and current branch stay unchanged.
+Review the push destination and branch name. Select **Push branch to origin** only if you want to publish the new branch.
+The push also publishes any ancestor commits and files that the remote lacks.
+This action requires one push destination for `origin`. It cannot replace an existing remote branch.
+Each approval expires after ten minutes. Closing the dialog leaves completed commits and recorded results intact.
+
+Expand **Verification tests** to see the file paths, command, result, base revision and any test commit.
+MemConstruct keeps the output in the current request and saves only the result metadata in the project store.
+To accept a candidate, select **Copy evidence**. Select **Verify** and enter your proof.
+Confirm that the test covers the claim before you accept it. A separate branch does not change the current checkout.
+
+### Review memory changes
+
 Select **Improve memory** to compare and edit proposed changes when available.
 Clear **Apply** beside each change you want to omit. Select **Apply selected changes** to update a candidate.
 For an active memory, select **Create revision candidate** to save a separate candidate.

@@ -1518,8 +1518,26 @@ function reviewHistoryList(entries) {
         : h("p", { class: "muted" }, "Assessed content is unavailable for this older entry."))));
 }
 
+function testEvidence(run) {
+  return [run.paths.join(", "), shellLine(run.command), "Result: " + run.outcome,
+    "Base: " + run.base, run.commit ? "Test commit: " + run.commit : "Temporary checkout only"].join("\n");
+}
+
+function verificationHistory(record) {
+  if (!record.verification_runs?.length) { return null; }
+  return h("details", {}, h("summary", {}, "Verification tests (" + record.verification_runs.length + ")"),
+    record.verification_runs.map(run => h("section", { class: "card-body" },
+      h("div", { class: "actions" }, tag(run.outcome, run.outcome === "passed" ? "active" : "candidate"),
+        run.record_version !== record.record_version ? "Earlier memory version" : "Reviewed version",
+        copyButton("evidence", testEvidence(run))),
+      facts([["Files", run.paths.join(", ")], ["Command", h("code", {}, shellLine(run.command))],
+        ["Base", run.base], ["Exit code", String(run.exit_code ?? "Unavailable")],
+        run.commit ? ["Test commit", run.commit] : ["Location", "Temporary checkout only"],
+        run.branch ? ["Branch", run.branch] : null]))));
+}
+
 function reviewNotes(record, acceptButton) {
-  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton) : null, recordReviewHistory(record)].filter(Boolean);
+  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton) : null, verificationHistory(record), recordReviewHistory(record)].filter(Boolean);
 }
 
 function refreshReviewedCandidate(record, changed, slot, refresh = render, acceptButton = null) {
@@ -1692,6 +1710,82 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
       status.textContent = error.message;
     } finally { lock(false); }
   }
+  function testWorkflow(result, token) {
+    const panel = h("section", { class: "verification-test" });
+    const details = h("details", {}, h("summary", {}, "Original assessment"), assessmentSummary(result));
+    const again = action("Ask again", () => followUp(true));
+    const send = (step, approval) => projectApi(path + "/test/" + step, {
+      body: approval ? { token, approval } : { token },
+    }, digest);
+    const labels = { generate: "Drafting a verification test…", run: "Running the test in a temporary checkout…",
+      commit: "Creating the test commit…", push: "Pushing the test branch to origin…" };
+    async function proceed(step, approval) {
+      lock(true);
+      try {
+        if (step === "generate") {
+          status.textContent = "Preparing the test request…";
+          const request = await send("preview");
+          if (!originalProject()) { return; }
+          const approved = await confirmCheck({ ...request, cwd: "A new empty temporary folder", expand: true },
+            "The provider receives the displayed claim, review and committed excerpts. This request only drafts files.");
+          if (!approved || !originalProject()) { status.textContent = "Request cancelled."; return; }
+          approval = request.approval;
+        }
+        status.textContent = labels[step];
+        const response = await send(step, approval);
+        if (!originalProject()) { return; }
+        if (response.evidence) {
+          const earlier = record.verification_runs || [];
+          record.verification_runs = [response.evidence, ...earlier.filter(run => run.run_id !== response.evidence.run_id)];
+          if (!revision) { reviewed(record); }
+          else { options.reload?.(); }
+        }
+        status.textContent = "The memory status has not changed.";
+        const next = label => action(label, () => proceed(response.next_step, response.approval), "primary");
+        if (step === "generate") {
+          comparison.replaceChildren(panel, details);
+          panel.replaceChildren(h("h3", {}, response.diff ? "Review the verification test" : "No new test proposed"),
+            h("p", {}, inlineCode(response.reason)));
+          if (response.diff) {
+            panel.append(h("small", { class: "muted" }, "Base commit " + response.base),
+              h("pre", { class: "test-diff" }, response.diff),
+              h("div", { class: "actions" }, h("code", { class: "command" }, shellLine(response.command)),
+                copyButton("diff", response.diff)),
+              h("p", { class: "callout" }, "Review all code before you run it. The temporary checkout isolates Git changes. The test can access your files and network. MemConstruct saves the result locally."));
+            actions.replaceChildren(next("Run test and save result"), again);
+          } else { actions.replaceChildren(again); }
+          dialog.scrollTop = 0;
+        } else if (step === "run") {
+          const passed = response.outcome === "passed";
+          panel.append(h("section", { class: "result " + (passed ? "pass" : "fail") },
+            h("strong", {}, "Test " + response.outcome), h("pre", {}, response.output),
+            h("p", {}, passed ? "If the assertions cover the claim, use Verify to accept it with this evidence."
+              : "If an assertion contradicts the claim, revise or reject it. Setup errors and skipped tests leave the claim unverified.")));
+          if (passed) {
+            panel.append(facts([["New branch", response.branch], ["Commit message", response.message]]),
+              h("p", { class: "muted" }, "Only the displayed additions enter the new branch. This local commit uses a temporary index and does not run commit hooks."));
+            actions.replaceChildren(next("Create local commit"), copyButton("evidence", testEvidence(response.evidence)), again);
+          } else { actions.replaceChildren(again); }
+        } else if (step === "commit") {
+          panel.append(h("h3", {}, "Local test commit"), h("code", {}, response.commit),
+            ...(response.next_step ? [facts([["Push destination", h("code", {}, response.destination)], ["Branch", response.branch]])] : []),
+            h("p", {}, response.next_step ? "Push this branch to origin? This also publishes unpublished ancestor commits and their files."
+              : response.head_changed ? "The repository changed. The test commit remains on the local branch."
+              : "MemConstruct cannot show a single push destination for origin. The branch remains local."));
+          actions.replaceChildren(...(response.next_step ? [next("Push branch to origin")] : []),
+            copyButton("evidence", testEvidence(response.evidence)), again);
+        } else {
+          status.textContent = "Pushed " + response.branch + " to origin. The memory status has not changed.";
+          actions.replaceChildren(again);
+        }
+        if (step !== "generate") { status.scrollIntoView?.({ block: "nearest" }); }
+      } catch (error) {
+        status.textContent = error.message;
+        if (error.recover === "regenerate") { actions.replaceChildren(again); }
+      } finally { lock(false); }
+    }
+    return proceed("generate");
+  }
   function showResult(result, token) {
     const changed = !revision && reviewed(result.record);
     const choices = new Map();
@@ -1712,6 +1806,9 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     if (!revision && options.acceptRecommendation && canAcceptRecommendation(result.review)) {
       buttons.push(action("Accept recommendation", () => { dialog.close(); options.acceptRecommendation.click(); }, "primary"));
     }
+    if (result.review.needs_verification && result.includedRepository) {
+      buttons.push(action("Create verification test", () => testWorkflow(result, token), "primary"));
+    }
     buttons.push(action("Verify against repository", () => followUp(true)));
     if (changes) {
       buttons.push(action("Improve memory", () => {
@@ -1727,6 +1824,9 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     cancel.textContent = "Close";
     actions.replaceChildren(...buttons);
     const sections = [assessmentSummary(result), changes || h("p", { class: "muted" }, "No changes proposed.")];
+    if (result.review.needs_verification && !result.includedRepository) {
+      sections.push(h("p", { class: "muted" }, "Select Verify against repository to check existing coverage before creating a test."));
+    }
     if (previous) { sections.push(h("details", {}, h("summary", {}, "Previous assessment"), assessmentSummary(previous))); }
     comparison.replaceChildren(...sections);
     previous = result;

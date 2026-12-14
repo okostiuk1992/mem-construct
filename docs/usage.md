@@ -199,8 +199,9 @@ Confirm that the test covers the claim before you accept it. A separate branch d
 
 Select **Improve memory** to compare and edit proposed changes when available.
 Clear **Apply** beside each change you want to omit. Select **Apply selected changes** to update a candidate.
-For an active memory, select **Create revision candidate** to save a separate candidate.
+For an active memory, select **Create revision candidate** to save a separate candidate. The source stays active.
 Neither action executes a check or activates the candidate.
+The revision candidate identifies its source. Acceptance replaces the source only if its captured version remains active.
 
 Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
 **Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.
@@ -247,9 +248,6 @@ Select **Run suggested check** to check a candidate or active record with its su
 A successful run activates a candidate. For an active record, it preserves the existing proof and records the successful command.
 Select **Recheck** to run a previously successful command without changing the record's verification state.
 Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
-
-**Create revision candidate** creates a separate candidate and leaves the source active.
-The candidate identifies its source. Acceptance replaces the source only if its captured version remains active.
 
 Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
 

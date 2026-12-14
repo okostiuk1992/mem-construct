@@ -63,13 +63,18 @@ from mem_construct.agents.infrastructure.record_improvement import (
 from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
     prepare_record_review,
-    prepare_record_improvement,
+    prepare_assistance,
+    ASSISTANCE,
+    current_fields,
+    select_improvements,
     save_record_review,
 )
 from mem_construct.agents.infrastructure.judge import (
     EVIDENCE_MAX_CHARS,
     judge_command,
     run_record_judge,
+    run_record_advice,
+    GAP_FIELDS,
 )
 from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.application.store_evidence import (
@@ -1216,20 +1221,33 @@ class Handler(BaseHTTPRequestHandler):
     def preview_record_assistance(
         self, digest: str, memory: int, body: dict
     ) -> dict[str, object]:
-        mode = choice_value(body, "mode", ("review", "improve"))
+        mode = choice_value(body, "mode", tuple(ASSISTANCE))
         context = text_value(body, "additional_context", 8000) or ""
         if mode is None:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Choose review or improve.")
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Choose an assistance action.")
+        include_note = body.get("include_note", False)
+        if not isinstance(include_note, bool):
+            raise ValueError("Choose whether to include the note.")
         with self.server.open_store(digest, vectors=False) as store:
-            prepared = (
-                prepare_record_review(store, memory, context)
-                if mode == "review"
-                else prepare_record_improvement(store, memory, context)
+            prepared = prepare_assistance(
+                store,
+                memory,
+                mode,
+                context,
+                include_note,
+                text_value(body, "expected_note", NOTE_MAX_CHARS),
             )
             current = find_record(store, memory)
+            if (
+                current["record_version"] != prepared.record_version
+                or body.get("record_version", prepared.record_version)
+                != prepared.record_version
+            ):
+                raise RecordChangedError("The memory changed. Reload the details.")
             judge = judge_agent_setting()
         token = self.server.keep_record_preview(
             PendingRecordAssistance(
+                feedback={},
                 digest=digest,
                 memory=memory,
                 mode=mode,
@@ -1246,6 +1264,7 @@ class Handler(BaseHTTPRequestHandler):
             "memory": memory,
             "token": token,
             "mode": mode,
+            "prompt": prepared.prompt,
             **judge_preview(judge, prepared.prompt),
         }
 
@@ -1257,8 +1276,17 @@ class Handler(BaseHTTPRequestHandler):
         ) as pending:
             if pending["result"] is not None:
                 return pending["result"]
+            if pending["mode"] in ("compare", "verify"):
+                advice = run_record_advice(pending["judge"], pending["prepared"].prompt)
+                answer: dict[str, object] = {"advice": advice}
+                pending["result"] = answer
+                return answer
             if pending["mode"] == "review":
                 review = run_record_judge(pending["judge"], pending["prepared"].prompt)
+                if pending["current_record"]["status"] == "active":
+                    answer = {"review": review}
+                    pending["result"] = answer
+                    return answer
                 with self.server.open_store(digest, vectors=False) as store:
                     saved = save_record_review(
                         store,
@@ -1268,17 +1296,33 @@ class Handler(BaseHTTPRequestHandler):
                         record_snapshot=pending["prepared"].record_snapshot,
                     )
                     current = find_record(store, memory)
-                response: dict[str, object] = {"review": saved, "record": current}
+                response: dict[str, object] = {
+                    "review": saved
+                    if saved.get("retained_current")
+                    else {**review, **saved},
+                    "record": current,
+                }
                 pending["result"] = response
                 pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
                 return response
             if pending["proposal"] is None:
-                pending["proposal"] = run_record_improvement(
+                reply = run_record_improvement(
                     pending["judge"], pending["prepared"].prompt
                 )
+                pending["feedback"] = {
+                    key: str(value) for key, value in reply.items() if key in GAP_FIELDS
+                }
+                pending["proposal"] = {
+                    "text": reply["text"],
+                    "evidence": reply["evidence"],
+                    "example": reply["example"],
+                    "check": reply["check"],
+                }
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return {
                 "proposal": pending["proposal"],
+                "feedback": pending["feedback"],
+                "original": current_fields(pending["current_record"]),
                 "current_record": pending["current_record"],
                 "record_version": pending["prepared"].record_version,
             }
@@ -1301,17 +1345,22 @@ class Handler(BaseHTTPRequestHandler):
                     HTTPStatus.CONFLICT,
                     "Generate and compare improvements before applying them.",
                 )
+            proposal = select_improvements(
+                pending["current_record"],
+                pending["proposal"],
+                body.get("fields", list(pending["proposal"])),
+            )
             with self.server.open_store(digest, vectors=False) as store:
                 if pending["current_record"]["status"] == "active":
                     current = store.create_record_revision(
                         memory,
-                        pending["proposal"],
+                        proposal,
                         expected_version=pending["prepared"].record_version,
                     )
                 else:
                     current = store.apply_record_improvement(
                         memory,
-                        pending["proposal"],
+                        proposal,
                         expected_version=pending["prepared"].record_version,
                     )
             response: dict[str, object] = {"record": current}

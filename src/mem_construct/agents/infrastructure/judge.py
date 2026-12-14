@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
@@ -30,14 +30,20 @@ CLAUDE_SYSTEM_PROMPT = (
     "Follow the instructions in that message, and answer with the requested JSON."
 )
 
+GAP_FIELDS = ("missing_evidence", "questions")
+GAP_SCHEMA = {key: {"type": "string"} for key in GAP_FIELDS}
+GAP_INSTRUCTIONS = """List missing evidence in missing_evidence. Put unresolved questions in questions.
+Use an empty string for each section with no findings. Keep each section under 4000 characters."""
+
 REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
+        **GAP_SCHEMA,
         "decision": {"type": "string", "enum": ["accept", "reject"]},
         "reason": {"type": "string"},
         "evidence": {"type": "string"},
     },
-    "required": ["decision", "reason", "evidence"],
+    "required": ["decision", "reason", "evidence", *GAP_FIELDS],
     "additionalProperties": False,
 }
 
@@ -65,10 +71,16 @@ Evidence omission is not proof that a check failed. Explain any remaining uncert
 Answer reject when the evidence does not show the claim, the claim contradicts the evidence, or the claim describes only a routine edit.
 In reason, write one sentence that names what decides accept or reject, and why.
 For example: Reject, because the evidence shows one passing run but not that the claim stays true after this task.
+{GAP_INSTRUCTIONS}
 In evidence, write one to three sentences. Name the commands, results, or files that support the decision."""
 
 
-class JudgeReview(TypedDict):
+class ReviewGaps(TypedDict):
+    missing_evidence: NotRequired[str]
+    questions: NotRequired[str]
+
+
+class JudgeReview(ReviewGaps):
     accept: bool
     # What decides accept or reject.
     reason: str
@@ -275,9 +287,50 @@ def reply_reason(reply: dict) -> str:
     return clip(reason.strip(), REASON_MAX_CHARS)
 
 
+def extract_gaps(reply: dict[str, Any]) -> ReviewGaps:
+    """Separate optional review details from older reply formats."""
+    if not any(key in reply for key in GAP_FIELDS):
+        return {}
+    if not all(
+        isinstance(reply.get(k), str) and len(reply[k]) <= EVIDENCE_MAX_CHARS
+        for k in GAP_FIELDS
+    ):
+        raise RuntimeError("Return missing evidence and questions as short text.")
+    return ReviewGaps(
+        missing_evidence=reply.pop("missing_evidence").strip(),
+        questions=reply.pop("questions").strip(),
+    )
+
+
+class RecordAdvice(ReviewGaps):
+    recommendation: str
+
+
+def run_record_advice(judge: JudgeAgent, prompt: str) -> RecordAdvice:
+    schema = {
+        "type": "object",
+        "properties": {"recommendation": {"type": "string"}, **GAP_SCHEMA},
+        "required": ["recommendation", *GAP_FIELDS],
+        "additionalProperties": False,
+    }
+    reply = load_reply(run_agent(judge, prompt, schema))
+    if not isinstance(reply, dict) or set(reply) != {"recommendation", *GAP_FIELDS}:
+        raise RuntimeError("Return a recommendation, missing evidence and questions.")
+    gaps = extract_gaps(reply)
+    advice = reply["recommendation"]
+    if (
+        not isinstance(advice, str)
+        or not advice.strip()
+        or len(advice) > EVIDENCE_MAX_CHARS
+    ):
+        raise RuntimeError("Return a short recommendation.")
+    return RecordAdvice(recommendation=advice.strip(), **gaps)
+
+
 def parse_review(text: str) -> JudgeReview:
     """Validate the final message of the judge of a record."""
     reply = load_reply(text)
+    gaps: ReviewGaps = extract_gaps(reply) if isinstance(reply, dict) else {}
     if (
         not isinstance(reply, dict)
         or set(reply) != {"decision", "reason", "evidence"}
@@ -290,7 +343,7 @@ def parse_review(text: str) -> JudgeReview:
     if len(evidence) > EVIDENCE_MAX_CHARS:
         raise RuntimeError("The record review evidence exceeds the supported size.")
     return JudgeReview(
-        accept=reply["decision"] == "accept", reason=reason, evidence=evidence
+        accept=reply["decision"] == "accept", reason=reason, evidence=evidence, **gaps
     )
 
 

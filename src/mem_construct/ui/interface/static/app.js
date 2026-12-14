@@ -81,6 +81,7 @@ async function api(path, options = {}) {
   }
   if (!response.ok) {
     const error = new Error(data && data.error ? data.error : `The server sent status ${response.status}.`);
+    error.status = response.status;
     error.code = data?.code;
     error.recover = data?.recover;
     throw error;
@@ -418,6 +419,14 @@ function checkResult(result) {
 function confirmCheck(preview, effect) {
   const dialog = $("#check-dialog");
   if (dialog.open || dialog.onclose) { throw new Error("Finish the open confirmation first, then try again."); }
+  const prompt = $("#check-prompt");
+  if (prompt) {
+    $("#check-title").textContent = preview.prompt ? "Send this request to " + preview.agent + "?" : "Run this command?";
+    $("#check-run").textContent = preview.prompt ? "Send request" : "Run the command";
+    prompt.hidden = !preview.prompt;
+    prompt.open = false;
+    $("pre", prompt).textContent = preview.prompt || "";
+  }
   $("#check-cwd").textContent = preview.cwd;
   $("#check-copy").replaceChildren(copyButton("command", shellLine(preview.command)));
   $("#check-args").replaceChildren(...preview.command.map((part) => h("li", {}, h("code", {}, part))));
@@ -427,6 +436,7 @@ function confirmCheck(preview, effect) {
   return new Promise((resolve) => {
     dialog.returnValue = "cancel";
     dialog.onclose = () => {
+      if (prompt) { $("pre", prompt).textContent = ""; }
       $("#check-run").onclick = null;
       $("#check-cancel").onclick = null;
       dialog.onclose = null;
@@ -1493,7 +1503,7 @@ function proposalFieldValue(key, value) {
   return h("p", { class: "proposal-text" }, value);
 }
 
-function proposalComparison(current, proposed, fields, labels = ["Current", "Proposed"]) {
+function proposalComparison(current, proposed, fields, labels = ["Current", "Proposed"], choices = null) {
   const changed = [];
   const unchanged = [];
   for (const [key, label] of fields) {
@@ -1503,8 +1513,15 @@ function proposalComparison(current, proposed, fields, labels = ["Current", "Pro
       unchanged.push([label, proposalFieldValue(key, after)]);
       continue;
     }
+    let control = tag("changed", "candidate");
+    if (choices) {
+      const box = h("input", { type: "checkbox", "aria-label": "Apply " + label });
+      box.checked = true;
+      choices.set(key, box);
+      control = h("label", { class: "assist-choice" }, box, "Apply");
+    }
     changed.push(h("section", { class: "proposal-field" },
-      h("div", { class: "card-head" }, h("h3", {}, label), tag("changed", "candidate")),
+      h("div", { class: "card-head" }, h("h3", {}, label), control),
       h("div", { class: "proposal-values" },
         h("div", {}, h("strong", {}, labels[0]), proposalFieldValue(key, before)),
         h("div", { class: "proposal-new" }, h("strong", {}, labels[1]), proposalFieldValue(key, after)))));
@@ -1514,26 +1531,43 @@ function proposalComparison(current, proposed, fields, labels = ["Current", "Pro
     unchanged.length ? h("details", {}, h("summary", {}, `Unchanged fields (${unchanged.length})`), facts(unchanged)) : null) };
 }
 
+function assistanceGaps(result) {
+  return [["missing_evidence", "Missing evidence"], ["questions", "Open questions"]]
+    .filter(([key]) => result?.[key])
+    .map(([key, title]) => h("section", { class: "card-body" }, h("h3", {}, title),
+      h("p", { class: "proposal-text" }, result[key])));
+}
+
 function recordAssistanceDialog(record, reviewed, options = {}) {
   const digest = state.digest;
   let judge = state.judge;
   const path = `records/${record.id}/assistance`;
-  const revision = options.revision === true;
+  const revision = record.status === "active";
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 4 });
   context.input.maxLength = 8000;
-  const mode = h("select", {}, h("option", { value: "review", disabled: revision }, "Review again"), h("option", { value: "improve" }, revision ? "Propose revision" : "Propose improvements"));
-  if (revision) { mode.value = "improve"; }
+  const choices = new Map();
+  const include = h("input", { type: "checkbox" });
+  const actions = [
+    ["review", "Review", revision ? "Check whether the evidence still supports this memory. The result is advisory." : "Check the evidence and save a recommendation. You decide whether to accept it."],
+    ["improve", "Improve", revision ? "Choose which changes to include in a revision candidate. The original stays active." : "Choose changes to the claim, evidence, example or check. The memory stays in review."],
+    ["compare", "Compare", "Compare similar active memories and suggest how to resolve differences. No memories will change."],
+    ["verify", "Suggest verification", "Suggest a test or manual procedure with expected results. No commands will run."],
+  ];
+  const mode = h("select", {}, actions.map(([value, name]) => h("option", { value }, name)));
+  const hint = h("p", { class: "muted" });
+  mode.onchange = () => { hint.textContent = actions.find(([key]) => key === mode.value)?.[2] || ""; };
+  mode.onchange();
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const submit = h("button", { type: "button", class: "primary" }, revision ? "Generate revision" : `Ask ${judge}`);
+  const submit = h("button", { type: "button", class: "primary" }, `Ask ${judge}`);
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, revision ? `Propose a revision of memory #${record.id}` : `Ask ${judge} about memory #${record.id}`),
-      h("p", {}, revision
-        ? "Apply creates a separate revision candidate. The active memory stays unchanged until you accept the revision."
-        : `Request another recommendation or propose changes to the claim, evidence, example, and check. ${judge} does not verify or activate the candidate.`),
-      h("label", {}, h("span", {}, "Request"), mode), context.label, comparison, status,
-      h("div", { class: "actions" }, cancel, submit)));
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, `Ask ${judge} about memory #${record.id}`),
+      h("p", { class: "candidate-text" }, record.text),
+      h("label", {}, h("span", {}, "Request"), mode), hint, context.label,
+      record.user_note ? h("div", {}, h("label", { class: "assist-choice" }, include, "Include my note"),
+        h("p", { class: "muted candidate-text" }, record.user_note)) : null,
+      comparison, status, h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
   let token = null;
   let generated = false;
@@ -1542,6 +1576,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const resetProposal = () => {
     token = null;
     generated = false;
+    choices.clear();
+    include.disabled = false;
     context.input.disabled = false;
     mode.disabled = false;
     submit.textContent = "Generate again";
@@ -1570,15 +1606,20 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     try {
       if (!generated) {
         if (!token) {
-          const preview = await projectApi(`${path}/preview`, { body: { mode: mode.value, additional_context: context.input.value } }, digest);
+          mode.disabled = context.input.disabled = include.disabled = true;
+          const preview = await projectApi(`${path}/preview`, { body: {
+            mode: mode.value, additional_context: context.input.value,
+            include_note: Boolean(include.checked), record_version: record.record_version,
+            expected_note: include.checked ? record.user_note : undefined,
+          } }, digest);
           if (!onOriginalProject()) { return; }
           judge = preview.agent;
-          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters of memory and task evidence, including similar active claims when available, plus your context. `
+          const effect = `Your ${judge} provider receives ${preview.prompt_chars} characters. Review the exact request below before sending it. `
             + `This can include sensitive data. ${judge} runs read-only in an empty temporary folder. `
             + (preview.mode === "improve" ? revision
               ? "Proposed changes wait for comparison and Apply. Apply creates a separate candidate; the active memory stays unchanged. No suggested check runs."
               : "Proposed changes wait for comparison and Apply. No suggested check runs, and the memory remains a candidate."
-              : `${judge} saves a recommendation. It does not accept, reject, or verify the candidate.`);
+              : preview.mode === "review" && !revision ? "Only the recommendation will be saved." : "This advice will not change any memory.");
           const confirmed = await confirmCheck({ ...preview, cwd: "A new empty temporary folder" }, effect);
           if (!onOriginalProject()) { return; }
           if (!confirmed) {
@@ -1586,15 +1627,23 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
             return;
           }
           token = preview.token;
-          context.input.disabled = true;
-          mode.disabled = true;
         }
         status.textContent = `${judge} is reading the supplied evidence. This can take a few minutes.`;
         const result = await projectApi(`${path}/generate`, { body: { token } }, digest);
         if (!onOriginalProject()) { return; }
-        if (mode.value === "review") {
+        if (result.advice || (revision && mode.value === "review")) {
+          const reply = result.advice || result.review;
+          const title = result.advice ? (mode.value === "compare" ? "Comparison" : "Suggested verification")
+            : reply.accept ? "Supported by the evidence" : "Review recommended";
+          comparison.replaceChildren(h("h3", {}, title), h("p", { class: "proposal-text" },
+            reply.recommendation || [reply.reason, reply.evidence].join("\n")), ...assistanceGaps(reply));
+          complete = true;
+          cancel.hidden = true;
+          submit.textContent = "Close";
+          status.textContent = "No memory changed.";
+        } else if (mode.value === "review") {
           const candidateChanged = reviewed(result.record);
-          comparison.replaceChildren(proposedReview(result.review));
+          comparison.replaceChildren(proposedReview(result.review), ...assistanceGaps(result.review));
           complete = true;
           cancel.hidden = true;
           submit.textContent = "Close";
@@ -1605,10 +1654,10 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
               ? "The candidate changed during review. Its content and verification form were reloaded. Close this dialog and verify the new version."
               : "The recommendation is saved. The candidate stays inactive until you accept it.";
         } else {
-          const difference = proposalComparison({ text: result.current_record.text, evidence: result.current_record.evidence,
+          const difference = proposalComparison(result.original || { text: result.current_record.text, evidence: result.current_record.evidence,
             example: result.current_record.proposed_example, check: result.current_record.proposed_check }, result.proposal,
-            [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]]);
-          comparison.replaceChildren(difference.node);
+            [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]], undefined, choices);
+          comparison.replaceChildren(difference.node, ...assistanceGaps(result.feedback));
           if (difference.changed) {
             generated = true;
             submit.textContent = revision ? "Create revision candidate" : "Apply improvements";
@@ -1621,7 +1670,10 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
           }
         }
       } else {
-        const result = await projectApi(`${path}/apply`, { body: { token } }, digest);
+        const fields = [...choices].filter(([, box]) => box.checked).map(([key]) => key);
+        if (!fields.length) { throw new Error("Select at least one change."); }
+        for (const box of choices.values()) { box.disabled = true; }
+        const result = await projectApi(`${path}/apply`, { body: { token, fields } }, digest);
         if (!onOriginalProject()) { return; }
         complete = true;
         cancel.hidden = true;
@@ -1634,6 +1686,9 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
         refreshChrome();
       }
     } catch (error) {
+      if (error.status === 400) {
+        for (const box of choices.values()) { box.disabled = false; }
+      }
       if (error.recover === "regenerate") {
         resetProposal();
         comparison.replaceChildren();
@@ -1642,6 +1697,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
         status.textContent = error.message;
       }
     } finally {
+      if (!token) { mode.disabled = context.input.disabled = include.disabled = false; }
       busy = false;
       cancel.disabled = false;
       submit.disabled = false;
@@ -1649,7 +1705,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   };
   document.body.append(dialog);
   dialog.showModal();
-  context.input.focus();
+  mode.focus();
 }
 
 function reviewOwnsFocus(container) {
@@ -2686,9 +2742,6 @@ function recordDetail(record, reload, onDomainsSaved) {
       }
     }));
   }
-  if (record.status === "active") {
-    actions.append(button("Propose revision", "", () => recordAssistanceDialog(record, () => false, { revision: true, reload })));
-  }
 
   return h("div", { class: "detail-content" },
     facts([
@@ -2703,11 +2756,13 @@ function recordDetail(record, reload, onDomainsSaved) {
     ]),
     verificationEvidence(record),
     record.status === "active" && !record.saved_check && !record.proposed_check
-      ? h("p", { class: "muted" }, "No saved check. Use More actions → Propose revision to provide a test command and its observed result.") : null,
+      ? h("p", { class: "muted" }, "No saved check. Choose Suggest verification to find a suitable test.") : null,
     record.status === "active" ? relatedClaims(record) : comparisons(record),
     canVerify && !checkPassed ? recallNote(record) : null,
     notes,
     h("div", { class: "actions inspector-actions" },
+      canVerify && !checkPassed ? button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
+        updated => refreshReviewedCandidate(record, updated, notes, reload, acceptRecommendation), { reload })) : null,
       button("Copy as Markdown", "", async () => {
         await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
         say("Memory copied.");

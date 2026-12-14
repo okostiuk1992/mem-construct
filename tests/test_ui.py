@@ -2014,7 +2014,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.api(
                 "POST", f"records/{source}/assistance/preview", {"mode": "review"}
             ).status,
-            400,
+            200,
         )
         body = self.record_assistance_preview(source, "improve")
         with patch(
@@ -2878,16 +2878,39 @@ const unchanged = {...proposal, text: current.text};
 
   context.recordAssistanceDialog({id: 42, status: "active", record_version: "old"}, () => false, {revision: true, reload() {}});
   const revisionMode = find("select");
-  const revisionSubmit = find("button", "Generate revision");
-  assert.equal(revisionMode.value, "improve");
-  assert.equal(revisionMode.children[0].attrs.disabled, true);
-  answers = [{token: "revision", mode: "improve", prompt_chars: 10}, {current_record: current, proposal}];
+  const revisionSubmit = find("button", "Ask Codex");
+  assert.equal(revisionMode.value, "review");
+  assert.equal(revisionMode.children.length, 4);
+  revisionMode.value = "improve";
+  answers = [{token: "revision", mode: "improve", prompt_chars: 10}, {original: {text: current.text, evidence: current.evidence},
+    proposal: {...proposal, evidence: "Extra evidence"}, feedback: {missing_evidence:"No test", questions:"Which date?"}}];
   await revisionSubmit.onclick();
   assert.equal(revisionSubmit.textContent, "Create revision candidate");
+  assert.ok(find("h3", "Missing evidence"));
+  assert.ok(find("h3", "Open questions"));
+  const boxes = walk(context.dialog).filter(node => node.attrs["aria-label"]?.startsWith("Apply "));
+  assert.equal(boxes.length, 2);
+  boxes[1].checked = false;
   answers = [{record: {id: 43, status: "candidate", revision_of: 42}}];
   await revisionSubmit.onclick();
+  assert.equal(requests.at(-1).body.fields.join(","), "text");
   assert.equal(revisionSubmit.textContent, "Review revision candidate");
   assert.match(text(context.dialog), /original remains active/);
+
+  for (const action of ["compare", "verify"]) {
+    context.recordAssistanceDialog({id:42, status:"active", user_note:"My hint"}, () => false);
+    find("select").value = action;
+    const include = find("input");
+    assert.ok(!include.checked);
+    include.checked = action === "verify";
+    answers = [{token:action,mode:action,agent:"Codex"}, {advice:{recommendation:"Read the test.",questions:"When?"}}];
+    await find("button","Ask Codex").onclick();
+    assert.equal(requests.at(-2).body.include_note, include.checked);
+    assert.equal(requests.at(-2).body.expected_note, include.checked ? "My hint" : undefined);
+    assert.match(text(context.dialog), /Read the test/);
+    assert.ok(find("button","Close"));
+    assert.equal(find("button","Apply improvements"),undefined);
+  }
 
   const diff = context.proposalComparison({text: "Old", evidence: "Same"}, {text: "New", evidence: "Same"}, [["text", "Claim"], ["evidence", "Evidence"]]);
   assert.equal(diff.changed, 1);
@@ -2966,6 +2989,124 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             "example": "10.005 becomes 10.00.",
             "check": self.marking(),
         }
+
+    def test_assistance_preview_and_read_only_actions(self) -> None:
+        mid = self.candidate("Refunds expire after 30 days.")
+        self.record("Refunds expire after 60 days.", "r")
+        path = f"records/{mid}/assistance/"
+        version = self.s.inspect(mid)["record_version"]
+        note = "Local hint from reviewer."
+        self.s.save_recall_note(mid, note, "", version)
+        advice = {
+            "recommendation": "Compare both deadlines.",
+            "missing_evidence": "Contract.",
+            "questions": "Which policy applies?",
+        }
+        for invalid in ("true", 1, None):
+            self.assertEqual(
+                self.api(
+                    "POST",
+                    path + "preview",
+                    {"mode": "compare", "include_note": invalid},
+                ).status,
+                400,
+            )
+        stale = {"mode": "review", "include_note": True, "expected_note": "An old note"}
+        self.assertEqual(self.api("POST", path + "preview", stale).status, 400)
+        for status in ("candidate", "active"):
+            if status == "active":
+                self.s.edit(mid, "verify", "Checked.")
+                self.s.save_check(mid, ["make", "test-refund"])
+            original = self.s.inspect(mid)
+            for mode in ("compare", "verify"):
+                with self.subTest(status=status, mode=mode):
+                    request = {"mode": mode}
+                    if mode == "verify":
+                        request["include_note"] = True
+                    preview = self.api("POST", path + "preview", request).json()
+                    prompt = preview["prompt"]
+                    self.assertEqual(note in prompt, mode == "verify")
+                    self.assertIn("60 days", prompt)
+                    self.assertEqual("test-refund" in prompt, status == "active")
+                    token = {"token": preview["token"]}
+                    with patch(
+                        "mem_construct.agents.infrastructure.judge.run_agent",
+                        return_value=json.dumps(advice),
+                    ) as model:
+                        result = self.api("POST", path + "generate", token)
+                        self.assertEqual(result.json(), {"advice": advice})
+                        self.assertEqual(
+                            self.api("POST", path + "generate", token).json(),
+                            result.json(),
+                        )
+                        model.assert_called_once()
+                        self.assertEqual(model.call_args.args[1], prompt)
+                    self.assertEqual(
+                        self.api("POST", path + "apply", token).status, 409
+                    )
+                    self.assertEqual(self.s.inspect(mid), original)
+        before = self.s.record_review_history(mid)
+        token = self.record_assistance_preview(mid, "review")
+        review = {
+            "decision": "reject",
+            "reason": "Ambiguous.",
+            "evidence": "Policy.",
+            "missing_evidence": "Contract.",
+            "questions": "When?",
+        }
+        with patch(
+            "mem_construct.agents.infrastructure.judge.run_agent",
+            return_value=json.dumps(review),
+        ):
+            result = self.api("POST", path + "generate", token).json()
+        self.assertEqual(result["review"]["questions"], "When?")
+        self.assertEqual(self.s.record_review_history(mid), before)
+        self.assertEqual(self.s.inspect(mid), original)
+
+    def test_apply_only_selected_fields_on_candidates_and_revisions(self) -> None:
+        mid = self.candidate(example="Original example.", check=PASS)
+        path = f"records/{mid}/assistance/"
+        for status in ("candidate", "active"):
+            if status == "active":
+                self.s.edit(mid, "verify", "Reviewed.", example="Verified example.")
+                self.s.save_check(mid, ["make", "test-refund"])
+            original = self.s.inspect(mid)
+            token = self.record_assistance_preview(mid)
+            reply = {
+                **self.record_improvement(),
+                "missing_evidence": "More cases.",
+                "questions": "Which currency?",
+            }
+            with patch(
+                "mem_construct.agents.infrastructure.record_improvement.run_agent",
+                return_value=json.dumps(reply),
+            ):
+                generated = self.api("POST", path + "generate", token).json()
+            self.assertEqual(generated["feedback"]["questions"], "Which currency?")
+            for invalid in ([], ["id"], "text", [True]):
+                self.assertEqual(
+                    self.api(
+                        "POST", path + "apply", {**token, "fields": invalid}
+                    ).status,
+                    400,
+                )
+            field = "text" if status == "candidate" else "evidence"
+            applied = self.api(
+                "POST", path + "apply", {**token, "fields": [field]}
+            ).json()["record"]
+            self.assertEqual(applied[field], reply[field])
+            self.assertEqual(applied["status"], "candidate")
+            self.assertEqual(
+                applied["proposed_example"], generated["original"]["example"]
+            )
+            self.assertEqual(applied["proposed_check"], generated["original"]["check"])
+            self.assertFalse(self.marker.exists())
+            if status == "active":
+                self.assertEqual(self.s.inspect(mid), original)
+                self.assertEqual(applied["revision_of"], mid)
+                self.assertEqual(applied["proposed_check"], ["make", "test-refund"])
+            else:
+                self.assertEqual(applied["evidence"], original["evidence"])
 
     def test_record_improvement_waits_for_apply_and_stays_candidate(self):
         memory = self.candidate()
@@ -3084,6 +3225,27 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(result.status, 200, result.body)
         self.assertTrue(result.json()["review"]["stale"])
         self.assertEqual(result.json()["record"]["status"], "candidate")
+
+    def test_late_review_does_not_mix_old_questions_with_a_new_decision(self) -> None:
+        memory = self.candidate()
+        body = self.record_assistance_preview(memory, "review")
+        self.s.edit(memory, "scope", scopes=["s"])
+        self.s.propose_review(memory, True, "Confirmed the new scope.")
+        late = {
+            "accept": False,
+            "reason": "The original scope was unclear.",
+            "evidence": "Unknown scope.",
+            "missing_evidence": "Domain owner.",
+            "questions": "Which domain?",
+        }
+        with patch(
+            "mem_construct.ui.interface.handler.run_record_judge", return_value=late
+        ):
+            response = self.api("POST", f"records/{memory}/assistance/generate", body)
+        review = response.json()["review"]
+        self.assertTrue(review["retained_current"])
+        self.assertNotIn("questions", review)
+        self.assertNotIn("missing_evidence", review)
 
     def test_record_generation_retry_and_full_review_window(self):
         memory = self.candidate()

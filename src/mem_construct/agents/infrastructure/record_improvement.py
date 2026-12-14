@@ -4,6 +4,11 @@ import json
 
 from mem_construct.agents.infrastructure.judge import (
     ACCEPTED_RECOMMENDATION_NOTE,
+    GAP_SCHEMA,
+    GAP_FIELDS,
+    GAP_INSTRUCTIONS,
+    ReviewGaps,
+    extract_gaps,
     run_agent,
 )
 from mem_construct.memory.domain.records import (
@@ -21,6 +26,7 @@ from mem_construct.workspace.infrastructure.settings import JudgeAgent
 IMPROVEMENT_SCHEMA = {
     "type": "object",
     "properties": {
+        **GAP_SCHEMA,
         "text": {"type": "string", "minLength": 1, "maxLength": TEXT_MAX_CHARS},
         "evidence": {"type": "string", "minLength": 1, "maxLength": EVIDENCE_MAX_CHARS},
         "example": {
@@ -45,7 +51,7 @@ IMPROVEMENT_SCHEMA = {
             ]
         },
     },
-    "required": ["text", "evidence", "example", "check"],
+    "required": ["text", "evidence", "example", "check", *GAP_FIELDS],
     "additionalProperties": False,
 }
 
@@ -68,6 +74,7 @@ Give a concrete input and expected result as example when supported; otherwise u
 Give a claim-specific command argument list as check only when the supplied evidence supports that command; otherwise use null.
 A proposed check is not an executed check. Do not describe it as passed without execution evidence.
 If the claim is unsupported, state that in evidence and do not invent support.
+{GAP_INSTRUCTIONS}
 Return text (at most 2000 characters), evidence (at most 4000), example (at most 320 or null), and check.
 The user will compare and apply the proposal. An existing candidate stays a candidate.
 For an active source, applying the proposal creates a separate revision candidate.
@@ -75,7 +82,11 @@ The active original remains unchanged until the user accepts the revision.
 Preserve relevant verified proof and examples as evidence. Do not claim that an existing check proves changed content without new validation."""
 
 
-def parse_record_improvement(text: str) -> RecordImprovement:
+class ImprovementReply(RecordImprovement, ReviewGaps):
+    """Keep feedback separate from the fields that the user can apply."""
+
+
+def parse_record_improvement(text: str) -> ImprovementReply:
     """Validate the complete model output against the candidate record contract."""
     try:
         reply = json.loads(text)
@@ -83,6 +94,7 @@ def parse_record_improvement(text: str) -> RecordImprovement:
         raise RuntimeError(
             "The record improvement generator did not answer with JSON."
         ) from None
+    gaps: ReviewGaps = extract_gaps(reply) if isinstance(reply, dict) else {}
     if not isinstance(reply, dict) or set(reply) != {
         "text",
         "evidence",
@@ -104,11 +116,11 @@ def parse_record_improvement(text: str) -> RecordImprovement:
         raise RuntimeError(
             f"The generated record improvement is invalid: {exc}"
         ) from exc
-    return RecordImprovement(
-        text=claim, evidence=evidence, example=example, check=check
+    return ImprovementReply(
+        text=claim, evidence=evidence, example=example, check=check, **gaps
     )
 
 
-def run_record_improvement(judge: JudgeAgent, prompt: str) -> RecordImprovement:
+def run_record_improvement(judge: JudgeAgent, prompt: str) -> ImprovementReply:
     """Generate one proposal without applying it or executing its proposed check."""
     return parse_record_improvement(run_agent(judge, prompt, IMPROVEMENT_SCHEMA))

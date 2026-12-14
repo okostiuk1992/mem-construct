@@ -373,6 +373,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .summary-dialog, .record-assistance-dialog { width: min(960px, calc(100vw - 32px)); max-width: 960px; }
 .proposal-comparison:empty { display: none; }
 .proposal-diff { display: grid; gap: 20px; }
+#check-prompt pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.record-assistance-dialog .assist-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.record-assistance-dialog .assist-choice input { width: auto; }
+.record-assistance-dialog .proposal-comparison { display: grid; gap: 14px; }
 .proposal-field { display: grid; gap: 10px; }
 .proposal-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .proposal-values > div { display: grid; align-content: start; gap: 8px; min-width: 0; padding: 12px; background: var(--paper); }

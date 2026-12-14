@@ -19,7 +19,11 @@ from mem_construct.agents.application.judge_record import (
 )
 from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
 from mem_construct.memory.application.checks import run_check
-from mem_construct.agents.infrastructure.judge import parse_review, run_record_judge
+from mem_construct.agents.infrastructure.judge import (
+    parse_review,
+    run_record_judge,
+    run_record_advice,
+)
 from mem_construct.agents.infrastructure.record_improvement import (
     parse_record_improvement,
     run_record_improvement,
@@ -47,6 +51,29 @@ class RecordGenerationTests(ProjectFixture):
         )
         self.codex.chmod(self.codex.stat().st_mode | stat.S_IXUSR)
         self.judge = JudgeAgent("codex", str(self.codex))
+
+    def test_advice_requires_text_and_keeps_model_tools_disabled(self) -> None:
+        advice = {
+            "recommendation": "Read the refund test.",
+            "missing_evidence": "",
+            "questions": "Which date?",
+        }
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(advice)}):
+            self.assertEqual(run_record_advice(self.judge, "Compare."), advice)
+        call = json.loads(self.log.read_text())
+        self.assertEqual(call["args"][call["args"].index("--sandbox") + 1], "read-only")
+        for invalid in (
+            {"questions": None},
+            {"missing_evidence": "x" * 4001},
+            {"recommendation": ""},
+            {"check": ["make"]},
+        ):
+            with patch(
+                "mem_construct.agents.infrastructure.judge.run_agent",
+                return_value=json.dumps({**advice, **invalid}),
+            ):
+                with self.assertRaises(RuntimeError):
+                    run_record_advice(self.judge, "Compare.")
 
     def test_improvement_generation_reads_latest_summary_and_changes_nothing(self):
         self.s.update_task_summary("new", SUMMARY)

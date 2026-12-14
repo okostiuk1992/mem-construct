@@ -267,11 +267,31 @@ class EvidenceStore(SummaryStore):
         ):
             raise ValueError(f"Record {memory} is not a candidate.")
         task = record["task"]
+        saved = self.db.execute(
+            "SELECT command,revision FROM checks WHERE memory=?", (memory,)
+        ).fetchone()
+        related = self.related_memories(memory, record["text"])
+        duplicate = self.read_possible_duplicate(memory)
+        if duplicate and not any(item["id"] == duplicate["id"] for item in related):
+            related.insert(
+                0,
+                {
+                    "id": duplicate["id"],
+                    "text": duplicate["text"],
+                    "relation": "similar",
+                },
+            )
         return {
+            "saved_check": {
+                "command": json.loads(saved["command"]),
+                "revision": saved["revision"],
+            }
+            if saved
+            else None,
             "record": record,
             "record_version": record["record_version"],
             "record_snapshot": _record_snapshot(record),
-            "related": self.related_memories(memory, record["text"]),
+            "related": related,
             "task_summary": self.task_summary(task) if task else None,
             "transcripts": self._task_transcripts(task),
             "start_head": self._task_start_head(task),

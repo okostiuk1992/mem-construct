@@ -127,10 +127,17 @@ The page keeps draft proof and examples for each project and memory version unti
 After a rejection, you have up to 12 seconds to select **Undo rejection**.
 You can also restore the candidate from **Archived**.
 
-On **To review**, select **Ask Codex** or **Ask Claude**, as the judge agent setting selects, to add optional context and choose **Review again** or **Propose improvements**.
-A recommendation never activates a memory. You decide whether to accept it. You can request another review after any recommendation.
+Select **Ask Codex** or **Ask Claude** on a candidate or active memory. The judge setting selects the provider.
 
-For improvements, compare the highlighted changes to the claim, evidence, example, and check.
+- **Review** saves a candidate recommendation. For active memories, the dialog shows advice without changing the saved review history.
+- **Improve** proposes changes to the claim, evidence, example, and check. Clear **Apply** beside each change you want to omit.
+- **Compare** explains possible duplicates, conflicts, and complementary rules among the supplied matches. Compare their conditions before deciding what to keep.
+- **Suggest verification** proposes a test or a manual procedure with expected results. It never runs a command.
+
+Add context if necessary. Select **Include my note** only if you want to send the local note with this request.
+Expand **Exact request to the model** before confirming. The request can include task transcripts, similar active claims, and saved checks.
+The dialog separates missing evidence from open questions. A recommendation never activates a memory.
+
 Expand **Unchanged fields** when you need the complete context.
 An identical proposal shows **No changes proposed** and offers no Apply action.
 Select **Apply improvements** to save the proposal, or **Cancel** to leave the content unchanged.
@@ -184,7 +191,7 @@ A successful run activates a candidate. For an active record, it preserves the e
 Select **Recheck** to run a previously successful command without changing the record's verification state.
 Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
 
-For an active record, select **Propose revision** and review the generated field changes.
+For an active record, choose **Improve** in the assistance dialog. Review the proposed changes before creating a revision candidate.
 **Create revision candidate** creates a separate candidate and leaves the source active.
 The candidate identifies its source. Acceptance replaces the source only if its captured version remains active.
 

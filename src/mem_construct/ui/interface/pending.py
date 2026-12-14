@@ -82,6 +82,7 @@ class PendingSummary(PendingProposal):
 
 
 class PendingRecordAssistance(PendingProposal):
+    feedback: dict[str, str]
     memory: int
     mode: str
     prepared: PreparedRecordReview

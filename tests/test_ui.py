@@ -2210,6 +2210,40 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         for path in ("tasks/judge", "tasks/judge-many"):
             self.assertEqual(self.api("POST", path, body).status, 404)
 
+    def test_task_commits_stop_at_the_recorded_review(self) -> None:
+        commit(self.root)
+        self.s.start("history", "Inspect billing.")
+        path = "tasks/commits?task=history"
+        self.assertEqual(self.api("GET", "tasks/commits").status, 400)
+        self.assertEqual(self.api("GET", path).json(), [])
+        for subject in ("Billing update", "Later unrelated work"):
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(self.root),
+                    "-c",
+                    "user.name=t",
+                    "-c",
+                    "user.email=t@example.com",
+                    "commit",
+                    "--allow-empty",
+                    "-qm",
+                    subject,
+                ],
+                check=True,
+            )
+            if subject == "Billing update":
+                with self.s.db:
+                    self.s.db.execute(
+                        "INSERT INTO change_reviews VALUES ('history','history','tree',1,?)",
+                        (self.s.head(),),
+                    )
+        result = self.api("GET", path).json()
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result[0].endswith(" Billing update"))
+        self.assertEqual(self.api("GET", "tasks/commits?task=new").json(), [])
+
     def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
         verified = self.record("Refunds round down.", "r")
         pending = self.s.submit(

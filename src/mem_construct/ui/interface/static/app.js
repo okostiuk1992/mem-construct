@@ -765,6 +765,7 @@ function canRepaint() {
   const active = document.activeElement;
   const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
+    && !$("#view .task-workspace :is(.task-review, .task-history):not([hidden])")
     && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
     && (state.view !== "domain-health" || !$("#view .domain-bar:not([hidden])"))
     && !$(`#view :is(.spinner, .results:not(:empty), ${SELECTED_ROWS})`)
@@ -1320,6 +1321,14 @@ function revisionComparison(record) {
   return box;
 }
 
+function reviewProgress(position, total, skipped) {
+  return [
+    h("strong", {}, `Candidate ${position + 1} of ${total}`),
+    skipped ? tag(`${skipped} skipped`) : null,
+    h("span", { class: "muted shortcuts" }, "Alt + V to verify · Alt + R to focus Reject · Alt + S to skip"),
+  ].filter(Boolean);
+}
+
 async function reviewView(linkedRecord) {
   const linkedHash = location.hash;
   let advancing = false;
@@ -1377,9 +1386,7 @@ async function reviewView(linkedRecord) {
     const skipped = candidates.length - waiting.length;
     content.replaceChildren();
     content.append(h("div", { class: "actions queue-progress" },
-      h("strong", {}, `Candidate ${candidates.indexOf(record) + 1} of ${candidates.length}`),
-      skipped ? tag(`${skipped} skipped in this session.`) : null,
-      h("span", { class: "muted" }, "Alt + V for proof · Alt + R to focus Reject · Alt + S to skip")));
+      reviewProgress(candidates.indexOf(record), candidates.length, skipped)));
     const card = candidateCard(record, () => {
       if (advanceInbox(linkedHash)) return;
       clearLink();
@@ -1649,22 +1656,42 @@ function reviewOwnsFocus(container) {
   return !active || active === document.body || container.contains(active);
 }
 
+// Mark the differing passage when two claims share a beginning or an ending.
+function comparedClaim(text, other) {
+  const words = text.split(/(\s+)/);
+  const match = other.split(/(\s+)/);
+  const limit = Math.min(words.length, match.length);
+  let from = 0;
+  let tail = 0;
+  while (from < limit && words[from] === match[from]) from++;
+  while (from + tail < limit && words.at(-tail - 1) === match.at(-tail - 1)) tail++;
+  if ((!from && !tail) || from + tail === words.length) return text;
+  let end = words.length - tail;
+  if (!words[from].trim()) from++;
+  if (end > from && !words[end - 1].trim()) end--;
+  if (end <= from) return text;
+  return [words.slice(0, from).join(""), h("mark", {}, words.slice(from, end).join("")), words.slice(end).join("")];
+}
+
 // Show the active memory that a candidate can repeat. Return null when there is none.
 function duplicateCallout(record) {
   const match = record.possible_duplicate;
   if (!match) { return null; }
-  return h("div", { class: "callout" },
-    h("p", {}, "Possible duplicate of ", recordReference(match.id),
-      ` (similarity ${match.similarity.toFixed(2)}). Compare them before you accept.`),
-    h("p", { class: "candidate-text" }, match.text));
+  return h("details", { class: "duplicate-review" },
+    h("summary", {}, `Possible duplicate of #${match.id}`, h("span", {}, "Compare memories")),
+    h("p", { class: "muted" }, `Similarity score: ${match.similarity.toFixed(2)}. Check the differences before accepting.`),
+    h("div", { class: "memory-comparison" },
+      h("div", {}, h("strong", {}, "Proposed"),
+        h("p", { class: "candidate-text" }, comparedClaim(record.text, match.text))),
+      h("div", {}, recordReference(match.id, `Active memory #${match.id}`),
+        h("p", { class: "candidate-text" }, comparedClaim(match.text, record.text)))));
 }
 
-function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim")) {
-  const inline = !skipCandidate;
+function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim"), inline = false) {
   const digest = state.digest;
   const results = h("div", { class: "results" });
   const rule = record.kind === "rule";
-  const example = textField(rule ? "Example (required)" : "Example", record.proposed_example, { multiline: true, rows: 4 });
+  const example = textField(rule ? "Example (required)" : "Example", record.proposed_example || "", { multiline: true, rows: 4 });
   example.input.required = rule;
   example.input.setSelectionRange(0, 0);
   const proof = textField("What did you verify?", "", { multiline: true, rows: 2 });
@@ -1682,7 +1709,8 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   const exampleValue = () => example.input.value.trim();
   const needExample = (message) => {
     if (!rule || exampleValue()) { return; }
-    example.input.focus();
+    setVerification(true);
+    focusField(example.input);
     throw new Error(message);
   };
 
@@ -1705,11 +1733,15 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         return result.verified ? result.record : null;
       });
       if (verifiedRecord) {
-        const moveFocus = !inline || reviewOwnsFocus(card);
+        if (inline) {
+          resolved(verifiedRecord);
+          return finish(`Memory #${record.id} passed its check and is active.`);
+        }
+        const moveFocus = reviewOwnsFocus(card);
         resolved(verifiedRecord);
         for (const button of buttons) { button.disabled = true; }
         notes.hidden = true;
-        const next = h("button", { type: "button", class: "primary", onclick: () => refresh() }, inline ? "Close review" : "Next candidate");
+        const next = h("button", { type: "button", class: "primary", onclick: () => refresh() }, "Next candidate");
         results.append(next);
         if (moveFocus) { next.focus(); }
       }
@@ -1741,7 +1773,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
     () => finish("Domains saved. The verification fields were reset."), "candidate");
   const reject = h("button", {
-    type: "button", "data-reject": !inline,
+    type: "button", "data-reject": "",
     class: "danger",
     onclick: (event) => act(event.currentTarget, async () => {
       const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } }, digest);
@@ -1761,13 +1793,12 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       statusTimer = setTimeout(() => { line.textContent = ""; }, 12000);
     }),
   }, "Reject");
-  const skip = skipCandidate ? h("button", {
-    type: "button",
-    class: "quiet",
-    "data-skip": "", onclick: skipCandidate,
-  }, "Skip") : null;
-  buttons.push(accept, saveDomains, reject);
-  if (skip) { buttons.push(skip); }
+  const skip = h("button", {
+    type: "button", class: "quiet", "data-skip": "", onclick: () => {
+      if (!state.actions) return skipCandidate();
+    },
+  }, "Skip");
+  buttons.push(accept, saveDomains, reject, skip);
   if (run) { buttons.push(run); }
 
   const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
@@ -1777,31 +1808,45 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       refreshReviewedCandidate(record, changed, notes, inline ? refresh : render, acceptRecommendation),
       inline ? { reload: refresh } : undefined),
   }, `Ask ${state.judge}`);
-  const proofFields = [
-    proof.label,
-    h("div", { class: "actions" }, accept),
-  ];
-  const heading = inline ? "h3" : "h2";
+  const sample = h("div", { class: "review-example" });
+  function focusField(input) {
+    input.focus();
+    input.scrollIntoView?.({ block: "center" });
+  }
+  const verify = h("button", { type: "button", class: run ? "" : "primary", "data-verify": "",
+    onclick: () => {
+      setVerification(true);
+      focusField((rule && !exampleValue() ? example : proof).input);
+    } }, "Verify…");
+  const fields = h("div", { class: "verification-fields" },
+    rule || record.proposed_example ? example.label
+      : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
+    proof.label);
+  const close = h("button", { type: "button", onclick: () => {
+    setVerification(false);
+    verify.focus();
+  } }, "Hide fields");
+  function setVerification(open) {
+    fields.hidden = accept.hidden = close.hidden = !open;
+    verify.hidden = open;
+    sample.hidden = open || !exampleValue();
+    if (!sample.hidden) sample.replaceChildren(h("strong", {}, "Example"), h("p", { class: "candidate-text" }, exampleValue()));
+  }
+  setVerification(Boolean(draft));
+  proof.input.setAttribute("data-proof", "");
+  buttons.push(verify, close, ask, acceptRecommendation);
   const card = h("article", { class: inline ? "candidate inline-candidate" : "card candidate" },
     h("div", { class: "candidate-content" },
       h("div", { class: "candidate-heading" },
-        h(heading, { id: inline ? null : "candidate-claim", tabindex: "-1" }, `Proposed memory #${record.id}`), tag(record.kind)),
+        h(inline ? "h3" : "h2", { id: "candidate-claim", tabindex: "-1" }, `Memory #${record.id}`), tag(record.kind)),
       record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
       h("p", { class: "candidate-text" }, record.text),
       duplicateCallout(record),
       record.revision_of ? revisionComparison(record) : null,
-      h("details", { open: true }, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
+      h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
-    h("div", { class: "decision" },
-      h(heading, {}, "Verify this memory"),
-      rule || record.proposed_example ? example.label
-        : h("details", {}, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
-      run ? h("div", { class: "actions" }, run) : null,
-      proofFields,
-      results,
-      h("div", { class: "review-actions" }, notes, h("div", { class: "actions" }, ask, skip, reject))),
-  );
-  if (!inline) { proof.input.setAttribute("data-proof", ""); }
+    h("div", { class: "decision" }, sample, notes, fields, results),
+    h("div", { class: "actions review-actions" }, run, verify, accept, close, ask, h("span", { class: "spacer" }), skip, reject));
   return card;
 }
 
@@ -2754,8 +2799,8 @@ async function tasksView(linkedTask) {
       select("Started", "days", [...dateRanges, ["unknown", "Date unknown"]]));
   }
   function taskMemories(task) {
-    if (openMemories?.task !== task) { openMemories = { task, section: producedMemories(task) }; }
-    return openMemories.section;
+    if (openMemories?.task !== task) { openMemories = { task, ...producedMemories(task) }; }
+    return openMemories;
   }
   // The dismissed tasks that you selected for permanent deletion.
   const selected = new Set();
@@ -3037,8 +3082,8 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     box ? h("td", { class: "task-select" }, box) : null,
     h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
-      task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
-      h("div", { class: "row-meta" }, h("code", { class: "muted" }, task.id.slice(0, 8)),
+      !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
+      h("div", { class: "row-meta" },
         h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
           " · ", counted(task.delivered?.length || 0, "memory delivered", "memories delivered")),
         detailButton("task", task.id, isOpen, toggle, label))),
@@ -3063,7 +3108,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
       isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload, taskMemories)) : null));
   }
-  return h("div", { class: "table-wrap" }, h("table", { class: "stack" },
+  return h("div", { class: "task-table" }, h("table", { class: "stack" },
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
@@ -3393,25 +3438,28 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
 }
 
 function taskDetail(task, reload, taskMemories = producedMemories) {
-  return h("div", { class: "detail-content" },
-    h("div", {}, copyButton("task ID", task.id)),
-    sessionSlot(task.id, true),
-    taskSummary(task),
-    summaryDraft(task, reload),
-    taskActions(task, reload),
-    taskMemories(task.id),
-    task.milestones?.length ? h("details", { class: "section-disclosure" },
-      h("summary", {}, `Milestones (${task.milestones.length})`), taskMilestones(task)) : null,
-    h("details", { class: "section-disclosure" }, h("summary", {}, "Task metadata"),
-      h("div", { class: "disclosure-body" }, facts([
-        ["ID", h("code", {}, task.id)],
-        ["Kind", task.kind],
-        task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
-        task.first_query ? ["First query", task.first_query] : null,
-        ["Lookups", task.lookups],
-        ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
-        task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
-      ]))),
+  const review = taskMemories(task.id);
+  const summary = h("section", { class: "task-overview", "aria-label": "Summary" },
+    summaryDraft(task, reload), taskSummary(task));
+  const history = taskHistory(task);
+  const panels = [summary, review.section, history.section];
+  const buttons = ["Summary", review.label, "History"].map((label, index) =>
+    h("button", { type: "button", onclick: () => select(index) }, label));
+  function select(index) {
+    review.tab = index;
+    panels.forEach((panel, i) => {
+      panel.hidden = i !== index;
+      buttons[i].setAttribute("aria-pressed", String(i === index));
+    });
+    if (index === 1) return review.start();
+    if (index === 2) return history.start();
+  }
+  select(review.tab);
+  return h("div", { class: "detail-content task-workspace" },
+    h("div", { class: "task-toolbar" },
+      h("div", { class: "task-tabs", role: "group", "aria-label": "Task details" }, buttons),
+      taskActions(task, reload)),
+    sessionSlot(task.id, true), panels,
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
       h("p", {}, "Check whether you can permanently delete this task and its stored history."),
       h("button", { type: "button", onclick: event => {
@@ -3420,51 +3468,43 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
       } }, "Review deletion…")) : null);
 }
 
-function producedMemories(task) {
-  const run = state.renderCount;
-  const heading = h("h2", {}, "Memories produced");
-  const body = h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, "Loading memories…"));
-  const section = h("section", { class: "section-disclosure", "aria-label": "Memories produced" }, heading, body);
-  const query = new URLSearchParams({ task });
-  projectApi(`tasks/produced?${query}`).then(records => {
-    if (run !== state.renderCount) { return; }
-    section.hidden = !records.length;
-    const updateHeading = () => {
-      const pending = records.filter(record => record.status === "candidate").length;
-      heading.textContent = pending ? `Proposed memories (${pending})` : `Memories produced (${records.length})`;
-    };
-    updateHeading();
-    const rows = new Map();
-    const disclosures = new Map();
-    const openNext = (after = -1) => {
-      const next = records.find((record, index) => index > after && record.status === "candidate")
-        || records.find(record => record.status === "candidate");
-      if (next) { disclosures.get(next.id).open = true; }
-    };
-    const resolved = (current) => {
-      updateHeading();
-      const source = records.find(record => record.id === current.revision_of);
-      if (current.status === "active" && source?.status === "active") {
-        source.status = "superseded";
-        rows.get(source.id).replaceChildren(...producedMemoryLink(source));
-      }
-      openNext(records.findIndex(record => record.id === current.id));
-    };
-    for (const record of records) {
-      if (record.status === "candidate") {
-        const details = h("details", {});
-        disclosures.set(record.id, details);
-        rows.set(record.id, h("li", {}, inlineCandidate(record, resolved, details)));
-      } else {
-        rows.set(record.id, h("li", {}, producedMemoryLink(record)));
-      }
+function taskHistory(task) {
+  const commits = h("div", { class: "task-commits" });
+  let loaded = false;
+  async function start() {
+    if (loaded) return;
+    loaded = true;
+    commits.replaceChildren(h("p", { role: "status" }, "Loading commits…"));
+    try {
+      const rows = await projectApi(`tasks/commits?${new URLSearchParams({ task: task.id })}`);
+      commits.replaceChildren(...(rows.length ? [
+        h("p", { class: "muted" }, "Recent commits between the task start and the last recorded review."),
+        h("ul", { class: "plain-list" }, rows.map(line => {
+          const space = line.indexOf(" ");
+          return h("li", {}, h("code", {}, line.slice(0, space)), " ", line.slice(space + 1));
+        })),
+      ] : [h("p", { class: "muted" }, "No recorded commit range is available.")]));
+    } catch (error) {
+      loaded = false;
+      commits.replaceChildren(h("p", { role: "alert" }, error.message), h("button", { onclick: start }, "Retry commits"));
     }
-    body.replaceChildren(h("ul", { class: "summary-list task-memories" }, [...rows.values()]));
-    openNext();
-  }).catch(error => {
-    body.replaceChildren(h("p", { role: "status" }, error.message));
-  });
-  return section;
+  }
+  const section = h("section", { class: "task-history task-reading", "aria-label": "History" },
+    h("h3", {}, "Validation"), validationItems(task.summary?.validation || []),
+    h("h3", {}, "Milestones"), task.milestones?.length ? taskMilestones(task) : h("p", { class: "muted" }, "No recorded milestones."),
+    h("h3", {}, "Commits"), commits,
+    h("details", { class: "section-disclosure" }, h("summary", {}, "Task metadata"),
+      h("div", { class: "disclosure-body" }, facts([
+        ["ID", h("span", { class: "actions" }, h("code", {}, task.id), copyButton("task ID", task.id))],
+        ["Covered turn", task.summary?.covered_turn ? h("code", {}, task.summary.covered_turn) : "Not recorded."],
+        ["Kind", task.kind],
+        task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
+        task.first_query ? ["First query", task.first_query] : null,
+        ["Lookups", task.lookups],
+        ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
+        task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
+      ]))));
+  return { section, start };
 }
 
 function producedMemoryLink(record) {
@@ -3472,51 +3512,136 @@ function producedMemoryLink(record) {
   return [recordReference(record.id), " ", tag(status, record.status), h("p", { class: "muted" }, record.preview)];
 }
 
-function inlineCandidate(record, resolved, details = h("details", {})) {
+function producedMemories(task) {
   const digest = state.digest;
-  const summary = h("summary", {}, `Review memory #${record.id}: ${record.preview}`);
-  const body = h("div", { class: "disclosure-body" });
-  details.append(summary, body);
-  const row = h("div", {}, details);
-  let loaded = false;
-  const update = (current) => {
-    record.status = current.status;
-    summary.textContent = `Memory #${record.id} ${record.status === "active" ? "verified" : "archived"}: ${record.preview}`;
-    resolved(current);
-    refreshChrome();
-  };
-  const showResolved = () => {
-    const moveFocus = reviewOwnsFocus(row);
-    const content = producedMemoryLink(record);
-    row.replaceChildren(...content);
-    if (moveFocus) { content[0].focus(); }
-  };
-  async function load() {
-    if (digest !== state.digest) { return; }
-    if (record.status !== "candidate") { showResolved(); return; }
-    if (loaded && reviewOwnsFocus(row)) { summary.focus(); }
-    loaded = true;
-    body.replaceChildren(h("p", { role: "status" }, "Loading memory…"));
-    try {
-      const current = await projectApi(`records/${record.id}/review`, undefined, digest);
-      if (digest !== state.digest) { return; }
-      record.preview = current.preview;
-      if (current.status !== "candidate") { update(current); showResolved(); return; }
-      summary.textContent = `Review memory #${record.id}: ${record.preview}`;
-      body.replaceChildren(candidateCard(current, null, update, load));
-    } catch (error) {
-      body.replaceChildren(h("p", { role: "status" }, error.message),
-        h("button", { type: "button", onclick: load }, "Retry loading memory"));
+  const label = h("span", {});
+  const proposal = h("span", { class: "proposal-prefix" }, "Proposed ");
+  const name = h("span", { class: "memory-tab-name" });
+  label.append(proposal, name);
+  name.textContent = "memories";
+  const section = h("section", { class: "task-review", "aria-label": "Task memories" });
+  const list = h("div", { class: "candidate-list", role: "group", "aria-label": "Choose a memory" });
+  const pane = h("div", { class: "candidate-pane" });
+  const progress = h("div", { class: "queue-progress actions", role: "status" });
+  const resolvedList = h("details", { class: "section-disclosure" });
+  const layout = h("div", { class: "task-queue" }, list, pane);
+  const skipped = new Set();
+  let records = [];
+  let selected = null;
+  let request = 0;
+  let started = false;
+  const pending = () => records.filter(item => item.status === "candidate");
+  function counts() {
+    const waiting = pending();
+    proposal.hidden = !waiting.length;
+    name.textContent = waiting.length ? `memories (${waiting.length})` : `Memories (${records.length})`;
+    const done = records.filter(item => item.status !== "candidate");
+    resolvedList.hidden = !done.length;
+    resolvedList.replaceChildren(h("summary", {}, `Reviewed memories (${done.length})`),
+      h("ul", { class: "plain-list" }, done.map(item => h("li", {}, producedMemoryLink(item)))));
+    if (!waiting.length) resolvedList.open = true;
+  }
+  function navigation() {
+    const waiting = pending();
+    const position = waiting.indexOf(selected);
+    progress.replaceChildren(...(position < 0 ? [] : reviewProgress(position, waiting.length, skipped.size)));
+    list.replaceChildren(...waiting.map(item => h("button", {
+      type: "button", "aria-pressed": String(item === selected), title: item.preview,
+      onclick: () => { if (!state.actions && item !== selected) return show(item, true); },
+    }, h("small", {}, `#${item.id}`, skipped.has(item.id) && " · Skipped"), h("span", {}, item.preview))));
+    list.hidden = !waiting.length;
+    const active = list.querySelector('[aria-pressed="true"]');
+    if (active) {
+      if (list.scrollWidth > list.clientWidth) list.scrollLeft = active.offsetLeft;
+      if (active.offsetTop < list.scrollTop || active.offsetTop + active.offsetHeight > list.scrollTop + list.clientHeight) {
+        list.scrollTop = active.offsetTop;
+      }
     }
   }
-  details.addEventListener("toggle", () => {
-    if (details.open && !loaded) { return load(); }
-  });
-  return row;
+  function advance(after, focus) {
+    const available = item => item.status === "candidate" && !skipped.has(item.id);
+    const next = records.slice(records.indexOf(after) + 1).find(available) || records.find(available);
+    return show(next, focus);
+  }
+  async function show(item, focus) {
+    const load = ++request;
+    selected = item;
+    if (item) skipped.delete(item.id);
+    navigation();
+    if (!item) {
+      const end = skipped.size ? empty("You skipped the remaining candidates.",
+        h("button", { onclick: () => { skipped.clear(); return advance(null, true); } }, "Show skipped candidates"))
+        : empty(records.length ? "No memories need review." : "This task has no memories.");
+      pane.replaceChildren(end);
+      if (focus && !section.hidden) { pane.tabIndex = -1; pane.focus(); }
+      return;
+    }
+    pane.replaceChildren(h("p", { role: "status" }, "Loading memory…"));
+    const current = () => load === request && state.digest === digest;
+    const moveFocus = () => !section.hidden && reviewOwnsFocus(section);
+    const resolve = updated => {
+      item.status = updated.status;
+      const source = records.find(row => row.id === updated.revision_of);
+      if (updated.status === "active" && source?.status === "active") source.status = "superseded";
+      counts();
+    };
+    const refresh = () => {
+      if (!current()) return;
+      if (item.status === "candidate") return show(item, moveFocus());
+      refreshChrome();
+      return advance(item, moveFocus());
+    };
+    try {
+      const record = await projectApi(`records/${item.id}/review`, undefined, digest);
+      if (!current()) return;
+      const changed = item.preview !== record.preview;
+      item.preview = record.preview;
+      if (record.status !== "candidate") {
+        resolve(record);
+        return advance(item, focus);
+      }
+      if (changed) navigation();
+      const skip = () => {
+        skipped.add(item.id);
+        return advance(item, true);
+      };
+      pane.replaceChildren(candidateCard(record, skip, resolve, refresh, true));
+      if (focus && moveFocus()) pane.querySelector("#candidate-claim")?.focus();
+    } catch (error) {
+      if (!current()) return;
+      pane.replaceChildren(h("p", { role: "alert" }, error.message),
+        h("button", { onclick: () => show(item, true) }, "Retry loading memory"));
+    }
+  }
+  async function read() {
+    section.replaceChildren(h("p", { role: "status" }, "Loading memories…"));
+    try {
+      records = await projectApi(`tasks/produced?${new URLSearchParams({ task })}`, undefined, digest);
+      counts();
+      section.replaceChildren(progress, layout, resolvedList);
+      if (started) await advance(null, false);
+    } catch (error) {
+      section.replaceChildren(h("p", { role: "alert" }, error.message), h("button", { onclick: read }, "Retry memories"));
+    }
+  }
+  const ready = read();
+  return { section, label, tab: 0, start: async () => {
+    await ready;
+    if (started) return;
+    started = true;
+    return advance(null, false);
+  } };
 }
 
 function summaryItems(items) {
   return items.length ? h("ul", { class: "summary-list" }, items.map((item) => h("li", {}, item))) : "None recorded.";
+}
+
+function validationItems(items) {
+  const reported = /^Agent-reported\s+/i;
+  if (!items.length || !items.every(item => reported.test(item))) return summaryItems(items);
+  return h("div", {}, h("p", { class: "muted" }, "The agent reported these results."),
+    summaryItems(items.map(item => item.replace(reported, "").replace(/^[a-z]/, ch => ch.toUpperCase()))));
 }
 
 function taskSummary(task) {
@@ -3524,17 +3649,15 @@ function taskSummary(task) {
   if (!summary) {
     return h("p", { class: "muted" }, "No task summary yet.");
   }
-  return h("section", { class: "task-summary" },
-    h("h2", {}, "Task summary"),
-    facts([
-      ["Goal", summary.goal],
-      ["Current state", summary.current_state],
-      ["Decisions", summaryItems(summary.decisions)],
-      ["Changes", summaryItems(summary.changes)],
-      ["Validation", summaryItems(summary.validation)],
-      ["Remaining work", summaryItems(summary.remaining)],
-      ["Covered turn", summary.covered_turn ? h("code", {}, summary.covered_turn) : "Not recorded."],
-    ]));
+  const group = (name, items, renderItems = summaryItems) => items.length
+    ? h("details", { class: "section-disclosure" }, h("summary", {}, `${name} (${items.length})`),
+      h("div", { class: "disclosure-body" }, renderItems(items))) : null;
+  return h("section", { class: "task-summary task-reading" },
+    h("h3", {}, "Goal"), h("p", {}, summary.goal),
+    h("h3", {}, "Current state"), h("p", {}, summary.current_state),
+    h("h3", {}, "Remaining work"), summaryItems(summary.remaining),
+    group("Decisions", summary.decisions), group("Changes", summary.changes),
+    group("Validation", summary.validation, validationItems));
 }
 
 const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
@@ -3630,7 +3753,7 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
 function taskActions(task, reload) {
   return h("div", { class: "actions" },
     h("button", { type: "button", onclick: () => updateSummaryDialog(task, reload) }, "Update summary"),
-    h("span", { class: "spacer" }), dismissButton(task, reload));
+    dismissButton(task, reload));
 }
 
 function dismissButton(task, reload) {
@@ -4698,9 +4821,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (event.key === "Escape") { hidePrivacyTip(); }
     if (event.altKey && event.code === "KeyN" && !event.repeat && !state.actions && !$("dialog[open]") &&
         !event.target.closest("input,textarea,select,[contenteditable]") && advanceInbox(location.hash)) event.preventDefault();
-    if (state.view !== "review" || !event.altKey || event.repeat || state.actions || $("dialog[open]")) { return; }
+    if (!(state.view === "review" || (state.view === "tasks" && $(".task-review:not([hidden]) [data-skip]"))) || !event.altKey || event.repeat || state.actions || $("dialog[open]")) { return; }
     if (event.code === "KeyR") { event.preventDefault(); $("[data-reject]")?.focus(); }
-    if (event.code === "KeyV") { event.preventDefault(); $("[data-proof]")?.focus(); }
+    if (event.code === "KeyV") {
+      event.preventDefault();
+      const verify = $("[data-verify]");
+      if (verify && !verify.hidden) { verify.click(); }
+      else { $("[data-proof]")?.focus(); }
+    }
     if (event.code === "KeyS") { event.preventDefault(); $("[data-skip]")?.click(); }
   });
   window.addEventListener("hashchange", event => {

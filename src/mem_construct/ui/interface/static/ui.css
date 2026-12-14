@@ -131,21 +131,41 @@ label > span:first-child { color: var(--muted); }
 .facts dt { font: 500 0.74rem/1.6 var(--mono); letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .facts dd { margin: 0; min-width: 0; }
 .card.inset { background: var(--paper); }
-.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: start; }
+article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: start; }
 .candidate-content { display: grid; gap: 14px; min-width: 0; }
 .candidate-heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .candidate-text { white-space: pre-wrap; }
 .candidate-content details > p { margin-block-start: 8px; }
-.decision { display: grid; gap: 12px; border-top: 1px solid var(--rule); padding-top: 16px; }
-.decision { min-width: 0; }
+.decision, .verification-fields { display: grid; gap: 12px; min-width: 0; }
+.decision:not(:has(> :not([hidden]):not(:empty))) { display: none; }
 .decision textarea { font-size: 1rem; field-sizing: content; min-block-size: 3lh; max-block-size: 10lh; }
-.review-actions { display: grid; gap: 10px; border-block-start: 1px solid var(--rule); padding-block-start: 12px; }
-@media (min-width: 900px) {
-  .card.candidate { grid-template-columns: minmax(0, 4fr) minmax(0, 3fr); gap: 28px; }
-  .card.candidate > .decision { border-block-start: 0; border-inline-start: 1px solid var(--rule); padding-block-start: 0; padding-inline-start: 28px; }
+.review-example { max-width: 74ch; }
+.review-example strong { color: var(--muted); font-weight: 500; }
+.review-example p { margin-top: 4px; }
+.review-actions {
+  position: sticky; bottom: 0; z-index: 1; background: var(--sheet);
+  border-top: 1px solid var(--rule); padding-block: 12px;
 }
-.inline-candidate { display: grid; padding: 0 0 12px; }
-.summary-list.task-memories { display: grid; gap: 10px; list-style: none; padding: 0; }
+.candidate :is(textarea, input, button, summary) { scroll-margin-block-end: 8rem; }
+article.inline-candidate { display: grid; padding: 0; gap: 16px; }
+.candidate-content, .candidate-pane, .card.candidate { container-type: inline-size; }
+.candidate-content > .candidate-text { max-width: 74ch; font-size: 1rem; line-height: 1.55; }
+.candidate-content:has(.duplicate-review[open]) > .candidate-text { display: none; }
+.duplicate-review { border-inline-start: 3px solid var(--gate); padding-inline-start: 12px; }
+.duplicate-review > summary { color: var(--gate); padding-block: 5px; }
+.duplicate-review > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }
+.memory-comparison { display: grid; gap: 14px; margin-block-start: 12px; }
+.memory-comparison mark { color: var(--ink); background: var(--ours-soft); text-decoration: underline var(--ours); text-underline-offset: 3px; }
+.memory-comparison p { margin-block-start: 6px; white-space: pre-wrap; }
+@container (min-width: 470px) {
+  .memory-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .memory-comparison > div + div { border-inline-start: 1px solid var(--rule); padding-inline-start: 20px; }
+}
+@container (max-width: 455px) {
+  .candidate-content .facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .review-actions button { padding-inline: 8px; }
+  .review-actions .spacer { display: none; }
+}
 #view[inert] { opacity: 0.5; }
 .review-content { display: grid; gap: 14px; }
 .results:empty, .alias-outcome:empty, .review-notes:empty { display: none; }
@@ -239,7 +259,7 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 
 /* The status line and the dialog. */
 .status {
-  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  z-index: 5; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
   max-width: calc(100vw - 32px); width: max-content;
   background: var(--ink); color: var(--paper); padding: 9px 16px; border-radius: 10px;
   font-size: 0.92rem; box-shadow: 0 4px 18px rgb(0 0 0 / 0.2); pointer-events: none;
@@ -254,7 +274,73 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .dialog-body { padding: 20px; display: grid; gap: 14px; }
 .empty { padding: 28px; text-align: center; color: var(--muted); display: grid; gap: 10px; justify-items: center; }
 
-/* Task summaries use the existing facts layout and remain readable on narrow screens. */
+/* Task details share one reading column and a separate review queue. */
+.task-table { min-width: 0; }
+.task-table table { table-layout: fixed; }
+.task-table th:first-child:nth-last-child(4) { width: 2.5rem; }
+.task-table th:nth-last-child(2) { width: 23%; }
+.task-table th:last-child { width: 18%; }
+.task-table td, .task-table code, .candidate { overflow-wrap: anywhere; }
+.task-table .tag { white-space: normal; }
+.task-table input[type="checkbox"] { accent-color: var(--ours); }
+@media (max-width: 700px) {
+  .task-table tr.selectable:has(.task-select) { position: relative; padding-inline-start: 26px; }
+  .task-table table.stack td.task-select { position: absolute; left: 0; width: auto; padding-inline: 5px; }
+  .task-table table.stack td[data-label="Status"]:has(> .tags:empty:only-child) { display: none; }
+}
+.task-workspace { container: task / inline-size; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.task-toolbar, .task-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.task-toolbar { justify-content: space-between; border-bottom: 1px solid var(--rule); }
+.task-tabs button {
+  padding: 12px 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  color: var(--muted); font-weight: 600;
+}
+.task-tabs button[aria-pressed="true"], .task-tabs button:not(:disabled):hover { color: var(--ours); border-color: currentColor; }
+.task-toolbar .actions button { padding: 4px 9px; font-size: 0.875rem; }
+.task-reading { max-width: 75ch; gap: 10px; line-height: 1.6; }
+.task-reading h3:not(:first-child), .task-reading ul + details { margin-top: 10px; }
+.task-reading li + li, .task-reading .summary-list { margin-top: 5px; }
+.task-reading .facts { margin-top: 8px; }
+.task-queue { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.candidate-list { position: relative; display: flex; gap: 4px; overflow: auto; padding: 3px; }
+.candidate-list button {
+  display: grid; flex: 0 0 72%; gap: 3px; text-align: left; font-weight: 400;
+  padding: 9px 12px; border-color: transparent; line-height: 1.4;
+}
+.candidate-list small { color: var(--muted); font: 0.8rem var(--mono); }
+.candidate-list span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.candidate-list button[aria-pressed="true"] { background: var(--ours-soft); }
+.candidate-list button[aria-pressed="true"] small { color: var(--ours); }
+.task-review .shortcuts { font-size: 0.86rem; }
+.task-review .plain-list li + li { margin-top: 12px; }
+@container task (min-width: 680px) {
+  .task-queue:has(.candidate-list:not([hidden])) { grid-template-columns: minmax(12rem, 26%) minmax(0, 1fr); gap: 24px; }
+  .candidate-list {
+    display: grid; position: sticky; top: 12px; max-height: 68dvh;
+    padding-inline-end: 12px; border-inline-end: 1px solid var(--rule);
+  }
+}
+@container task (max-width: 679px) {
+  .task-toolbar { flex-direction: column-reverse; align-items: stretch; }
+  .task-toolbar .actions { justify-content: space-between; }
+  .task-tabs { gap: 0 10px; justify-content: space-between; }
+  .task-tabs button { font-size: 0.875rem; }
+  .task-review .shortcuts { display: none; }
+  .candidate-list { scroll-snap-type: x proximity; }
+  .candidate-list button { scroll-snap-align: start; }
+}
+@container task (max-width: 315px) {
+  .proposal-prefix { display: none; }
+  .memory-tab-name { display: inline-block; }
+  .memory-tab-name::first-letter { text-transform: uppercase; }
+  .task-tabs { column-gap: 6px; }
+  .duplicate-review > summary span { display: block; margin-inline-start: 16px; }
+  .review-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .review-actions button.primary:not([data-verify]) { grid-column: 1 / -1; }
+}
+@media (max-height: 480px) {
+  .review-actions { position: static; }
+}
 .summary-list { margin: 0; padding-left: 20px; }
 .task-milestones { margin-block: 10px 0; padding-inline-start: 24px; }
 .task-milestones li + li { margin-top: 20px; }

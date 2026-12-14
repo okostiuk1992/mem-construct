@@ -1,11 +1,13 @@
 """List tasks and collect evidence for summaries, domains, and memory reviews."""
 
 import json
+import re
 from typing import Any, TypedDict, cast
 
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
 )
+from mem_construct.workspace.infrastructure.project import git
 from mem_construct.memory.domain.tasks import (
     DomainReview,
     SummaryDraft,
@@ -19,6 +21,9 @@ from mem_construct.memory.application.store_records import (
     record_preview,
 )
 from mem_construct.memory.application.store_summaries import EVIDENCE_TURN, SummaryStore, _draft_changed
+
+
+TASK_COMMIT_LIMIT = 50
 
 
 class ProducedMemory(TypedDict):
@@ -53,6 +58,28 @@ class TaskListItem(TypedDict):
 
 
 class EvidenceStore(SummaryStore):
+    def review_commits(self, task: str) -> list[str]:
+        """List recent commit subjects between the task start and its recorded review."""
+        row = self.db.execute(
+            """SELECT h.head, r.commit_hash FROM change_reviews r
+            JOIN task_heads h ON h.task=r.task WHERE r.task=?""",
+            (task,),
+        ).fetchone()
+        if not row:
+            return []
+        start, end = row
+        commit = r"(?:[a-f0-9]{40}|[a-f0-9]{64})"
+        if not end or not re.fullmatch(commit, end):
+            return []
+        if start != "unborn" and not re.fullmatch(commit, start):
+            return []
+        if not self._head_follows(start, end):
+            return []
+        revision = end if start == "unborn" else f"{start}..{end}"
+        return git(
+            self.root, "log", f"-{TASK_COMMIT_LIMIT}", "--format=%h %s", revision, "--"
+        ).splitlines()
+
     def list_produced_memories(self, task: str) -> list[ProducedMemory]:
         """Return previews of the memories submitted by a task."""
         produced = []

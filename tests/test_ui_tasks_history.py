@@ -188,19 +188,100 @@ projectApi=async path=>{
     id,status:id%2?"active":"candidate",preview:"Claim "+id
   }));
   if(path==="records/2/review")return {id:2,status:"candidate",kind:"fact",text:"Claim",preview:"Claim 2",scopes:"[]"};
+  if(path==="records/4/review")return {id:4,status:"candidate",kind:"fact",text:"Next",preview:"Next",scopes:"[]"};
   if(path==="records/2/forget")return {id:2,status:"forgotten"};
   throw Error(path);
 };`,context);
-const section=context.producedMemories("task");
-await new Promise(resolve=>setImmediate(resolve));
-const [first,next]=nodes(section).filter(n=>n.tag==="details");
-assert.equal(first.open,true);
-assert.ok(!next.open);
-await first.listeners.toggle();
-const reject=nodes(first).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
+const review=context.producedMemories("task");
+await review.start();
+const section=review.section;
+assert.match(text(section),/Memory #2/);
+const reject=nodes(section).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
 await reject.attrs.onclick({currentTarget:reject});
-assert.equal(next.open,true);
-assert.match(text(section),/Proposed memories \(1\)/);
+assert.match(text(review.label),/Proposed\s+memories \(1\)/);
+assert.match(text(section),/Memory #4/);
+assert.match(text(section),/Memory #2\s+Archived/);
+""")
+
+    def test_task_sections_keep_history_and_review_requests_lazy(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+const detail=vm.runInContext(`
+projectApi=async path=>{
+  calls.push(path);
+  return path.startsWith("tasks/commits")?["abc123 Hold the reservation"]:[];
+};
+taskDetail({id:"booking",delivered:[],summary:{goal:"Book",current_state:"Ready",
+  remaining:["Notify patient"],changes:["New calendar"],decisions:["Clinic time"],
+  validation:["Agent-reported tests passed.","Agent-reported checks passed."],covered_turn:"turn-1"}},()=>{})
+`,context);
+const byClass=name=>nodes(detail).find(n=>n.attrs.class?.split(" ").includes(name));
+const select=name=>nodes(detail).find(n=>n.tag==="button"&&text(n).trim()===name).attrs.onclick();
+const summary=byClass("task-overview"), history=byClass("task-history");
+assert.equal(summary.hidden,false);
+assert.equal(history.hidden,true);
+assert.match(text(summary),/Notify patient/);
+assert.doesNotMatch(text(summary),/turn-1|Agent-reported/);
+assert.match(text(history),/turn-1/);
+assert.equal(nodes(summary).filter(n=>n.tag==="details"&&!n.attrs.open).length,3);
+assert.deepEqual(calls,["tasks/produced?task=booking"]);
+await select("History");
+assert.equal(summary.hidden,true);
+assert.equal(history.hidden,false);
+assert.match(text(history),/Hold the reservation/);
+select("Summary");await select("History");
+assert.deepEqual(calls,["tasks/produced?task=booking","tasks/commits?task=booking"]);
+""")
+
+    def test_duplicate_comparison_preserves_text_and_marks_the_changed_words(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const duplicate=context.duplicateCallout({text:"Search from today through Sunday.",
+  possible_duplicate:{id:5,text:"Search from tomorrow through Sunday.",similarity:0.91}});
+const marks=nodes(duplicate).filter(node=>node.tag==="mark").map(text);
+assert.deepEqual(marks.map(word=>word.trim()),["today","tomorrow"]);
+assert.equal(context.comparedClaim("Same rule", "Same rule"),"Same rule");
+const added=context.comparedClaim("Same rule plus this.", "Same rule");
+assert.equal(added.map(part=>typeof part==="string"?part:part.children.join("")).join(""),"Same rule plus this.");
+assert.equal(added[1].children[0],"plus this.");
+""")
+
+    def test_task_review_ignores_late_reads_and_restores_skipped_candidates(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+let finish;
+context.slow=new Promise(resolve=>{finish=resolve;});
+const review=vm.runInContext(`
+const field=textField;
+textField=(...args)=>{const entry=field(...args);entry.input.setSelectionRange=()=>{};return entry;};
+state.catalog={domains:[]};
+const items=[1,2].map(id=>({id,status:"candidate",kind:"fact",preview:"Pick "+id,text:"Full "+id,scopes:"[]",
+  possible_duplicate:{id:5,text:"Earlier rule",similarity:0.77}}));
+let first=true;
+projectApi=async path=>{
+  if(path.startsWith("tasks/produced"))return items.map(item=>({...item}));
+  if(path==="records/1/review"&&first){first=false;await slow;}
+  return items[path==="records/1/review"?0:1];
+};
+producedMemories("booking")
+`,context);
+const click=label=>nodes(review.section).find(n=>n.tag==="button"&&(label==="Skip"?text(n).trim()===label:text(n).includes(label))).attrs.onclick();
+const started=review.start();
+await new Promise(resolve=>setImmediate(resolve));
+await click("Pick 2");
+finish();await started;
+assert.match(text(review.section),/Full 2/);
+assert.doesNotMatch(text(review.section),/Full 1/);
+const duplicate=nodes(review.section).find(n=>n.attrs.class==="duplicate-review");
+assert.ok(!duplicate.attrs.open);
+assert.match(text(duplicate),/Earlier rule/);
+await click("Skip");await click("Skip");
+assert.match(text(review.section),/You skipped the remaining candidates/);
+await click("Show skipped candidates");
+assert.match(text(review.section),/Full 1/);
+assert.match(text(review.label),/Proposed\s+memories \(2\)/);
 """)
 
     def test_task_views_show_current_and_dismissed_tasks(self) -> None:
@@ -704,7 +785,8 @@ assert.match(text(detail),/Check the original query/);
 assert.doesNotMatch(text(detail),/python smoke\.py|Recorded verdict|Assessment history|assess/i);
 const links=nodes(detail).filter(n=>n.tag==="a"&&n.attrs.href.includes("?record="));
 assert.deepEqual(links.map(n=>n.attrs.href),["#/project/records?record=8"]);
-assert.match(text(detail),/Review memory #7: Pending claim/);
+assert.match(text(detail),/Proposed\s+memories \(1\)/);
+assert.equal(nodes(detail).find(n=>n.attrs.class==="task-review").hidden,true);
 assert.match(text(detail),/Memory #8\s+Verified\s+Verified claim/);
 """)
 
@@ -729,18 +811,21 @@ projectApi=async(path,options)=>{
     {id:9,status:"active",preview:"Prior claim."}
   ];
   if(path==="records/7/review")return {id:7,status:"candidate",kind:"fact",text:improved?"Improved claim. Full text.":"Verify this claim.",preview:improved?"Improved claim.":"Verify this claim.",scopes:"[]",record_version:improved?"v2":"v1"};
+  if(path==="records/8/review")return {id:8,status:"candidate",kind:"fact",text:"Leave this claim pending.",preview:"Leave this claim pending.",scopes:"[]"};
   if(path==="records/7/verify")return {id:7,status:"active",text:"Improved claim.",revision_of:9};
 };
 `,context);
 const task=await vm.runInContext('tasksView("task")',context);
 await new Promise(resolve=>setImmediate(resolve));
-const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim()===label);
-const disclosure=nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #7"));
-assert.equal(disclosure.open,true);
-await disclosure.listeners.toggle();
+const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim().replace(/\s+/g," ")===label);
+findButton("Proposed memories (2)").attrs.onclick();
+await new Promise(resolve=>setImmediate(resolve));
 await findButton("Ask Codex").attrs.onclick();
-assert.match(text(disclosure),/Review memory #7: Improved claim/);
-assert.doesNotMatch(text(disclosure.children[0]),/Full text/);
+assert.match(text(task),/Improved claim. Full text/);
+const fields=nodes(task).find(n=>n.attrs.class==="verification-fields");
+assert.equal(fields.hidden,true);
+findButton("Verify…").attrs.onclick();
+assert.equal(fields.hidden,false);
 const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
 const proofInput=nodes(proof).find(n=>n.tag==="input");
 proofInput.value="Checked against the source.";
@@ -751,15 +836,16 @@ const accept=findButton("Accept with proof");
 await accept.attrs.onclick({currentTarget:accept});
 assert.deepEqual(calls.map(([path])=>path),[
   "tasks?visibility=all","tasks/produced?task=task","records/7/review","records/7/review",
-  "records/7/verify"
+  "records/7/verify","records/8/review"
 ]);
 assert.equal(calls[4][1].record_version,"v2");
 assert.equal(calls[4][1].proof,"Checked against the source.");
-assert.match(text(task),/Proposed memories \(1\)/);
+assert.match(text(task),/Proposed\s+memories \(1\)/);
 assert.match(text(task),/Memory #7\s+Verified\s+Improved claim/);
 assert.match(text(task),/Memory #9\s+Superseded/);
-assert.match(text(task),/Review memory #8: Leave this claim pending/);
-assert.equal(nodes(task).find(n=>n.tag==="details"&&text(n).includes("Review memory #8")).open,true);
+assert.match(text(task),/Memory #8/);
+assert.match(text(task),/Leave this claim pending/);
+assert.equal(nodes(task).filter(n=>n.tag==="article").length,1);
 assert.doesNotMatch(text(task),/Task verdict/);
 """)
 
@@ -780,10 +866,10 @@ const clickRow=()=>nodes(task).find(n=>n.tag==="tr"&&n.listeners.click).listener
 clickRow();
 clickRow();
 await new Promise(resolve=>setImmediate(resolve));
-assert.match(text(task),/Submitted after opening/);
+assert.match(text(task),/Proposed\s+memories \(1\)/);
 """)
 
-    def test_completed_inline_actions_leave_focus_on_the_verdict(self) -> None:
+    def test_completed_task_reviews_preserve_focus_outside_the_queue(self) -> None:
         self.run_frontend(r"""
 for (const action of ["Run suggested check","Accept with proof"]) {
   let complete;
@@ -798,24 +884,22 @@ for (const action of ["Run suggested check","Accept with proof"]) {
   state.catalog={domains:[]};
   const candidate={id:7,status:"candidate",kind:"fact",text:"Claim.",preview:"Claim.",scopes:"[]",record_version:"v1"};
   if(useCheck)candidate.proposed_check=["check"];
-  projectApi=async path=>path.endsWith("/review")?candidate:completion;
+  projectApi=async path=>path.startsWith("tasks/produced")?[candidate]:path.endsWith("/review")?candidate:completion;
   runCheck=()=>completion;
-  return inlineCandidate(candidate,()=>{});
+  return producedMemories("task");
 })()
 `,context);
-  const disclosure=nodes(row).find(n=>n.tag==="details");
-  disclosure.open=true;
-  await disclosure.listeners.toggle();
-  const proof=nodes(row).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
+  await row.start();
+  const proof=nodes(row.section).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
   nodes(proof).find(n=>n.tag==="input").value="Proof.";
-  const button=nodes(row).find(n=>n.tag==="button"&&text(n).trim()===action);
+  const button=nodes(row.section).find(n=>n.tag==="button"&&text(n).trim()===action);
   const request=button.attrs.onclick({currentTarget:button});
   const verdict={};context.document.activeElement=verdict;
   const verified={id:7,status:"active"};
   complete(context.useCheck?{exit_code:0,verified:true,record:verified}:verified);
   await request;
   assert.equal(context.document.activeElement,verdict);
-  assert.match(text(row),context.useCheck?/Close review/:/Memory #7\s+Verified/);
+  assert.match(text(row.section),/Memory #7\s+Verified/);
 }
 """)
 

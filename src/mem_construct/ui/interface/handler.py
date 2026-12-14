@@ -72,7 +72,6 @@ from mem_construct.agents.infrastructure.judge import (
 )
 from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.application.store_evidence import (
-    ProducedMemory,
     TaskListItem,
 )
 
@@ -402,8 +401,17 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["tasks"] and get:
             return self.send_json(HTTPStatus.OK, self.tasks(digest, query))
-        if parts == ["tasks", "produced"] and get:
-            return self.send_json(HTTPStatus.OK, self.produced_memories(digest, query))
+        if parts in (["tasks", "produced"], ["tasks", "commits"]) and get:
+            task = text_value(query, "task", SEARCH_MAX_CHARS)
+            if task is None:
+                raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task ID.")
+            with self.server.open_store(digest, vectors=False) as store:
+                items = (
+                    store.review_commits(task)
+                    if parts[1] == "commits"
+                    else store.list_produced_memories(task)
+                )
+            return self.send_json(HTTPStatus.OK, items)
         # The task ID is in the body. A session ID is free text, not a path segment.
         if parts == ["tasks", "summary", "preview"] and not get:
             return self.send_json(
@@ -905,15 +913,6 @@ class Handler(BaseHTTPRequestHandler):
             return [
                 task for task in tasks if task["dismissed"] == (visibility == "history")
             ]
-
-    def produced_memories(
-        self, digest: str, query: dict[str, str]
-    ) -> list[ProducedMemory]:
-        task = text_value(query, "task", SEARCH_MAX_CHARS)
-        if task is None:
-            raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task ID.")
-        with self.server.open_store(digest, vectors=False) as store:
-            return store.list_produced_memories(task)
 
     def preview_task_deletion(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

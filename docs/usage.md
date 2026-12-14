@@ -553,7 +553,14 @@ The app reports failures by task. It keeps failed tasks selected for another att
 Select **Review draft** on a task row to go directly to its ready draft.
 Select **Show details** to review a task without a ready draft.
 For a ready draft, select **Apply draft**. The app saves the summary and the selected domains together.
-Under **Proposed memories**, the first pending memory opens automatically.
+**Summary** shows the goal, current state, and remaining work. Expand decisions, changes, or validation for details.
+**History** shows validation, milestones, task metadata, and up to 50 recent commits between the task start and the last recorded review.
+This range can include changes from other work in the same branch.
+
+Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
+Use **Compare memories** to inspect a possible duplicate. Expand **Submitted evidence** to read the supporting evidence.
+Select **Verify…** to enter an example or proof. Use **Skip** to leave a candidate pending.
+The task and the review queue support the same shortcuts. Press `Alt+V` to verify, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

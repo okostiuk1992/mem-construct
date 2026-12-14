@@ -9,14 +9,13 @@ Use a local shell on macOS or Linux. Resume at the first incomplete step.
 Use absolute paths for shell variables. Set them again in each new shell.
 
 Before any upgrade, check `memc --version` and obtain approval.
-Before upgrading from an earlier version to 0.4.0, confirm a backup of the entire state directory.
-Ask the user to stop agents and the UI before the backup.
-After an upgrade, including an upgrade outside this skill, check whether 0.4.0 has already opened the target store.
-Before the first access to an existing store, confirm a backup. If the migration status is unknown, ask the user.
-The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
-A hook can trigger migration. Only a backup from before migration can restore that data.
+For stores from before 0.4.0, confirm a backup before the first access with 0.4.0 or later.
+Ask the user to stop agents and the UI before copying the entire state directory.
+This also applies after an upgrade outside this skill. A hook can already have opened the store.
+If migration status is unknown, ask the user before opening the store.
+Migration permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
 
-Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0.
+Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0 and later.
 Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.
 Explain how to disable drafts before the first push. The developer can export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
 With approval, set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object in the repository store’s `settings.json` as an alternative.
@@ -95,6 +94,7 @@ Let the developer control the interactive terminal. Never supply answers or inve
 
 The queue includes all pending candidates, even from earlier imports or unrelated tasks.
 Use the local IDs to identify new records. Skip unrelated candidates with `s`.
+Team exports exclude local agent notes. In 0.5.0, agents can receive those notes during recall.
 Check claims against the current code or tests. For a rule, check the proposed example too.
 Use `a` with local proof to accept, `r` to reject, or `q` to leave the remaining candidates pending.
 Only verified records can appear in recall.

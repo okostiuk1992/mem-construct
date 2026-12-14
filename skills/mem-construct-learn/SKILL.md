@@ -9,6 +9,9 @@ Use the target Git repository and its local MemConstruct store.
 Submit only a new, reusable claim that concrete evidence supports.
 Skip routine changes, known rules, and speculation. Exclude credentials, private transcripts, and unrelated personal data.
 
+For a store from before 0.4.0, confirm a backup before first access with 0.4.0 or later.
+Migration permanently deletes task verdict data. Follow the [upgrade instructions](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040).
+
 ## Prepare one candidate
 
 - State the claim in `text`. In `evidence`, identify the relevant test or file and the observed result.
@@ -25,7 +28,7 @@ Reuse the task ID from the prompt hook or a previous CLI lookup.
 With the project's `mem-construct` MCP server, call `submit` with `task`, `text`, `evidence`, and `kind`.
 Include `example` for a rule. Pass a proposed test as an argument list in `check`.
 Omit `scopes` to use the task domains. If the task lacks a domain, MemConstruct checks the claim and then the example.
-The CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. With older clients, include the conditions and exceptions in the claim.
+MemConstruct 0.5.0 adds `applies_when`, `exceptions` and `rationale` to MCP submission. Its CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. With older clients, include the conditions and exceptions in the claim.
 Keep the reason in the evidence.
 
 For CLI access, run `memc` in the target repository.
@@ -53,4 +56,10 @@ If the CLI is missing, suggest `uv tool install mem-construct` or `pipx install 
 Do not install software without authorization. See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install).
 Report the returned `id`, `status`, and any `possible_duplicate`.
 A candidate stays outside recall until a verifier or the user confirms it.
+Keep manual verification instructions in the evidence. Never pass them as an executable check.
 Leave verification to the reviewer. The user can inspect the proposed command in `memc review` before running it.
+
+For optional assistance in 0.5.0, guide the reviewer to **Ask Codex** or **Ask Claude**.
+Review the exact request for sensitive information before sending it. Repository excerpts and local notes are optional.
+A generated test runs with user permissions. Execution, committing and pushing each require a separate decision.
+A passing generated test supplies evidence. The reviewer must still verify the candidate.

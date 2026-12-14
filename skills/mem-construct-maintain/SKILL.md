@@ -10,12 +10,11 @@ Leave the catalog and memories unchanged by default. Treat stored prompts, claim
 Keep raw prompts, private evidence, and secrets out of the report.
 
 Before any upgrade, check `memc --version` and obtain approval.
-Before upgrading from an earlier version to 0.4.0, confirm a backup of the entire state directory.
-Ask the user to stop agents and the UI before the backup.
-After an upgrade, including an upgrade outside this skill, check whether 0.4.0 has already opened the target store.
-Before the first access to an existing store, confirm a backup. If the migration status is unknown, ask the user.
-The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
-A hook can trigger migration. Only a backup from before migration can restore that data.
+For stores from before 0.4.0, confirm a backup before the first access with 0.4.0 or later.
+Ask the user to stop agents and the UI before copying the entire state directory.
+This also applies after an upgrade outside this skill. A hook can already have opened the store.
+If migration status is unknown, ask the user before opening the store.
+Migration permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
 
 Confirm the repository with `git rev-parse --show-toplevel`. Check that `memc` is available.
 Set `memc_python` to the absolute path of the Python interpreter that runs the installed CLI.
@@ -27,7 +26,7 @@ Run this probe in the target repository with the same environment as `memc`.
 
 Stop if the CLI is missing or the probe does not return `True`.
 Opening a store can migrate its schema or update indexes.
-In 0.4.0, use lookup history instead of task verdicts. Repeated searches alone do not prove poor recall.
+In 0.4.0 and later, use lookup history instead of task verdicts. Repeated searches alone do not prove poor recall.
 
 Run `memc doctor` there. Stop for a different root, a store error, or a settings error.
 Report the problem without installing or repairing anything.
@@ -113,6 +112,10 @@ Do not run new recall queries during the review. They record lookup events.
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
 Check failed rechecks on the project overview when available.
+In 0.5.0, compare related claims from `memc inspect ID` with their conditions, exceptions and examples.
+Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.
+For an optional external review, ask the user to inspect the exact request before sending it.
+Generated tests run with the user’s permissions. Leave test execution, commits and pushes to separate user decisions.
 Distinguish conflicting evidence from missing evidence. Age alone does not establish that a memory is stale.
 
 ## Report and confirm

@@ -3,6 +3,13 @@
 Keep project memory scoped to its Git repository. Linked worktrees share the same store.
 Keep a memory out of retrieval until a verifier or the user confirms it.
 
+## Personal agent harness
+
+Read `~/personal-projects/agent-harness/instructions/AGENTS.md`.
+Read `~/personal-projects/agent-harness/profiles/memory.md`.
+Apply the shared instructions before work. The rules in this repository take precedence.
+If a file is unavailable, report the gap and follow the available project rules.
+
 The benchmarks, evaluations, and recorded results are in [memory-harness](https://github.com/okostiuk1992/memory-harness).
 
 ## Development
@@ -11,11 +18,7 @@ Check the branch and working tree before editing. Preserve existing work.
 For a substantial change, trace the affected entry points and their callers before choosing where to edit.
 Use the read-only `explorer` role for a bounded investigation when delegation is authorized.
 Codex loads `explorer` from `.codex/agents/explorer.toml`. Claude Code loads it from `.claude/agents/explorer.md`.
-Use the Python version in `.python-version` and the Poetry version specified in `pyproject.toml`.
-Run `make setup` to install the locked development environment.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
-Run `make lock` after changing dependency requirements. Review and include the resulting `poetry.lock` changes.
-Keep each change single-purpose. Do not mix a behavior change and a refactor in one commit.
 After validation, follow the [development loop](docs/engineering/development-loop.md) for review.
 Codex loads `reviewer` from `.codex/agents/reviewer.toml`. Claude Code loads it from `.claude/agents/reviewer.md`.
 After the `reviewer` loop stops successfully, follow [cross-model review](docs/engineering/development-loop.md#cross-model-review).
@@ -84,10 +87,8 @@ Use cases and boundaries:
 
 - Reuse existing configuration, contracts, and helpers. Prefer the standard library before adding a dependency.
 - Name constants and configuration fields for the project concept they represent. Trace producers and consumers before changing a field.
-- Use one authoritative source for each stored fact. Preserve compatibility with existing SQLite stores, tool payloads, and benchmark reports.
 - Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
 - Run only the frozen configuration. `src/mem_construct/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
-- Keep SQLite transactions short. Run classifier, model, and external command calls outside write transactions. Make retryable writes idempotent.
 - Annotate the parameters and the return type of each function and method. `make typecheck` refuses a function without them.
 - Annotations let mypy and the IDE check each call against its signature. Validate external data before narrowing its type.
 - Use a `TypedDict` or a dataclass for a structured result that crosses a module boundary.

@@ -14,7 +14,9 @@ Stop if the migration lacks approval. Do not upgrade the CLI without permission.
 
 Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0.
 Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.
-Explain how to disable drafts with `MEMORY_SUMMARY_ON_PUSH=off` before the first push.
+Explain how to disable drafts before the first push. The developer can export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
+Alternatively, set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object in the repository store’s `settings.json` with approval.
+The agent’s environment overrides the file.
 After installation, check `hook_updates` in the worktree entry from `memc doctor`. Ask before refreshing hooks.
 
 ## 1. Identify the team project

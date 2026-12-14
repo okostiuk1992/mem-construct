@@ -23,11 +23,12 @@ Run this probe in the target repository with the same environment as `memc`.
 
 Stop if the CLI is missing or the probe does not return `True`.
 Opening a store can migrate its schema or update indexes.
-Report settings warnings and outdated hooks from `hook_updates` when available. Ask before changing settings or hooks.
 In 0.4.0, use lookup history instead of task verdicts. Repeated searches alone do not prove poor recall.
 
 Run `memc doctor` there. Stop for a different root, a store error, or a settings error.
 Report the problem without installing or repairing anything.
+On success, report the top-level `warnings` when available.
+Check the target entry in `worktrees` for `hook_updates`. Report outdated hooks. Ask before changing settings or hooks.
 
 For a domain priority review, start with **Review domain health**. Include the other checks for a full memory review.
 

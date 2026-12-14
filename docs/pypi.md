@@ -14,7 +14,9 @@ MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and m
 To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
 
 By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
-Set `MEMORY_SUMMARY_ON_PUSH=off` before pushing to disable automatic drafts.
+To disable automatic drafts, open the repository store’s `settings.json` before the first agent push.
+Set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object.
+The agent’s environment overrides this file. You can also export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
 
 ## Install
 

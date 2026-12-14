@@ -22,7 +22,7 @@ for (const width of [320, 390, 1280]) {
     assert.equal(await warning.count(), 1);
     const box = await warning.boundingBox();
     assert.ok(box && box.y >= 0 && box.y + box.height <= 740);
-    assert.match(await install.innerText(), /memc demo.*0\.4\.0.*memc init/s);
+    assert.match(await install.innerText(), /0\.4\.0.*Stop.*entire state directory.*uv tool install.*memc demo.*memc init/s);
     await warning.click();
     assert.match(await page.innerText('#upgrade'), /permanently deletes/);
     const upgrade = await page.locator('#upgrade').boundingBox();
@@ -30,6 +30,7 @@ for (const width of [320, 390, 1280]) {
     assert.match(await warning.innerText(), /entire state directory/);
 
     assert.match(await page.innerText('#setup'), /entire state directory.*memc doctor/s);
+    assert.match(await page.innerText('#team-onboarding a[href="#upgrade"]'), /entire state directory/);
     const copy = page.locator('.command button');
     assert.doesNotMatch(await page.locator('.command code').ariaSnapshot(), /\$/);
     const status = page.locator('.command [role="status"]');
@@ -43,9 +44,17 @@ for (const width of [320, 390, 1280]) {
     assert.equal(await page.evaluate(() => window.copied), 'memc demo');
     await status.filter({ hasText: 'Copied.' }).waitFor();
     await page.evaluate(() => {
-      navigator.clipboard.writeText = () => new Promise(resolve => { window.finishCopy = resolve; });
+      window.calls = 0;
+      navigator.clipboard.writeText = () => new Promise(resolve => {
+        window.calls++;
+        window.finishCopy = resolve;
+      });
     });
     await copy.click();
+    assert.equal(await status.innerText(), '');
+    assert.equal(await copy.getAttribute('aria-disabled'), 'true');
+    await copy.evaluate(button => button.click());
+    assert.equal(await page.evaluate(() => window.calls), 1);
     assert.equal(await status.innerText(), '');
     await page.evaluate(() => window.finishCopy());
     await status.filter({ hasText: 'Copied.' }).waitFor();

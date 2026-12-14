@@ -8,10 +8,13 @@ description: Guide a developer through joining a project with shared MemConstruc
 Use a local shell on macOS or Linux. Resume at the first incomplete step.
 Use absolute paths for shell variables. Set them again in each new shell.
 
-If the user requests an upgrade, check `memc --version` first. Obtain approval before upgrading.
-For versions below 0.4.0, ask the user to stop agents and the UI before backing up the state directory.
-Confirm the backup before upgrading. In 0.4.0, the first store access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
-A hook might already have opened the store. Only a backup from before migration can restore that data.
+Before any upgrade, check `memc --version` and obtain approval.
+Before upgrading from an earlier version to 0.4.0, confirm a backup of the entire state directory.
+Ask the user to stop agents and the UI before the backup.
+After an upgrade, including an upgrade outside this skill, check whether 0.4.0 has already opened the target store.
+Before the first access to an existing store, confirm a backup. If the migration status is unknown, ask the user.
+The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+A hook can trigger migration. Only a backup from before migration can restore that data.
 
 Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0.
 Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.

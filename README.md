@@ -450,6 +450,6 @@ The image build downloads dependencies. The container runs the tests without net
 [memory-harness](https://github.com/okostiuk1992/memory-harness) holds the benchmarks, the evaluations, and the recorded results of this package.
 
 `src/mem_construct/frozen-config.json` records the frozen configuration: the settings, the model revisions, and the runtime that the comparisons use. It is the only behavior of the package. The memory-harness benchmarks read the file from the installed package.
-All freeze tags and the relative evidence paths refer to memory-harness.
-For the current freeze and `previous` entries, `code_commit` refers to memory-harness on 2026-11-21 and 2026-11-24.
-From 2026-11-27 onward, it refers to MemConstruct. The `post_freeze` entry distinguishes subsequent MemConstruct changes from the memory-harness audit.
+All freeze tags and the paths in the top-level `evidence` section refer to memory-harness.
+In the 2026-11-21 and 2026-11-24 entries, `code_commit` refers to memory-harness.
+From 2026-11-27 onward, including the current freeze, it refers to MemConstruct. The `post_freeze` entry distinguishes subsequent MemConstruct changes from the memory-harness audit.

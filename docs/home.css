@@ -8,6 +8,7 @@ header { padding: 22px 0; border-bottom: 1px solid var(--rule); }
 footer { padding: 24px 0 36px; }
 nav { gap: clamp(18px, 3vw, 40px); }
 a { display: inline-flex; gap: 6px; text-decoration: none; font-weight: 600; }
+p a { display: inline; text-decoration: underline; text-underline-offset: .2em; }
 a:hover { text-decoration: underline; text-underline-offset: .25em; }
 :focus-visible { outline: 3px solid var(--ours); outline-offset: 4px; }
 svg { width: 1em; height: 1em; flex: none; }
@@ -106,13 +107,12 @@ main > section { min-width: 0; scroll-margin-top: 32px; }
 #demo { grid-template-columns: 1.27fr 1fr; gap: 6%; align-items: center; }
 .command { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 18px; border-radius: 10px; background: #10232b; color: #f4fbfc; }
 .command code { font-size: 1.1rem; }
-.command code::before { content: "$ " / ""; color: #80e6d2; }
 .command button { background: transparent; color: #80e6d2; border: 1px solid #557078; font: 600 .92rem var(--body); border-radius: 6px; min-height: 44px; padding-inline: 12px; cursor: pointer; }
 .command button:hover { background: #24434b; }
 .command button:focus-visible { outline-color: #80e6d2; }
 .command span { position: absolute; top: 100%; right: 0; color: var(--ours); font-size: .88rem; }
 .gallery { display: grid; grid-template-columns: 1fr 2.45fr; gap: 4%; align-items: center; }
-.gallery [role="status"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.visually-hidden { position: absolute; white-space: nowrap; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .gallery nav { display: grid; gap: 0; }
 .gallery nav a { display: grid; gap: 2px; padding: 12px 16px; border-left: 3px solid var(--rule); color: var(--ink); }
 .gallery nav a:hover { background: var(--sheet); text-decoration: none; }

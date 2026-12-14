@@ -25,10 +25,13 @@ for (const width of [320, 390, 1280]) {
     assert.match(await install.innerText(), /memc demo.*0\.4\.0.*memc init/s);
     await warning.click();
     assert.match(await page.innerText('#upgrade'), /permanently deletes/);
-    assert.ok((await page.locator('#upgrade').boundingBox()).y >= 0);
+    const upgrade = await page.locator('#upgrade').boundingBox();
+    assert.ok(upgrade.y >= 0 && upgrade.y < 740);
+    assert.match(await warning.innerText(), /entire state directory/);
 
-    assert.match(await page.innerText('#setup'), /Back it up.*memc doctor/s);
+    assert.match(await page.innerText('#setup'), /entire state directory.*memc doctor/s);
     const copy = page.locator('.command button');
+    assert.doesNotMatch(await page.locator('.command code').ariaSnapshot(), /\$/);
     const status = page.locator('.command [role="status"]');
     await page.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
@@ -38,17 +41,23 @@ for (const width of [320, 390, 1280]) {
     });
     await copy.click();
     assert.equal(await page.evaluate(() => window.copied), 'memc demo');
-    assert.equal(await status.innerText(), 'Copied.');
+    await status.filter({ hasText: 'Copied.' }).waitFor();
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => new Promise(resolve => { window.finishCopy = resolve; });
     });
     await copy.click();
     assert.equal(await status.innerText(), '');
     await page.evaluate(() => window.finishCopy());
-    assert.equal(await status.innerText(), 'Copied.');
+    await status.filter({ hasText: 'Copied.' }).waitFor();
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+    });
+    await copy.click();
+    await status.filter({ hasText: /manually/ }).waitFor();
+    assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');
     await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
     await copy.click();
-    assert.match(await status.innerText(), /manually/);
+    await status.filter({ hasText: /manually/ }).waitFor();
     assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');
 
     const views = page.locator('.gallery nav a');
@@ -61,24 +70,29 @@ for (const width of [320, 390, 1280]) {
       assert.equal(await page.locator('.preview').evaluate(link => link.href), href);
       const image = page.locator('.preview img');
       await image.evaluate(img => img.decode());
+      assert.equal(await image.getAttribute('loading'), 'lazy');
+      assert.deepEqual(await image.evaluate(img => [img.naturalWidth, img.naturalHeight]), [1440, 810]);
       assert.equal(await image.evaluate(img => img.src), href);
       assert.equal(await image.getAttribute('alt'), alt);
       assert.equal(await page.textContent('.gallery [role="status"]'), alt);
     }
-    const followsLink = await views.first().evaluate(link => {
-      const click = new MouseEvent('click', { ctrlKey: true, cancelable: true });
-      let allowed = false;
-      link.addEventListener('click', event => {
-        allowed = !event.defaultPrevented;
-        event.preventDefault();
-      }, { once: true });
-      link.dispatchEvent(click);
-      return allowed;
-    });
-    assert.ok(followsLink);
+    for (const key of ['ctrlKey', 'metaKey', 'shiftKey', 'altKey']) {
+      const followsLink = await views.first().evaluate((link, key) => {
+        const click = new MouseEvent('click', { [key]: true, cancelable: true });
+        let allowed = false;
+        link.addEventListener('click', event => {
+          allowed = !event.defaultPrevented;
+          event.preventDefault();
+        }, { once: true });
+        link.dispatchEvent(click);
+        return allowed;
+      }, key);
+      assert.ok(followsLink);
+    }
     for (const skill of await page.locator('.showcase nav a').all()) {
       await skill.click();
       await page.locator(await skill.getAttribute('href')).waitFor();
+      assert.equal(await skill.getAttribute('aria-current'), 'location');
     }
   });
 }

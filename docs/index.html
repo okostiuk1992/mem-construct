@@ -48,7 +48,7 @@
     <section id="demo" aria-labelledby="try">
       <div>
         <h2 id="try">Try the demo</h2>
-        <p>Run the shipping example in a temporary shop. MemConstruct checks the rule, recalls it in a second task, then removes the shop and its store.</p>
+        <p>The demo uses a temporary shop and leaves existing stores untouched. MemConstruct checks the rule, recalls it in a second task, then removes the shop and its store.</p>
         <a href="#use">Install the CLI</a>
       </div>
       <div class="command">
@@ -69,14 +69,14 @@
       <p>Run <code>memc ui</code> to open your workspace. Choose a view. Select the preview image to open it at full size.</p>
       <div class="gallery">
         <nav aria-label="Workspace screenshots">
-          <a href="overview.jpeg" data-alt="The overview lists two memory reviews and two alias proposals."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
+          <a href="overview.jpeg" data-alt="The shop has two pending reviews and 18 active memories."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
           <a href="recall.jpeg" data-alt="The recall explorer finds a seven-day expiry rule for pending refunds."><b>Recall</b><span>Preview which memories a prompt would retrieve.</span></a>
           <a href="review-queue.jpeg" data-alt="The review queue shows a proposed refund rule for carrier delays."><b>Review</b><span>Check the claim and its evidence before verification.</span></a>
           <a href="ask.jpeg" data-alt="The Ask Codex dialog shows the optional context and repository evidence controls."><b>Ask Codex</b><span>Preview a request with optional repository evidence.</span></a>
           <a href="sharing.jpeg" data-alt="Team sharing shows Git, local file and export actions."><b>Team sharing</b><span>Preview a Git or JSONL import and choose what to export.</span></a>
         </nav>
-        <span role="status"></span>
-        <a class="preview" href="overview.jpeg"><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The overview lists two memory reviews and two alias proposals."></a>
+        <span role="status" class="visually-hidden"></span>
+        <a class="preview" href="overview.jpeg"><span class="visually-hidden">Open full-size image.</span><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The shop has two pending reviews and 18 active memories."></a>
       </div>
     </section>
     <section class="details" aria-labelledby="review">
@@ -112,7 +112,7 @@
           </div>
           <div class="example">
             <q>Check this checkout before changing any settings.</q>
-            <p>Using a store from before 0.4.0? <a href="#upgrade">Back it up before running this check.</a></p>
+            <p>Using a store from before 0.4.0? <a href="#upgrade">Back up the entire state directory before this check.</a></p>
             <code>memc doctor</code>
             <p>The hook_updates list shows an outdated Codex hook. Review the refresh command first. Push hooks can send evidence and transcript excerpts to the judge automatically.</p>
           </div>
@@ -182,7 +182,7 @@
     <section class="details" id="team-onboarding" aria-labelledby="team-heading">
       <div>
         <h2 id="team-heading">Working alone or with a team?</h2>
-        <p>For stores from before 0.4.0, <a href="#upgrade">back up before you start</a>.</p>
+        <p>For stores from before 0.4.0, <a href="#upgrade">back up the entire state directory before you start</a>.</p>
         <h3>On your own</h3>
         <p>For a new project, run <code>memc init</code> in your repository. Verify a rule locally and recall it across tasks. Linked worktrees share the same store.</p>
         <h3>With a team</h3>
@@ -223,7 +223,7 @@
         <details open>
           <summary>What do I install?</summary>
           <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Run <code>memc demo</code> to try a temporary project.</p>
-          <p>Upgrading from before 0.4.0? <a href="#upgrade">Back up your stores before first access.</a> Migration permanently deletes task verdict data.</p>
+          <p>Upgrading from before 0.4.0? <a href="#upgrade">Back up the entire state directory before first access.</a> Migration permanently deletes task verdict data.</p>
           <p>To start using your own Git repository, run <code>memc init</code> there.</p>
           <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.5.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
@@ -244,16 +244,27 @@
     const copy = document.querySelector('.command button');
     const command = document.querySelector('.command code');
     const statusMessage = document.querySelector('.command [role="status"]');
+    let announcement;
     copy.hidden = false;
     copy.addEventListener('click', async () => {
+      if (copy.getAttribute('aria-disabled') === 'true') {
+        return;
+      }
+      copy.setAttribute('aria-disabled', 'true');
+      clearTimeout(announcement);
       statusMessage.textContent = '';
+      let message;
       try {
         await navigator.clipboard.writeText(command.textContent);
-        statusMessage.textContent = 'Copied.';
+        message = 'Copied.';
       } catch {
         window.getSelection().selectAllChildren(command);
-        statusMessage.textContent = 'Copy the selected command manually.';
+        message = 'Copy the selected command manually.';
+      } finally {
+        copy.removeAttribute('aria-disabled');
       }
+      // Separate repeated announcements from the update that clears the live region.
+      announcement = setTimeout(() => { statusMessage.textContent = message; }, 50);
     });
 
     const views = document.querySelectorAll('.gallery nav a');

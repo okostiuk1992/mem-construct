@@ -29,7 +29,7 @@
       <div>
         <h1>Verified memory<br>for <em>coding agents.</em></h1>
         <p>Keep project rules across tasks in a local store for each Git repository. Your agent can recall a rule only after you or a verifier confirms it.</p>
-        <p>Upgrading to 0.4.0? <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040">Back up your stores first.</a> The migration deletes task verdict data.</p>
+        <p>Upgrading from a version before 0.4.0? <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040">Back up your stores first.</a> The migration deletes task verdict data.</p>
         <div class="paths">
           <a class="primary" href="https://www.agensi.io/skills/memconstruct-starter-kit">Get the free Starter Kit <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Install the CLI <svg aria-hidden="true"><use href="#arrow"/></svg></a>
@@ -72,7 +72,7 @@
         <article id="recall">
           <div>
             <h3>MemConstruct Recall</h3>
-            <p>Find verified records for a task. Your agent checks examples against current code or tests and reports conflicting evidence.</p>
+            <p>Find verified records for a task. Check conditions and exceptions against current code. Local notes give agents unverified context.</p>
             <a href="https://agensi.io/skills/memconstruct-recall">Get Recall on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
@@ -151,13 +151,22 @@
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#share-selected-memories-with-a-teammate">Read the team sharing guide</a>
       </div>
     </section>
+    <section class="review-example" aria-labelledby="review">
+      <div>
+        <h2 id="review">What makes a memory trustworthy?</h2>
+        <p>Check the evidence before your agent reuses a rule. Ask Codex or Claude to compare related claims and suggest a test.</p>
+        <p>You can include committed repository excerpts. Preview the request before sending it. Generated tests run with your permissions.</p>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#create-a-verification-test">See how verification works</a>
+      </div>
+      <a href="review-queue.jpeg"><img src="review-queue.jpeg" width="1280" height="720" loading="lazy" alt="Open the review queue screenshot showing a shipping refund claim with Verify, Ask Codex, Skip and Reject actions."></a>
+    </section>
     <section class="details" aria-labelledby="use">
       <h2 id="use">Before you start</h2>
       <div>
         <details open>
           <summary>What do I install?</summary>
           <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Then run <code>memc init</code> in your Git repository.</p>
-          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.4.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
+          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.5.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
         </details>
         <details>

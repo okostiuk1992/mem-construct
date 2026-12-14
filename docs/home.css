@@ -93,3 +93,10 @@ details p { margin: 10px 0; }
   .showcase nav { display: grid; grid-template-columns: repeat(3, 1fr); }
   .showcase nav a { justify-content: center; padding-block: 12px; }
 }
+
+.review-example { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); align-items: center; gap: 32px; }
+.review-example p { margin-block: 16px; }
+.review-example img { width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 12px; }
+@media (max-width: 760px) {
+  .review-example { grid-template-columns: 1fr; }
+}

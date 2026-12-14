@@ -137,6 +137,8 @@ The page keeps draft proof and examples for each project and memory version unti
 After a rejection, you have up to 12 seconds to select **Undo rejection**.
 You can also restore the candidate from **Archived**.
 
+### Ask Codex or Claude to review a memory
+
 Select **Ask Codex** or **Ask Claude** on a candidate or active memory. The judge setting selects the provider.
 
 One request reviews the claim, compares related memories, suggests verification steps and proposes edits.
@@ -145,6 +147,7 @@ Select **Include repository evidence** to search the latest local commit of the 
 MemConstruct searches for identifiers from the claim and context in source files, tests, configuration and documentation.
 It collects excerpts from up to eight files, recent history and relevant changes since the task started, when available.
 The search excludes uncommitted changes. It does not fetch remote changes or run tests.
+Select **Ask Codex** or **Ask Claude** again to prepare the preview.
 Review **Exact request to the model** before you select **Send request**.
 The request can contain sensitive information from excerpts, transcripts, similar active claims and saved checks.
 If a current task summary draft contains validation results, the request identifies them as unapproved reports.
@@ -245,7 +248,6 @@ A successful run activates a candidate. For an active record, it preserves the e
 Select **Recheck** to run a previously successful command without changing the record's verification state.
 Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
 
-For an active record, choose **Improve** in the assistance dialog. Review the proposed changes before creating a revision candidate.
 **Create revision candidate** creates a separate candidate and leaves the source active.
 The candidate identifies its source. Acceptance replaces the source only if its captured version remains active.
 

@@ -9,7 +9,7 @@
 
 ## Quick install
 
-**Upgrading to 0.4.0?** [Back up your stores before the first access](docs/install.md#upgrade-to-040). The migration permanently deletes task verdict data.
+**Upgrading from a version before 0.4.0?** [Back up your stores before the first access](docs/install.md#upgrade-to-040). The migration permanently deletes task verdict data.
 
 Install the CLI on macOS or Linux with [uv](https://docs.astral.sh/uv/).
 
@@ -243,7 +243,13 @@ The judge agent reads the task summary, commits, and transcript excerpts. Your p
 
 To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. Your Claude provider then receives the excerpt. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
 
-On **Memories**, select **To review** to request a recommendation for a candidate. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the task transcript excerpt. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
+Select **Ask Codex** or **Ask Claude** to assess a candidate or active memory.
+The judge can recommend acceptance, request verification or recommend rejection. A recommendation alone never activates a memory.
+Review the exact request before sending it. It can contain transcript excerpts, related claims, checks and evidence.
+You can include your local note or excerpts from the latest local commit.
+If the judge needs more evidence, you can [create a verification test](docs/usage.md#create-a-verification-test).
+Review the code before running it. The test runs with your permissions in a disposable checkout and can access files and the network.
+A passing result supplies evidence. You decide separately whether to commit, push or accept the candidate.
 
 MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and environment variables.
 Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Version 1 settings files use the old name for compatibility.
@@ -325,7 +331,7 @@ Use `review` to decide on the candidates one by one:
 mem-construct review
 ```
 
-For each candidate, `review` shows the claim, the evidence, the proposed example, and the proposed check. Press `c` to run the proposed check. If the check passes, the record becomes active and the harness keeps the check for `recheck`. Press `a` to accept the record with your own proof. Press `e` to change the example, `d` to change the domains, `r` to reject the record, `s` to skip it, or `q` to stop. A business rule becomes active only with an example that you accept.
+For each candidate, `review` shows the claim, the evidence, the proposed example, and the proposed check. Press `c` to run an available executable check. For manual steps, verify the claim yourself and press `a` to enter proof. If the check passes, the record becomes active and the harness keeps the check for `recheck`. Press `a` to accept the record with your own proof. Press `e` to change the example, `d` to change the domains, `r` to reject the record, `s` to skip it, or `q` to stop. A business rule becomes active only with an example that you accept.
 
 An agent proposes a check with the `check` argument of the MCP tool `submit`, as an argument list. The CLI takes `submit --check-command`. The harness stores the command and runs it only when you press `c` in `review`. It runs without a shell, in the worktree root. The store refuses a check with a control character. `review` shows each other control character of the agent text as an escape sequence. If another process decides on a record while `review` waits, `review` changes nothing on that record.
 
@@ -382,14 +388,14 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 
 | Page | Contents |
 |---|---|
-| Projects | A table of the stores, the most recently changed first. Each row shows the repository, its active records, and one count for each kind of work. Amber counts candidates to review, and blue counts alias proposals. Select a project to open its Memories page. Select a colored count to open its queue. |
-| Memories | The records of the store. The UI calls a record a memory. **To review** shows the candidates, one at a time. Accept a candidate with a proof, with the recommendation of the judge, or with its proposed check. You can also edit the example or the domains, reject the candidate, or skip it. **Active**, **Archived**, and **All** show a table with filters and a text search. Select a row to see the `inspect` details. Then verify, pin, unpin, change the domains, archive, restore, or recheck the memory. The page remembers your tab and filters for each project. By default, it opens **To review** if candidates wait, or **Active** otherwise. |
-| Aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
-| Tasks | **Current** shows all tasks except dismissed tasks. **Dismissed** shows tasks that you can restore. MemConstruct dismisses chat-only tasks by default. Open a task to review its summary, domains, milestones, and proposed memories. |
+| Overview | Review pending memories, failed checks, alias proposals and recent tasks across visible projects or in one repository. |
+| Memories | Open **To review** to compare candidates, inspect evidence and verify, skip or reject a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
+| Domains & aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
+| Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
 
-The project list in the header shows the five most recently changed projects. Select **More projects** to show all of them. The tables update every 3 seconds when a store changes. An update waits while you type, run an action, or have a dialog open. It also waits while a field or a selection holds a change that you did not save.
+Use **All projects** to return to the workspace. See the [usage guide](docs/usage.md) for navigation and review shortcuts.
 
 ### Agent Sessions
 

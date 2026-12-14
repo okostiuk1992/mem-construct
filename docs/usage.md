@@ -13,6 +13,7 @@ sequenceDiagram
     participant Agent as Codex or Claude Code
     participant Hook as Prompt hook
     participant Stop as Stop hook
+    participant Push as Push hook
     participant Store
     participant MCP as MCP server
 
@@ -25,10 +26,14 @@ sequenceDiagram
     MCP->>Store: Search
     Store-->>MCP: Records
     Agent->>Stop: End of the turn
-    Stop->>Store: Task changed files and submitted nothing?
-    Stop-->>Agent: Once per task: submit what a test proved
+    Stop->>Store: Record activity and changed domains
+    You->>Agent: Next prompt
+    Agent->>Hook: Prompt event
+    Hook-->>Agent: Include a submission reminder if applicable
     Agent->>MCP: submit (a new claim with evidence and check)
     MCP->>Store: Save a candidate
+    Agent->>Push: PostToolUse after git push
+    Push->>Store: Start a summary draft if enabled
     You->>Store: memc review (accept, check, or reject)
 ```
 
@@ -57,7 +62,7 @@ Only active records go into recall. A forgotten record keeps its audit history. 
 
 1. Give the agent a task in the usual way. You do not need to start memory yourself. The prompt hook does it.
 2. To set the scope yourself, add a label to the prompt, for example `@domain(refunds)`.
-3. With the `guarded` profile, the stop hook asks the agent once per task to submit what a test proved. Without it, ask the agent yourself.
+3. With `MEMORY_SUBMIT_REMINDER=on`, the next prompt can remind the agent once per task to submit what a test proved.
 4. Review the candidates when the reminder line tells you to.
 
 The reminder line comes after `git pull` or a branch change, and before `git push`:
@@ -421,7 +426,7 @@ Investigate the cause before deciding whether to forget or replace a record.
 
 ## Maintain context for a long task
 
-Keep one current summary for the task. Update it after a milestone, a scope change, or a correction from the user.
+Keep one current summary for the task. You can request a manual update between pushes.
 The summary records the title, goal, current state, decisions, changes, validation, and remaining work.
 Include the last covered chat turn when the host supplies its identifier.
 Each changed summary receives a revision number.
@@ -441,9 +446,8 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
-With `MEMORY_TASK_SUMMARIES=on`, the stop hook requests a summary after a turn that adds commits.
-A turn that only pushes does not get this request.
-The Tasks page shows the latest summary and the milestone assessments.
+The stop hook silently records task activity. With `MEMORY_TASK_SUMMARIES=on`, it also tracks committed changes for review.
+A commit alone starts no draft. The Tasks page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
 Select **Suggest with Codex** or **Suggest with Claude** to review suggestions and their reasons from the available task evidence.
@@ -484,14 +488,13 @@ An identical summary has no Apply action.
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
 
-A `git push` of an agent starts a summary draft when the turn ends.
-The draft goes to the latest review of the conversation.
-It starts after the agent saved its own summary update, so you can apply it.
+When Codex or Claude Code runs `git push`, the push hook starts a background draft immediately for the latest review.
+The hook skips dry runs and failures that the agent reports. It ignores repeated notifications with the same tool use ID.
 The judge agent receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
 It receives no additional context. A session without a task starts no draft.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
-A new push replaces an earlier run for the same review when the turn ends. The store ignores late results from older runs.
+A new push replaces an earlier run for the same review. The store ignores late results from older runs.
 If the summary or the covered turn changes during generation, the judge retries once with the latest evidence.
 An open task can receive the draft automatically. The page waits while you edit fields or select domains.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.

@@ -184,7 +184,9 @@ The line can also name modules without a domain, catalog entries for removed mod
 
 The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. A refusal stops the install before the first write. Add the `remind` line to that hook yourself, and install with `--no-git-hooks`. `uninstall` removes the hooks that install wrote. Use `uninstall --no-git-hooks` to keep them.
 
-When an agent pushes, the agent sees the `pre-push` output, but you do not. For that case, `install` adds a push hook to the agent configuration. It is a `PostToolUse` hook on the `Bash` tool. After a command that runs `git push`, also after `&&`, `;`, or on a later line of the same input, it returns the reminder line as `systemMessage`, and the agent shows that message to you. Claude Code runs the hook only for `Bash(git push *)`. Codex has no such filter, so the hook runs after each shell command and returns at once for other commands. The push hook creates no store. It does not need the Git hooks.
+Codex and Claude Code run the `PostToolUse` hook after Bash commands. The hook checks for `git push` in the current repository.
+It skips dry runs and pushes that the agent reports as failed. It shows any pending reminder in `systemMessage`.
+The hook uses the existing store and works independently of the Git hooks.
 
 ### Maintain the catalog
 
@@ -225,25 +227,15 @@ The files that a task changed give its final label. The stop hook labels a task 
 
 ### Submit reminders
 
-The installer adds a stop hook next to the prompt hook. The agent runs it when it is about to end a turn. With `MEMORY_SUBMIT_REMINDER=on`, the hook keeps the agent working once with a short request. The request asks the agent to submit a new convention, business rule, or failure cause that a test or command proved in this task. It asks for the test command as the check. If the agent has nothing to submit, it stops.
-
-The hook sends the request at most once for each task. It sends it only when all of these conditions are true:
-
-- The prompt hook started the task in the store.
-- The task submitted no record.
-- The task changed the worktree, or the task committed. Edits that existed before its first prompt do not count when the store recorded that prompt's contents. The agent files of the installer do not count, because Git ignores them. An edit of the domain catalog does not count, because MemConstruct writes it when an alias is accepted.
-  A task committed when HEAD has new commits on top of the HEAD where the task started. A pull or a checkout that moves HEAD forward from the start also counts. A checkout of a branch without the start HEAD does not count.
-- The agent did not continue because of an earlier stop hook.
-
-A submission is a candidate, so it waits for `review` like other candidates. The setting is `on` by default, and both profiles write it to the settings file. Set it to `off` in the settings file to stop the request. The store keeps each sent request in the `submit_reminders` table, and the start HEAD of each task in the `task_heads` table. Codex 0.171 and Claude Code use the same `Stop` hook contract. An earlier install has no stop hook, so `doctor` shows the agent as not installed until you run `install` again.
+The `Stop` hook records task activity and labels the task from changed files. It returns silently and never extends the turn.
+With `MEMORY_SUBMIT_REMINDER=on`, the next prompt can remind the agent to submit a rule that a test or command proved.
+The prompt hook sends this reminder once per task, after file changes or commits, if the task has no submission.
+Each submission remains a candidate until you or a check verifies it.
 
 ### Task summaries and memory reviews
 
-With `MEMORY_TASK_SUMMARIES=on`, the hooks capture change reviews. The stop hook asks for a review summary at the end of a prompt that commits changed contents. The agent gives the tests or commands that it ran and their results. A prompt that edits files without a commit requests nothing. Its changes wait for the prompt that commits them. A commit of contents that preceded the task, or of contents that a review already covers, requests no summary. A change that you commit outside the conversation also requests none.
-
-A later commit updates the same review. For older conversations with several reviews, the hook continues the latest one. The hook skips the request if the agent saved the summary after the last commit of the turn.
-
-Summary requests work independently of `MEMORY_SUBMIT_REMINDER`. When both settings are on, one stop reply can contain both requests.
+With `MEMORY_TASK_SUMMARIES=on`, the hooks track committed changes for the task review.
+A commit alone starts no summary draft. You can still update a summary manually.
 
 The judge agent reads the task summary, commits, and transcript excerpts. Your provider receives these excerpts, which can contain sensitive data. Codex runs read-only in a temporary folder. Set `MEMORY_JUDGE_CODEX` to change the default command, `codex`.
 
@@ -251,9 +243,14 @@ To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default
 
 On **Memories**, select **To review** to request a recommendation for a candidate. The judge agent reads the claim, the evidence of the submitter, the proposed example and check, the commits, and the task transcript excerpt. It proposes accept or reject with a reason, one sentence that names what decides it, and its evidence. The page and the review history show the reason above the evidence. The judge does not read the repository. The proposal is advice and changes no record. The candidate stays out of recall until you accept it or its check passes. The store keeps the proposal in the `proposed_reviews` table.
 
-MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and environment variables. Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Both profiles enable summaries by default. The installer writes `MEMORY_AGENT_VERDICTS` in version 1 settings files so earlier installations can read them. To disable summaries, set the existing summary key to `"off"` in the `settings` object. Then start a new agent session. When both stop hook settings are `off`, the hook sends nothing. It still records the stop and labels the task from its changed files.
+MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and environment variables.
+Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Version 1 settings files use the old name for compatibility.
+Both profiles enable change tracking and submission reminders by default.
 
-After an agent push, the judge agent drafts a summary of the latest review and suggests its catalog domains when the turn ends. You apply or discard the summary and confirm the domains. The judge then receives task transcripts without a prompt. To turn this off, set `"MEMORY_SUMMARY_ON_PUSH": "off"` in the `settings` object of the settings file. See [task context](docs/usage.md#maintain-context-for-a-long-task).
+When Codex or Claude Code pushes, the push hook immediately starts a background draft for the latest task review.
+The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary and suggests catalog domains.
+You can apply or discard the draft. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
+See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code
 
@@ -276,7 +273,7 @@ Claude Code reloads the hook when the settings file changes. It asks you to appr
 
 Use `--agent antigravity` for Antigravity. `--agent all` also installs it. The installer writes the `mem-construct` hook into `.agents/hooks.json` in each worktree. It keeps the other named hooks of the file, and it refuses to replace a `mem-construct` hook that it did not write.
 
-The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook asks for the submit reminder and the summary requests. It sends nothing when the user cancels the turn or the turn fails. Antigravity has no push hook, because a `PostToolUse` hook cannot show a line to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
+The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook silently records task activity. It sends nothing when the user cancels the turn or the turn fails. Antigravity has no push hook, because a `PostToolUse` hook cannot show a line to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
 
 Antigravity has no MCP file in a worktree, so the installer writes a workspace plugin in `.agents/plugins/mem-construct/`. Its `mcp_config.json` starts the `mem-construct` server with `--project` and the worktree path. Its `plugin.json` marks the folder as a plugin. The installer owns only the server entry that has its `MEM_CONSTRUCT_INSTALL` marker, and it refuses a `plugin.json` of another plugin. Antigravity loads the workspace hooks and the plugin only after you trust the folder.
 
@@ -313,7 +310,7 @@ mem-construct report
 | `tasks` | Tasks, tasks and prompts from the hook, tasks without a domain, and tasks for each domain. `no_domain_with_issue_key` counts tasks without a domain whose first prompt names an issue key. `domains_from_recall` counts tasks that took their domains from an agent recall, with words or a tag. `by_scope_source` counts the tasks for each source of their domains. A task from an older store without a source counts as `none`. `issue_requests_sent` counts the tasks whose first query names an issue key and whose first prompt named no domain. `issue_requests_followed` counts those tasks that then made an agent search. `worked_with_issue_key` counts the tasks that changed or committed files and whose first query names an issue key. Dismissed tasks do not count. `worked_with_issue_key_no_domain` counts those tasks without a domain. `provisional_confirmed` and `provisional_replaced` count the provisional labels that the changed files confirmed or replaced, for each provisional source. A changed-files label confirms a provisional label when they share a domain family. `prompt_label_disagreed` counts the tasks whose changed files name no domain family of the first prompt. |
 | `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. `hook_lookups_counted` counts hook lookups with a stored in-scope count. Lookups of an older store have no count. `hook_lookups_with_in_scope_records` counts the lookups that had an active record in scope. A lookup with domains has the records of their domain families in scope. A lookup without a domain has each active record in scope. `hook_misses` counts those lookups that delivered no record. |
 | `records` | Records for each status, accepted and rejected candidates, the acceptance rate, and active records with a stored check. `without_domain` counts the candidate and active records with the scope `unknown`. |
-| `reminders` | Submit reminders that the stop hook sent, and the reminded tasks that then submitted a record. |
+| `reminders` | Submit reminders that the prompt hook sent, and the reminded tasks that then submitted a record. |
 | `aliases` | Alias proposals for each status. |
 
 An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report.

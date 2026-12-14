@@ -109,6 +109,10 @@ class OnboardingTests(unittest.TestCase):
         self.assertRegex(output, r"Claude Code\s+detected")
         self.assertRegex(output, r"Antigravity\s+detected")
         self.assertIn("Choose a listed option", output)
+        self.assertLess(
+            output.index("transcript excerpts"), output.index("Choose an agent")
+        )
+        self.assertIn("MEMORY_SUMMARY_ON_PUSH=off", output)
         self.assertFalse((self.project / "launched").exists())
         self.assertTrue((self.project / ".claude/settings.local.json").exists())
         for path in (".codex", ".agents", ".git/hooks/pre-push"):
@@ -116,6 +120,60 @@ class OnboardingTests(unittest.TestCase):
         again = self.cli("init", "--interactive", answers="\n\n")
         self.assertIn("already connected", again)
         self.assertEqual(json.loads(self.cli("list")), [])
+
+    def test_doctor_identifies_only_outdated_hooks_and_refreshes_each_agent(
+        self,
+    ) -> None:
+        def updates() -> dict[str, str]:
+            return json.loads(self.cli("doctor"))["worktrees"][0]["hook_updates"]
+
+        self.assertEqual(updates(), {})
+        self.cli("init", "--agent", "codex")
+        self.cli("init", "--agent", "claude")
+        self.assertEqual(updates(), {})
+        codex = self.project / ".codex/hooks.json"
+        claude = self.project / ".claude/settings.local.json"
+        config = json.loads(codex.read_text())
+        del config["hooks"]["Stop"]
+        codex.write_text(json.dumps(config))
+        config = json.loads(claude.read_text())
+        config["hooks"]["PostToolUse"][0]["hooks"][0]["if"] = "Bash(git push *)"
+        claude.write_text(json.dumps(config))
+        before = (codex.read_bytes(), claude.read_bytes())
+        commands = updates()
+        self.assertEqual(
+            commands,
+            {
+                "codex": "memc init --agent codex",
+                "claude": "memc init --agent claude",
+            },
+        )
+        self.assertEqual(before, (codex.read_bytes(), claude.read_bytes()))
+        self.assertIn(
+            "select to update hooks", self.cli("init", "--interactive", answers="q\n")
+        )
+        self.cli(*commands["codex"].split()[1:])
+        self.assertEqual(updates(), {"claude": commands["claude"]})
+        self.cli(*commands["claude"].split()[1:])
+        self.assertEqual(updates(), {})
+        (self.project / ".mcp.json").unlink()
+        self.assertEqual(updates(), {})
+
+    def test_doctor_distinguishes_inline_hooks_from_mcp_changes(self) -> None:
+        path = self.project / ".codex/config.toml"
+        path.parent.mkdir()
+        path.write_text('[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ncommand = "echo user"\n')
+        self.cli("init", "--agent", "codex")
+        current = path.read_text()
+        path.write_text(current.replace("timeout = 15", "timeout = 12"))
+        state = json.loads(self.cli("doctor"))["worktrees"][0]
+        self.assertEqual(state["hook_updates"], {"codex": "memc init --agent codex"})
+        path.write_text(
+            current.replace('approval_mode = "approve"', 'approval_mode = "ask"')
+        )
+        state = json.loads(self.cli("doctor"))["worktrees"][0]
+        self.assertFalse(state["codex"])
+        self.assertEqual(state["hook_updates"], {})
 
     def test_overlapping_setup_submissions_share_one_candidate(self) -> None:
         with (
@@ -177,7 +235,10 @@ class OnboardingTests(unittest.TestCase):
     ) -> None:
         output = self.cli("init", "--agent", "codex", "--interactive", answers="\n")
         self.assertNotIn("Choose an agent", output)
-        self.assertIn("Connected Codex", output)
+        self.assertLess(
+            output.index("transcript excerpts"), output.index("Connected Codex")
+        )
+        self.assertIn("MEMORY_SUMMARY_ON_PUSH=off", output)
         self.assertTrue((self.project / ".codex/config.toml").is_file())
         self.assertFalse((self.project / ".mcp.json").exists())
         self.assertEqual(json.loads(self.cli("list")), [])

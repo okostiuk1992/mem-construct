@@ -1,4 +1,4 @@
-"""The stop hook that asks the agent once per task to submit what it proved."""
+"""Test silent turn tracking and automatic drafts after pushes."""
 
 import asyncio
 import json
@@ -26,7 +26,6 @@ from mem_construct.memory.application.store import Store
 class StopHookFixture(RepositoryFixture):
     def setUp(self):
         super().setUp()
-        # Both requests are on by default. Each test class tests one of them.
         self.on = {
             **self.env,
             "MEMORY_SUBMIT_REMINDER": "on",
@@ -40,7 +39,7 @@ class StopHookFixture(RepositoryFixture):
         text: str = "Fix the billing rounding.",
         cwd=None,
         turn: str = "turn-1",
-    ) -> None:
+    ) -> str:
         cwd = cwd or self.main
         request = {
             "cwd": str(cwd),
@@ -52,6 +51,8 @@ class StopHookFixture(RepositoryFixture):
         }
         run = self.cli(cwd, "hook", stdin=json.dumps(request), env=env or self.on)
         self.assertEqual(run.returncode, 0, run.stderr)
+
+        return json.loads(run.stdout)["hookSpecificOutput"]["additionalContext"]
 
     def stop(self, session: str = "s1", active=False, env=None, cwd=None, **extra):
         cwd = cwd or self.main
@@ -79,18 +80,14 @@ class StopHookFixture(RepositoryFixture):
 
 
 class StopHookTests(StopHookFixture):
-    def test_reminds_once_after_a_change_without_a_submission(self):
-        self.prompt()
+    def test_stop_is_silent_and_a_later_prompt_can_remind_once(self):
+        self.assertNotIn("mem-construct submit tool", self.prompt())
         self.change()
-        run = self.stop()
-        self.assertEqual(run.returncode, 0, run.stderr)
-        reply = json.loads(run.stdout)
-        self.assertEqual(reply["decision"], "block")
-        self.assertIn("Give task s1", reply["reason"])
-        self.assertIn("mem-construct submit tool", reply["reason"])
-        # The continuation that the reminder started, and later stops, end normally.
-        self.assertEqual(self.stop(active=True).stdout, "")
-        self.assertEqual(self.stop().stdout, "")
+        for active in (False, True, False):
+            run = self.stop(active=active)
+            self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        self.assertIn("mem-construct submit tool", self.prompt(turn="next"))
+        self.assertNotIn("mem-construct submit tool", self.prompt(turn="later"))
 
     def test_no_reminder_without_changes_or_after_a_submission(self):
         self.prompt()
@@ -101,15 +98,16 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(submit.returncode, 0, submit.stderr)
         self.change()
         self.assertEqual(self.stop().stdout, "")
+        self.assertNotIn("mem-construct submit tool", self.prompt(turn="next"))
 
     def test_no_reminder_for_a_chat_in_a_worktree_that_was_already_dirty(self):
         env = {**self.on, "MEMORY_TASK_SUMMARIES": "on"}
         self.change()
         self.prompt(env=env)
         self.assertEqual(self.stop(env=env).stdout, "")
-        # An edit of the task still asks.
+        # A later edit must also stay silent.
         (self.main / "billing.py").write_text("ROUND = 3\n")
-        self.assertEqual(json.loads(self.stop(env=env).stdout)["decision"], "block")
+        self.assertEqual(self.stop(env=env).stdout, "")
 
     def test_no_reminder_for_a_chat_that_only_accepted_an_alias(self):
         # MemConstruct writes the domain catalog when an alias is accepted.
@@ -125,19 +123,19 @@ class StopHookTests(StopHookFixture):
                     self.catalog.read_text() + "\n" * (2 + len(verdicts))
                 )
                 self.assertEqual(self.stop(session, env=env).stdout, "")
-                # An edit of the task still asks.
+                # A later edit must also stay silent.
                 (self.main / "billing.py").write_text(f"ROUND = {verdicts!r}\n")
                 stopped = self.stop(session, env=env).stdout
-                self.assertEqual(json.loads(stopped)["decision"], "block")
+                self.assertEqual(stopped, "")
                 (self.main / "billing.py").unlink()
 
-    def test_reminds_once_after_the_task_committed_its_change(self):
+    def test_stops_silently_after_the_task_committed_its_change(self):
         self.prompt()
         self.change()
         self.commit()
         run = self.stop()
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout)["decision"], "block")
+        self.assertEqual(run.stdout, "")
         self.assertEqual(self.stop().stdout, "")
 
     def test_no_reminder_after_a_checkout_without_task_commits(self):
@@ -157,35 +155,16 @@ class StopHookTests(StopHookFixture):
         self.commit()
         self.assertEqual(self.stop().stdout, "")
 
-    def test_both_requests_are_on_by_default_and_each_can_be_off(self):
+    def test_stop_is_silent_with_both_settings_on(self):
         self.prompt(env=self.env)
         self.change()
         self.commit()
-        reason = json.loads(self.stop(env=self.env).stdout)["reason"]
-        self.assertIn("submit tool", reason)
-        self.assertIn("with the changes from this review", reason)
-
-        off = {
-            **self.env,
-            "MEMORY_SUBMIT_REMINDER": "off",
-            "MEMORY_AGENT_VERDICTS": "off",
-        }
-        self.prompt("s2", env=off)
-        self.assertEqual(self.stop("s2", env=off).stdout, "")
-        bad = {**self.env, "MEMORY_SUBMIT_REMINDER": "yes"}
-        run = self.stop(env=bad)
-        self.assertEqual((run.returncode, run.stdout), (0, ""))
-        self.assertIn("MEMORY_SUBMIT_REMINDER must be off or on", run.stderr)
-
-    def test_the_guarded_profile_turns_it_on(self):
-        run = self.cli(self.main, "install", "--profile", "guarded", "--agent", "all")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.prompt(env=self.env)
-        # The agent files of the install are excluded, so they are no change.
-        self.assertEqual(self.stop(env=self.env).stdout, "")
-        self.change()
-        self.assertEqual(
-            json.loads(self.stop(env=self.env).stdout)["decision"], "block"
+        run = self.stop(env=self.env)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        off = {**self.env, "MEMORY_SUBMIT_REMINDER": "off"}
+        self.assertNotIn("mem-construct submit tool", self.prompt(env=off, turn="next"))
+        self.assertIn(
+            "mem-construct submit tool", self.prompt(env=self.env, turn="again")
         )
 
     def test_a_chat_only_task_is_dismissed_until_it_changes_files(self):
@@ -199,7 +178,7 @@ class StopHookTests(StopHookFixture):
         self.assertEqual((task()["chat_only"], task()["dismissed"]), (True, True))
 
         self.change()
-        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        self.assertEqual(self.stop().stdout, "")
         self.assertEqual((task()["chat_only"], task()["dismissed"]), (False, False))
         # A task that worked once stays a task that worked.
         self.commit()
@@ -214,7 +193,7 @@ class StopHookTests(StopHookFixture):
         self.assertFalse((self.base / "other-state").exists())
         self.prompt()
         self.assertEqual(self.stop(session="s2").stdout, "")
-        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        self.assertEqual(self.stop().stdout, "")
 
     def test_invalid_requests_never_fail(self):
         for stdin in (
@@ -247,7 +226,7 @@ class StopHookTests(StopHookFixture):
             nested, "hook", "--host", "claude", stdin=json.dumps(request), env=env
         )
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(run.stdout)["decision"], "block")
+        self.assertEqual(run.stdout, "")
 
     def antigravity(self, event: str, **fields):
         request = {
@@ -271,7 +250,7 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         return json.loads(run.stdout)
 
-    def test_antigravity_request_injects_memory_and_continues_once(self):
+    def test_antigravity_request_injects_memory_and_stops_silently(self):
         (self.main / ".agents").mkdir()
         reply = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=0)
         [step] = reply["injectSteps"]
@@ -283,8 +262,7 @@ class StopHookTests(StopHookFixture):
         cancel = self.antigravity("Stop", terminationReason="USER_CANCELED")
         self.assertEqual(cancel, {})
         stop = self.antigravity("Stop", terminationReason="NO_TOOL_CALL")
-        self.assertEqual(stop["decision"], "continue")
-        self.assertIn("Give task c1", stop["reason"])
+        self.assertEqual(stop, {})
         again = self.antigravity(
             "Stop", terminationReason="NO_TOOL_CALL", continuationActive=True
         )
@@ -297,7 +275,7 @@ class StopHookTests(StopHookFixture):
         with closing(sqlite3.connect(db)) as conn, conn:
             conn.execute("DROP TABLE submit_reminders")
         self.change()
-        self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+        self.assertEqual(self.stop().stdout, "")
 
 
 class StopHookInstallTests(RepositoryFixture):
@@ -307,13 +285,9 @@ class StopHookInstallTests(RepositoryFixture):
     def test_install_writes_both_hooks_for_both_agents(self):
         run = self.cli(self.main, "install", "--agent", "all")
         self.assertEqual(run.returncode, 0, run.stderr)
-        for path, args, push_filter in (
-            (self.main / ".codex/hooks.json", "", None),
-            (
-                self.main / ".claude/settings.local.json",
-                " --host claude",
-                "Bash(git push *)",
-            ),
+        for path, args in (
+            (self.main / ".codex/hooks.json", ""),
+            (self.main / ".claude/settings.local.json", " --host claude"),
         ):
             hooks = self.hooks(path)
             self.assertEqual(sorted(hooks), ["PostToolUse", "Stop", "UserPromptSubmit"])
@@ -322,10 +296,10 @@ class StopHookInstallTests(RepositoryFixture):
             [tool_group] = hooks["PostToolUse"]
             [push] = tool_group["hooks"]
             self.assertEqual(prompt["statusMessage"], HOOK_MARKER)
-            self.assertEqual(stop["statusMessage"], STOP_MARKER)
+            self.assertNotIn("statusMessage", stop)
             self.assertEqual(push["statusMessage"], PUSH_MARKER)
             self.assertEqual(tool_group["matcher"], "Bash")
-            self.assertEqual(push.get("if"), push_filter)
+            self.assertNotIn("if", push)
             self.assertEqual(stop["command"], prompt["command"])
             self.assertEqual(push["command"], prompt["command"])
             self.assertTrue(stop["command"].endswith("mem_construct.cli hook" + args))
@@ -401,12 +375,29 @@ class StopHookInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 1)
         self.assertIn("has another mem-construct hook", run.stderr)
 
+    def test_upgrade_replaces_legacy_stop_and_filtered_push_once(self):
+        self.cli(self.main, "install", "--agent", "claude")
+        path = self.main / ".claude/settings.local.json"
+        original = json.loads(path.read_text())
+        legacy = json.loads(path.read_text())
+        hooks = legacy["hooks"]
+        hooks["Stop"][0]["hooks"][0]["statusMessage"] = STOP_MARKER
+        hooks["Stop"].append(hooks["Stop"][0])
+        hooks["PostToolUse"][0]["hooks"][0]["if"] = "Bash(git push *)"
+        path.write_text(json.dumps(legacy))
+        for _ in range(2):
+            run = self.cli(self.main, "install", "--agent", "claude")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(path.read_text()), original)
+
     def test_an_install_without_the_stop_hook_is_completed(self):
         self.cli(self.main, "install", "--agent", "claude")
         settings = self.main / ".claude/settings.local.json"
         doc = json.loads(settings.read_text())
         # An earlier version wrote only the prompt hook. A Stop hook of the user stays.
-        user_stop = {"hooks": [{"type": "command", "command": "echo done"}]}
+        user_stop = {
+            "hooks": [{"type": "command", "command": "echo -m mem_construct.cli hook"}]
+        }
         doc["hooks"]["Stop"] = [user_stop]
         settings.write_text(json.dumps(doc))
         doctor = json.loads(self.cli(self.main, "doctor").stdout)
@@ -416,7 +407,7 @@ class StopHookInstallTests(RepositoryFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         stops = self.hooks(settings)["Stop"]
         self.assertEqual(stops[0], user_stop)
-        self.assertEqual(stops[1]["hooks"][0]["statusMessage"], STOP_MARKER)
+        self.assertNotIn("statusMessage", stops[1]["hooks"][0])
         doctor = json.loads(self.cli(self.main, "doctor").stdout)
         self.assertTrue(doctor["worktrees"][0]["claude"])
 
@@ -449,69 +440,53 @@ class ChangeReviewTests(StopHookFixture):
 
         return asyncio.run(exercise())
 
-    def test_asks_once_for_a_review_summary_after_a_commit(self):
+    def test_commit_and_stop_never_generate_a_summary(self):
         self.prompt()
         self.change()
-        # A change without a commit requests no summary.
-        self.assertEqual(self.stop().stdout, "")
         self.commit()
-        reply = json.loads(self.stop().stdout)
-        self.assertIn(
-            "update the summary for task s1 with the changes from this review",
-            reply["reason"],
-        )
-        # The agent does not judge its own work.
-        self.assertNotIn("verdict", reply["reason"])
-        self.assertNotIn("assessment", reply["reason"])
-        self.assertNotIn("submit tool", reply["reason"])
-        self.assertEqual(self.stop().stdout, "")
-
-    def test_asks_for_both_when_both_settings_are_on(self):
-        both = {**self.on, "MEMORY_SUBMIT_REMINDER": "on"}
-        self.prompt(env=both)
-        self.change()
-        self.commit()
-        reason = json.loads(self.stop(env=both).stdout)["reason"]
-        self.assertIn("submit tool", reason)
-        self.assertIn("with the changes from this review", reason)
+        store = self.review_store()
+        store.record_summary_push("s1")
+        for active in (False, True):
+            run = self.stop(
+                active=active, env={**self.on, "MEMORY_SUMMARY_ON_PUSH": "on"}
+            )
+            self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+            self.assertIsNone(store.summary_draft("s1"))
+            self.assertIsNone(store.task_summary("s1"))
 
     def review_store(self):
         store = Store(self.main, self.base / "state", vectors=False)
         self.addCleanup(store.close)
         return store
 
-    def requested_review(self, turn: str = "turn-1"):
+    def recorded_review(self, turn: str = "turn-1"):
         run = self.stop(turn_id=turn)
         self.assertEqual(run.returncode, 0, run.stderr)
-        reply = json.loads(run.stdout)
-        self.assertEqual(reply["decision"], "block")
-        return (
-            reply["reason"]
-            .split("update the summary for task ", 1)[1]
-            .split(" with the changes from this review")[0]
-        )
+        self.assertEqual((run.stdout, run.stderr), ("", ""))
+        store = self.review_store()
+        row = store.db.execute(
+            "SELECT task FROM change_reviews WHERE source_task='s1'"
+        ).fetchone()
+        self.assertIsNotNone(row)
+        return row[0]
 
     def test_refinement_updates_one_review_and_commit_and_push_keep_it_actionable(self):
         store = self.review_store()
         self.prompt()
         self.change()
         self.commit()
-        review = self.requested_review()
+        review = self.recorded_review()
         self.assertEqual(review, "s1")
 
         self.prompt(turn="refinement", text="Refine billing rounding.")
         (self.main / "billing.py").write_text("ROUND = 3\n")
         self.commit("Refine billing")
-        self.assertEqual(self.requested_review("refinement"), review)
+        self.assertEqual(self.recorded_review("refinement"), review)
         self.assertEqual(self.stop(turn_id="refinement").stdout, "")
 
-        # A commit of the reviewed contents asks only for the summary.
+        # An empty commit does not interrupt the agent.
         self.prompt(turn="commit", text="Record the release note.")
         git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "Note")
-        self.assertIn(
-            f"update the summary for task {review} with the commits",
-            json.loads(self.stop(turn_id="commit").stdout)["reason"],
-        )
         self.assertEqual(self.stop(turn_id="commit").stdout, "")
         self.prompt(turn="push", text="Push this commit.")
         remote = self.base / "remote.git"
@@ -525,21 +500,21 @@ class ChangeReviewTests(StopHookFixture):
         self.prompt()
         self.change()
         self.commit()
-        original = self.requested_review()
+        original = self.recorded_review()
         self.prompt(turn="followup", text="Add shipping fees.")
         (self.main / "shipping.py").write_text("FEE = 3\n")
         self.commit("Shipping")
-        self.assertEqual(self.requested_review("followup"), original)
+        self.assertEqual(self.recorded_review("followup"), original)
         [item] = store.task_list()
         self.assertEqual(item["id"], original)
         self.assertEqual(store.summary_evidence(original)["covered_turn"], "followup")
 
-    def test_a_push_drafts_the_review_of_its_turn_when_the_turn_ends(self):
+    def test_push_drafts_the_current_review_before_stop(self):
         store = self.review_store()
         self.prompt()
         self.change()
         self.commit()
-        original = self.requested_review()
+        original = self.recorded_review()
         codex = self.base / "codex"
         codex.write_text(
             FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
@@ -564,19 +539,13 @@ class ChangeReviewTests(StopHookFixture):
             "tool_input": {"command": "git push"},
         }
         run = self.cli(self.main, "hook", stdin=json.dumps(push), env=env)
-        self.assertIn("when the turn ends", json.loads(run.stdout)["systemMessage"])
-        self.assertIsNone(store.summary_draft(original))
-
-        # The stop hook asks for a summary of the latest changes.
-        reason = json.loads(self.stop(turn_id="followup", env=env).stdout)["reason"]
+        self.assertIn(
+            "started a summary draft", json.loads(run.stdout)["systemMessage"]
+        )
         followup = store.latest_review_task("s1")
         self.assertEqual(followup, original)
-        self.assertIn(f"task {followup}", reason)
-        self.assertIsNone(store.summary_draft(followup))
-
-        # The continuation ends the turn and starts the draft of the new review.
-        run = self.stop(turn_id="followup", active=True, env=env)
-        self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
+        self.assertEqual(store.summary_evidence(followup)["covered_turn"], "followup")
+        self.assertIsNotNone(store.summary_draft(followup))
         deadline = time.monotonic() + 30
         while (store.summary_draft(followup) or {}).get("status") != "ready":
             self.assertLess(time.monotonic(), deadline, store.summary_draft(followup))
@@ -584,22 +553,13 @@ class ChangeReviewTests(StopHookFixture):
         self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
         self.assertIsNone(store.pushed_review("s1"))
 
-    def test_a_bad_push_setting_keeps_the_stop_requests(self):
-        self.prompt()
-        self.change()
-        self.commit()
-        run = self.stop(env={**self.on, "MEMORY_SUMMARY_ON_PUSH": "yes"})
-        self.assertIn(
-            "with the changes from this review", json.loads(run.stdout)["reason"]
-        )
-
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()
         self.change()
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-qm", "New billing change")
 
-        review = self.requested_review()
+        review = self.recorded_review()
         store = self.review_store()
         self.assertEqual(store.latest_review_task("s1"), review)
 
@@ -613,7 +573,7 @@ class ChangeReviewTests(StopHookFixture):
 
         self.prompt(turn="commit", text="Commit this change.")
         self.commit()
-        self.assertEqual(self.requested_review("commit"), "s1")
+        self.assertEqual(self.recorded_review("commit"), "s1")
         self.assertEqual(self.stop(turn_id="commit").stdout, "")
 
     def test_commit_of_a_preexisting_worktree_change_opens_no_review(self):
@@ -621,53 +581,10 @@ class ChangeReviewTests(StopHookFixture):
         self.prompt()
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
-        reason = json.loads(self.stop().stdout)["reason"]
-        self.assertIn("with the commits of this turn", reason)
-        self.assertNotIn("with the changes from this review", reason)
-
-    def test_a_summary_saved_in_the_turn_skips_the_review_request(self):
-        store = self.review_store()
-        self.prompt()
-        self.change()
-        self.commit()
-        store.update_task_summary("s1", SUMMARY)
         self.assertEqual(self.stop().stdout, "")
-
-        # The next turn saves no summary, so its commit gets a request.
-        self.prompt(turn="followup", text="Add shipping fees.")
-        (self.main / "shipping.py").write_text("FEE = 3\n")
-        self.commit("Shipping")
-        self.assertEqual(self.requested_review("followup"), "s1")
-
-    def test_a_commit_after_the_saved_summary_keeps_the_request(self):
-        store = self.review_store()
-        self.prompt()
-        self.change()
-        self.commit()
-        store.update_task_summary("s1", SUMMARY)
-        # The agent commits more work after it saved the summary.
-        (self.main / "shipping.py").write_text("FEE = 3\n")
-        self.commit("Shipping")
-        self.assertEqual(self.requested_review(), "s1")
-
-    def test_a_summary_saved_in_the_turn_skips_the_commit_request(self):
-        self.change()
-        self.prompt()
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "Commit earlier work")
-        self.review_store().update_task_summary("s1", SUMMARY)
-        self.assertEqual(self.stop().stdout, "")
-
-    def test_a_turn_without_a_summary_revision_keeps_the_request(self):
-        store = self.review_store()
-        self.prompt()
-        # A turn of an older store recorded no summary revision.
-        with store.db:
-            store.db.execute("UPDATE review_turns SET summary_revision=NULL")
-        self.change()
-        self.commit()
-        store.update_task_summary("s1", SUMMARY)
-        self.assertEqual(self.requested_review(), "s1")
+        self.assertIsNone(
+            self.review_store().db.execute("SELECT task FROM change_reviews").fetchone()
+        )
 
     def test_an_older_store_gets_the_summary_revision_column(self):
         self.prompt()
@@ -676,8 +593,8 @@ class ChangeReviewTests(StopHookFixture):
             conn.execute("ALTER TABLE review_turns DROP COLUMN summary_revision")
         self.change()
         self.commit()
-        # The stop opens the store, which adds the column back. The old turn keeps the request.
-        self.assertEqual(self.requested_review(), "s1")
+        # Opening the store restores the column.
+        self.assertEqual(self.recorded_review(), "s1")
         with closing(sqlite3.connect(db)) as conn:
             columns = {
                 row[1] for row in conn.execute("PRAGMA table_info(review_turns)")

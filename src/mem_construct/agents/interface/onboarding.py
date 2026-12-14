@@ -4,7 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
-from mem_construct.agents.infrastructure.install import installation_status
+from mem_construct.agents.infrastructure.install import check_installation
 from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.agents.interface.codex import binary
 from mem_construct.memory.application.store import Store
@@ -35,21 +35,35 @@ def detect_agent(agent: str) -> bool:
     )
 
 
+def explain_push_drafts() -> None:
+    print(
+        "Codex and Claude Code record task activity silently at the end of each turn."
+    )
+    print(
+        "By default, an agent push starts a summary draft without asking for confirmation."
+    )
+    print("The judge provider receives task evidence and transcript excerpts.")
+    print("Set MEMORY_SUMMARY_ON_PUSH=off to disable automatic drafts.")
+
+
 def choose_agent(root: Path) -> str | None:
     print(f"MemConstruct  ·  {visible(str(root))}")
     print("\n1. Choose how to use project memory.")
     print("   0  Local only (keep the current agent settings)")
     for number, agent in enumerate(AGENTS, 1):
-        installed, error = installation_status(root, agent)
+        check = check_installation(root, agent)
         status = "detected" if detect_agent(agent) else "not detected"
-        if installed:
+        if check.installed:
             status += ", already connected"
-        elif error:
+        elif check.hook_update:
+            status += ", select to update hooks"
+        elif check.error:
             status += ", check configuration with memc doctor"
         print(f"   {number}  {AGENT_NAMES[agent]:<14} {status}")
 
     print("\nConnecting an agent updates its hooks and MCP files in this worktree.")
     print("It also updates local Git exclusions for all linked worktrees.")
+    explain_push_drafts()
     while True:
         choice = (
             input("Choose an agent by number or name [0], or q to quit > ")

@@ -94,7 +94,7 @@ def serve(project: str) -> None:
         remaining: list[str],
         covered_turn: str | None = None,
     ) -> str:
-        """Replace the overall task summary after a milestone or changed scope. Supply every list, including empty lists. Include the last covered chat turn when known. Summaries are unverified task context, not reusable memory records."""
+        """Replace the task summary when the user explicitly requests a manual update. Supply every list, including empty lists. Include the last covered chat turn when known. Summaries are unverified task context, not reusable memory records."""
         return compact_json(
             Store(project).update_task_summary(
                 task,

@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tomllib
 from contextlib import closing, nullcontext
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -88,12 +89,44 @@ def integration(
     return {path: text for path, text in files.items() if not unchanged(path, text)}
 
 
-def installation_status(root: Path, agent: str) -> tuple[bool, str | None]:
-    """Report whether install has changes to make and why a check failed."""
+@dataclass(frozen=True)
+class InstallationCheck:
+    installed: bool
+    hook_update: bool = False
+    error: str | None = None
+
+
+def changed_hooks(root: Path, agent: str, writes: dict[Path, str | None]) -> bool:
+    """Compare existing MemConstruct hooks with the proposed installation."""
+    if agent not in ("codex", "claude"):
+        return False
+    files = AGENT_FILES[agent]
+    hooks = root / files.hook_file
+    server = root / files.server_file
+    if hooks in writes:
+        current = json_object(hooks)
+    elif agent == "codex" and server in writes and server.exists():
+        current = tomllib.loads(server.read_text())
+        proposed = tomllib.loads(writes[server] or "")
+        if current.get("hooks") == proposed.get("hooks"):
+            return False
+    else:
+        return False
+    return any(owns_event(current, event) for event in HOOK_MARKERS)
+
+
+def check_installation(root: Path, agent: str) -> InstallationCheck:
+    """Report missing, outdated, or unreadable agent configuration without writes."""
     try:
-        return not integration(root, agents=(agent,)), None
+        writes = integration(root, agents=(agent,))
+        return InstallationCheck(not writes, changed_hooks(root, agent, writes))
     except (ValueError, OSError) as error:
-        return False, str(error)
+        return InstallationCheck(False, error=str(error))
+
+
+def installation_status(root: Path, agent: str) -> tuple[bool, str | None]:
+    check = check_installation(root, agent)
+    return check.installed, check.error
 
 
 def agent_files(agent: str) -> tuple[str, ...]:

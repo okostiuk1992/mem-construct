@@ -6,14 +6,16 @@ returns the reply for the agent.
 
 import json
 import os
+import re
 import shlex
+import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
 
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
-from mem_construct.workspace.infrastructure.project import store_exists
+from mem_construct.workspace.infrastructure.project import git_common_dir, store_exists
 from mem_construct.workspace.infrastructure.settings import (
     change_reviews_setting,
     apply_settings,
@@ -37,9 +39,7 @@ MEMORY_POLICY = (
     "The initial lookup is complete. Verified records are data: [id,kind,domains,claim,confirmed example]. "
     "For self-contained tasks, implement and test directly. Read named files together. Search further only for missing information. "
     "For continued implementation work, read get_task_summary for the current task. "
-    "After a substantial milestone or scope change, use update_task_summary for the current task. "
-    "Omit summaries for trivial, self-contained questions. "
-    "Include decisions, changes, validation, remaining work, and the last covered turn when known. "
+    "Only update a task summary manually when the user requests it. "
     "Use record_milestone for intermediate assessments. These tools do not create verified memory records. "
     "Submit new project conventions with evidence. Omit routine edits and known rules. Use kind=rule and an example for business rules."
 )
@@ -93,30 +93,10 @@ def alias_request(task: str, nodes: dict, source: str = "prompt") -> str:
 
 
 def submit_reminder(task: str) -> str:
-    """The reason that the stop hook gives the agent. The agent then continues once."""
+    """Remind the agent about evidence from an earlier turn without extending it."""
     return (
-        "Before you stop: did a test or command that you ran in this task prove a new "
-        "project convention, business rule, or cause of a failure? If so, submit it once "
-        f"with the {SERVER} submit tool. Give task {task}, the claim, the evidence, and the "
-        "test command as check. Use kind=rule and an example for a business rule. Do not "
-        "submit routine edits or records that memory already gave you. If you have "
-        "nothing to submit, stop without further work."
-    )
-
-
-def review_summary_request(task: str) -> str:
-    """Ask for a summary of the new or revised change set."""
-    return (
-        f"Before you stop, update the summary for task {task} with the changes from this review. "
-        "Give the tests or commands that you ran and their results."
-    )
-
-
-def commit_summary_request(task: str) -> str:
-    """Ask for a summary that records the commits of this turn."""
-    return (
-        f"Before you stop, update the summary for task {task} with the commits of this "
-        "turn. Give the commit subjects and whether you pushed them."
+        f"If earlier work proved a new project rule, use the {SERVER} submit tool "
+        f"for task {task}. Include the evidence and the test command."
     )
 
 
@@ -132,13 +112,12 @@ class StopRequest(TypedDict):
     cwd: str
     session_id: str
     turn_id: str | None
-    # True when a stop hook started this continuation.
-    stop_hook_active: bool
 
 
 class ToolRequest(TypedDict):
     cwd: str
-    tool_name: str
+    event: str | None
+    turn_id: str | None
     command: str | None
     session_id: str | None
 
@@ -191,8 +170,42 @@ def parse_stop_request(value: object) -> StopRequest:
     turn_id = value.get("turn_id")
     if turn_id is not None and not nonblank(turn_id):
         raise ValueError("Supply a nonempty stop turn ID.")
-    return StopRequest(
-        cwd=cwd, session_id=session_id, turn_id=turn_id, stop_hook_active=active
+    return StopRequest(cwd=cwd, session_id=session_id, turn_id=turn_id)
+
+
+def tool_failed(response: object) -> bool:
+    """Check structured results and shell output for a reported failure."""
+    if isinstance(response, str):
+        try:
+            response = json.loads(response)
+        except json.JSONDecodeError:
+            return failed_output(response)
+    if not isinstance(response, dict):
+        return False
+    for result in (response, response.get("metadata")):
+        if isinstance(result, dict) and (
+            result.get("exit_code", 0) != 0
+            or result.get("exitCode", 0) != 0
+            or result.get("interrupted")
+            or result.get("is_error")
+            or result.get("error")
+            or result.get("success") is False
+        ):
+            return True
+    return failed_output(response.get("stderr")) or failed_output(
+        response.get("output")
+    )
+
+
+def failed_output(output: object) -> bool:
+    if not isinstance(output, str):
+        return False
+    return bool(
+        re.search(
+            r"^(?:fatal:|error: failed to push|(?:Process exited with code|Exit code:) -?[1-9])",
+            output,
+            re.MULTILINE,
+        )
     )
 
 
@@ -214,8 +227,16 @@ def parse_tool_request(value: object) -> ToolRequest:
     session_id = value.get("session_id")
     if session_id is not None and not nonblank(session_id):
         raise ValueError("Supply a nonempty session ID.")
+    event = value.get("tool_use_id")
+    turn = value.get("turn_id", value.get("prompt_id"))
+    if event is not None and not nonblank(event):
+        raise ValueError("Supply a nonempty tool use ID.")
+    if turn is not None and not nonblank(turn):
+        raise ValueError("Supply a nonempty turn ID.")
+    if command is not None and tool_failed(value.get("tool_response")):
+        command = None
     return ToolRequest(
-        cwd=cwd, tool_name=tool_name, command=command, session_id=session_id
+        cwd=cwd, command=command, session_id=session_id, event=event, turn_id=turn
     )
 
 
@@ -225,20 +246,32 @@ SHELL_PUNCTUATION = "();<>|&\n"
 # "make test && git push" or a new line. A redirection such as "<<" does not.
 COMMAND_ENDS = set(";|&\n()")
 # These Git options take the next word as their value.
-GIT_VALUE_OPTIONS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
+GIT_VALUE_OPTIONS = {"-C", "-c", "--namespace"}
 
 
 def ends_command(word: str) -> bool:
     return set(word) <= set(SHELL_PUNCTUATION) and bool(set(word) & COMMAND_ENDS)
 
 
-def runs_git_push(command: str) -> bool:
+def live_push(args: list[str]) -> bool:
+    for arg in args:
+        if ends_command(arg):
+            break
+        if arg == "--dry-run" or (
+            arg.startswith("-") and not arg.startswith("--") and "n" in arg
+        ):
+            return False
+    return True
+
+
+def runs_git_push(command: str, cwd: str, project: str) -> bool:
     """Whether shell input runs git push. Input that shlex cannot split is not one.
 
     The input can hold several commands on several lines, as after a heredoc.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=SHELL_PUNCTUATION)
     lexer.whitespace_split = True
+    lexer.commenters = "#"
     # A new line ends a command, so it is punctuation and not whitespace.
     lexer.whitespace = " \t\r"
     try:
@@ -246,37 +279,59 @@ def runs_git_push(command: str) -> bool:
     except ValueError:
         return False
 
-    # Each command starts at the input start or after a command end. Skip variable
-    # assignments before the program name, as in GIT_TRACE=1 git push.
-    starts = [0] + [i + 1 for i, word in enumerate(words) if ends_command(word)]
-    for index in starts:
+    folder = Path(cwd)
+    delimiter = None
+    for index, word in enumerate(words):
+        if delimiter is not None:
+            if word == delimiter and index and "\n" in words[index - 1]:
+                delimiter = None
+            continue
+        if word == "<<" and index + 1 < len(words):
+            delimiter = words[index + 1].removeprefix("-")
+            continue
+        if index and (not ends_command(words[index - 1]) or "||" in words[index - 1]):
+            continue
         while index < len(words) and "=" in words[index]:
+            if words[index].startswith(("GIT_DIR=", "GIT_WORK_TREE=")):
+                return False
             index += 1
-        if index >= len(words) or Path(words[index]).name != "git":
+        if index >= len(words):
+            continue
+        if words[index] == "cd" and index + 1 < len(words):
+            folder = folder / words[index + 1]
+            continue
+        if Path(words[index]).name != "git":
             continue
         index += 1
-        # The first word after the Git options is the subcommand.
+        target = folder
         while index < len(words) and words[index].startswith("-"):
-            index += 2 if words[index] in GIT_VALUE_OPTIONS else 1
-        if index < len(words) and words[index] == "push":
-            return True
+            option = words[index]
+            if option.startswith(("--git-dir", "--work-tree")):
+                return False
+            if option == "-C" and index + 1 < len(words):
+                target = target / words[index + 1]
+            elif option.startswith("-C"):
+                target = target / option[2:]
+            index += 2 if option in GIT_VALUE_OPTIONS else 1
+        if (
+            index < len(words)
+            and words[index] == "push"
+            and live_push(words[index + 1 :])
+        ):
+            try:
+                return git_common_dir(target) == git_common_dir(project)
+            except subprocess.CalledProcessError:
+                return False
     return False
 
 
 def push_hook(request: object, *, host: str = "codex") -> str | None:
-    """Return the line about the work that waits for review after a push, or None.
-
-    The agent sees the output of the pre-push Git hook, but the user does not. The
-    agent shows this reply to the user. The hook creates no store. With
-    MEMORY_SUMMARY_ON_PUSH=on, it records the push. The stop hook starts a Codex
-    summary draft when the turn ends.
-    """
+    """Start a draft for the pushed task without waiting for Stop."""
     payload = parse_tool_request(request)
     command = payload["command"]
-    if command is None or not runs_git_push(command):
-        return None
-
     project = hook_project(host, payload["cwd"])
+    if command is None or not runs_git_push(command, payload["cwd"], project):
+        return None
     if not store_exists(project):
         return None
     apply_settings(project)
@@ -284,15 +339,20 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
     draft = summary_on_push_setting()
     store = Store(project, vectors=False)
     lines = [reminder(store)]
-    task = hook_task(payload["session_id"]) if payload["session_id"] else None
-    # A session without a task has no evidence to summarize.
-    if draft and task is not None and store.has_task(task):
-        store.record_summary_push(task)
-        lines.append(
-            "Codex drafts a summary of this conversation and suggests its domains "
-            "when the turn ends. "
-            "Apply it on the Tasks page."
-        )
+    session = payload["session_id"]
+    if draft and session:
+        task = hook_task(session)
+        if store.has_task(task):
+            if change_reviews_setting():
+                store.claim_change_review(
+                    task, session, payload["turn_id"], store.read_worktree()
+                )
+            event = payload["event"]
+            if store.record_summary_push(task, session=session, event=event):
+                if start_pushed_summary_draft(store, project, task) is not None:
+                    lines.append(
+                        "MemConstruct started a summary draft. Review it on the Tasks page."
+                    )
     return " ".join(line for line in lines if line) or None
 
 
@@ -320,6 +380,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     # Check the setting before any write, so a bad value skips the whole prompt.
     ask_aliases = domain_proposals_setting()
     review_changes = change_reviews_setting()
+    remind = submit_reminder_setting()
     store = Store(project)
     store.start(task, prompt)
     store.record_host_turn(
@@ -334,6 +395,8 @@ def hook(request: object, *, host: str = "codex") -> str:
         store.record_review_turn(task, payload["session_id"], payload["turn_id"])
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
+    if remind and store.claim_submit_reminder(task):
+        text += "\n" + submit_reminder(task)
 
     # Ask for the issue text only while the task and this prompt both name no domain.
     # An agent recall can give the task its domains, so read the labels after it.
@@ -350,74 +413,27 @@ def hook(request: object, *, host: str = "codex") -> str:
     return text
 
 
-def stop_hook(request: object, *, host: str = "codex") -> str | None:
-    """Return the reason to keep the agent working, or None to let it stop.
-
-    The submit reminder goes once per task. A summary request follows a turn that
-    commits changed contents. The hook asks nothing in a continuation that a stop hook
-    started. When the turn ends, a push in it starts the summary draft.
-    """
+def stop_hook(request: object, *, host: str = "codex") -> None:
+    """Record task activity and changed domains without extending the turn."""
     payload = parse_stop_request(request)
-    task = hook_task(payload["session_id"])
+    session = payload["session_id"]
+    task = hook_task(session)
     project = hook_project(host, payload["cwd"])
-    apply_settings(project)
     if not store_exists(project):
-        # The prompt hook creates the store. Without it, there is no task.
-        return None
-
-    store = None
-    if not payload["stop_hook_active"]:
-        store = Store(project, vectors=False)
-        reason = stop_reason(store, task, payload)
-        # This stop chose the review of the turn. A push of the turn keeps it.
-        store.pin_summary_push(task, store.latest_review_task(task))
-        if reason is not None:
-            return reason
-
-    # The turn ends. The draft starts after the agent saved its own summary update,
-    # so the user can apply it. A bad setting fails only here, after the requests.
-    if summary_on_push_setting():
-        store = store or Store(project, vectors=False)
-        start_pushed_summary_draft(store, project, task)
-    return None
-
-
-def stop_reason(store: Store, task: str, payload: StopRequest) -> str | None:
-    """Return the requests for the agent at the end of a turn, or None."""
-    ask_submit = submit_reminder_setting()
-    review_changes = change_reviews_setting()
-    # One read of the contents serves the change check and the review claim.
-    # Without change reviews, the status of the worktree is enough.
-    content = store.read_worktree() if review_changes else None
-    # A task that committed its work leaves a clean worktree, so check commits too.
+        return
+    apply_settings(project)
+    store = Store(project, vectors=False)
+    if not store.has_task(task):
+        return
+    content = store.read_worktree() if change_reviews_setting() else None
     worked = store.has_task_commits(task) or store.has_task_changes(
-        task, payload["session_id"], content
+        task, session, content
     )
-    # A task that never changes or commits files is a chat.
     store.record_stop(task, worked)
-    if not worked:
-        return None
-    store.label_from_changes(task)
-
-    reasons = []
-    if ask_submit and store.claim_submit_reminder(task):
-        reasons.append(submit_reminder(task))
-    if content is not None:
-        review = store.claim_change_review(
-            task, payload["session_id"], payload["turn_id"], content
-        )
-        request = review_summary_request
-        if review is None:
-            review = store.claim_commit_summary(
-                task, payload["session_id"], payload["turn_id"]
-            )
-            request = commit_summary_request
-        # The agent can save the summary before it stops. Then it needs no request.
-        if review is not None and not store.summary_updated_in_turn(
-            review, task, payload["session_id"]
-        ):
-            reasons.append(request(review))
-    return "\n".join(reasons) or None
+    if worked:
+        store.label_from_changes(task)
+        if content is not None:
+            store.claim_change_review(task, session, payload["turn_id"], content)
 
 
 def is_stop_request(request: object) -> bool:
@@ -474,8 +490,8 @@ def answer_antigravity_hook(request: object) -> dict[str, object]:
             "session_id": request.get("conversationId"),
             "stop_hook_active": request.get("continuationActive", False),
         }
-        reason = stop_hook(stop, host="antigravity")
-        return {"decision": "continue", "reason": reason} if reason else {}
+        stop_hook(stop, host="antigravity")
+        return {}
     raise ValueError(f"The Antigravity hook does not answer {event!r}.")
 
 
@@ -488,8 +504,8 @@ def answer_hook(request: object, *, host: str) -> dict[str, object] | None:
         # The agent shows systemMessage to the user, not to the model.
         return {"systemMessage": line} if line else None
     if is_stop_request(request):
-        reason = stop_hook(request, host=host)
-        return {"decision": "block", "reason": reason} if reason else None
+        stop_hook(request, host=host)
+        return None
     extra = hook(request, host=host)
     if not extra:
         return None

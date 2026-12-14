@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
 CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
  base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT);
+CREATE TABLE IF NOT EXISTS summary_push_events(task TEXT REFERENCES tasks(id),
+ session TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(task,session,event));
 CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id),
  review TEXT REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS review_turns(task TEXT NOT NULL REFERENCES tasks(id),
@@ -570,9 +572,7 @@ class TaskMemory(TypedDict):
 def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
     """Read counts from the events and the current state of each memory."""
     result = {
-        task: TaskMemory(
-            delivered=[], created=[], verified=[], candidates=[]
-        )
+        task: TaskMemory(delivered=[], created=[], verified=[], candidates=[])
         for task in tasks
     }
     if not tasks:

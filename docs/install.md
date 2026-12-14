@@ -140,9 +140,9 @@ Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. Th
 | Vector index | A sqlite-vec table in the store. It holds one embedding for each active record. |
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
-| Prompt hook | An agent hook that runs on each user prompt. It labels the task and gives the agent the verified records for it. |
-| Stop hook | An agent hook that runs when the agent ends a turn. With the `guarded` profile, it asks the agent once per task to submit what a test proved. |
-| Push hook | An agent `PostToolUse` hook that runs after a shell command of the agent. After `git push`, it shows you the reminder line. It also records the push, unless `MEMORY_SUMMARY_ON_PUSH` is `off`. The stop hook then starts a summary draft with the judge agent when the turn ends. |
+| Prompt hook | It labels the task and gives the agent verified records. It can remind the agent once per task to submit evidence from earlier work. |
+| Stop hook | It silently records task activity and changed files at the end of each turn. |
+| Push hook | After an agent runs `git push`, this `PostToolUse` hook shows pending reminders. It starts a background summary draft unless `MEMORY_SUMMARY_ON_PUSH` is `off`. |
 | MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when records or catalog work wait for you. |
@@ -296,7 +296,14 @@ Use `memc install --profile guarded --no-catalog-formatter` to clear the command
 memc doctor
 ```
 
-Make sure that `problems` is empty. Each worktree must show `codex`, `claude`, and `antigravity`, and `not_ignored` must be empty.
+Check that `problems` and `not_ignored` are empty. An agent shows `true` when its project hooks and MCP configuration match the installer.
+If you configured MCP globally, the agent can show `false` even when its project hooks are current.
+If `hook_updates` lists Codex or Claude Code, run the listed command in that worktree.
+For example, `memc init --agent claude` refreshes Claude Code hooks and MCP configuration without installing Git reminder hooks.
+Run `memc doctor` again. Check that the agent no longer appears in `hook_updates`.
+
+By default, a push from Codex or Claude Code sends task evidence and transcript excerpts to the judge provider without confirmation.
+Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
 
 ### 7. Approve the hook and the MCP server in each agent
 

@@ -51,7 +51,10 @@ EVIDENCE_TURN = """
 
 
 def _draft_changed(
-    current: TaskSummary | None, turn: str | None, base_revision: int, covered_turn: str | None
+    current: TaskSummary | None,
+    turn: str | None,
+    base_revision: int,
+    covered_turn: str | None,
 ) -> bool:
     return base_revision != (current["revision"] if current else 0) or (
         turn is not None and turn != covered_turn
@@ -77,25 +80,6 @@ class SummaryStore(ReportStore):
                 "covered_turn": row["covered_turn"],
             },
         )
-
-    def summary_updated_in_turn(self, review: str, task: str, session: str) -> bool:
-        """Return whether the agent saved the summary of a review after its last commit.
-
-        The summary must change in the latest turn, at the HEAD that the worktree has
-        now. Then a summary request is redundant. A commit after the summary, a new
-        review, an older turn, and an older summary keep the request.
-        """
-        before = self._latest_review_turn(task, session)
-        if before is None or before["summary_revision"] is None:
-            return False
-        row = self.db.execute(
-            """SELECT s.revision,h.head FROM task_summaries s
-            LEFT JOIN summary_heads h ON h.task=s.task WHERE s.task=?""",
-            (review,),
-        ).fetchone()
-        if row is None or row["revision"] <= before["summary_revision"]:
-            return False
-        return row["head"] is not None and row["head"] == self._task_head(review)
 
     def _task_head(self, task: str) -> str | None:
         """Return HEAD of the task worktree, or None when Git cannot read it."""
@@ -244,7 +228,10 @@ class SummaryStore(ReportStore):
         self, task: str, base_revision: int, covered_turn: str | None
     ) -> bool:
         return _draft_changed(
-            self.task_summary(task), self._evidence_turn(task), base_revision, covered_turn
+            self.task_summary(task),
+            self._evidence_turn(task),
+            base_revision,
+            covered_turn,
         )
 
     def claim_summary_draft(
@@ -353,14 +340,24 @@ class SummaryStore(ReportStore):
             stale=stale,
         )
 
-    def record_summary_push(self, task: str) -> None:
-        """Remember that a conversation pushed, so its turn end starts a draft."""
+    def record_summary_push(
+        self, task: str, *, session: str = "", event: str | None = None
+    ) -> bool:
+        """Ignore duplicate deliveries of the same host tool event."""
         with self.db:
+            if event is not None:
+                added = self.db.execute(
+                    "INSERT OR IGNORE INTO summary_push_events VALUES(?,?,?)",
+                    (task, session, event),
+                )
+                if not added.rowcount:
+                    return False
             self.db.execute(
                 """INSERT INTO summary_pushes(task) VALUES(?)
                 ON CONFLICT(task) DO UPDATE SET review=NULL""",
                 (task,),
             )
+            return True
 
     def pin_summary_push(self, task: str, review: str) -> None:
         """Keep the review of the turn that pushed. A later turn can open another."""

@@ -35,7 +35,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.embedding.infrastructure.embedder import EMBEDDER, EMBEDDER_REV
 from mem_construct.embedding.infrastructure.worker import worker
-from mem_construct.agents.interface.hooks import answer_hook, is_stop_request
+from mem_construct.agents.interface.hooks import answer_hook
 from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.agents.infrastructure.skills import (
     NAMES,
@@ -49,7 +49,7 @@ from mem_construct.agents.infrastructure.install import (
     cli_command,
     command_state,
     install_repository,
-    installation_status,
+    check_installation,
     not_ignored,
     profile_problems,
     worktrees,
@@ -519,10 +519,6 @@ def run_hook(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     try:
         request = json.load(sys.stdin)
         reply = answer_hook(request, host=a.host)
-        if reply and is_stop_request(request):
-            # The stop reply prints inside the handler. A failed write is a hook error.
-            print(json.dumps(reply))
-            return
     except HOOK_ERRORS as exc:
         print(f"Project memory skipped recall: {exc}", file=sys.stderr)
         return
@@ -632,11 +628,14 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 AGENT_NAMES,
                 choose_agent,
                 first_memory,
+                explain_push_drafts,
             )
 
             root = Path(git(a.project, "rev-parse", "--show-toplevel"))
             if agent:
                 print(f"1. Connect {AGENT_NAMES[agent]} in {visible(str(root))}.")
+                if agent in ("codex", "claude"):
+                    explain_push_drafts()
             else:
                 agent = choose_agent(root)
         with closing(Store(a.project)) as store:
@@ -1108,13 +1107,17 @@ def worktree_state(root: Path, problems: list[str]) -> dict[str, object]:
     """Report each agent, and the files of installed agents that Git would commit."""
     state: dict[str, object] = {"path": str(root)}
     present = []
+    updates = {}
     for agent in AGENTS:
-        installed, error = installation_status(root, agent)
-        state[agent] = installed
-        if error is not None:
-            problems.append(f"Could not check {agent} in {root}. {error}")
-        if installed:
+        check = check_installation(root, agent)
+        state[agent] = check.installed
+        if check.error is not None:
+            problems.append(f"Could not check {agent} in {root}. {check.error}")
+        if check.hook_update:
+            updates[agent] = f"memc init --agent {agent}"
+        if check.installed or check.hook_update:
             present.append(agent)
+    state["hook_updates"] = updates
     state["not_ignored"] = not_ignored(agent_paths(root, tuple(present)))
     return state
 

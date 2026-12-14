@@ -27,6 +27,9 @@ For an authorized installation, skip the probe.
 If `memc` exists, run `memc doctor` in the target repository.
 If the report contains `store_error`, report it and any `settings_error`. Stop until the store opens.
 Otherwise, check `root`, `settings.error`, `problems`, `warnings`, and the target entry in `worktrees`.
+Check `hook_updates` in that entry when available. Report each affected agent and its refresh command.
+An agent value of `false` alone does not identify an outdated hook.
+For example, the user can configure MCP globally and keep current hooks in the project.
 For diagnosis alone, follow these steps.
 
 1. Include the requested domain checks below if the CLI works and the repository and settings are correct.
@@ -84,6 +87,14 @@ Agents with local shell access can use `memc start`, `memc recall`, and `memc su
 For automatic memory, select only the requested agent.
 Use `codex` for Codex, `claude` for Claude Code, or `antigravity` for Antigravity.
 Confirm that the request covers local hooks, MCP configuration, and changes to the shared Git exclude file.
+Before connecting Codex or Claude Code, explain how the hooks use task data.
+The Stop hook silently records activity. It never requests a summary.
+By default, an agent push starts a summary draft without confirmation.
+The judge provider receives task evidence and transcript excerpts. A manual terminal push starts no draft.
+Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
+
+For an authorized refresh, run `memc init --agent codex` or `memc init --agent claude` in the affected worktree.
+Use the command for the requested agent only. Run `memc doctor` again and check that its update entry disappeared.
 For example, this command installs Codex integration only in the current worktree.
 It skips shared Git reminder hooks.
 
@@ -92,7 +103,7 @@ memc init --agent codex
 memc doctor
 ```
 
-Check that the requested agent reports `true` for this worktree.
+After a full project installation, check that the requested agent reports `true` for this worktree.
 Report any `not_ignored` paths. Keep machine-specific configuration out of commits.
 Report problems and warnings, including worker failures. Without the worker, recall loses its vector fallback.
 

@@ -71,8 +71,7 @@ MACHINE_SETTINGS = (
     "MEMORY_JUDGE_CLAUDE",
 )
 PROFILES: dict[str, dict[str, str]] = {
-    # The frozen configuration is always in effect. Each profile writes the stop hook
-    # requests, so the settings file shows them and a user can turn them off there.
+    # Both profiles enable submission reminders and change tracking.
     "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_TASK_SUMMARIES": "on"},
     # This profile also asks for aliases.
     "guarded": {
@@ -132,14 +131,14 @@ def domain_proposals_setting() -> bool:
 
 
 def change_reviews_setting() -> bool:
-    """Return whether the hooks request summaries of committed changes."""
+    """Return whether the hooks track committed changes."""
     if "MEMORY_TASK_SUMMARIES" in os.environ:
         return switch_setting("MEMORY_TASK_SUMMARIES")
     return switch_setting("MEMORY_AGENT_VERDICTS", "on")
 
 
 def summary_on_push_setting() -> bool:
-    """Whether an agent push starts a judge summary draft when its turn ends.
+    """Whether an agent push starts a summary draft immediately.
 
     The judge agent receives the task evidence and transcripts. The user applies the draft.
     """
@@ -187,7 +186,7 @@ def judge_agent_setting() -> JudgeAgent:
 
 
 def submit_reminder_setting() -> bool:
-    """Whether the stop hook asks the agent once per task to submit what it proved.
+    """Whether the prompt hook asks the agent once per task to submit what it proved.
 
     A submission stays a candidate until the user or a check verifies it.
     """
@@ -244,7 +243,9 @@ def read_settings(folder: Path) -> RepositorySettings | None:
 
     settings = data["settings"]
     if "MEMORY_AGENT_VERDICTS" in settings:
-        settings.setdefault("MEMORY_TASK_SUMMARIES", settings.pop("MEMORY_AGENT_VERDICTS"))
+        settings.setdefault(
+            "MEMORY_TASK_SUMMARIES", settings.pop("MEMORY_AGENT_VERDICTS")
+        )
     for key, value in settings.items():
         if key not in PROFILE_SETTINGS or not isinstance(value, str):
             raise ValueError(f"{path} has an unsupported setting: {key}.")

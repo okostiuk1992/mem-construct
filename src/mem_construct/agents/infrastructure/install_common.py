@@ -33,7 +33,7 @@ STOP_MARKER = "Check for project memory to submit"
 PUSH_MARKER = "Check for project memory to review"
 
 
-# The hook entries that install owns, by event. Each status message marks its entry.
+# Older installations used a status message for Stop. Keep it for upgrades.
 HOOK_MARKERS = {
     "UserPromptSubmit": HOOK_MARKER,
     "Stop": STOP_MARKER,
@@ -57,11 +57,27 @@ HOOK_COMMAND = "mem_construct.cli hook"
 
 
 def is_memory_hook(entry: object, event: str = "UserPromptSubmit") -> bool:
+    if not isinstance(entry, dict):
+        return False
+    command = entry.get("command")
+    if not isinstance(command, str) or HOOK_COMMAND not in command:
+        return False
+    if "statusMessage" in entry:
+        return entry["statusMessage"] == HOOK_MARKERS[event]
+    if event != "Stop":
+        return False
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return False
     return (
-        isinstance(entry, dict)
-        and entry.get("statusMessage") == HOOK_MARKERS[event]
-        and isinstance(entry.get("command"), str)
-        and HOOK_COMMAND in entry["command"]
+        bool(args)
+        and Path(args[0]).is_absolute()
+        and args[1:]
+        in (
+            ["-m", "mem_construct.cli", "hook"],
+            ["-m", "mem_construct.cli", "hook", "--host", "claude"],
+        )
     )
 
 
@@ -105,9 +121,6 @@ class Agent:
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
     # CLAUDE_PROJECT_DIR, the folder where the session started.
     hook_args: tuple[str, ...] = ()
-    # The permission rule that limits the PostToolUse hook to a push. Codex has no
-    # such filter, so its hook runs after each shell command and checks the command.
-    push_filter: str | None = None
     # An Antigravity plugin needs a manifest beside its MCP configuration.
     manifest_file: str | None = None
 
@@ -118,7 +131,6 @@ AGENT_FILES = {
         ".claude/settings.local.json",
         ".mcp.json",
         ("--host", "claude"),
-        "Bash(git push *)",
     ),
     # Antigravity has no MCP file in a worktree. A workspace plugin brings the server.
     "antigravity": Agent(
@@ -138,12 +150,10 @@ def memory_hook(agent: str, event: str) -> dict[str, object]:
     entry: dict[str, object] = {
         "type": "command",
         "command": shlex.join([*command, *AGENT_FILES[agent].hook_args]),
-        "statusMessage": HOOK_MARKERS[event],
         "timeout": 15,
     }
-    push_filter = AGENT_FILES[agent].push_filter
-    if event == "PostToolUse" and push_filter:
-        entry["if"] = push_filter
+    if event != "Stop":
+        entry["statusMessage"] = HOOK_MARKERS[event]
     return entry
 
 

@@ -64,6 +64,7 @@ TASK_OWNED_TABLES = (
     "task_heads",
     "summary_drafts",
     "summary_pushes",
+    "summary_push_events",
 )
 
 
@@ -225,32 +226,15 @@ class TaskStore(CatalogStore):
                 )
 
     def claim_submit_reminder(self, task: str) -> bool:
-        """Record one submit reminder for the task, and return whether to send it.
-
-        Send no reminder for an unknown task, for a task that submitted a record, or for
-        a task that already got one. A retry of the same stop event sends nothing.
-        """
+        """Send one reminder on a later prompt after work without a submission."""
         with self.db:
-            if (
-                self.db.execute("SELECT 1 FROM tasks WHERE id=?", (task,)).fetchone()
-                is None
-            ):
-                return False
-            if self.db.execute(
-                "SELECT 1 FROM memories WHERE task=?", (task,)
-            ).fetchone():
-                return False
             added = self.db.execute(
-                "INSERT OR IGNORE INTO submit_reminders(task) VALUES(?)", (task,)
+                """INSERT OR IGNORE INTO submit_reminders(task)
+                SELECT task FROM task_stops WHERE task=? AND worked=1
+                AND NOT EXISTS (SELECT 1 FROM memories WHERE task=?)""",
+                (task, task),
             )
             return added.rowcount == 1
-
-    def _claim_summary_reminder(self, task: str) -> bool:
-        """Request one summary for a task from a client without turn snapshots."""
-        with self.db:
-            return self.db.execute(
-                "INSERT OR IGNORE INTO summary_reminders(task) VALUES(?)", (task,)
-            ).rowcount == 1
 
     def record_review_turn(self, task: str, session: str, turn: str) -> None:
         """Capture the contents and the review summary revision that precede a prompt.
@@ -307,20 +291,15 @@ class TaskStore(CatalogStore):
     def claim_change_review(
         self, task: str, session: str, turn: str | None, after: WorktreeContent
     ) -> str | None:
-        """Request one summary at the end of a turn that committed a changed tree.
+        """Associate a changed commit with the turn that produced it.
 
-        A turn that adds no commit requests nothing. Its changes wait for the turn
-        that commits them. A commit of the contents that preceded the task, or of
-        the reviewed contents, requests nothing.
+        Skip commits that repeat the initial contents or the reviewed contents.
         """
         before = self._latest_review_turn(task, session)
         if before is not None and turn is not None and before["turn"] != turn:
             return None
         if before is None or before["tree"] is None:
-            # An older client records no turn contents. The task commits stand in.
-            if not self.has_task_commits(task):
-                return None
-            return task if self._claim_summary_reminder(task) else None
+            return None
         if before["requested"]:
             return None
 
@@ -415,33 +394,6 @@ class TaskStore(CatalogStore):
             return True
         return content.tree_without_excluded != first["tree_without_catalog"]
 
-    def claim_commit_summary(
-        self, task: str, session: str, turn: str | None
-    ) -> str | None:
-        """Request one summary update for a turn that added commits.
-
-        Return the task of the latest change review, or the task itself.
-        """
-        before = self._latest_review_turn(task, session)
-        if before is None or before["head"] is None or before["requested"]:
-            return None
-        if turn is not None and before["turn"] != turn:
-            return None
-        head = self.head()
-        if head in (before["head"], "unborn") or not self._head_follows(
-            before["head"], head
-        ):
-            return None
-
-        with self.db:
-            claimed = self.db.execute(
-                "UPDATE review_turns SET requested=1 WHERE session=? AND turn=? AND requested=0",
-                (session, before["turn"]),
-            )
-            if claimed.rowcount != 1:
-                return None
-        return self.latest_review_task(task)
-
     def latest_review_task(self, task: str) -> str:
         """Return the review that covers the latest work of a conversation.
 
@@ -478,7 +430,11 @@ class TaskStore(CatalogStore):
         The user dismissed them, or they are chat-only. A chat-only task is dismissed
         until the user restores it.
         """
-        sql = DISMISSED_TASKS if only is None else f"SELECT task FROM ({DISMISSED_TASKS}) WHERE task=?"
+        sql = (
+            DISMISSED_TASKS
+            if only is None
+            else f"SELECT task FROM ({DISMISSED_TASKS}) WHERE task=?"
+        )
         return {row[0] for row in self.db.execute(sql, () if only is None else (only,))}
 
     def _chat_only_tasks(self, only: str | None = None) -> set[str]:

@@ -269,7 +269,9 @@ class PushHookTests(RepositoryFixture):
         super().setUp()
         self.cli(self.main, "install", "--agent", "all")
 
-    def tool(self, command, host="codex", tool="Bash", cwd=None, env=None):
+    def tool(
+        self, command, host="codex", tool="Bash", cwd=None, env=None, response=None
+    ):
         # The fields that both agents send to a PostToolUse hook.
         request = {
             "session_id": "s1",
@@ -280,7 +282,7 @@ class PushHookTests(RepositoryFixture):
             "tool_name": tool,
             "tool_use_id": "call-1",
             "tool_input": {"command": command},
-            "tool_response": {"stdout": "", "stderr": ""},
+            "tool_response": response or {"stdout": "", "stderr": ""},
         }
         args = ("--host", "claude") if host == "claude" else ()
         env = {**self.env, "CLAUDE_PROJECT_DIR": str(self.main), **(env or {})}
@@ -339,21 +341,32 @@ class PushHookTests(RepositoryFixture):
         self.assertEqual((run.returncode, run.stdout), (0, ""))
         self.assertIsNone(store.summary_draft("s1"))
 
-        run = self.tool("git push", env=env)
+        active = store.claim_summary_draft("s1")
+        for command in ("git push --dry-run", "git push -n origin main", "git status"):
+            self.assertEqual(self.tool(command, env=env).stdout, "")
+        for response in (
+            {"exit_code": 1},
+            {"metadata": {"exit_code": 1}},
+            {"interrupted": True},
+            {"stderr": "error: failed to push some refs"},
+            '{"metadata":{"exit_code":1}}',
+            "Process exited with code 1",
+        ):
+            self.assertEqual(
+                self.tool("git push", env=env, response=response).stdout, ""
+            )
+        self.assertEqual(store.summary_draft("s1")["started"], active)
+
+        run = self.tool("git push", host="claude", env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn(
-            "Codex drafts a summary of this conversation and suggests its domains",
-            json.loads(run.stdout)["systemMessage"],
+            "started a summary draft", json.loads(run.stdout)["systemMessage"]
         )
-        self.assertEqual(store.pushed_review("s1"), "s1")
-        self.assertIsNone(store.summary_draft("s1"))
-
-        # The push replaces the active run without waiting for another turn.
-        active = store.claim_summary_draft("s1")
-        run = self.turn_end(env)
-        self.assertEqual((run.returncode, run.stdout), (0, ""), run.stderr)
         self.assertIsNone(store.pushed_review("s1"))
-        self.assertNotEqual(store.summary_draft("s1")["started"], active)
+        started = store.summary_draft("s1")["started"]
+        self.assertNotEqual(started, active)
+        self.assertEqual(self.tool("git push", host="claude", env=env).stdout, "")
+        self.assertEqual(store.summary_draft("s1")["started"], started)
         store.fail_summary_draft("s1", active, "Late failure.")
         deadline = time.monotonic() + 30
         while (store.summary_draft("s1") or {}).get("status") != "ready":
@@ -362,24 +375,17 @@ class PushHookTests(RepositoryFixture):
         self.assertEqual(store.summary_draft("s1")["proposal"], SUMMARY)
         self.assertIsNone(store.task_summary("s1"))
 
-    def turn_end(self, env):
-        """End the turn with the stop of a continuation, which asks nothing."""
-        request = {
-            "cwd": str(self.main),
-            "session_id": "s1",
-            "hook_event_name": "Stop",
-            "stop_hook_active": True,
-        }
-        return self.cli(
-            self.main, "hook", stdin=json.dumps(request), env={**self.env, **env}
-        )
-
     def test_other_commands_and_tools_get_no_reply(self):
         self.wait_for_review()
         for command in (
             "git status",
             "git commit -m 'push the fix'",
             "echo git push",
+            "git push --dry-run && git status",
+            "true || git push",
+            "cat <<'EOF'\ngit push\nEOF",
+            "git -C .. push",
+            "cd .. && git push",
             "git log; echo push",
             "unclosed 'quote",
             "echo 'one\ngit push'",

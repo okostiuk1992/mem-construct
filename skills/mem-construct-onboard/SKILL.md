@@ -95,7 +95,7 @@ Let the developer control the interactive terminal. Never supply answers or inve
 
 The queue includes all pending candidates, even from earlier imports or unrelated tasks.
 Use the local IDs to identify new records. Skip unrelated candidates with `s`.
-Team exports exclude local agent notes. In 0.5.0 and later, agents can receive those notes during recall.
+Team exports exclude the user’s local notes. In 0.5.0 and later, agents can receive those notes during recall.
 Check claims against the current code or tests. For a rule, check the proposed example too.
 Use `a` with local proof to accept, `r` to reject, or `q` to leave the remaining candidates pending.
 Only verified records can appear in recall.

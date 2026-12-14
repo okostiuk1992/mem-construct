@@ -392,6 +392,14 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.open_store(digest, vectors=False) as store:
                 timeline = store.timeline()
             return self.send_json(HTTPStatus.OK, timeline)
+        if parts == ["dashboard"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                dashboard = {
+                    "reviews": store.overview_reviews(),
+                    "aliases": store.alias_proposals(),
+                    "tasks": store.overview_tasks(),
+                }
+            return self.send_json(HTTPStatus.OK, dashboard)
         if parts == ["overview"] and get:
             with self.server.open_store(digest, vectors=False) as store:
                 overview = {

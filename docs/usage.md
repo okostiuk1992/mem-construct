@@ -99,8 +99,16 @@ memc ui
 
 `memc ui` opens a page in your browser. The page shows the stores of all repositories on this machine. Use it in place of `review`, `list`, `aliases`, `report`, and `stats`. The tables update when a store changes. On macOS, `make tray` adds a menu bar icon that shows the work that waits.
 
-Select a project name on **Projects** to open its **Overview**.
-Select a colored count to open the corresponding queue.
+The menu bar app opens **Overview** across visible projects by default.
+Inside a repository with a store, `memc ui` opens **Overview** for that repository.
+**Overview** shows pending reviews, failed checks, alias proposals and recent tasks.
+Select a count to filter the projects and pending items. Select it again to clear the filter.
+Use the project selector to open the same overview for one repository.
+Within a project, each count opens the corresponding list.
+Under **Needs attention**, use **J** and **K** to move between items. Press **Enter** to open an item.
+Press **Alt+N** to advance to the next item.
+Select **All projects** in the header to return to the workspace.
+In **Settings**, select **Last project** to reopen your previous project at startup.
 On **Overview**, select a memory health count to see the matching active memories.
 A memory can appear in several counts. A failed recheck flags the memory for review and leaves its verification state unchanged.
 

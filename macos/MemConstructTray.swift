@@ -212,9 +212,6 @@ final class Tray: NSObject, NSApplicationDelegate {
     func finish(_ menu: NSMenu) {
         menu.addItem(.separator())
         menu.addItem(action("Open MemConstruct", #selector(openPage), key: "o"))
-        let inbox = action("Open Inbox", #selector(openProject(_:)), key: "i")
-        inbox.representedObject = "#/inbox"
-        menu.addItem(inbox)
         menu.addItem(.separator())
         if updating {
             menu.addItem(withTitle: "Checking for updates…", action: nil, keyEquivalent: "")

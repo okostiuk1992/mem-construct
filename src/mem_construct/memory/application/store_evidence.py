@@ -14,6 +14,7 @@ from mem_construct.memory.domain.tasks import (
     Milestone,
     TaskSummary,
 )
+from mem_construct.memory.infrastructure.database import DISMISSED_TASKS
 from mem_construct.memory.application.store_tasks import query_preview
 from mem_construct.memory.application.store_records import (
     PRODUCED_MEMORY_PREVIEW,
@@ -57,7 +58,70 @@ class TaskListItem(TypedDict):
     chat_only: bool
 
 
+RECENT_TASK_LIMIT = 5
+
+
+class OverviewTask(TypedDict):
+    id: str
+    title: str
+    started: str | None
+
+
+class OverviewReview(TypedDict):
+    id: int
+    status: str
+    text: str
+    created: str | None
+
+
 class EvidenceStore(SummaryStore):
+    def overview_tasks(self) -> list[OverviewTask]:
+        """Read only the titles and dates needed for the workspace overview."""
+        rows = self.db.execute(
+            f"""SELECT t.id, o.started, json_extract(s.content,'$.title') AS title,
+            (SELECT json_extract(result,'$.query') FROM events
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
+             ORDER BY seq LIMIT 1) AS prompt
+            FROM tasks t LEFT JOIN task_origin o ON o.task=t.id
+            LEFT JOIN task_summaries s ON s.task=t.id
+            LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
+            LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
+            WHERE t.id NOT IN ({DISMISSED_TASKS})
+            ORDER BY o.started DESC,t.rowid DESC LIMIT ?""",
+            (RECENT_TASK_LIMIT,),
+        )
+        return [
+            OverviewTask(
+                id=row["id"],
+                started=row["started"],
+                title=row["title"] or query_preview(row["prompt"] or "") or row["id"],
+            )
+            for row in rows
+        ]
+
+    def overview_reviews(self) -> list[OverviewReview]:
+        """List open reviews without loading proofs, notes or review histories."""
+        rows = self.db.execute(
+            """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created
+            FROM memories m LEFT JOIN memory_activity a ON a.seq=(
+                SELECT seq FROM memory_activity WHERE memory=m.id AND
+                ((m.status='candidate' AND action='submitted') OR
+                 (m.status='active' AND action IN ('check failed','check saved','check passed')))
+                ORDER BY seq DESC LIMIT 1)
+            WHERE m.status='candidate' OR (m.status='active' AND a.action='check failed')
+            ORDER BY a.created,m.id""",
+            (PRODUCED_MEMORY_PREVIEW + 1,),
+        )
+        return [
+            OverviewReview(
+                id=row["id"],
+                status=row["status"],
+                text=record_preview(row["text"]),
+                created=row["created"],
+            )
+            for row in rows
+        ]
+
     def review_commits(self, task: str) -> list[str]:
         """List recent commit subjects between the task start and its recorded review."""
         row = self.db.execute(

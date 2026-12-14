@@ -47,9 +47,13 @@ assert.match(text(page),/Include hidden/);
 
     def test_inbox_scopes_and_advances_review_links(self) -> None:
         self.run_frontend(r"""
-vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1}}));projectApi=async(path,options,digest)=>path==="overview"?{activity:[]}:path.startsWith("records")?[{status:"candidate",id:4,text:digest}]:[]',context);
+vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1,active:0},pending_aliases:0}));projectApi=async(path,options,digest)=>({reviews:[{status:"candidate",id:4,text:digest}],tasks:[{id:"task / 1",title:"Recent work"}],aliases:[]})',context);
 vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
-const links=nodes(await context.inboxView()).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
+const page=await context.dashboardView();
+assert.match(text(page), /Needs attention/);
+assert.match(text(page), /Recent tasks/);
+assert.ok(nodes(page).some(n=>n.attrs.href==="#/b/tasks?task=task%20%2F%201"));
+const links=nodes(page).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
 // A task without a verdict is not an Inbox item.
 assert.equal(links.length,2);
 assert.ok(links[0].startsWith("#/a/review?record=4"));
@@ -61,7 +65,35 @@ assert.ok(links[1].startsWith("#/b/review?record=4"));
 vm.runInContext('projectApi=async()=>[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
 await context.reviewView(4);
 context.skip();
-assert.equal(context.location.hash,"#/inbox");
+assert.equal(context.location.hash,"#/overview");
+""")
+
+    def test_one_overview_respects_project_scope_and_filters(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.projects=["a","b","hidden","offline"].map(digest=>({digest,name:digest,available:digest!=="offline",
+  root:"/"+digest,records:{active:1,candidate:1},failed_checks:digest==="b"?1:0,pending_aliases:0}));
+state.workspace.display={hidden:{hidden:true}};
+globalThis.reads=[];
+projectApi=async(path,options,digest)=>{
+  reads.push(digest);
+  return {reviews:[{id:1,status:"candidate",text:digest+" claim"}],tasks:[],aliases:[]};
+};
+`,context);
+const page=await context.dashboardView();
+assert.equal(context.reads.join(","),"a,b");
+assert.match(text(page), /a claim/);
+nodes(page).find(n=>n.attrs.id==="filter-failed").attrs.onclick();
+assert.doesNotMatch(text(page), /a claim/);
+vm.runInContext('state.view="overview";state.digest="b";projectDetails=async()=>h("section");reads=[];',context);
+const scoped=await context.dashboardView();
+assert.equal(context.reads.join(","),"b");
+assert.match(text(scoped), /b claim/);
+assert.ok(nodes(scoped).some(n=>n.attrs.href==="#/b/records?health=failed"));
+const link=nodes(scoped).find(n=>n.attrs["data-queue-link"]);
+context.location.hash=link.attrs.href;
+assert.equal(context.advanceInbox(link.attrs.href),true);
+assert.equal(context.location.hash,"#/b/overview");
 """)
 
     def test_activity_reset_with_no_hash_filters(self) -> None:

@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["projects", "overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "domain-health", "sharing"];
+const VIEWS = ["overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "domain-health", "sharing"];
 const ACCEPT_LABEL = "Accept with proof";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
@@ -498,7 +498,7 @@ function projectLabel(project) {
 // The header, the project switcher, and the tabs.
 
 function globalPage() {
-  return ["projects", "inbox"].includes(state.view);
+  return state.view === "projects";
 }
 
 function currentPage() {
@@ -534,7 +534,7 @@ function updateChrome() {
   const page = state.view;
   for (const link of document.querySelectorAll(".tabs a")) {
     const view = link.dataset.view;
-    if (view !== "projects") { link.href = `#/${project.digest}/${view}`; }
+    link.href = `#/${project.digest}/${view}`;
     if (view === page) { link.setAttribute("aria-current", "page"); }
     else { link.removeAttribute("aria-current"); }
   }
@@ -593,14 +593,14 @@ function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?", 2);
   const parts = path.split("/").filter(Boolean);
   if (parts[0] && /^[0-9a-f]{64}$/.test(parts[0])) {
-    const view = VIEWS.includes(parts[1]) ? parts[1] : "memories";
+    const view = parts[1] === "projects" ? "overview" : VIEWS.includes(parts[1]) ? parts[1] : "memories";
     const params = new URLSearchParams(query);
     const task = view === "tasks" ? params.get("task") : null;
     const recordId = view === "records" || view === "review" ? params.get("record") : null;
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
     return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
   }
-  return { digest: null, view: parts[0] === "inbox" ? "inbox" : "projects" };
+  return { digest: null, view: "projects" };
 }
 
 // A live render repaints the page after a store changed. It keeps the focus and shows no busy state.
@@ -610,6 +610,7 @@ async function render(focus, live = false) {
   // A live render that loaded with older filters or an older link does not paint.
   const filters = JSON.stringify(state.filters);
   const openTask = state.openTask;
+  if (["#/inbox", "#/projects"].includes(location.hash)) { history.replaceState(null, "", "#/overview"); }
   const hash = location.hash;
   let painted = false;
   // A live render keeps the render number of the shown page, so the loads of that page stay valid.
@@ -670,7 +671,7 @@ async function render(focus, live = false) {
     if (!globalPage() && (!project || !project.available)) {
       if (live && !canRepaint()) { return; }
       paintView(empty(project ? project.problem : "This project does not exist.",
-        h("a", { href: "#/projects" }, "Show the projects")), live, projects);
+        h("a", { href: "#/overview" }, "Show the projects")), live, projects);
       painted = true;
       return;
     }
@@ -693,12 +694,12 @@ async function render(focus, live = false) {
     }
     if (route.digest && content.prepend) {
       if (inboxRoutes.includes(hash)) {
-        content.prepend(h("div", { class: "actions" }, h("a", { href: "#/inbox" }, "Back to inbox"),
+        content.prepend(h("div", { class: "actions" }, h("a", { href: overviewReturn }, "Back to Overview"),
           h("button", { onclick: () => advanceInbox(hash) }, "Next item · Alt + N")));
       }
       const title = $(".tabs a[aria-current]")?.title;
       content.prepend(h("nav", { class: "crumbs", "aria-label": "Breadcrumb" },
-        h("a", { href: "#/projects" }, "All projects"), " / ",
+        h("a", { href: "#/overview" }, "All projects"), " / ",
         h("a", { href: "#/" + route.digest + "/overview" }, projectLabel(project)),
         title && state.view !== "overview" && " / " + title));
       if (!live && state.workspace.last !== route.digest) {
@@ -969,89 +970,113 @@ function repairProject(p) {
     }) }, "Check and reconnect"), result);
 }
 
-let inboxGroup = "Project";
+const VISIBLE_REVIEWS = 6;
+let inboxGroup = "Priority";
 let inboxRoutes = [];
+let overviewReturn = "#/overview";
+const overviewCards = [
+  projectQueues[0],
+  { id: "failed", name: "Failed checks", path: "records?health=failed", kind: "failed",
+    count: p => p.failed_checks || 0, icon: "M12 3 2 21h20ZM12 10v4m0 3v1" },
+  projectQueues[1],
+  { id: "active", name: "Active memories", path: "records?health=active", kind: "verified",
+    count: p => p.records.active, icon: "M3 12l6 6L21 5" }
+];
 
 function advanceInbox(hash) {
   const index = inboxRoutes.indexOf(hash);
-  if (index < 0 || hash !== location.hash) return false;
-  location.hash = inboxRoutes[index + 1] || "#/inbox";
+  if (index < 0 || hash !== location.hash) { return false; }
+  location.hash = inboxRoutes[index + 1] || overviewReturn;
   return true;
 }
 
-async function projectInbox(project) {
-  const digest = project.digest;
-  const get = path => projectApi(path, undefined, digest);
+function overviewPanels(projects, feeds, scoped, filter) {
   const items = [];
-  function add(kind, path, title, created) {
-    items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown",
-      route: "#/" + digest + "/" + path + "&from=inbox" });
-  }
-  if (project.failed_checks || project.records.candidate) {
-    const { activity } = await get("overview");
-    const dates = new Map();
-    for (const event of activity) {
-      if (event.memory && ["submitted", "check failed"].includes(event.action)) {
-        const key = event.action + event.memory;
-        if (!dates.has(key)) dates.set(key, event.created);
-      }
-    }
-    for (const r of await get("records?visibility=current")) {
-      if (r.status === "candidate") add("Memory review", "review?record=" + r.id, r.text, dates.get("submitted" + r.id));
-      else if (r.check_failed) add("Failed check", "records?record=" + r.id, r.text, dates.get("check failed" + r.id));
-    }
-  }
-  if (project.pending_aliases) {
-    for (const a of await get("aliases")) add("Alias", "aliases?alias=" + a.id, a.alias + " → " + a.domain, null);
-  }
-  return items;
-}
-
-async function inboxView() {
-  const section = h("section", { class: "inbox" });
-  const result = h("div", {});
-  const items = [];
+  const tasks = [];
   const problems = [];
-  const run = state.renderCount;
-  for (const p of state.projects.filter(project => project.available)) {
-    if (run !== state.renderCount) return section;
-    try { items.push(...await projectInbox(p)); }
-    catch (error) { problems.push(h("p", { class: "callout" }, projectLabel(p) + " · " + error.message)); }
+  for (const project of projects) {
+    const data = feeds.get(project.digest);
+    if (!data) { continue; }
+    if (data.error) {
+      problems.push(h("p", { class: "callout load-error" }, projectLabel(project) + " · " + data.error));
+      continue;
+    }
+    const root = "#/" + project.digest + "/";
+    const add = (kind, path, title, created) => {
+      if (filter && filter.id !== kind) { return; }
+      items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: root + path + "&from=inbox" });
+    };
+    for (const r of data.reviews) {
+      if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
+      else { add("failed", "records?record=" + r.id, r.text, r.created); }
+    }
+    for (const a of data.aliases) { add("aliases", "aliases?alias=" + a.id, a.alias + " → " + a.domain); }
+    for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  if (run !== state.renderCount) return section;
-  const priority = ["Failed check", "Memory review", "Alias"];
-  const group = h("select", { "aria-label": "Group inbox by", onchange: () => { inboxGroup = group.value; paint(); } },
-    ["Project", "Priority", "Age"].map(key => h("option", { value: key }, key)));
+  const names = { failed: "Failed check", review: "Memory review", aliases: "Alias" };
+  const rows = h("div", {});
+  const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
+    ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
   group.value = inboxGroup;
-  section.append(h("div", { class: "team-heading" }, h("h1", {}, "Inbox"), group),
-    h("p", { class: "muted" }, "All connected projects · J and K move between items. Enter opens a review. Alt + N skips to the next item."),
-    ...problems, result);
   function paint() {
-    const groups = new Map();
-    for (const item of items) {
-      const key = inboxGroup === "Project" ? item.project : inboxGroup === "Age" ? item.day : item.kind;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(item);
-    }
-    const keys = [...groups.keys()];
-    if (inboxGroup === "Priority") keys.sort((a,b) => priority.indexOf(a) - priority.indexOf(b));
-    if (inboxGroup === "Age") keys.sort();
-    inboxRoutes = keys.flatMap(key => groups.get(key).map(item => item.route));
-    result.replaceChildren();
-    if (!items.length) result.append(empty(problems.length ? "No items loaded." : "You have no pending reviews.",
-      h("a", { href: "#/projects" }, "All projects")));
-    for (const key of keys) {
-      const rows = groups.get(key);
-      const heading = inboxGroup === "Project" ? projectLabel(key) + " · " + key.root : key;
-      result.append(h("h2", {}, heading, " ", tag(String(rows.length))),
-        ...rows.map(item => h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-          tag(item.kind, item.kind === "Failed check" ? "forgotten" : "candidate"),
-          h("span", {}, item.title), inboxGroup !== "Project" && projectLabel(item.project),
-          h("small", { class: "muted" }, item.day))));
-    }
+    const priority = Object.keys(names);
+    const key = item => inboxGroup === "Age" ? item.day : inboxGroup === "Project" ? projectLabel(item.project) + item.project.digest : item.kind;
+    items.sort((a,b) => inboxGroup === "Priority" ? priority.indexOf(a.kind) - priority.indexOf(b.kind)
+      : key(a).localeCompare(key(b)));
+    inboxRoutes = items.map(item => item.route);
+    overviewReturn = scoped ? "#/" + projects[0].digest + "/overview" : "#/overview";
+    rows.replaceChildren();
+    if (!items.length) { rows.append(h("p", { class: "muted" }, problems.length ? "No items loaded." : "No pending reviews.")); }
+    const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
+    items.forEach((item, index) => {
+      const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
+        tag(names[item.kind], item.kind === "failed" ? "forgotten" : "candidate"),
+        h("span", { class: "overview-text" }, inlineCode(item.title)),
+        !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
+        h("small", { class: "muted" }, item.day));
+      (index < VISIBLE_REVIEWS ? rows : more).append(row);
+    });
+    if (items.length > VISIBLE_REVIEWS) { rows.append(more); }
   }
   paint();
-  return section;
+  tasks.sort((a,b) => (b.started || "").localeCompare(a.started || ""));
+  return h("div", { class: "overview-panels" }, problems,
+    filter?.id === "active" ? h("section", {}, h("h2", {}, "Active memories"),
+      projects.map(p => h("a", { class: "inbox-row", href: "#/" + p.digest + "/records?health=active" },
+        h("span", { class: "overview-text" }, projectLabel(p)), tag(String(p.records.active), "active")))) :
+    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Needs attention ", tag(String(items.length))), items.length > 1 && group), rows),
+    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent tasks"),
+      scoped && h("a", { href: "#/" + projects[0].digest + "/tasks" }, "View all tasks")),
+      tasks.length ? tasks.slice(0, 5).map(task => h("a", { class: "inbox-row", href: task.route },
+        h("span", { class: "overview-text" }, inlineCode(task.title)),
+        !scoped && h("small", { title: task.project.root }, projectLabel(task.project)),
+        h("small", { class: "muted" }, task.started ? task.started.slice(0, 16) + " UTC" : "Date unknown"))) :
+        h("p", { class: "muted" }, "No recent tasks.")));
+}
+
+function visibleProjects(projects) {
+  return projects.filter(p => p.available && (projectList.hidden || !displayFor(p).hidden) &&
+    (!projectList.group || displayFor(p).group === projectList.group));
+}
+
+async function dashboardView() {
+  const scoped = !globalPage();
+  if (!scoped && projectList.group && !state.projects.some(p => p.available && displayFor(p).group === projectList.group)) {
+    projectList.group = "";
+  }
+  const projects = scoped ? [currentProject()] : visibleProjects(state.projects);
+  const feeds = new Map();
+  const run = state.renderCount;
+  const details = scoped ? await projectDetails(projects[0]) : null;
+  for (let i = 0; i < projects.length; i += 4) {
+    if (run !== state.renderCount) { return h("section"); }
+    await Promise.all(projects.slice(i, i + 4).map(async p => {
+      try { feeds.set(p.digest, await projectApi("dashboard", undefined, p.digest)); }
+      catch (error) { feeds.set(p.digest, { error: error.message }); }
+    }));
+  }
+  if (run !== state.renderCount) { return h("section"); }
+  return projectsView(feeds, scoped ? projects[0] : null, details);
 }
 
 function projectRow(p, peers) {
@@ -1095,23 +1120,41 @@ function rememberSearch() {
   searchTimer = setTimeout(() => saveWorkspace({ query: projectList.query }), 250);
 }
 
-function projectsView() {
+function projectsView(feeds = new Map(), scope = null, extra = null) {
   const all = state.projects.filter(p => p.available);
-  if (projectList.group && !all.some(p => displayFor(p).group === projectList.group)) projectList.group = "";
-  const projects = all.filter(p => (projectList.hidden || !displayFor(p).hidden) &&
-    (!projectList.group || displayFor(p).group === projectList.group));
+  const projects = scope ? [scope] : visibleProjects(all);
   const offline = state.projects.filter(p => !p.available);
   const section = h("section", { class: "projects-home" },
-    h("header", { class: "projects-title" }, h("div", {}, h("h1", {}, "All projects"),
-      h("p", { class: "muted" }, counted(projects.length, "project", "projects") + " · " +
+    h("header", { class: "projects-title" }, h("div", {}, h("h1", {}, "Overview"),
+      h("p", { class: "muted" }, scope ? scope.root : counted(projects.length, "project", "projects") + " · " +
         counted(projects.reduce((n, p) => n + p.records.active, 0), "active memory", "active memories"))),
-    projectSessions(projects)));
+    scope ? null : projectSessions(projects)));
   if (!state.projects.length) {
     section.append(empty("Run memc install in a repository. Then start a task.", copyButton("command", "memc install")));
     return section;
   }
 
-  if (!projects.length) { projectList.queue = null; }
+  if (!scope && !projects.length) { projectList.queue = null; }
+  const panels = h("div", { class: "dashboard-content" });
+  const cards = overviewCards.map(queue => {
+    const waiting = projects.filter(queue.count);
+    const count = waiting.reduce((n, p) => n + queue.count(p), 0);
+    const control = scope ? { href: "#/" + scope.digest + "/" + queue.path } : {
+      title: "Filter projects by " + queue.name.toLowerCase(), onclick: () => {
+        projectList.queue = projectList.queue === queue ? null : queue;
+        paint();
+      } };
+    return h(scope ? "a" : "button", { class: "queue-card " + queue.kind, id: "filter-" + queue.id, ...control },
+    h("span", { class: "queue-symbol" }, projectIcon(queue.icon)),
+    h("span", { class: "queue-title" }, queue.name),
+    h("span", { class: "queue-total" }, String(count)),
+    h("span", { class: "queue-meta" }, scope ? "View list" : count ? "In " + counted(waiting.length, "project", "projects") : "Nothing pending"));
+  });
+  if (projects.length) { section.append(h("div", { class: "project-queues" }, cards)); }
+  if (scope) {
+    section.append(overviewPanels(projects, feeds, true, null), extra);
+    return section;
+  }
   const search = h("input", { type: "search", maxlength: 200, placeholder: "Name or path", "aria-label": "Search projects by name or path",
     value: projectList.query, oninput: () => { projectList.query = search.value; rememberSearch(); paint(); } });
   const sort = h("select", { "aria-label": "Sort projects", onchange: () => { projectList.sort = sort.value; saveWorkspace({ sort: sort.value }); paint(); } },
@@ -1128,7 +1171,7 @@ function projectsView() {
   } }, projectList.hidden ? "Hide hidden projects" : "Include hidden");
   const recency = p => (state.workspace.recent || []).indexOf(p.digest);
   const opened = p => recency(p) === -1 ? Infinity : recency(p);
-  const total = p => projectQueues.reduce((n, queue) => n + queue.count(p), 0);
+  const total = p => (p.failed_checks || 0) + projectQueues.reduce((n, queue) => n + queue.count(p), 0);
   const order = {
     opened: (a, b) => opened(a) - opened(b) || b.changed - a.changed,
     recent: (a, b) => b.changed - a.changed,
@@ -1136,19 +1179,6 @@ function projectsView() {
     pending: (a, b) => total(b) - total(a),
     active: (a, b) => b.records.active - a.records.active
   };
-  const cards = projectQueues.map(queue => {
-    const waiting = projects.filter(queue.count);
-    const count = waiting.reduce((n, p) => n + queue.count(p), 0);
-    return h("button", { class: "queue-card " + queue.kind, id: "filter-" + queue.id,
-      title: "Filter projects by " + queue.name.toLowerCase(), onclick: () => {
-        projectList.queue = projectList.queue === queue ? null : queue;
-        paint();
-      } },
-    h("span", { class: "queue-symbol" }, projectIcon(queue.icon)),
-    h("span", { class: "queue-title" }, queue.name),
-    h("span", { class: "queue-total" }, String(count)),
-    h("span", { class: "queue-meta" }, count ? "In " + counted(waiting.length, "project", "projects") : "Nothing pending"));
-  });
   const results = h("div", { class: "project-results" });
   const status = h("span", { class: "muted", role: "status" });
   const reset = h("button", { id: "clear-projects", onclick: () => {
@@ -1164,9 +1194,12 @@ function projectsView() {
     const matches = p => [projectLabel(p), p.name, p.root, p.digest, displayFor(p).group].some(value => value?.toLowerCase().includes(query));
     const shown = projects.filter(p => matches(p) && (!projectList.queue || projectList.queue.count(p)));
     shown.sort((a, b) => Number(!!displayFor(b).pinned) - Number(!!displayFor(a).pinned) || order[projectList.sort](a, b));
-    cards.forEach((card, i) => card.setAttribute("aria-pressed", String(projectQueues[i] === projectList.queue)));
+    cards.forEach((card, i) => card.setAttribute("aria-pressed", String(overviewCards[i] === projectList.queue)));
     reset.hidden = !query && !projectList.queue;
     status.textContent = reset.hidden ? "" : shown.length + " of " + projects.length + " projects";
+    panels.replaceChildren();
+    if (feeds.size && shown.length) { panels.append(overviewPanels(shown, feeds, false, projectList.queue)); }
+    else { inboxRoutes = []; }
     results.replaceChildren();
     if (shown.length) {
       results.append(h("table", { class: "project-table", "aria-label": "Projects" },
@@ -1188,11 +1221,10 @@ function projectsView() {
     }
   }
 
-  if (projects.length) { section.append(h("div", { class: "project-queues" }, cards)); }
   sort.hidden = !projects.length;
   section.append(h("div", { class: "filters project-controls" },
     h("label", {}, projectIcon("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"), search),
-    status, reset, sort, groups.length ? group : null, all.some(p => displayFor(p).hidden) && hidden), results);
+    status, reset, sort, groups.length ? group : null, all.some(p => displayFor(p).hidden) && hidden), panels, h("h2", {}, "Projects"), results);
   paint();
   return section;
 }
@@ -1231,33 +1263,23 @@ function activityRows(entries, records) {
     : empty("No activity yet. Submit or import a memory to start the review process.");
 }
 
-async function overviewView() {
-  const project = currentProject();
+async function projectDetails(project) {
   const [data, records] = await Promise.all([projectApi("overview"), projectApi("records?visibility=all")]);
   teamCounts.set(project.digest, data.changes);
   const active = records.filter(record => record.status === "active");
-  const actions = [
-    ["Memories to verify", project.records.candidate, "review", "Review memories"],
-    ["Alias proposals", project.pending_aliases, "aliases", "Review aliases"],
-    ["Local changes to share", data.changes, "sharing", "Team sharing"]
-  ].filter(([, count]) => count);
   return h("section", { class: "overview" },
-    h("header", { class: "page-intro" }, h("h1", {}, projectLabel(project)),
-      h("code", { class: "muted" }, project.root)),
     h("section", { "data-sessions": "", hidden: true }),
+    data.changes ? h("a", { href: "#/" + project.digest + "/sharing" },
+      counted(data.changes, "local change to share", "local changes to share")) : null,
     h("div", { class: "overview-grid" },
-      h("section", {}, h("h2", {}, "Needs attention"),
-        actions.length ? h("div", { class: "attention-list" }, actions.map(([label, count, path, title]) =>
-          h("a", { href: `#/${project.digest}/${path}` }, h("strong", {}, String(count)), label, h("span", {}, title))))
-          : empty("Nothing needs your attention.", h("a", { href: `#/${project.digest}/memories` }, "Browse memories"))),
       h("section", {}, h("h2", {}, "Memory health"),
         h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
           h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
         h("details", { class: "team-help" }, h("summary", {}, "How to read these counts"),
           h("p", {}, "An active memory can appear in several groups. A failed check or a domain issue suggests a review."),
-          h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active.")))),
+          h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active."))),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
-      h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records)));
+      h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records))));
 }
 
 // The header and the tabs of the Memories page.
@@ -4846,8 +4868,8 @@ async function settingsView() {
     } catch (error) { report.textContent = error.message; }
   }) }, "Run diagnostics");
   const startup = h("select", { onchange: event => saveWorkspace({ startup: event.target.value }) },
-    [["resume", "Last project"], ["projects", "All projects"], ["inbox", "Inbox"]].map(([value,label]) =>
-      h("option", { value, selected: value === (state.workspace.startup || "resume") }, label)));
+    [["projects", "Overview"], ["resume", "Last project"]].map(([value,label]) =>
+      h("option", { value, selected: value === (state.workspace.startup === "resume" ? "resume" : "projects") }, label)));
   const panel = (name, ...items) => h("details", { class: "section-disclosure", open: name === "General" },
     h("summary", {}, name), h("div", { class: "disclosure-body" }, items));
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
@@ -4858,7 +4880,7 @@ async function settingsView() {
       preference("Task view", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]]),
       h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
         ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
-        ["Alt + V / R / S", "Focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next Inbox item."]])),
+        ["Alt + V / R / S", "Focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next pending item."]])),
     panel("Agents", installed, h("p", {}, "These checks inspect the hook and MCP files in this worktree. They cannot confirm a live agent session."),
       h("p", {}, "Gemini CLI has no configuration check in this installer. Antigravity has its own integration.")),
     panel("Memory", facts([["Verification", "Only active memories qualify for recall."],
@@ -4948,9 +4970,8 @@ async function openSearch() {
 }
 
 const RENDERERS = {
-  projects: projectsView,
-  inbox: inboxView,
-  overview: overviewView,
+  projects: dashboardView,
+  overview: dashboardView,
   recall: recallView,
   health: healthView,
   activity: activityView,
@@ -4993,7 +5014,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       return;
     }
-    location.hash = digest ? `#/${digest}/${globalPage() ? "overview" : currentPage()}` : "#/projects";
+    location.hash = digest ? `#/${digest}/${globalPage() ? "overview" : currentPage()}` : "#/overview";
   });
   const nav = $(".tabs");
   const toggle = $("#nav-toggle");
@@ -5055,9 +5076,9 @@ async function startWorkspace(nav) {
     projectList.sort = state.workspace.sort || "recent";
     if (state.workspace.theme) applyTheme(state.workspace.theme, false);
     const last = state.workspace.last;
-    const startup = state.workspace.startup || "resume";
+    const startup = state.workspace.startup;
     const restore = (!hash || hash === "#/resume") && location.hash === hash;
-    if (restore && startup === "inbox") history.replaceState(null, "", "#/inbox");
+    if (restore && (startup !== "resume" || !last)) { history.replaceState(null, "", "#/overview"); }
     if (restore && startup === "resume" && last) {
       await loadProjects();
       if (location.hash === hash && state.projects.some(p => p.digest === last && p.available)) {

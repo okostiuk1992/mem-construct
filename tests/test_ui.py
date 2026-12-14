@@ -2182,6 +2182,26 @@ assert.doesNotMatch(text(evidence), /Last checked/);
 
     # Alias proposals.
 
+    def test_overview_lists_current_items_without_record_details(self) -> None:
+        pending = self.candidate()
+        active = self.candidate("Check the refund deadline.")
+        self.s.edit(active, "verify", "Confirmed.")
+        self.s.save_check(active, PASS)
+        version = self.s.inspect(active)["record_version"]
+        self.s.record_recheck(active, PASS, version, False)
+        self.s.propose_aliases("old", "s", ["parcel post"])
+        self.s.update_task_summary("new", self.refund_summary(), None)
+        self.s.dismiss_task("old", True)
+        data = self.api("GET", "dashboard").json()
+        self.assertEqual({r["id"] for r in data["reviews"]}, {active, pending})
+        self.assertNotIn("proof", data["reviews"][0])
+        self.assertEqual(data["aliases"][0]["alias"], "parcel post")
+        self.assertEqual([t["title"] for t in data["tasks"]], ["Fix the refund export"])
+        self.s.record_recheck(active, PASS, version, True)
+        self.assertEqual(
+            [r["id"] for r in self.api("GET", "dashboard").json()["reviews"]], [pending]
+        )
+
     def test_alias_proposals_accept_and_reject_many(self):
         self.s.propose_aliases("old", "s", ["parcel post", "freight"])
         self.s.propose_aliases("old", "b", ["invoice run"])
@@ -3632,8 +3652,8 @@ class CommandTests(ProjectFixture):
         line = process.stdout.readline()
         self.assertIn("http://127.0.0.1:", line)
         url = line.split()[-1]
-        # The address opens the memories of the current repository.
-        self.assertTrue(url.endswith(f"#/{self.s.folder.name}/memories"), url)
+        # The address opens the overview of the current repository.
+        self.assertTrue(url.endswith(f"#/{self.s.folder.name}/overview"), url)
         host, _, path = url.removeprefix("http://").partition("/")
         port = int(host.rpartition(":")[2])
         target = "/" + path.partition("#")[0]

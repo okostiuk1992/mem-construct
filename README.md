@@ -9,6 +9,8 @@
 
 ## Quick install
 
+**Upgrading to 0.4.0?** [Back up your stores before the first access](docs/install.md#upgrade-to-040). The migration permanently deletes task verdict data.
+
 Install the CLI on macOS or Linux with [uv](https://docs.astral.sh/uv/).
 
 ```sh

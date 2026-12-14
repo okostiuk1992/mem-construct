@@ -3,6 +3,21 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Upgrade to 0.4.0
+
+**Before upgrading to 0.4.0**, stop all agents, the UI and other processes that use MemConstruct.
+Back up the entire state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default).
+The first store access, including a hook or `memc doctor`, permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and memory reviews.
+To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
+
+By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
+Set `MEMORY_SUMMARY_ON_PUSH=off` before pushing to disable automatic drafts.
+
+The CLI no longer supports `outcome` or `verdicts`.
+Use `MEMORY_TASK_SUMMARIES` for task summaries. MemConstruct still accepts the old name `MEMORY_AGENT_VERDICTS`.
+It ignores `MEMORY_ADAPTIVE_INITIAL`, `MEMORY_ADAPTIVE_POLICY` and `MEMORY_INITIAL_SKIP`.
+
 ## Quick install
 
 Use Git on macOS or Linux. Use Python 3.11 or later with SQLite FTS5 and extension loading.
@@ -55,7 +70,7 @@ Use `--interactive` to request prompts explicitly.
 
 ### Manage project skills
 
-MemConstruct 0.3.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
+MemConstruct 0.4.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
 Use `memc skills list` in the target Git worktree to see each installation status.
 These commands use the files in the installed package. They do not download skills or configure hooks.
 
@@ -124,6 +139,8 @@ memc worker
 Keep the worker running while you use vector search. Start the worker before you install a profile with `memc install --profile guarded`.
 
 ### Update or remove the PyPI package
+
+Read the [upgrade warning](#upgrade-to-040) before you update an existing installation.
 
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
 Before removal, disconnect each agent you configured in each worktree.

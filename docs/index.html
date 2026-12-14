@@ -29,6 +29,7 @@
       <div>
         <h1>Verified memory<br>for <em>coding agents.</em></h1>
         <p>Keep project rules across tasks in a local store for each Git repository. Your agent can recall a rule only after you or a verifier confirms it.</p>
+        <p>Upgrading to 0.4.0? <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040">Back up your stores first.</a> The migration deletes task verdict data.</p>
         <div class="paths">
           <a class="primary" href="https://www.agensi.io/skills/memconstruct-starter-kit">Get the free Starter Kit <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Install the CLI <svg aria-hidden="true"><use href="#arrow"/></svg></a>
@@ -65,7 +66,7 @@
           <div class="example">
             <q>Check this checkout before changing any settings.</q>
             <code>memc doctor</code>
-            <p>The CLI is on the path. The embedding worker is offline. Full-text search still works.</p>
+            <p>The hook_updates list shows an outdated Codex hook. Review the refresh command first. Push hooks can send evidence and transcript excerpts to the judge automatically.</p>
           </div>
         </article>
         <article id="recall">
@@ -76,7 +77,7 @@
           </div>
           <div class="example">
             <q>How do refunds round fractional cents?</q>
-            <code>memc recall checkout 'How do refunds round fractional cents?'</code>
+            <code>memc recall checkout '@domain(refunds) How do refunds round fractional cents?'</code>
             <p>Record 1 says to round down to whole cents. The verified example gives 17 cents for 17.9 cents.</p>
           </div>
         </article>
@@ -156,7 +157,7 @@
         <details open>
           <summary>What do I install?</summary>
           <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Then run <code>memc init</code> in your Git repository.</p>
-          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.3.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
+          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.4.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
         </details>
         <details>

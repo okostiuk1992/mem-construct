@@ -7,6 +7,15 @@ A reviewer or a passing check must confirm a candidate before agents can recall 
 Each Git repository has a local SQLite store. Linked worktrees share that store.
 Teammates can exchange selected memories through Git or JSONL and review them locally.
 
+**Before upgrading to 0.4.0**, stop all agents, the UI and other processes that use MemConstruct.
+Back up the entire state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default).
+The first store access, including a hook or `memc doctor`, permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and memory reviews.
+To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
+
+By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
+Set `MEMORY_SUMMARY_ON_PUSH=off` before pushing to disable automatic drafts.
+
 ## Install
 
 Use Git on macOS or Linux. Choose one command.

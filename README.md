@@ -372,8 +372,8 @@ Search matches the verified claim and its confirmed example. An exact reference 
 
 If Codex retries a prompt event, the hook follows any verified replacement and omits forgotten records. The event history preserves the original delivery.
 
-Before upgrading, [stop agents and back up the state directory](docs/install.md#upgrade-to-040).
-The first access permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+If your store predates 0.4.0, [stop agents and back up the state directory](docs/install.md#upgrade-to-040).
+The first access with 0.4.0 or later permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
 The migration preserves tasks, summaries, milestones, memory proofs and memory review history.
 The CLI no longer accepts `outcome` or `verdicts`.
 
@@ -405,7 +405,7 @@ Connect it to review a chat and its memories. See [Review a chat with Agent Sess
 
 ### Menu bar app
 
-On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits, in the colors of the Projects page. The menu lists the projects with work. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits. The menu lists the projects with work. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

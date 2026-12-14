@@ -14,6 +14,7 @@ Ask the user to stop agents and the UI before copying the entire state directory
 This also applies after an upgrade outside this skill. A hook can already have opened the store.
 If migration status is unknown, ask the user before opening the store.
 Migration permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+Only a backup from before migration can restore that data.
 
 Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0 and later.
 Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.
@@ -94,7 +95,7 @@ Let the developer control the interactive terminal. Never supply answers or inve
 
 The queue includes all pending candidates, even from earlier imports or unrelated tasks.
 Use the local IDs to identify new records. Skip unrelated candidates with `s`.
-Team exports exclude local agent notes. In 0.5.0, agents can receive those notes during recall.
+Team exports exclude local agent notes. In 0.5.0 and later, agents can receive those notes during recall.
 Check claims against the current code or tests. For a rule, check the proposed example too.
 Use `a` with local proof to accept, `r` to reject, or `q` to leave the remaining candidates pending.
 Only verified records can appear in recall.

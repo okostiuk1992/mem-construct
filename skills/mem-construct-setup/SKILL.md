@@ -16,6 +16,7 @@ Ask the user to stop agents and the UI before copying the entire state directory
 This also applies after an upgrade outside this skill. A hook can already have opened the store.
 If migration status is unknown, ask the user before opening the store.
 Migration permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+Only a backup from before migration can restore that data.
 
 ## Check the local installation
 

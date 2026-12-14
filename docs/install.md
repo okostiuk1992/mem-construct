@@ -147,7 +147,7 @@ Keep the worker running while you use vector search. Start the worker before you
 Read the [upgrade warning](#upgrade-to-040) before you update an existing installation.
 
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
-After upgrading, run `memc skills update` for existing Codex or Antigravity skills.
+After upgrading, refresh installed skills in each worktree. Run `memc skills update` for Codex or Antigravity.
 For Claude Code, run `memc skills update --agent claude`. Restart the UI and connected agents.
 Version 0.5.0 adds local notes and [optional verification tests](usage.md#create-a-verification-test).
 

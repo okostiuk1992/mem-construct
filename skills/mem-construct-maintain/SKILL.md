@@ -15,6 +15,7 @@ Ask the user to stop agents and the UI before copying the entire state directory
 This also applies after an upgrade outside this skill. A hook can already have opened the store.
 If migration status is unknown, ask the user before opening the store.
 Migration permanently deletes task verdicts, verdict proposals, verdict history and associated token costs.
+Only a backup from before migration can restore that data.
 
 Confirm the repository with `git rev-parse --show-toplevel`. Check that `memc` is available.
 Set `memc_python` to the absolute path of the Python interpreter that runs the installed CLI.
@@ -112,7 +113,7 @@ Do not run new recall queries during the review. They record lookup events.
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
 Check failed rechecks on the project overview when available.
-In 0.5.0, run `memc inspect ID` for each relevant ID in `related`.
+In 0.5.0 and later, run `memc inspect ID` for each relevant ID in `related`.
 Compare the claims, conditions, exceptions, verified examples and proofs.
 Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.
 For an optional external review, ask the user to inspect the exact request before sending it.

@@ -158,8 +158,8 @@ def check_shared_record(record: SharedRecord) -> None:
         raise ValueError("Remove surrounding whitespace from the claim and example.")
 
 
-def checked_command(command: object) -> list[str]:
-    """Validate a proposed check command. It runs without a shell."""
+def checked_arguments(command: object) -> list[str]:
+    """Validate the argument format, including checks in older review snapshots."""
     if (
         not isinstance(command, list)
         or not 1 <= len(command) <= CHECK_MAX_PARTS
@@ -173,3 +173,20 @@ def checked_command(command: object) -> list[str]:
             f"of at most {CHECK_MAX_CHARS} characters in total."
         )
     return list(command)
+
+
+def is_manual_check(command: list[str]) -> bool:
+    """Allow spaces in explicit paths and arguments, but refuse sentences as program names."""
+    program = command[0]
+    return " " in program and "/" not in program.partition(" ")[0]
+
+
+def checked_command(command: object) -> list[str]:
+    """Validate a proposed check command. It runs without a shell."""
+    arguments = checked_arguments(command)
+    if is_manual_check(arguments):
+        raise ValueError(
+            "Give the executable first. Supply each argument separately. "
+            "Put manual steps in the evidence."
+        )
+    return arguments

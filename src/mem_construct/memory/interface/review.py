@@ -73,7 +73,9 @@ def show(record: dict) -> str:
         )
     if record["proposed_example"]:
         lines.append(f"Proposed example: {visible(record['proposed_example'])}")
-    if record["proposed_check"]:
+    if record.get("manual_check"):
+        lines.append(f"Manual verification: {visible(record['manual_check'])}")
+    elif record["proposed_check"]:
         lines.append(f"Proposed check: {visible(shlex.join(record['proposed_check']))}")
 
     return "\n".join(lines)
@@ -109,7 +111,9 @@ def decide(
     say(show(record))
 
     memory, example = record["id"], record["proposed_example"]
-    keys = [k for k in ACTIONS if k != "c" or record["proposed_check"]]
+    version = record["record_version"]
+    runnable = record["proposed_check"] and not record.get("manual_check")
+    keys = [k for k in ACTIONS if k != "c" or runnable]
     menu = " ".join(f"[{k}] {ACTIONS[k]}" for k in keys)
 
     while True:
@@ -133,11 +137,18 @@ def decide(
                     say("Give at least one domain ID.")
                     continue
                 changed = store.edit(
-                    memory, "scope", scopes=domains, expect="candidate"
+                    memory,
+                    "scope",
+                    scopes=domains,
+                    expect="candidate",
+                    expected_version=version,
                 )
+                version = changed["record_version"]
                 say(f"Domains: {', '.join(json.loads(changed['scopes']))}")
             elif choice == "r":
-                store.edit(memory, "forget", expect="candidate")
+                store.edit(
+                    memory, "forget", expect="candidate", expected_version=version
+                )
                 counts["rejected"] += 1
                 return True
             else:
@@ -150,9 +161,20 @@ def decide(
                     current = store.inspect(memory)
                     if current["status"] != "candidate":
                         raise ValueError("The record is no longer candidate.")
+                    if current["proposed_check"] != record["proposed_check"]:
+                        raise ValueError(
+                            "The suggested check changed. Review it again."
+                        )
                     command = current["proposed_check"]
                     say(f"Running: {visible(shlex.join(command))}")
-                    code, _ = run_check(store, memory, command, example, "candidate")
+                    code, _ = run_check(
+                        store,
+                        memory,
+                        command,
+                        example,
+                        "candidate",
+                        expected_version=version,
+                    )
                     if code:
                         say(f"The check failed with exit code {code}.")
                         continue
@@ -161,7 +183,12 @@ def decide(
                     if not proof:
                         continue
                     store.edit(
-                        memory, "verify", proof, example=example, expect="candidate"
+                        memory,
+                        "verify",
+                        proof,
+                        example=example,
+                        expect="candidate",
+                        expected_version=version,
                     )
                 counts["accepted"] += 1
                 return True

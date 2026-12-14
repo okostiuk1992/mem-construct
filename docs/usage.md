@@ -90,6 +90,8 @@ memc review
 | `q` | Stop. |
 
 Read each proposed check before you press `c`. It runs with your permissions.
+If an older proposal contains manual instructions, MemConstruct shows them under “Manual verification” and omits the `c` option.
+After you verify the claim, press `a` to enter your proof.
 
 ## Use the web UI
 

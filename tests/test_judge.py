@@ -270,6 +270,26 @@ class JudgeTests(ProjectFixture):
             )
             args = json.loads(self.log.read_text())["args"]
             self.assertEqual(args[args.index("--tools") + 1], "")
+        steps = "Run the resolver test with mixed routing."
+        draft = {
+            "text": "Use remote routing.",
+            "evidence": "The user confirmed this.",
+            "example": None,
+            "check": [steps],
+        }
+        with patch.dict(
+            os.environ,
+            {"FAKE_CODEX_ANSWER": json.dumps({**response, "proposal": draft})},
+        ):
+            result = run_record_assessment(self.judge, "Review.")
+        self.assertEqual(result["review"], codex["review"])
+        self.assertIn(steps, result["verification"])
+        self.assertEqual(result["proposal"], {**draft, "check": None})
+        full = {**response, "proposal": draft, "verification": "v" * 4000}
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(full)}):
+            result = run_record_assessment(self.judge, "Review.")
+        self.assertEqual(result["verification"], full["verification"])
+        self.assertEqual(result["proposal"], {**draft, "check": None})
         for invalid in (
             {"comparison": []},
             {"proposal": {"text": "Missing fields."}},

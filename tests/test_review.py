@@ -171,6 +171,70 @@ class ReviewTests(ProjectFixture):
             with self.assertRaisesRegex(ValueError, "Give the check"):
                 self.s.submit("old", f"Claim {check!r}.", "Seen.", ["b"], check=check)
 
+    def test_checks_require_separate_arguments_and_allow_paths_with_spaces(self):
+        for program in ("Run the resolver test with mixed routing.", "make test", " "):
+            with self.assertRaisesRegex(ValueError, "executable"):
+                self.s.submit("old", "Round down.", "Seen.", ["b"], check=[program])
+        command = ["./test tools/check", "two words"]
+        record = self.s.submit("old", "Round down.", "Seen.", ["b"], check=command)
+        self.assertEqual(self.s.inspect(record["id"])["proposed_check"], command)
+
+    def test_legacy_manual_steps_do_not_offer_execution(self):
+        memory = self.s.submit("old", "Use cents.", "Seen.", ["b"])["id"]
+        steps = "Run the resolver test with mixed routing."
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
+                (memory, json.dumps([steps])),
+            )
+        run = self.cli("review", stdin="c\nq\n")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn(f"Manual verification: {steps}", run.stdout)
+        self.assertNotIn("[c]", run.stdout)
+        self.assertEqual(self.status(memory), "candidate")
+
+    def test_review_does_not_verify_a_new_claim_with_the_displayed_command(self):
+        memory = self.s.submit("old", "Use cents.", "Seen.", ["b"], check=PASS)["id"]
+        answers = iter(("c", "q"))
+
+        def ask(prompt: str) -> str:
+            answer = next(answers)
+            if answer == "c":
+                self.s.apply_record_improvement(
+                    memory,
+                    {
+                        "text": "Use euros.",
+                        "evidence": "Changed.",
+                        "example": None,
+                        "check": PASS,
+                    },
+                    expected_version=self.s.inspect(memory)["record_version"],
+                )
+            return answer
+
+        review(self.s, ask, lambda message: None)
+        self.assertEqual(self.status(memory), "candidate")
+        self.assertFalse(self.s.stored_checks())
+
+    def test_review_refuses_a_check_replaced_after_display(self):
+        memory = self.s.submit("old", "Use cents.", "Seen.", ["b"], check=PASS)["id"]
+        answers = iter(("c", "q"))
+
+        def ask(prompt: str) -> str:
+            answer = next(answers)
+            if answer == "c":
+                with self.s.db:
+                    self.s.db.execute(
+                        "UPDATE proposed_checks SET command=? WHERE memory=?",
+                        (json.dumps(["Run the resolver test."]), memory),
+                    )
+            return answer
+
+        said = []
+        review(self.s, ask, said.append)
+        self.assertIn("The suggested check changed.", "\n".join(said))
+        self.assertEqual(self.status(memory), "candidate")
+
     def test_mcp_submit_takes_a_check(self):
         async def exercise():
             server = StdioServerParameters(

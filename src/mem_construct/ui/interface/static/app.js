@@ -1557,7 +1557,7 @@ function proposalComparison(current, proposed, fields, labels = ["Current", "Pro
       box.checked = true;
       const value = key === "check" && after ? JSON.stringify(after) : after || "";
       const editor = h("textarea", { rows: key === "example" ? 3 : 5, "aria-label": "Proposed " + label, value });
-      proposedValue = [editor, key === "check" ? h("small", {}, "Use a JSON array of command arguments. Leave it empty to remove the check.") : null];
+      proposedValue = [editor, key === "check" ? h("small", {}, "Enter the executable and each argument as separate strings in a JSON array. Leave it empty to remove the check.") : null];
       box.onchange = () => { editor.disabled = !box.checked; };
       choices.set(key, { box, editor, value });
       control = h("label", { class: "assist-choice" }, box, "Apply");
@@ -1895,6 +1895,10 @@ function duplicateCallout(record) {
         h("p", { class: "candidate-text" }, comparedClaim(match.text, record.text)))));
 }
 
+function canRunSuggestion(record) {
+  return Boolean(record.proposed_check && !record.manual_check);
+}
+
 function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim"), inline = false) {
   const digest = state.digest;
   const results = h("div", { class: "results" });
@@ -1928,7 +1932,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   };
 
   const buttons = [];
-  const run = record.proposed_check ? h("button", {
+  const run = canRunSuggestion(record) ? h("button", {
     type: "button",
     class: "primary",
     onclick: async (event) => {
@@ -1969,7 +1973,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   }, ACCEPT_RECOMMENDATION_LABEL);
   const accept = h("button", {
     type: "button",
-    class: record.proposed_check ? "" : "primary",
+    class: run ? "" : "primary",
     onclick: (event) => act(event.currentTarget, async () => {
       if (!proof.input.value.trim()) {
         proof.input.focus();
@@ -2039,7 +2043,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     fields.hidden = accept.hidden = close.hidden = !open;
     verify.hidden = open;
     sample.hidden = open || !exampleValue();
-    if (!sample.hidden) sample.replaceChildren(h("strong", {}, "Example"), h("p", { class: "candidate-text" }, exampleValue()));
+    if (!sample.hidden) sample.replaceChildren(h("strong", {}, "Example"), h("p", { class: "candidate-text" }, inlineCode(exampleValue())));
   }
   setVerification(Boolean(draft));
   proof.input.setAttribute("data-proof", "");
@@ -2055,7 +2059,11 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       record.revision_of ? revisionComparison(record) : null,
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]])),
-    h("div", { class: "decision" }, sample, notes, fields, results),
+    h("div", { class: "decision" }, sample,
+      record.manual_check ? h("div", {}, h("strong", {}, "Manual verification"),
+        h("p", { class: "candidate-text" }, inlineCode(record.manual_check)),
+        h("p", { class: "muted" }, "Select Verify to record what you checked.")) : null,
+      notes, fields, results),
     h("div", { class: "actions review-actions" }, run, verify, accept, close, ask, h("span", { class: "spacer" }), skip, reject));
   return card;
 }
@@ -2371,6 +2379,7 @@ function automatedCheckLabel(record) {
   if (record.check_failed) { return "Check failed"; }
   if (record.saved_check) { return "Previously passed"; }
   if (record.proof) { return "Verified with proof"; }
+  if (record.manual_check) { return "Manual verification"; }
   return record.proposed_check ? "Suggested check" : "No check";
 }
 
@@ -2736,7 +2745,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
         h("div", { class: "actions" }, h("button", {
           type: "button",
-          class: record.status === "candidate" && record.proposed_check ? "" : "primary",
+          class: record.status === "candidate" && canRunSuggestion(record) ? "" : "primary",
           onclick: (event) => act(event.currentTarget, () => verifyWith(proof.input.value)),
         }, record.status === "candidate" ? ACCEPT_LABEL : "Verify"))));
   }
@@ -2785,7 +2794,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       if (result) results.replaceChildren(checkResult(result));
     }));
   }
-  if (["candidate", "active"].includes(record.status) && record.proposed_check) {
+  if (isCurrentRecord(record) && canRunSuggestion(record)) {
     actions.append(button("Run suggested check", "primary", async () => {
       const suppliedExample = example.input.value.trim();
       if (record.kind === "rule" && !suppliedExample) {
@@ -2817,11 +2826,12 @@ function recordDetail(record, reload, onDomainsSaved) {
       ["Claim", record.text],
       ["Evidence", record.evidence],
       sourceTaskFact(record),
-      record.proposed_example && record.proposed_example !== record.example ? ["Proposed example", record.proposed_example] : null,
+      record.proposed_example && record.proposed_example !== record.example ? ["Proposed example", inlineCode(record.proposed_example)] : null,
       record.revision_of ? ["Revision of", h("span", {}, recordReference(record.revision_of), ". Verification replaces that source only if its captured version is still active.")] : null,
       record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
       record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
-      record.proposed_check ? ["Suggested check", commandList(record.proposed_check)] : null,
+      record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
+      canRunSuggestion(record) ? ["Suggested check", commandList(record.proposed_check)] : null,
     ]),
     verificationEvidence(record),
     record.status === "active" && !record.saved_check && !record.proposed_check

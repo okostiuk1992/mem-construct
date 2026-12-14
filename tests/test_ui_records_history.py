@@ -435,6 +435,22 @@ assert.ok(controls.indexOf(picker)<controls.indexOf(save));
 assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
 """)
 
+    def test_manual_steps_replace_the_run_button_in_both_views(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.catalog={domains:[]};const field=textField;textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1];return f;};',context);
+const manual="Run the resolver test with `mode=mixed`.";
+const record={id:7,kind:"fact",status:"candidate",scopes:"[]",proposed_check:[manual],
+  manual_check:manual,proposed_example:"Use `test@example.com`."};
+assert.equal(context.automatedCheckLabel(record),"Manual verification");
+for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail(record,()=>{},()=>{})]){
+  assert.match(text(view),/Manual verification/);
+  assert.doesNotMatch(text(view),/Run suggested check/);
+  const code=nodes(view).filter(n=>n.tag==="code").map(n=>text(n).trim());
+  assert.ok(code.includes("mode=mixed"));
+  assert.ok(code.includes("test@example.com"));
+}
+""")
+
     def test_candidate_with_a_suggested_check_shows_the_accept_button(self) -> None:
         self.run_frontend(r"""
 const build=context.h;

@@ -34,7 +34,9 @@ from mem_construct.memory.domain.records import (
     VERIFIABLE_STATUSES,
     check_shared_record,
     check_submission,
+    checked_arguments,
     checked_command,
+    is_manual_check,
     record_digest,
     usable_example,
 )
@@ -75,6 +77,15 @@ RECORD_SNAPSHOT_FIELDS = frozenset(
 REVIEW_COLUMNS = ("status", "suggestions", "error", "checked", "catalog")
 
 
+def _decode_proposed_check(record: dict) -> None:
+    """Keep the original arguments for version checks and review history."""
+    if record["proposed_check"]:
+        command = json.loads(record["proposed_check"])
+        record["proposed_check"] = command
+        if is_manual_check(command):
+            record["manual_check"] = " ".join(command)
+
+
 def _record_snapshot(record: Mapping[str, Any]) -> RecordSnapshot:
     """Copy the assessed fields without sharing mutable command arguments."""
     snapshot = {field: record[field] for field in RECORD_SNAPSHOT_FIELDS}
@@ -111,7 +122,7 @@ def _checked_record_snapshot(snapshot: RecordSnapshot, version: str) -> str:
     if "proof" in snapshot and not isinstance(snapshot["proof"], str):
         raise ValueError("Supply text for the assessed verification proof.")
     if snapshot["proposed_check"] is not None:
-        checked_command(snapshot["proposed_check"])
+        checked_arguments(snapshot["proposed_check"])
     if _record_version(snapshot) != version:
         raise ValueError("The assessed record snapshot does not match its version.")
     return json.dumps(snapshot, sort_keys=True, ensure_ascii=False)
@@ -270,8 +281,7 @@ class RecordStore(TaskStore):
         if row is None:
             return None
         record = dict(row)
-        if record["proposed_check"]:
-            record["proposed_check"] = json.loads(record["proposed_check"])
+        _decode_proposed_check(record)
         record["record_version"] = _record_version(record)
         return record
 
@@ -388,9 +398,9 @@ class RecordStore(TaskStore):
             LEFT JOIN lookup_dates ld ON ld.lookup=d.last_recall ORDER BY m.id"""
         ):
             record = dict(row)
-            for key in ("proposed_check", "saved_check"):
-                if record[key]:
-                    record[key] = json.loads(record[key])
+            _decode_proposed_check(record)
+            if record["saved_check"]:
+                record["saved_check"] = json.loads(record["saved_check"])
             # A record whose scopes have no catalog version counts as changed.
             record["scopes_catalog_changed"] = record.pop("scope_catalog") != current
             # A judge domain check that waits for the user. A check of an older catalog is left out.
@@ -811,7 +821,8 @@ class RecordStore(TaskStore):
                 stored = self.db.execute(
                     "SELECT command FROM proposed_checks WHERE memory=?", (row["id"],)
                 ).fetchone()
-                row["proposed_check"] = json.loads(stored[0]) if stored else None
+                row["proposed_check"] = stored[0] if stored else None
+                _decode_proposed_check(row)
             # The reply shows the match that the store holds.
             possible = self.read_possible_duplicate(row["id"])
             if possible is not None:
@@ -925,11 +936,6 @@ class RecordStore(TaskStore):
             raise ValueError(
                 "Supply text for the claim, evidence, and optional example."
             )
-        command = (
-            checked_command(improvement["check"])
-            if improvement["check"] is not None
-            else None
-        )
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             record = self.inspect(memory)
@@ -940,6 +946,9 @@ class RecordStore(TaskStore):
                     "The record changed. Generate a new improvement proposal."
                 )
             check_submission(text, evidence, record["kind"], example)
+            command = improvement["check"]
+            if command is not None and command != record["proposed_check"]:
+                command = checked_command(command)
             if text.strip() != record["text"]:
                 # The match scored the old claim.
                 self.db.execute(
@@ -1413,7 +1422,7 @@ class RecordStore(TaskStore):
         self, memory: int, command: list[str], *, expected_version: str
     ) -> dict[str, Any]:
         """Save a successful check without replacing an active record's proof."""
-        checked = checked_command(command)
+        checked = checked_arguments(command)
         revision = self.head()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")

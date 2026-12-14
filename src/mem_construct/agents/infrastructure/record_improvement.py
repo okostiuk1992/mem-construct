@@ -24,7 +24,9 @@ from mem_construct.memory.domain.records import (
     TEXT_MAX_CHARS,
     RecordImprovement,
     check_submission,
+    checked_arguments,
     checked_command,
+    is_manual_check,
 )
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
@@ -76,7 +78,9 @@ Explain the reason in the evidence only if the source establishes it.
 Prefer an example at a boundary where a different implementation would fail.
 Prefer a focused, repeatable test that checks that boundary. Preserve the exact arguments.
 Give a concrete input and expected result as example when supported; otherwise use null.
-Give a claim-specific command argument list as check only when the supplied evidence supports that command; otherwise use null.
+Set check to null unless the evidence gives an exact command for this claim.
+Put the executable first. Supply each argument separately, as in ["make", "test"].
+Never put manual steps or a complete command line in the executable field.
 A proposed check is not an executed check. Do not describe it as passed without execution evidence.
 If the claim is unsupported, state that in evidence and do not invent support.
 {GAP_INSTRUCTIONS}
@@ -156,6 +160,21 @@ def run_record_assessment(judge: JudgeAgent, prompt: str) -> RecordAssessment:
     reply = load_reply(run_agent(judge, prompt, ASSESSMENT_SCHEMA))
     if not isinstance(reply, dict) or set(reply) != set(ASSESSMENT_FIELDS):
         raise RuntimeError("Return a review, comparison, verification and proposal.")
+    draft = reply["proposal"]
+    if isinstance(draft, dict) and draft.get("check") is not None:
+        try:
+            arguments = checked_arguments(draft["check"])
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+        if is_manual_check(arguments) and isinstance(reply["verification"], str):
+            steps = " ".join(arguments)
+            combined = reply["verification"] + "\n" + steps
+            if (
+                steps not in reply["verification"]
+                and len(combined) <= EVIDENCE_MAX_CHARS
+            ):
+                reply["verification"] = combined
+            draft["check"] = None
     for key in ("comparison", "verification"):
         if not isinstance(reply[key], str) or len(reply[key]) > EVIDENCE_MAX_CHARS:
             raise RuntimeError("Return a short comparison and verification procedure.")

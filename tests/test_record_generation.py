@@ -142,6 +142,7 @@ class RecordGenerationTests(ProjectFixture):
             json.dumps({**IMPROVEMENT, "text": "x" * 2001}),
             json.dumps({**IMPROVEMENT, "example": "x" * 321}),
             json.dumps({**IMPROVEMENT, "check": "make test"}),
+            json.dumps({**IMPROVEMENT, "check": ["Run the resolver test."]}),
             json.dumps({**IMPROVEMENT, "check": ["make\ntest"]}),
             json.dumps({**IMPROVEMENT, "check": ["x"] * 33}),
         ]

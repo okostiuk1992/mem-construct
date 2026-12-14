@@ -1528,6 +1528,11 @@ class Handler(BaseHTTPRequestHandler):
                     HTTPStatus.CONFLICT,
                     "Only a candidate or active record runs its suggested check.",
                 )
+            if record.get("manual_check"):
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "This check needs manual verification. Use Verify to enter your proof.",
+                )
             command = record["proposed_check"]
         elif purpose == "saved":
             if record["status"] != "active":

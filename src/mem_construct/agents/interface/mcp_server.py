@@ -83,7 +83,7 @@ def serve(project: str) -> None:
         exceptions: str | None = None,
         rationale: str | None = None,
     ) -> str:
-        """Save a candidate and its evidence in the local project store. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, give its command as an argument list in check. The user reads it before it runs."""
+        """Save a candidate and its evidence in the local project store. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, put the executable first in check. Supply each argument separately. Put manual steps in evidence. The user reads it before it runs."""
         return compact_json(
             Store(project).submit(
                 task,

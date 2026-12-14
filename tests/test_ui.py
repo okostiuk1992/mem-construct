@@ -1904,6 +1904,39 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertTrue(ran["verified"])
         self.assertEqual(ran["record"]["example"], "Charge 10 gives refund 10.")
 
+    def test_manual_check_has_no_confirmation_and_keeps_review_history(self):
+        memory = self.candidate()
+        steps = "Run the resolver test with mixed routing."
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
+                (memory, json.dumps([steps])),
+            )
+        record = self.s.inspect(memory)
+        self.assertEqual(record["manual_check"], steps)
+        preview = self.api("GET", f"records/{memory}/check?purpose=proposed")
+        self.assertEqual(preview.status, 409)
+        self.assertNotIn("confirmation", preview.json())
+        self.s.propose_review(memory, False, "Check routing.", needs_verification=True)
+        changed = self.s.apply_record_improvement(
+            memory,
+            {
+                "text": "Use remote routing.",
+                "evidence": "Seen.",
+                "example": None,
+                "check": [steps],
+            },
+            expected_version=record["record_version"],
+        )
+        self.assertEqual(changed["manual_check"], steps)
+        self.assertEqual(changed["status"], "candidate")
+        self.assertEqual(
+            self.s.candidates()[0]["review_history"][0]["record_snapshot"][
+                "proposed_check"
+            ],
+            [steps],
+        )
+
     def test_check_preview_errors(self):
         plain = self.candidate("No check.")
         self.assertEqual(

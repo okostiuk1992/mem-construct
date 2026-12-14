@@ -57,9 +57,16 @@
         <span role="status"></span>
       </div>
     </section>
+    <section id="upgrade" class="details" aria-labelledby="upgrade-title">
+      <h2 id="upgrade-title">Upgrading from before 0.4.0?</h2>
+      <div>
+        <p>The migration permanently deletes task verdict data. Stop all processes that use MemConstruct. Back up the entire state directory before first access. Even a hook or <code>memc doctor</code> can trigger migration.</p>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040">Follow the backup and upgrade steps</a>
+      </div>
+    </section>
     <section id="tour" aria-labelledby="inside">
       <h2 id="inside">Inside MemConstruct</h2>
-      <p>Run <code>memc ui</code> to open your workspace. Select a screenshot below to see it at full size.</p>
+      <p>Run <code>memc ui</code> to open your workspace. Choose a view. Select the preview image to open it at full size.</p>
       <div class="gallery">
         <nav aria-label="Workspace screenshots">
           <a href="overview.jpeg" data-alt="The overview lists two memory reviews and two alias proposals."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
@@ -68,7 +75,8 @@
           <a href="ask.jpeg" data-alt="The Ask Codex dialog shows the optional context and repository evidence controls."><b>Ask Codex</b><span>Preview a request with optional repository evidence.</span></a>
           <a href="sharing.jpeg" data-alt="Team sharing shows Git, local file and export actions."><b>Team sharing</b><span>Preview a Git or JSONL import and choose what to export.</span></a>
         </nav>
-        <a class="preview" aria-live="polite" href="overview.jpeg"><img src="overview.jpeg" width="1280" height="720" alt="The overview lists two memory reviews and two alias proposals."></a>
+        <span role="status"></span>
+        <a class="preview" href="overview.jpeg"><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The overview lists two memory reviews and two alias proposals."></a>
       </div>
     </section>
     <section class="details" aria-labelledby="review">
@@ -78,8 +86,8 @@
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#create-a-verification-test">Read the verification guide</a>
       </div>
       <ol>
-        <li><b>Preview the request</b><span>Select <b>Include repository evidence</b>. Select the provider button again to preview the request. Check the excerpts for sensitive data before you select <b>Send request</b>.</span></li>
-        <li><b>Request a test</b><span>If the result says <b>Needs verification</b>, select <b>Create verification test</b>. Review the new request before sending it. The model may suggest an existing test instead.</span></li>
+        <li><b>Preview the request</b><span>To include excerpts from the latest local commit, select <b>Include repository evidence</b>. This optional search excludes uncommitted changes. Select the provider button again to preview the request. Check for sensitive data before you select <b>Send request</b>.</span></li>
+        <li><b>Request a test</b><span>If you included repository evidence and the result says <b>Needs verification</b>, select <b>Create verification test</b>. Review the new request before sending it. The model may suggest an existing test instead.</span></li>
         <li><b>Review the code and command</b><span>Select <b>Run test and save result</b> only if you trust the code, command and repository. The test runs with your permissions, including file and network access.</span></li>
         <li><b>Decide whether to verify</b><span>A passing test adds evidence. Accepting the memory, creating a commit and pushing it each require a separate decision.</span></li>
       </ol>
@@ -104,6 +112,7 @@
           </div>
           <div class="example">
             <q>Check this checkout before changing any settings.</q>
+            <p>Using a store from before 0.4.0? <a href="#upgrade">Back it up before running this check.</a></p>
             <code>memc doctor</code>
             <p>The hook_updates list shows an outdated Codex hook. Review the refresh command first. Push hooks can send evidence and transcript excerpts to the judge automatically.</p>
           </div>
@@ -173,8 +182,9 @@
     <section class="details" id="team-onboarding" aria-labelledby="team-heading">
       <div>
         <h2 id="team-heading">Working alone or with a team?</h2>
+        <p>For stores from before 0.4.0, <a href="#upgrade">back up before you start</a>.</p>
         <h3>On your own</h3>
-        <p>Run <code>memc init</code> in your repository. Verify a rule locally and recall it across tasks. Linked worktrees share the same store.</p>
+        <p>For a new project, run <code>memc init</code> in your repository. Verify a rule locally and recall it across tasks. Linked worktrees share the same store.</p>
         <h3>With a team</h3>
         <p>Bring your team’s verified rules into a new checkout. Run <code>memc ui</code> in the project. Open <b>Team sharing</b>.</p>
         <a href="https://agensi.io/skills/memconstruct-onboard">Get the Onboard skill <svg aria-hidden="true"><use href="#arrow"/></svg></a>
@@ -207,19 +217,14 @@
         <p>These runs used the November 27, 2026 configuration. They did not test follow-up searches or measure total cost. Results can vary by project.</p>
       </div>
     </section>
-    <section id="upgrade" class="details" aria-labelledby="upgrade-title">
-      <h2 id="upgrade-title">Upgrading from before 0.4.0?</h2>
-      <div>
-        <p>The migration permanently deletes task verdict data. Stop all processes that use MemConstruct. Back up the entire state directory before first access. Even a hook or <code>memc doctor</code> can trigger migration.</p>
-        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-040">Follow the backup and upgrade steps</a>
-      </div>
-    </section>
     <section class="details" aria-labelledby="use">
       <h2 id="use">Install the CLI</h2>
       <div>
         <details open>
           <summary>What do I install?</summary>
-          <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Then run <code>memc init</code> in your Git repository.</p>
+          <p>On macOS or Linux, run <code>uv tool install mem-construct</code>. Run <code>memc demo</code> to try a temporary project.</p>
+          <p>Upgrading from before 0.4.0? <a href="#upgrade">Back up your stores before first access.</a> Migration permanently deletes task verdict data.</p>
+          <p>To start using your own Git repository, run <code>memc init</code> there.</p>
           <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.5.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
         </details>
@@ -241,6 +246,7 @@
     const statusMessage = document.querySelector('.command [role="status"]');
     copy.hidden = false;
     copy.addEventListener('click', async () => {
+      statusMessage.textContent = '';
       try {
         await navigator.clipboard.writeText(command.textContent);
         statusMessage.textContent = 'Copied.';
@@ -251,6 +257,7 @@
     });
 
     const views = document.querySelectorAll('.gallery nav a');
+    const galleryStatus = document.querySelector('.gallery [role="status"]');
     const preview = document.querySelector('.preview');
     const screenshot = preview.querySelector('img');
     views[0].setAttribute('aria-current', 'true');
@@ -265,6 +272,7 @@
         preview.href = view.href;
         screenshot.alt = view.dataset.alt;
         screenshot.src = view.href;
+        galleryStatus.textContent = screenshot.alt;
       });
     });
 

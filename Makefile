@@ -60,3 +60,8 @@ agensi-skills:
 	done
 	"$(PYTHON)" -m zipfile -c dist/mem-construct-architecture.zip \
 		skills/mem-construct-architecture/SKILL.md skills/mem-construct-architecture/check_architecture.py
+
+# This optional check needs Chrome and playwright-core (npm install --no-save --package-lock=false playwright-core@1.58.1).
+.PHONY: test-landing
+test-landing:
+	node --test tests/landing.cjs

@@ -1,0 +1,84 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { pathToFileURL } = require('node:url');
+const { chromium } = require('playwright-core');
+
+const home = pathToFileURL('docs/index.html').href;
+
+for (const width of [320, 390, 1280]) {
+  test(`Landing page at ${width}px`, async t => {
+    const browser = await chromium.launch({ channel: 'chrome' });
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width, height: 740 } });
+    page.setDefaultTimeout(3000);
+    await page.goto(home);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+
+    await page.click('a[href="#demo"]');
+    assert.ok((await page.locator('#demo').boundingBox()).y >= 0);
+    await page.click('#demo a[href="#use"]');
+    const install = page.locator('section[aria-labelledby="use"]');
+    const warning = install.locator('a[href="#upgrade"]');
+    assert.equal(await warning.count(), 1);
+    const box = await warning.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 740);
+    assert.match(await install.innerText(), /memc demo.*0\.4\.0.*memc init/s);
+    await warning.click();
+    assert.match(await page.innerText('#upgrade'), /permanently deletes/);
+    assert.ok((await page.locator('#upgrade').boundingBox()).y >= 0);
+
+    assert.match(await page.innerText('#setup'), /Back it up.*memc doctor/s);
+    const copy = page.locator('.command button');
+    const status = page.locator('.command [role="status"]');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async text => { window.copied = text; } },
+        configurable: true
+      });
+    });
+    await copy.click();
+    assert.equal(await page.evaluate(() => window.copied), 'memc demo');
+    assert.equal(await status.innerText(), 'Copied.');
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => new Promise(resolve => { window.finishCopy = resolve; });
+    });
+    await copy.click();
+    assert.equal(await status.innerText(), '');
+    await page.evaluate(() => window.finishCopy());
+    assert.equal(await status.innerText(), 'Copied.');
+    await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { value: undefined }));
+    await copy.click();
+    assert.match(await status.innerText(), /manually/);
+    assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');
+
+    const views = page.locator('.gallery nav a');
+    assert.equal(await views.count(), 5);
+    for (const view of await views.all()) {
+      await view.press('Enter');
+      const href = await view.evaluate(link => link.href);
+      const alt = await view.getAttribute('data-alt');
+      assert.equal(await view.getAttribute('aria-current'), 'true');
+      assert.equal(await page.locator('.preview').evaluate(link => link.href), href);
+      const image = page.locator('.preview img');
+      await image.evaluate(img => img.decode());
+      assert.equal(await image.evaluate(img => img.src), href);
+      assert.equal(await image.getAttribute('alt'), alt);
+      assert.equal(await page.textContent('.gallery [role="status"]'), alt);
+    }
+    const followsLink = await views.first().evaluate(link => {
+      const click = new MouseEvent('click', { ctrlKey: true, cancelable: true });
+      let allowed = false;
+      link.addEventListener('click', event => {
+        allowed = !event.defaultPrevented;
+        event.preventDefault();
+      }, { once: true });
+      link.dispatchEvent(click);
+      return allowed;
+    });
+    assert.ok(followsLink);
+    for (const skill of await page.locator('.showcase nav a').all()) {
+      await skill.click();
+      await page.locator(await skill.getAttribute('href')).waitFor();
+    }
+  });
+}

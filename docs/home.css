@@ -15,7 +15,7 @@ svg { width: 1em; height: 1em; flex: none; }
 .brand { font: 800 1.36rem var(--display); letter-spacing: -.035em; gap: 10px; }
 .brand svg { width: 32px; height: 32px; color: var(--ours); }
 header a { color: var(--ink); }
-main { gap: clamp(56px, 7vw, 104px); padding-block: clamp(46px, 6vw, 86px); }
+main { --section-gap: clamp(56px, 7vw, 104px); gap: var(--section-gap); padding-block: clamp(46px, 6vw, 86px); }
 .intro { grid-template-columns: 1.27fr 1fr; gap: 6%; align-items: center; }
 h1 { font-size: clamp(2.6rem, 5.2vw, 4.65rem); letter-spacing: -.04em; line-height: 1.04; }
 em { color: var(--ours); font-style: normal; }
@@ -100,16 +100,19 @@ main > section { min-width: 0; scroll-margin-top: 32px; }
 .details li span { margin-top: 4px; }
 #team-onboarding h3 { margin-top: 22px; font-size: 1.35rem; }
 #team-onboarding .handoff h3:first-child { margin-top: 0; }
-#demo, #upgrade { padding-block: 32px; border-block: 1px solid var(--rule); }
+#demo, #upgrade { padding-block: 32px; border-bottom: 1px solid var(--rule); }
+#demo { border-top: 1px solid var(--rule); }
+#upgrade { margin-top: calc(-1 * var(--section-gap)); }
 #demo { grid-template-columns: 1.27fr 1fr; gap: 6%; align-items: center; }
 .command { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 18px; border-radius: 10px; background: #10232b; color: #f4fbfc; }
 .command code { font-size: 1.1rem; }
-.command code::before { content: "$ "; color: #80e6d2; }
+.command code::before { content: "$ " / ""; color: #80e6d2; }
 .command button { background: transparent; color: #80e6d2; border: 1px solid #557078; font: 600 .92rem var(--body); border-radius: 6px; min-height: 44px; padding-inline: 12px; cursor: pointer; }
 .command button:hover { background: #24434b; }
 .command button:focus-visible { outline-color: #80e6d2; }
 .command span { position: absolute; top: 100%; right: 0; color: var(--ours); font-size: .88rem; }
 .gallery { display: grid; grid-template-columns: 1fr 2.45fr; gap: 4%; align-items: center; }
+.gallery [role="status"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .gallery nav { display: grid; gap: 0; }
 .gallery nav a { display: grid; gap: 2px; padding: 12px 16px; border-left: 3px solid var(--rule); color: var(--ink); }
 .gallery nav a:hover { background: var(--sheet); text-decoration: none; }

@@ -442,6 +442,51 @@ refused.attrs.onclose();
 assert.equal(context.reloads,1);
 """)
 
+    def test_a_save_keeps_text_and_choices_made_around_it(self) -> None:
+        self.edit_form(r"""
+const drafts=vm.runInContext("verificationDrafts",context);
+drafts.set("project/7/v1","Read the source.");
+let dialog=open();
+domain("training").checked=true;
+input("Note for agents (optional)").value="Second";
+input("Source lines (optional)").value="app/a.py: x = 1";
+context.fail["source-lines"]=new Error("No worktree contains this line.");
+await save();
+assert.match(text(dialog),/Saved: domains, note\. Not saved: source lines\./);
+// The domains changed, and the claim did not, so the typed proof stays.
+assert.deepEqual([...drafts],[["project/7/after-scope","Read the source."]]);
+
+// The store has the note of the first attempt.
+delete context.fail["source-lines"];
+input("Note for agents (optional)").value="Third";
+await save();
+assert.deepEqual(plain(context.calls.filter(([part])=>part==="note").map(([,body])=>[body.previous,body.note])),[["First","Second"],["Second","Third"]]);
+assert.ok(dialog.closed);
+
+// A domain that changes during the request is not reported as saved.
+dialog=open();
+domain("training").checked=true;
+const send=context.projectApi;
+context.projectApi=async(...args)=>{domain("food").checked=false;return send(...args);};
+await save();
+context.projectApi=send;
+assert.ok(!dialog.closed);
+assert.match(text(dialog),/You changed the form during the save/);
+context.calls.length=0;
+await save();
+assert.deepEqual(plain(context.calls.map(([part,body])=>[part,body.scopes])),[["scope",["training"]]]);
+assert.ok(dialog.closed);
+
+// New content needs a new proof.
+drafts.clear();drafts.set("project/7/v1","Read the source.");
+context.say=message=>{context.said=message;};
+open();
+input("Claim").value="New claim.";
+await save();
+assert.equal(drafts.size,0);
+assert.match(context.said,/Enter your proof again/);
+""")
+
     def test_the_form_of_an_active_memory_keeps_the_verified_content(self) -> None:
         self.edit_form(r"""
 open({status:"active",suggested_domains:["training"]});
@@ -726,7 +771,7 @@ for(const change of [{accept:false},{stale:true},{record_version:null}]){
 for(const view of views({...record,proposed_review:null})){assert.equal(button(view),undefined);}
 
 assert.match(text(card),/saves this evidence as its proof/);
-assert.match(text(views({...record,proposed_review:{...review,stale:true}})[0]),/Ask Codex for a new review on To review/);
+assert.match(text(views({...record,proposed_review:{...review,stale:true}})[0]),/Get a second opinion again/);
 assert.match(text(context.proposedReview(review)),/Close this dialog to accept the recommendation/);
 
 context.recordAssistanceDialog=(_,reviewed)=>reviewed({...record});

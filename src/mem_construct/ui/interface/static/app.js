@@ -1430,7 +1430,7 @@ function recommendationProof(proposal) {
 function recommendationHint(proposal, hasButton) {
   if (proposal.repository_changed) { return "The repository changed after this review. Request a fresh assessment."; }
   if (proposal.stale) {
-    return `The candidate changed after this review. Ask ${state.judge} for a new review on To review, or verify it independently.`;
+    return `The candidate changed after this review. Get a second opinion again, or verify it independently.`;
   }
   if (!canAcceptRecommendation(proposal)) { return "Verify the candidate independently before accepting it."; }
   return hasButton ? `${ACCEPT_RECOMMENDATION_LABEL} makes the memory active and saves this evidence as its proof.`
@@ -1848,10 +1848,23 @@ function memoryEditDialog(record, reload) {
   const inputs = [text, evidence, example, check, lines, note].map(field => field.input);
 
   let version = record.record_version;
+  let savedNote = record.user_note || "";
   let outdated = false;
   const post = async (path, body) => {
     const saved = await projectApi(`records/${record.id}/${path}`, { body: { ...body, record_version: version } }, digest);
     version = saved.record_version || version;
+    return saved;
+  };
+  // A new version has a new draft. Keep the typed proof, unless the content that it proves changed.
+  let draftVersion = version;
+  let droppedDraft = false;
+  const moveDraft = contentChanged => {
+    const key = value => [digest, record.id, value].join("/");
+    const draft = verificationDrafts.get(key(draftVersion));
+    if (!draft || version === draftVersion) { return; }
+    verificationDrafts.delete(key(draftVersion));
+    if (contentChanged) { droppedDraft = true; } else { verificationDrafts.set(key(version), draft); }
+    draftVersion = version;
   };
   const content = () => [text, evidence, example, check].map(field => field.input.value.trim());
   // Each part has its own request. A part that was saved is not sent again after a failure.
@@ -1859,7 +1872,9 @@ function memoryEditDialog(record, reload) {
     { name: "domains", read: () => picker.values().sort(), send: scopes => post("scope", { scopes, expect: record.status }) },
     candidate ? { name: "content", read: content, check: values => checkArguments(values[3]), send: values => post("edit",
       { text: values[0], evidence: values[1], example: values[2] || null, check: checkArguments(values[3]) }) } : null,
-    { name: "note", read: () => note.input.value.trim(), send: value => post("note", { note: value, previous: record.user_note || "" }) },
+    { name: "note", read: () => note.input.value.trim(), send: async value => {
+      savedNote = (await post("note", { note: value, previous: savedNote })).user_note || "";
+    } },
     { name: "source lines", read: () => lines.input.value.trim(), check: parsedSourceLines,
       send: value => post("source-lines", { lines: parsedSourceLines(value), previous: savedLines }) },
   ].filter(Boolean);
@@ -1901,17 +1916,22 @@ function memoryEditDialog(record, reload) {
       // Refuse invalid text before the first request.
       for (const part of changed) { part.check?.(part.read()); }
       for (current of changed) {
-        await current.send(current.read());
+        const value = current.read();
+        await current.send(value);
         outdated = true;
-        current.saved = snapshot(current);
+        // A domain that the user selects during the request stays unsaved.
+        current.saved = JSON.stringify(value);
         done.push(current.name);
+        moveDraft(current.name === "content");
       }
+      if (parts.some(part => snapshot(part) !== part.saved)) { throw new Error("You changed the form during the save. Save again."); }
       dialog.close();
-      say(`Memory #${record.id} was updated.${candidate ? " It remains a candidate." : ""}`);
+      say(`Memory #${record.id} was updated.${candidate ? " It remains a candidate." : ""}${droppedDraft ? " Enter your proof again for the new content." : ""}`);
     } catch (error) {
       // The page behind the dialog shows the old content, so closing the dialog reloads it.
       outdated ||= error.code === "record_changed";
-      status.textContent = done.length ? `Saved: ${done.join(", ")}. Not saved: ${current.name}. ${error.message}` : error.message;
+      const failed = done.length && !done.includes(current.name);
+      status.textContent = failed ? `Saved: ${done.join(", ")}. Not saved: ${current.name}. ${error.message}` : error.message;
     } finally {
       for (const input of inputs) { input.disabled = false; }
     }

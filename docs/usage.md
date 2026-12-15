@@ -145,6 +145,7 @@ One request reviews the claim, compares related memories, suggests verification 
 Add context if necessary. Select **Include my note** only if you want to send the local note with this request.
 Select **Include repository evidence** to search the latest local commit of the open project.
 MemConstruct searches for identifiers from the claim and context in source files, tests, configuration and documentation.
+It prefers files that define these identifiers or contain rare ones.
 It collects excerpts from up to eight files, recent history and relevant changes since the task started, when available.
 The search excludes uncommitted changes. It does not fetch remote changes or run tests.
 Select **Ask Codex** or **Ask Claude** again to prepare the preview.
@@ -162,38 +163,13 @@ A push alone does not send repository excerpts to a provider.
 Select **Verify against repository** to prepare a fresh request with repository evidence.
 Select **Ask again** to change the context. The dialog keeps the previous assessment while you wait.
 
-### Create a verification test
+### Give the test to your coding agent
 
-If a review with repository evidence says **Needs verification**, select **Create verification test**.
-Review the exact request before sending it to Codex or Claude.
-The provider uses the same committed excerpts. The search can miss existing coverage.
-If the provider identifies a suitable test or lacks sufficient context, it can return an explanation without a patch.
-
-Review the new file contents and command. Check that the assertions exercise the claim and its exceptions.
-MemConstruct supports one new Python test for unittest or pytest, or one new JavaScript test for Node.js.
-It permits up to three new JSON, CSV or text fixtures beside the test in a `fixtures` directory.
-MemConstruct determines the command from the runner and test path.
-
-Select **Run test and save result** only if you trust the displayed code and the repository.
-The test runs with your permissions and can access files and the network.
-MemConstruct creates a disposable Git checkout of the reviewed commit. It excludes local edits and does not install dependencies.
-Python ignores editable installation hooks and searches the checkout and its `src` directory.
-The unittest runner uses only the standard library and checked-out code. The pytest runner also loads installed dependencies.
-If the test fails, check whether an assertion contradicts the claim or the environment prevented verification.
-A failed or inconclusive run cannot create a commit.
-
-After a passing run, select **Create local commit** to save only the reviewed additions on a new `codex/verify-…` branch.
-MemConstruct uses a temporary index and Git plumbing. This operation does not run commit hooks.
-Your working tree, index and current branch stay unchanged.
-Review the push destination and branch name. Select **Push branch to origin** only if you want to publish the new branch.
-The push also publishes any ancestor commits and files that the remote lacks.
-This action requires one push destination for `origin`. It cannot replace an existing remote branch.
-Each approval expires after ten minutes. Closing the dialog leaves completed commits and recorded results intact.
-
-Expand **Verification tests** to see the file paths, command, result, base revision and any test commit.
-MemConstruct keeps the output in the current request and saves only the result metadata in the project store.
-To accept a candidate, select **Copy evidence**. Select **Verify** and enter your proof.
-Confirm that the test covers the claim before you accept it. A separate branch does not change the current checkout.
+If a review says **Needs verification**, select **Copy task for agent**.
+The task contains the claim, the example, the submitted evidence and the review. It does not contain your local note.
+Paste it into Codex or Claude Code in the project. The agent can read all the code, run the test and correct it.
+The task tells the agent not to confirm the memory. The agent returns a `memc check` command with the test.
+Review the test. Then run the command in the project. If the test passes, a candidate becomes active and the store keeps the check.
 
 ### Review memory changes
 
@@ -247,6 +223,7 @@ Details show the actual verification proof and the recorded successful command a
 Select **Run suggested check** to check a candidate or active record with its suggested command.
 A successful run activates a candidate. For an active record, it preserves the existing proof and records the successful command.
 Select **Recheck** to run a previously successful command without changing the record's verification state.
+The candidate shows its suggested command. While a check runs, the page shows the elapsed time and disables the review actions.
 Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
 
 Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
@@ -619,7 +596,8 @@ For a ready draft, select **Apply draft**. The app saves the summary and the sel
 This range can include changes from other work in the same branch.
 
 Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
-Use **Compare memories** to inspect a possible duplicate. Expand **Submitted evidence** to read the supporting evidence.
+The page shows similar active memories. Similar wording does not prove a duplicate.
+Use **Compare memories** to inspect the conditions and exceptions. Expand **Submitted evidence** to read the supporting evidence.
 Select **Verify…** to enter an example or proof. Use **Skip** to leave a candidate pending.
 The task and the review queue support the same shortcuts. Press `Alt+V` to verify, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.

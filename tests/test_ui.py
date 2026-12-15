@@ -6,11 +6,9 @@ import select
 import shutil
 import signal
 import socket
-import sqlite3
 import subprocess
 import sys
 import threading
-import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
@@ -2886,7 +2884,15 @@ const unchanged = {...proposal, text: current.text};
   assert.ok(find("code", "policy.py"));
   assert.ok(find("span", "Needs verification"));
   assert.ok(find("button", "Improve memory"));
-  assert.equal(find("button", "Create verification test"), undefined);
+  context.navigator = {clipboard: {writeText: async value => {context.copied = value;}}};
+  const sent = requests.length;
+  await find("button", "Copy task for agent").onclick();
+  assert.match(context.copied, /memory #7[^]*Missing assertion[^]*No test[^]*Which date\?[^]*Read the test/);
+  assert.match(text(context.dialog), /Task copied/);
+  context.navigator.clipboard.writeText = async () => {throw new Error("Clipboard blocked.");};
+  await find("button", "Copy task for agent").onclick();
+  assert.match(text(context.dialog), /Clipboard blocked/);
+  assert.equal(requests.length, sent);
   assert.equal(find("button", "Accept recommendation"), undefined);
   answers = [recovery("The proposal expired.")];
   await find("button", "Apply selected changes").onclick();
@@ -2906,28 +2912,9 @@ const unchanged = {...proposal, text: current.text};
   assert.match(text(context.dialog), /No changes proposed/);
   assert.equal(find("button", "Apply selected changes"), undefined);
 
-  answers = [{approval:"draft", agent:"Claude"}, {approval:"run",next_step:"run",reason:"Check day 42.",
-    diff:"+assert limit == 42",command:["node","--test","tests/a.test.js"],base:"def123"}];
-  await find("button", "Create verification test").onclick();
-  assert.ok(find("pre", "+assert limit == 42"));
-  assert.equal(requests.at(-1).body.approval,"draft");
-  assert.equal(find("button", "Create local commit"),undefined);
-  const evidence = {run_id:"one",outcome:"passed",command:["node","--test"],paths:["tests/a.test.js"],base:"def123"};
-  answers = [{approval:"commit",next_step:"commit",evidence,output:"1 passed",outcome:"passed",branch:"codex/one",message:"test: cover limit"}];
-  await find("button","Run test and save result").onclick();
-  assert.equal(requests.at(-1).body.approval,"run");
-  assert.equal(find("button", "Push branch to origin"),undefined);
-  answers = [{approval:"push",next_step:"push",destination:"https://example.org/fork.git",evidence:{...evidence,commit:"abc123"},branch:"codex/one",commit:"abc123"}];
-  await find("button","Create local commit").onclick();
-  assert.equal(requests.at(-1).body.approval,"commit");
-  assert.ok(find("code","abc123"));
-  assert.match(text(context.dialog),/unpublished ancestor commits/);
-  assert.ok(text(context.dialog).includes("https://example.org/fork.git"));
-  answers = [{branch:"codex/one",commit:"abc123",pushed:true}];
-  await find("button","Push branch to origin").onclick();
-  assert.equal(requests.at(-1).body.approval,"push");
-  assert.equal(find("button","Push branch to origin"),undefined);
-  assert.match(text(context.dialog),/Pushed codex/);
+  // Repository evidence gives the same hand-off and no test steps in the dialog.
+  await find("button", "Copy task for agent").onclick();
+  assert.doesNotMatch(text(context.dialog), /Or select Verify against repository/);
 
   const saved = {title: "Old title", goal: "Goal", current_state: "State", decisions: [], changes: [], validation: [], remaining: [], covered_turn: null};
   context.updateSummaryDialog({id: "task", summary: saved}, () => {});
@@ -3148,301 +3135,18 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(self.s.inspect(mid)["status"], "candidate")
         self.assertFalse(self.marker.exists())
 
-    def verification_preview(
-        self, memory: int, include: bool = True
-    ) -> tuple[str, dict]:
-        prefix = f"records/{memory}/assistance/"
-        request = {"mode": "assess", "include_repository": include}
-        preview = self.api("POST", prefix + "preview", request)
-        self.assertEqual(preview.status, 200, preview.body)
-        token = {"token": preview.json()["token"]}
-        reply = {
-            "review": {
-                "decision": "needs_verification",
-                "reason": "No assertion.",
-                "evidence": "Only source.",
-            },
-            "comparison": "No related memory.",
-            "verification": "Check the limit.",
-            "proposal": None,
-        }
-        with patch(
-            "mem_construct.agents.infrastructure.record_improvement.run_agent",
-            return_value=json.dumps(reply),
-        ):
-            reviewed = self.api("POST", prefix + "generate", token)
-            self.assertEqual(reviewed.status, 200, reviewed.body)
-        return prefix + "test/", token
-
-    def verification_draft(self, memory: int, limit: int = 42) -> tuple[str, dict]:
-        path, token = self.verification_preview(memory)
-        preview = self.api("POST", path + "preview", token)
-        self.assertEqual(preview.status, 200, preview.body)
-        self.assertIn("REFUND_LIMIT = 42", preview.json()["prompt"])
-        body = {**token, "approval": preview.json()["approval"]}
-        self.assertEqual(self.api("POST", path + "run", body).status, 400)
-        draft = {
-            "reason": "Check the boundary.",
-            "runner": "unittest",
-            "files": [
-                {
-                    "path": "tests/test_limit.py",
-                    "content": "import unittest\nfrom refunds import REFUND_LIMIT\nclass TestLimit(unittest.TestCase):\n    def test_limit(self):\n        self.assertEqual(REFUND_LIMIT, "
-                    + str(limit)
-                    + ")\n",
-                },
-                {"path": "tests/fixtures/limits.json", "content": "[42]"},
-            ],
-        }
-        with patch(
-            "mem_construct.agents.infrastructure.verification.run_agent",
-            return_value=json.dumps(draft),
-        ) as model:
-            response = self.api("POST", path + "generate", body)
-            self.assertEqual(response.status, 200, response.body)
-            self.assertEqual(model.call_args.args[1], preview.json()["prompt"])
-        self.assertIn("+import unittest", response.json()["diff"])
-        self.assertFalse((self.root / "tests").exists())
-        return path, {**token, "approval": response.json()["approval"]}
-
-    def prepare_limit(self) -> int:
-        (self.root / "refunds.py").write_text("REFUND_LIMIT = 42\n")
-        subprocess.run(["git", "-C", str(self.root), "add", "refunds.py"], check=True)
-        commit(self.root)
-        return self.candidate("REFUND_LIMIT is 42.")
-
-    def test_verification_approvals_isolate_run_commit_and_push(self) -> None:
-        memory = self.prepare_limit()
-
-        def git(*args: str) -> str:
-            return subprocess.check_output(
-                ["git", "-C", str(self.root), *args], text=True
-            ).strip()
-
-        head = git("rev-parse", "HEAD")
-        git("config", "user.name", "Test")
-        git("config", "user.email", "test@example.com")
-        remote = self.base / "remote.git"
-        git("init", "--bare", "-q", str(remote))
-        git("remote", "add", "origin", str(remote))
-        (self.root / "refunds.py").write_text("REFUND_LIMIT = 100\n")
-        git("add", "refunds.py")
-        (self.root / "README.md").write_text("Local notes.")
-        status = git("status", "--porcelain")
-        path, body = self.verification_draft(memory)
+    def test_candidates_name_their_source_task(self) -> None:
+        memory = self.candidate()
+        first = self.api("GET", "candidates").json()[0]
+        self.assertEqual(first["task_title"], self.s.task_title("old"))
+        self.s.update_task_summary("old", self.refund_summary(), None)
         self.assertEqual(
-            self.api("POST", path + "run", {**body, "command": ["echo"]}).status, 400
+            self.api("GET", "candidates").json()[0]["task_title"],
+            "Fix the refund export",
         )
-        self.assertEqual(self.api("POST", path + "commit", body).status, 400)
-        run = self.api("POST", path + "run", body)
-        self.assertEqual(run.status, 200, run.body)
-        self.assertEqual(run.json()["outcome"], "passed", run.body)
-        self.assertEqual(self.api("POST", path + "run", body).json(), run.json())
-        self.assertEqual(len(self.s.verification_runs(memory)), 1)
-        self.assertFalse(git("branch", "--list", "codex/*"))
-        approval = {**body, "approval": run.json()["approval"]}
-        self.assertEqual(self.api("POST", path + "push", approval).status, 400)
-        with patch.object(
-            Store, "save_verification_run", side_effect=sqlite3.OperationalError("busy")
-        ):
-            interrupted = self.api("POST", path + "commit", approval)
-            self.assertEqual(interrupted.status, 500)
-            self.assertIn("Git created", interrupted.json()["error"])
-            created = git("rev-parse", run.json()["branch"])
-        saved = self.api("POST", path + "commit", approval)
-        self.assertEqual(saved.json()["commit"], created)
-        self.assertEqual(saved.json()["destination"], str(remote))
-        self.assertEqual(saved.status, 200, saved.body)
-        self.assertEqual(
-            self.api("POST", path + "commit", approval).json(), saved.json()
-        )
-        sha = saved.json()["commit"]
-        branch = saved.json()["branch"]
-        self.assertEqual(git("rev-parse", sha + "^"), head)
-        self.assertEqual(
-            git("diff", "--name-only", head, sha).splitlines(),
-            ["tests/fixtures/limits.json", "tests/test_limit.py"],
-        )
-        self.assertEqual(git("rev-parse", "HEAD"), head)
-        self.assertEqual(git("status", "--porcelain"), status)
-        self.assertEqual(self.s.candidates()[0]["verification_runs"][0]["commit"], sha)
-        self.assertFalse(git("ls-remote", "--heads", "origin"))
-        git("remote", "set-url", "origin", str(self.base / "other.git"))
-        refused = self.api(
-            "POST", path + "push", {**body, "approval": saved.json()["approval"]}
-        )
-        self.assertEqual(refused.status, 400)
-        git("remote", "set-url", "origin", str(remote))
-        push = self.api(
-            "POST", path + "push", {**body, "approval": saved.json()["approval"]}
-        )
-        self.assertEqual(push.status, 200, push.body)
-        self.assertEqual(
-            git("ls-remote", "--heads", "origin"), sha + "\trefs/heads/" + branch
-        )
-        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
-        self.assertFalse(self.s.stored_checks())
-
-    def test_retry_after_head_moves_only_attaches_the_existing_commit(self) -> None:
-        memory = self.prepare_limit()
-        path, body = self.verification_draft(memory)
-        run = self.api("POST", path + "run", body).json()
-        approval = {**body, "approval": run["approval"]}
-        with patch(
-            "mem_construct.ui.application.verification.commit_test",
-            return_value="a" * 40,
-        ) as create:
-            with patch.object(
-                Store,
-                "save_verification_run",
-                side_effect=sqlite3.OperationalError("busy"),
-            ):
-                self.assertEqual(
-                    self.api("POST", path + "commit", approval).status, 500
-                )
-            subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(self.root),
-                    "-c",
-                    "user.name=t",
-                    "-c",
-                    "user.email=t@example.com",
-                    "commit",
-                    "-qm",
-                    "change",
-                    "--allow-empty",
-                ],
-                check=True,
-            )
-            saved = self.api("POST", path + "commit", approval)
-            self.assertEqual(saved.status, 200, saved.body)
-            self.assertTrue(saved.json()["head_changed"])
-            self.assertEqual(saved.json()["next_step"], "")
-            create.assert_called_once()
-            self.assertEqual(self.s.verification_runs(memory)[0]["commit"], "a" * 40)
-
-    def test_test_preview_gets_the_full_approval_period(self) -> None:
-        memory = self.prepare_limit()
-        path, token = self.verification_preview(memory)
-        pending = self.server.pending_record_assistance[token["token"]]
-        pending["expires"] = time.monotonic() + 30
-        before = time.monotonic()
-        preview = self.api("POST", path + "preview", token)
-        self.assertEqual(preview.status, 200, preview.body)
-        self.assertGreaterEqual(
-            pending["expires"], before + server_module.CONFIRMATION_SECONDS
-        )
-
-    def test_push_preview_shows_the_push_url_without_credentials(self) -> None:
-        memory = self.prepare_limit()
-        path, body = self.verification_draft(memory)
-        run = self.api("POST", path + "run", body).json()
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.root),
-                "remote",
-                "add",
-                "origin",
-                "https://example.org/original.git",
-            ],
-            check=True,
-        )
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.root),
-                "remote",
-                "set-url",
-                "--push",
-                "origin",
-                "https://example-user:placeholder@example.org:8080/fork.git?key=hidden#private",
-            ],
-            check=True,
-        )
-        with patch(
-            "mem_construct.ui.application.verification.commit_test",
-            return_value="a" * 40,
-        ):
-            saved = self.api(
-                "POST", path + "commit", {**body, "approval": run["approval"]}
-            )
-        self.assertEqual(
-            saved.json()["destination"], "https://example.org:8080/fork.git"
-        )
-        for value in ("example-user", "placeholder", "hidden", "private"):
-            self.assertNotIn(value, json.dumps(saved.json()))
-
-    def test_changed_memory_after_commit_reports_the_unattached_branch(self) -> None:
-        memory = self.prepare_limit()
-        path, body = self.verification_draft(memory)
-        run = self.api("POST", path + "run", body).json()
-
-        def changed(*args: object) -> str:
-            with closing(Store(self.root, self.base / "state", vectors=False)) as other:
-                other.edit(memory, "scope", scopes=["b"])
-            return "a" * 40
-
-        with patch(
-            "mem_construct.ui.application.verification.commit_test", side_effect=changed
-        ):
-            saved = self.api(
-                "POST", path + "commit", {**body, "approval": run["approval"]}
-            )
-        error = saved.json()["error"]
-        self.assertIn("a" * 40, error)
-        self.assertIn(run["branch"], error)
-        self.assertIn("memory changed", error)
-        self.assertNotIn("retry", error.lower())
-        self.assertIsNone(self.s.verification_runs(memory)[0]["commit"])
-
-    def test_verification_requires_repository_approval_and_current_head(self) -> None:
-        memory = self.prepare_limit()
-        path, token = self.verification_preview(memory, False)
-        self.assertEqual(self.api("POST", path + "preview", token).status, 400)
-        path, body = self.verification_draft(memory)
-        subprocess.run(
-            [
-                "git",
-                "-C",
-                str(self.root),
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-qm",
-                "change",
-                "--allow-empty",
-            ],
-            check=True,
-        )
-        with patch("mem_construct.ui.application.verification.run_test") as execute:
-            self.assertEqual(self.api("POST", path + "run", body).status, 400)
-            execute.assert_not_called()
-
-    def test_verification_refuses_a_changed_memory(self) -> None:
-        memory = self.prepare_limit()
-        path, body = self.verification_draft(memory)
-        self.s.edit(memory, "forget")
-        with patch("mem_construct.ui.application.verification.run_test") as execute:
-            self.assertEqual(self.api("POST", path + "run", body).status, 400)
-            execute.assert_not_called()
-
-    def test_failed_verification_never_authorizes_a_commit(self) -> None:
-        memory = self.prepare_limit()
-        path, body = self.verification_draft(memory, 41)
-        result = self.api("POST", path + "run", body)
-        self.assertEqual(result.status, 200, result.body)
-        self.assertIn("AssertionError", result.json()["output"])
-        self.assertEqual(result.json()["next_step"], "")
-        self.assertEqual(self.api("POST", path + "commit", body).status, 400)
-        self.assertEqual(self.s.verification_runs(memory)[0]["outcome"], "failed")
-        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
+        review = self.api("GET", f"records/{memory}/review")
+        self.assertEqual(review.json()["task_title"], "Fix the refund export")
+        self.assertIsNone(self.s.task_title("absent"))
 
     def test_assessment_includes_only_current_draft_validation(self) -> None:
         mid = self.candidate()

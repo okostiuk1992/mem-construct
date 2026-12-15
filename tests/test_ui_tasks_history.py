@@ -269,7 +269,7 @@ assert.deepEqual(calls,["tasks/produced?task=booking","tasks/commits?task=bookin
         self,
     ) -> None:
         self.run_frontend(r"""
-const duplicate=context.duplicateCallout({text:"Search from today through Sunday.",
+const duplicate=context.similarMemory({text:"Search from today through Sunday.",
   possible_duplicate:{id:5,text:"Search from tomorrow through Sunday.",similarity:0.91}});
 const marks=nodes(duplicate).filter(node=>node.tag==="mark").map(text);
 assert.deepEqual(marks.map(word=>word.trim()),["today","tomorrow"]);
@@ -306,7 +306,7 @@ await click("Pick 2");
 finish();await started;
 assert.match(text(review.section),/Full 2/);
 assert.doesNotMatch(text(review.section),/Full 1/);
-const duplicate=nodes(review.section).find(n=>n.attrs.class==="duplicate-review");
+const duplicate=nodes(review.section).find(n=>n.attrs.class==="similar-memory");
 assert.ok(!duplicate.attrs.open);
 assert.match(text(duplicate),/Earlier rule/);
 await click("Skip");await click("Skip");

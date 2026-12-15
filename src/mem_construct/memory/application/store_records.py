@@ -32,7 +32,6 @@ from mem_construct.memory.domain.records import (
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
-    VerificationRun,
     check_shared_record,
     check_submission,
     checked_arguments,
@@ -196,7 +195,6 @@ class RecordStore(TaskStore):
             "source": dict(source) if source else None,
             "related": self.related_memories(memory, record["text"]),
             "review_history": self.record_review_history(memory),
-            "verification_runs": self.verification_runs(memory),
         }
 
     def related_memories(self, memory: int, text: str) -> list[RelatedMemory]:
@@ -426,7 +424,6 @@ class RecordStore(TaskStore):
             else:
                 self._suggest_missing_domains(record)
                 record["review_history"] = self.record_review_history(record["id"])
-                record["verification_runs"] = self.verification_runs(record["id"])
             records.append(record)
 
         return records
@@ -475,34 +472,10 @@ class RecordStore(TaskStore):
             if proposal
             else None,
             "review_history": self.record_review_history(memory),
-            "verification_runs": self.verification_runs(memory),
             "possible_duplicate": self.read_possible_duplicate(memory),
             "related": self.related_memories(memory, record["text"]),
+            "task_title": self.task_title(record["task"]) if record["task"] else None,
         }
-
-    def verification_runs(self, memory: int) -> list[VerificationRun]:
-        """Return local test evidence. A run never changes verification status."""
-        return [
-            json.loads(row[0])
-            for row in self.db.execute(
-                "SELECT evidence FROM verification_runs WHERE memory=? ORDER BY rowid DESC",
-                (memory,),
-            )
-        ]
-
-    def save_verification_run(self, memory: int, run: VerificationRun) -> None:
-        """Attach a run or its later commit to the assessed version."""
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            if self.inspect(memory)["record_version"] != run["record_version"]:
-                raise RecordChangedError(
-                    "The memory changed. Request a new assessment."
-                )
-            self.db.execute(
-                """INSERT INTO verification_runs(memory,run_id,evidence) VALUES(?,?,?)
-                ON CONFLICT(memory,run_id) DO UPDATE SET evidence=excluded.evidence""",
-                (memory, run["run_id"], json.dumps(run)),
-            )
 
     def read_possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
         """Return the active record that a candidate can repeat, or None."""

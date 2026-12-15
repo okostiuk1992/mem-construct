@@ -248,9 +248,8 @@ The judge can recommend acceptance, request verification or recommend rejection.
 Review the exact request before sending it. It can contain transcript excerpts, related claims, checks and evidence.
 You can include your local note or excerpts from the latest local commit.
 If the assessment says **Needs verification** without repository evidence, select **Verify against repository**.
-If an assessment with repository evidence says **Needs verification**, you can [create a verification test](docs/usage.md#create-a-verification-test).
-Review the code before running it. The test runs with your permissions in a disposable checkout and can access files and the network.
-A passing result supplies evidence. You decide separately whether to commit, push or accept the candidate.
+If an assessment says **Needs verification**, you can [give the test to your coding agent](docs/usage.md#give-the-test-to-your-coding-agent).
+The agent finds or writes the test. You review it and run the returned `memc check` command to confirm the memory.
 
 MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and environment variables.
 Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Version 1 settings files use the old name for compatibility.

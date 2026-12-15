@@ -8,7 +8,9 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
-    def test_agent_note_editor_uses_the_captured_project_and_previous_note(self) -> None:
+    def test_agent_note_editor_uses_the_captured_project_and_previous_note(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 const record = {id: 6, status: "active", record_version: "v1", user_note: "First"};
 vm.runInContext('state.digest="original";projectApi=async(path,{body},digest)=>{globalThis.sent={path,body,digest};return {user_note:body.note}};',context);
@@ -449,6 +451,79 @@ for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDet
   assert.ok(code.includes("mode=mixed"));
   assert.ok(code.includes("test@example.com"));
 }
+""")
+
+    def test_candidate_shows_the_claim_example_and_check_before_the_details(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const card=(record)=>{context.record=record;return vm.runInContext(`
+state.catalog={domains:[]};
+textField=(label,value)=>{const input=h("input",{value});input.setSelectionRange=()=>{};return {input,label:h("label",{},label,input)};};
+candidateCard({id:7,record_version:"v1",kind:"rule",status:"candidate",scopes:"[]",text:"The claim.",evidence:"The evidence.",
+  proposed_example:"1 gives 2.",proposed_check:["make","test -k x"],task:"long-task-id",...record},()=>{},()=>{})
+`,context);};
+const match={id:5,text:"Another claim.",similarity:0.75};
+const view=card({task_title:"Fix refunds",possible_duplicate:match});
+const shown=text(view);
+const order=["The claim.","Similar to #5","1 gives 2.","make 'test -k x'","The evidence.","Fix refunds","Add note for agents"].map(part=>shown.indexOf(part));
+assert.ok(order.every((at,i)=>at>(i?order[i-1]:-1)),String(order));
+assert.equal(shown.split("The claim.").length,2);
+assert.doesNotMatch(shown,/0\.75|uplicate|long-task-id/);
+assert.match(text(card({})),/Open task\s+long-task-id/);
+assert.match(text(card({related:[{...match,relation:"duplicate"}]})),/Same claim as #5/);
+assert.match(text(card({related:[{...match,relation:"conflict"}]})),/Possible conflict with #5/);
+// Without the claim on the page, the comparison shows both texts.
+assert.match(text(vm.runInContext("comparisons",context)({text:"The claim.",possible_duplicate:match})[0]),/This memory\s+The\s+claim/);
+""")
+
+    def test_agent_task_leaves_the_confirmation_to_the_user(self) -> None:
+        self.run_frontend(r"""
+const result={review:{reason:"No assertion.",missing_evidence:"A boundary test."},verification:"Check day 42."};
+const record={id:7,kind:"rule",status:"candidate",text:"The claim.",evidence:"The evidence.",
+  proposed_example:"Day 42 isn't late.",user_note:"Private note."};
+const task=context.agentTask(record,result);
+for(const part of ["## Claim\nThe claim.","## Submitted evidence\nThe evidence.","## Review\nNo assertion.",
+  "## Missing evidence\nA boundary test.","Do not run `memc check`"]){assert.ok(task.includes(part),part);}
+assert.doesNotMatch(task,/Private note|Open questions|undefined|null/);
+assert.ok(task.endsWith(`memc check --example 'Day 42 isn'\\''t late.' 7 -- TEST_COMMAND`),task.slice(-120));
+const active=context.agentTask({...record,status:"active",proposed_example:null,example:"Verified."},result);
+assert.match(active,/## Example\nVerified\./);
+assert.ok(active.endsWith("memc check 7 -- TEST_COMMAND"));
+""")
+
+    def test_running_check_shows_the_time_and_disables_the_other_actions(self) -> None:
+        self.run_frontend(r"""
+let finish,tick,stopped=0;
+context.Date={now:()=>context.time};context.time=0;
+context.setInterval=fn=>{tick=fn;return 1;};
+context.clearInterval=()=>{stopped++;};
+context.reply=new Promise((resolve,reject)=>{finish={resolve,reject};});
+const card=vm.runInContext(`
+state.catalog={domains:[]};
+textField=(label,value)=>{const input=h("input",{value});input.setSelectionRange=()=>{};return {input,label:h("label",{},label,input)};};
+confirmCheck=async()=>true;
+projectApi=async(path,options)=>options?reply:{command:["make"],confirmation:"c"};
+candidateCard({id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"The claim.",proposed_check:["make"]},()=>{},()=>{})
+`,context);
+const button=label=>nodes(card).find(n=>n.tag==="button"&&text(n).trim()===label);
+const others=["Skip","Reject","Verify…","Ask Codex"];
+const running=button("Run suggested check").attrs.onclick({currentTarget:button("Run suggested check")});
+await new Promise(resolve=>setImmediate(resolve));
+context.time=75000;tick();
+assert.match(text(card),/Check running… 1:15/);
+assert.ok(nodes(card).some(n=>n.tag==="progress"));
+for(const label of others){assert.equal(button(label).disabled,true,label);}
+finish.reject(new Error("Connection lost."));
+await running;
+assert.equal(stopped,1);
+assert.doesNotMatch(text(card),/Check running/);
+const ready=()=>{for(const label of [...others,"Run suggested check"]){assert.equal(button(label).disabled,false,label);}};
+ready();
+vm.runInContext("confirmCheck=async()=>false",context);
+await button("Run suggested check").attrs.onclick({currentTarget:button("Run suggested check")});
+assert.equal(stopped,1);
+ready();
 """)
 
     def test_candidate_with_a_suggested_check_shows_the_accept_button(self) -> None:

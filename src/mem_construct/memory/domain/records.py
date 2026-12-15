@@ -14,19 +14,6 @@ class RecordChangedError(ValueError):
     """The candidate no longer matches the content that the user reviewed."""
 
 
-class VerificationRun(TypedDict):
-    run_id: str
-    record_version: str
-    base: str
-    paths: list[str]
-    command: list[str]
-    diff_sha256: str
-    exit_code: int | None
-    outcome: str
-    branch: str | None
-    commit: str | None
-
-
 class RecordSnapshot(TypedDict):
     proof: NotRequired[str]
     status: str

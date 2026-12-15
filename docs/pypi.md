@@ -25,8 +25,9 @@ The agent’s environment overrides this file. You can also export `MEMORY_SUMMA
 Open **Overview** to find pending reviews. Compare related rules, their conditions and their exceptions.
 Local notes can reach agents during recall. Team exports exclude notes. Keep secrets out of notes.
 Use **Ask Codex** or **Ask Claude** to preview a review request with optional committed repository excerpts.
-Check the request before sending it. Review [generated tests](https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#create-a-verification-test) before execution.
-Tests run with your permissions and can access files and the network. A passing result supplies evidence without activating the memory.
+Check the request before sending it.
+If the review needs verification, [give the test to your coding agent](https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent).
+Review the test. Then run the returned `memc check` command to confirm the memory.
 
 ## Install
 

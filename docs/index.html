@@ -83,13 +83,13 @@
       <div>
         <h2 id="review">From a claim to a test</h2>
         <p>Select <b>Ask Codex</b> or <b>Ask Claude</b> on a candidate. Your judge setting determines which provider appears. You decide what to send, run and accept.</p>
-        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#create-a-verification-test">Read the verification guide</a>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent">Read the verification guide</a>
       </div>
       <ol>
         <li><b>Preview the request</b><span>To include excerpts from the latest local commit, select <b>Include repository evidence</b>. This optional search excludes uncommitted changes. Select the provider button again to preview the request. Check for sensitive data before you select <b>Send request</b>.</span></li>
-        <li><b>Request a test</b><span>If you included repository evidence and the result says <b>Needs verification</b>, select <b>Create verification test</b>. Review the new request before sending it. The model may suggest an existing test instead.</span></li>
-        <li><b>Review the code and command</b><span>Select <b>Run test and save result</b> only if you trust the code, command and repository. The test runs with your permissions, including file and network access.</span></li>
-        <li><b>Decide whether to verify</b><span>A passing test adds evidence. Accepting the memory, creating a commit and pushing it each require a separate decision.</span></li>
+        <li><b>Give the test to your agent</b><span>If the result says <b>Needs verification</b>, select <b>Copy task for agent</b>. Paste the task into Codex or Claude Code in your project. The agent finds or writes a test.</span></li>
+        <li><b>Review the test</b><span>Check that the test covers the claim and its boundary case. The agent runs with the permissions that you give it.</span></li>
+        <li><b>Confirm the memory</b><span>Run the <code>memc check</code> command that the agent returns. A passing test activates the memory and saves the check. The agent does not confirm the memory.</span></li>
       </ol>
     </section>
     <section id="skills" aria-labelledby="skills-heading">

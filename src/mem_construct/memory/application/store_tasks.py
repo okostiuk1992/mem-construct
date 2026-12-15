@@ -169,6 +169,15 @@ class TaskStore(CatalogStore):
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
 
+    def task_title(self, task: str) -> str | None:
+        """Return the summary title, or the start of the first query of a task."""
+        row = self.db.execute(
+            """SELECT (SELECT json_extract(content,'$.title') FROM task_summaries WHERE task=?1) AS title,
+            (SELECT json_extract(result,'$.query') FROM events WHERE task=?1 ORDER BY seq LIMIT 1) AS query""",
+            (task,),
+        ).fetchone()
+        return row["title"] or query_preview(row["query"] or "") or None
+
     def has_task_commits(self, task: str) -> bool:
         """Return whether HEAD has new commits on top of the HEAD where the task started.
 

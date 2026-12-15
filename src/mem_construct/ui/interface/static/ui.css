@@ -142,6 +142,7 @@ article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: sta
 .review-example { max-width: 74ch; }
 .review-example strong { color: var(--muted); font-weight: 500; }
 .review-example p { margin-top: 4px; }
+.review-example .command { display: inline-block; }
 .review-actions {
   position: sticky; bottom: 0; z-index: 1; background: var(--sheet);
   border-top: 1px solid var(--rule); padding-block: 12px;
@@ -150,17 +151,21 @@ article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: sta
 article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .candidate-content, .candidate-pane, .card.candidate { container-type: inline-size; }
 .candidate-content > .candidate-text { max-width: 74ch; font-size: 1rem; line-height: 1.55; }
-.candidate-content:has(.duplicate-review[open]) > .candidate-text { display: none; }
-.duplicate-review { border-inline-start: 3px solid var(--gate); padding-inline-start: 12px; }
-.duplicate-review > summary { color: var(--gate); padding-block: 5px; }
-.duplicate-review > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }
-.duplicate-review.complement { border-color: var(--ours); }
-.duplicate-review.complement > summary { color: var(--ours); }
+.similar-memory { border-inline-start: 3px solid var(--rule); padding-inline-start: 12px; }
+.similar-memory > summary { padding-block: 5px; }
+.similar-memory > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }
+.similar-memory.warn { border-color: var(--gate); }
+.similar-memory.warn > summary { color: var(--gate); }
+.similar-memory[open] > summary .when-closed, .similar-memory:not([open]) > summary .when-open { display: none; }
+.check-progress { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
+.check-slot:empty { display: none; }
+.check-progress progress { accent-color: var(--ours); inline-size: 8rem; }
 .recall-note { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .recall-note p { max-width: 70ch; overflow-wrap: anywhere; }
 .memory-comparison { display: grid; gap: 14px; margin-block-start: 12px; }
 .memory-comparison mark { color: var(--ink); background: var(--ours-soft); text-decoration: underline var(--ours); text-underline-offset: 3px; }
 .memory-comparison p { margin-block-start: 6px; white-space: pre-wrap; }
+.memory-comparison > :only-child { grid-column: 1 / -1; }
 @container (min-width: 470px) {
   .memory-comparison { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
   .memory-comparison > div + div { border-inline-start: 1px solid var(--rule); padding-inline-start: 20px; }
@@ -338,7 +343,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .memory-tab-name { display: inline-block; }
   .memory-tab-name::first-letter { text-transform: uppercase; }
   .task-tabs { column-gap: 6px; }
-  .duplicate-review > summary span { display: block; margin-inline-start: 16px; }
+  .similar-memory > summary span { display: block; margin-inline-start: 16px; }
   .review-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .review-actions button.primary:not([data-verify]) { grid-column: 1 / -1; }
 }
@@ -371,6 +376,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .task-delete-footer [role="alert"]:empty { display: none; }
 
 .summary-dialog, .record-assistance-dialog { width: min(960px, calc(100vw - 32px)); max-width: 960px; }
+/* Only side-by-side values need the wide dialog. */
+.record-assistance-dialog:not(:has(.proposal-values)) { width: min(720px, calc(100vw - 32px)); }
 .proposal-comparison:empty { display: none; }
 .proposal-diff { display: grid; gap: 20px; }
 #check-prompt pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -385,9 +392,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .assessment-edits { border-block: 1px solid var(--rule); padding-block: 12px; }
 .assessment-edits .proposal-diff { margin-block: 16px; }
 .assessment-edits textarea { width: 100%; resize: vertical; }
-.verification-test { display: grid; gap: 12px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
-.verification-test pre { max-height: 36vh; overflow: auto; margin: 0; white-space: pre; }
-.verification-test .test-diff { background: var(--sheet); padding: 14px; border: 1px solid var(--rule); border-radius: 6px; }
 .assessment-footer { justify-content: space-between; }
 .assessment-footer > .actions:empty, .record-assistance-dialog [role="status"]:empty { display: none; }
 .inline-code { background: var(--ours-soft); border-radius: 4px; padding: 1px 4px; overflow-wrap: anywhere; }

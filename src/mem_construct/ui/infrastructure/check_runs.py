@@ -21,15 +21,12 @@ def tail(output: bytes | str | None) -> str:
     return "[earlier output omitted]\n" + text[-CHECK_OUTPUT_MAX_CHARS:]
 
 
-def run_command(
-    command: list[str], root: Path, *, env: dict[str, str] | None = None
-) -> dict[str, Any]:
+def run_command(command: list[str], root: Path) -> dict[str, Any]:
     """Run a confirmed check without a shell. Return its exit code and its output."""
     try:
         done = subprocess.run(
             command,
             cwd=root,
-            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

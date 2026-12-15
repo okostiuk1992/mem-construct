@@ -149,7 +149,7 @@ Read the [upgrade warning](#upgrade-to-040) before you update an existing instal
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
 After upgrading, refresh installed skills in each worktree. Run `memc skills update` for Codex or Antigravity.
 For Claude Code, run `memc skills update --agent claude`. Restart the UI and connected agents.
-Version 0.5.0 adds local notes and [optional verification tests](usage.md#create-a-verification-test).
+Version 0.5.0 adds local notes and a [test task for your coding agent](usage.md#give-the-test-to-your-coding-agent).
 
 Before removal, disconnect each agent you configured in each worktree.
 For example, run `memc uninstall --agent codex --no-git-hooks` for Codex.

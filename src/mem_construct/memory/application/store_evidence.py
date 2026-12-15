@@ -21,7 +21,11 @@ from mem_construct.memory.application.store_records import (
     _record_snapshot,
     record_preview,
 )
-from mem_construct.memory.application.store_summaries import EVIDENCE_TURN, SummaryStore, _draft_changed
+from mem_construct.memory.application.store_summaries import (
+    EVIDENCE_TURN,
+    SummaryStore,
+    _draft_changed,
+)
 
 
 TASK_COMMIT_LIMIT = 50
@@ -171,7 +175,8 @@ class EvidenceStore(SummaryStore):
         condition = "" if only is None else " WHERE task=?"
         delivered: dict[str, set[int]] = {}
         for task, memory in self.db.execute(
-            "SELECT e.task,j.value FROM events e,json_each(e.records) j" + condition, params
+            "SELECT e.task,j.value FROM events e,json_each(e.records) j" + condition,
+            params,
         ):
             delivered.setdefault(task, set()).add(memory)
 
@@ -180,15 +185,22 @@ class EvidenceStore(SummaryStore):
         current_catalog = catalog_version(self.nodes)
         summaries = {
             row["task"]: self._summary_from_row(row)
-            for row in self.db.execute("SELECT * FROM task_summaries" + condition, params)
+            for row in self.db.execute(
+                "SELECT * FROM task_summaries" + condition, params
+            )
         }
         drafts = {}
         for row in self.db.execute(
             f"""SELECT d.*, CASE WHEN d.status='ready' THEN ({EVIDENCE_TURN}) END AS latest
-            FROM summary_drafts d JOIN tasks t ON t.id=d.task""" + condition, params
+            FROM summary_drafts d JOIN tasks t ON t.id=d.task"""
+            + condition,
+            params,
         ):
             stale = row["status"] == "ready" and _draft_changed(
-                summaries.get(row["task"]), row["latest"], row["base_revision"], row["covered_turn"]
+                summaries.get(row["task"]),
+                row["latest"],
+                row["base_revision"],
+                row["covered_turn"],
             )
             drafts[row["task"]] = self._draft_from_row(row, stale=stale)
         milestones: dict[str, list[Milestone]] = {}
@@ -218,8 +230,10 @@ class EvidenceStore(SummaryStore):
             LEFT JOIN task_origin origin ON origin.task=t.id
             LEFT JOIN task_origin source ON source.task=r.source_task
             LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
-            """ + (" WHERE t.id=?" if only is not None else "")
-            + " ORDER BY last_seq IS NULL,last_seq DESC,t.id", params
+            """
+            + (" WHERE t.id=?" if only is not None else "")
+            + " ORDER BY last_seq IS NULL,last_seq DESC,t.id",
+            params,
         ):
             labels = json.loads(row["labels"])
             first_lookup = (
@@ -355,7 +369,6 @@ class EvidenceStore(SummaryStore):
             "record": record,
             "record_version": record["record_version"],
             "record_snapshot": _record_snapshot(record),
-            "verification_runs": self.verification_runs(memory),
             "related": related,
             "task_summary": self.task_summary(task) if task else None,
             "transcripts": self._task_transcripts(task),

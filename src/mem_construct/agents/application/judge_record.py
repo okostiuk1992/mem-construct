@@ -39,7 +39,6 @@ class PreparedRecordReview:
     record_version: str
     record_snapshot: RecordSnapshot
     review_head: str | None = None
-    repository: str | None = None
 
 
 def record_judge_prompt(
@@ -104,14 +103,6 @@ def record_judge_prompt(
         "Commits since the task started:\n"
         + (bounded_text(commits, COMMITS_MAX_CHARS) or "(none known)"),
     ]
-    if evidence.get("verification_runs"):
-        sections.append(
-            "Local test runs on isolated revisions. Check the base and memory version. "
-            "A separate commit may be absent from HEAD. A passing command alone does not establish coverage.\n"
-            + bounded_text(
-                json.dumps(evidence["verification_runs"][:3]), RECORD_FIELD_MAX_CHARS
-            )
-        )
     if evidence.get("draft_validation"):
         sections.append(
             "Latest task draft validation (unapproved, agent-reported, not independent proof):\n"
@@ -183,7 +174,6 @@ def _prepare_record(
         evidence["record_version"],
         evidence["record_snapshot"],
         head,
-        evidence.get("repository"),
     )
 
 

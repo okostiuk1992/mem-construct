@@ -83,7 +83,6 @@ from mem_construct.memory.application.store_evidence import (
 )
 
 from typing import TYPE_CHECKING
-from mem_construct.ui.application.verification import prepare_verification
 from mem_construct.ui.infrastructure.check_runs import run_command
 from mem_construct.ui.infrastructure.projects import (
     Project,
@@ -504,11 +503,6 @@ class Handler(BaseHTTPRequestHandler):
             if action == ["delete"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.delete_record(digest, memory, self.body())
-                )
-            if len(action) == 3 and action[:2] == ["assistance", "test"] and not get:
-                return self.send_json(
-                    HTTPStatus.OK,
-                    self.verification_step(digest, memory, action[2], self.body()),
                 )
             if action == ["assistance", "preview"] and not get:
                 return self.send_json(
@@ -1396,44 +1390,6 @@ class Handler(BaseHTTPRequestHandler):
                 "current_record": pending["current_record"],
                 "record_version": pending["prepared"].record_version,
             }
-
-    def verification_step(
-        self, digest: str, memory: int, step: str, body: dict
-    ) -> dict[str, object]:
-        if set(body) != ({"token"} if step == "preview" else {"token", "approval"}):
-            raise ValueError("Approve only the displayed verification step.")
-        with self.server.claim_record_assistance(
-            body.get("token"), digest, memory
-        ) as pending:
-            assessment = pending["assessment"]
-            if not assessment or pending["result"] is not None:
-                raise ValueError("Request a current assessment before creating a test.")
-            job = pending.get("verification")
-            if step == "preview":
-                if job and job.step != "generate":
-                    raise ValueError(
-                        "Request a new assessment to generate another test."
-                    )
-                job = prepare_verification(memory, pending["prepared"], assessment)
-                with self.server.open_store(digest, vectors=False) as store:
-                    job.check_current(store)
-                pending["verification"] = job
-                pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
-                return {
-                    **judge_preview(pending["judge"], job.prompt),
-                    "prompt": job.prompt,
-                    "approval": job.approval,
-                }
-            if not job:
-                raise ValueError("Preview the verification request first.")
-            result = job.advance(
-                step,
-                body["approval"],
-                pending["judge"],
-                lambda: self.server.open_store(digest, vectors=False),
-            )
-            pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
-            return result
 
     def apply_record_improvement(
         self, digest: str, memory: int, body: dict

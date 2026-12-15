@@ -77,7 +77,8 @@ mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals 
 memc review
 ```
 
-`review` shows each candidate with its claim, evidence, proposed example, and proposed check. Press a key:
+`review` shows each candidate with its claim, evidence, proposed example, and proposed check.
+It also shows a later claim that can replace the candidate. Press a key:
 
 | Key | Action |
 |---|---|
@@ -132,7 +133,20 @@ On **Memories**, use **Saved filters** to save up to 20 searches with their filt
 Only named filters save your search text to disk. Direct links open their targets without replacing your preferences.
 Select active memories and choose **Export selected** to review them in **Team sharing**.
 
-In the review queue, press `Alt+V` to enter proof. Press `Alt+S` to skip a candidate.
+The review card shows the claim, its example, and its evidence first. The first sentence of the claim is the title.
+Select **Approve** to make the memory active. MemConstruct saves the submitted evidence as the proof.
+To save your own proof, or to check the claim, expand **Not sure? Check the claim first**.
+The section contains the suggested check, **Ask Codex** or **Ask Claude**, **Copy task for agent**, and the proof field.
+**Approve** needs your own proof when the card shows one of these warnings:
+
+- A commit removed a source line of the claim.
+- The claim can conflict with an active memory.
+- The latest recommendation for this version of the memory is **Reject** or **Needs verification**. A new commit does not remove this warning.
+
+**Possibly out of date** means that the same task later submitted a similar claim with the same check. Compare the two claims before you approve the first one.
+Recommendations that no longer apply stay closed under **Earlier Codex recommendation** or **Earlier Claude recommendation**.
+
+Press `Alt+A` to approve, `Alt+S` to skip, `Alt+R` to focus **Reject**, or `Alt+V` to open the proof field. `Alt+A` does nothing while you type in a field.
 The page keeps draft proof and examples for each project and memory version until you reload or close it.
 After a rejection, you have up to 12 seconds to select **Undo rejection**.
 You can also restore the candidate from **Archived**.
@@ -185,7 +199,7 @@ The revision candidate identifies its source. Acceptance replaces the source onl
 Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
 **Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.
 Expand **Assessed content** to see the exact saved fields. Older entries explicitly identify unavailable content.
-Accept the candidate with your own proof, with a passing check that you run, or with **Accept recommendation**.
+Accept the candidate with **Approve**, with a passing check that you run, or with **Accept recommendation**.
 **Accept recommendation** appears when the judge recommends acceptance of the current version. Read the evidence before you select it.
 The saved proof starts with "Accepted the judge recommendation" and contains the evidence of the judge.
 
@@ -461,7 +475,7 @@ flowchart LR
 
 A memory can name up to five source lines that its claim depends on, such as `"run_at": "document_idle",` in `extension/manifest.json`.
 Agents supply them with the `source_lines` argument of `submit`. The CLI accepts `memc submit --line PATH TEXT`.
-To add lines to an existing memory, select **Add source lines** in the UI, or run `memc source-lines ID --line PATH TEXT`.
+To add lines to an existing memory, expand **Domains, source lines and note** on a candidate and select **Add source lines**, or run `memc source-lines ID --line PATH TEXT`.
 The new lines replace the stored lines. The claim and its verification stay unchanged.
 Copy the whole line. Indentation is not significant.
 MemConstruct refuses a line that no worktree of the repository contains, and a file that Git ignores.
@@ -620,10 +634,10 @@ This range can include changes from other work in the same branch.
 
 Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
 The page shows similar active memories. Similar wording does not prove a duplicate.
-Use **Compare memories** to inspect the conditions and exceptions. Expand **Submitted evidence** to read the supporting evidence.
-Enter what you verified, then select **Approve**. Use **Skip** to leave a candidate pending.
+Use **Compare memories** to inspect the conditions and exceptions. Read **Evidence** on the card.
+Select **Approve** to save the submitted evidence as the proof, or enter your own proof first. Use **Skip** to leave a candidate pending.
 Select **Copy task for agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
-The task and the review queue support the same shortcuts. Press `Alt+V` to enter proof, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
+The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

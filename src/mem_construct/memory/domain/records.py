@@ -7,7 +7,8 @@ standard library, so a test or an adapter can check a value without a store.
 import hashlib
 import json
 import re
-from typing import NotRequired, TypedDict
+from collections.abc import Mapping
+from typing import Any, NotRequired, TypedDict
 
 
 class RecordChangedError(ValueError):
@@ -105,17 +106,40 @@ COMMON_WORDS = frozenset(
 )
 
 
+def _subject(claim: str) -> set[str]:
+    words = set(re.findall(r"[^\W\d_]+", claim.casefold()))
+    return words - COMMON_WORDS - NEGATIONS
+
+
+def shares_subject(first: str, second: str) -> bool:
+    """Whether the claims share a third of the words of the shorter claim."""
+    left, right = _subject(first), _subject(second)
+    overlap = len(left & right)
+    return overlap >= 2 and overlap * 3 >= min(len(left), len(right))
+
+
+def approval_needs_proof(record: Mapping[str, Any]) -> bool:
+    """Whether the submitted evidence is not enough to approve this candidate.
+
+    A new commit makes a recommendation stale, but it does not settle an objection.
+    Only a change of the memory does.
+    """
+    review = record["proposed_review"]
+    disputed = bool(
+        review
+        and review["record_version"] in (None, record["record_version"])
+        and (review.get("needs_verification") or not review["accept"])
+    )
+    conflict = any(item["relation"] == "conflict" for item in record["related"])
+    return disputed or conflict or bool(record.get("source_removed"))
+
+
 def possible_relation(first: str, second: str) -> str | None:
     """Suggest a comparison for a reviewer. Never change a record here."""
     if " ".join(first.split()) == " ".join(second.split()):
         return "duplicate"
 
-    def subject(claim: str) -> set[str]:
-        return (
-            set(re.findall(r"[^\W\d_]+", claim.casefold())) - COMMON_WORDS - NEGATIONS
-        )
-
-    left, right = subject(first), subject(second)
+    left, right = _subject(first), _subject(second)
     overlap = len(left & right)
     if overlap < 2 or overlap * 2 < max(len(left), len(right)):
         return None

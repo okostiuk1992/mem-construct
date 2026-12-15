@@ -134,6 +134,8 @@ DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
 # The proof of an accepted recommendation is a short prefix and the evidence of the judge.
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
+# The start of the proof that the store keeps when the user approves without own text.
+SUBMITTED_EVIDENCE_PROOF = "Approved after review of the submitted evidence: "
 ALIAS_DECISIONS_MAX = 200
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page uses the system fonts, so it loads nothing from another site.
@@ -1505,7 +1507,10 @@ class Handler(BaseHTTPRequestHandler):
         scopes = scopes_value(body) if operation == "scope" else None
         expected_version = text_value(body, "record_version", 128)
 
-        if operation == "verify" and proof is None:
+        # The user approves the evidence that the page shows, and enters no text.
+        missing = operation == "verify" and proof is None
+        submitted = missing and body.get("submitted_evidence") is True
+        if missing and not submitted:
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a proof: what you checked.")
 
         # Verify and restore index the record, so they need the vector index.
@@ -1532,6 +1537,12 @@ class Handler(BaseHTTPRequestHandler):
                     raise RecordChangedError(
                         "The recommendation changed. Request a fresh assessment."
                     )
+            if submitted:
+                if current.get("approval_needs_proof", True):
+                    raise RecordChangedError(
+                        "This memory has a warning. Enter what you checked."
+                    )
+                proof = SUBMITTED_EVIDENCE_PROOF + current["evidence"]
             store.edit(
                 memory,
                 operation,

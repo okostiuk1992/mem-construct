@@ -84,7 +84,7 @@ def serve(project: str) -> None:
         rationale: str | None = None,
         source_lines: list[dict[str, str]] | None = None,
     ) -> str:
-        """Save a candidate and its evidence in the local project store. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, put the executable first in check. Supply each argument separately. Put manual steps in evidence. The user reads it before it runs. If the claim depends on specific code or configuration, copy up to 5 whole lines into source_lines as {"path","line"}. Use paths from the repository root. The review flags the memory when a commit removes a line."""
+        """Save a candidate and its evidence in the local project store. Start text with one short sentence that states the rule. Put details in later sentences. Put code names in backticks. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, put the executable first in check. Supply each argument separately. Put manual steps in evidence. The user reads it before it runs. If the claim depends on specific code or configuration, copy up to 5 whole lines into source_lines as {"path","line"}. Use paths from the repository root. The review flags the memory when a commit removes a line."""
         return compact_json(
             Store(project).submit(
                 task,

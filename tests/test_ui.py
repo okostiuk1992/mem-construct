@@ -3349,6 +3349,62 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(self.api("POST", path, body).status, 400)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
 
+    def test_submitted_evidence_cannot_verify_a_claim_with_a_removed_line(self) -> None:
+        commit(self.root)
+        memory = self.candidate()
+        line = {"path": "README.md", "line": "title = Refunds"}
+        git = ["git", "-C", str(self.root), "-c", "user.name=t"]
+        git += ["-c", "user.email=t@example.com", "commit", "-qam", "Change"]
+        (self.root / "README.md").write_text("title = Refunds\n")
+        subprocess.run(git, check=True)
+        body = {"lines": [line], "previous": []}
+        saved = self.api("POST", f"records/{memory}/source-lines", body)
+        self.assertEqual(saved.status, 200, saved.body)
+
+        # The page loaded before this commit, so it still offers the one-step approval.
+        (self.root / "README.md").write_text("title = Payments\n")
+        subprocess.run(git, check=True)
+        approval = {
+            "submitted_evidence": True,
+            "expect": "candidate",
+            "record_version": self.s.inspect(memory)["record_version"],
+        }
+        path = f"records/{memory}/verify"
+        refused = self.api("POST", path, approval)
+        self.assertEqual(refused.status, 400)
+        self.assertEqual(refused.json()["code"], "record_changed")
+        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
+
+        checked = self.api("POST", path, {**approval, "proof": "Read README.md."})
+        self.assertEqual(checked.status, 200, checked.body)
+        self.assertEqual(self.s.inspect(memory)["status"], "active")
+
+    def test_submitted_evidence_verifies_only_without_an_open_objection(self) -> None:
+        def approve(memory: int) -> Response:
+            record = self.s.inspect(memory)
+            body = {"submitted_evidence": True, "expect": "candidate"}
+            body |= {"record_version": record["record_version"], "example": "1 is 1."}
+            return self.api("POST", f"records/{memory}/verify", body)
+
+        memory = self.candidate()
+        self.s.propose_review(memory, False, "No test.", review_head="a" * 40)
+        (shown,) = self.api("GET", "candidates").json()
+        # The repository changed after the review, and the memory did not.
+        self.assertTrue(shown["proposed_review"]["stale"])
+        self.assertTrue(shown["approval_needs_proof"])
+        self.assertEqual(approve(memory).json()["code"], "record_changed")
+        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
+
+        self.s.propose_review(memory, True, "Read refunds.py.")
+        approved = approve(memory)
+        self.assertEqual(approved.status, 200, approved.body)
+        record = self.s.inspect(memory)
+        self.assertEqual(record["status"], "active")
+        self.assertEqual(
+            record["proof"],
+            "Approved after review of the submitted evidence: " + record["evidence"],
+        )
+
     def test_edit_changes_a_candidate_without_verifying_it(self) -> None:
         memory = self.candidate(check=self.marking())
         path = f"records/{memory}/edit"

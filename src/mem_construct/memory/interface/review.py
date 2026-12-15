@@ -72,6 +72,11 @@ def show(record: dict) -> str:
         lines.append(
             f"Possible {match['relation']} with #{match['id']}: {visible(match['text'])}"
         )
+    newer = record.get("newer_claim")
+    if newer:
+        lines.append(
+            f"Possibly out of date. The same task later submitted #{newer['id']}: {visible(newer['text'])}"
+        )
     if record["proposed_example"]:
         lines.append(f"Proposed example: {visible(record['proposed_example'])}")
     if record.get("manual_check"):

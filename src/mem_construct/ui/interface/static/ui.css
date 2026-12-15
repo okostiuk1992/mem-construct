@@ -133,15 +133,16 @@ label > span:first-child { color: var(--muted); }
 .card.inset { background: var(--paper); }
 article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: start; }
 .candidate-content { display: grid; gap: 14px; min-width: 0; }
-.candidate-heading { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.candidate-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--muted); font-size: 0.86rem; }
+#candidate-claim { max-width: 60ch; font-size: 1.25rem; line-height: 1.4; text-wrap: pretty; }
+.claim-text { display: grid; gap: 6px; }
 .candidate-text { white-space: pre-wrap; }
-.candidate-content details > p { margin-block-start: 8px; }
 .decision, .verification-fields { display: grid; gap: 12px; min-width: 0; }
 .decision:not(:has(> :not([hidden]):not(:empty))) { display: none; }
-.decision textarea { font-size: 1rem; field-sizing: content; min-block-size: 3lh; max-block-size: 10lh; }
+.verification-fields textarea { font-size: 1rem; field-sizing: content; min-block-size: 3lh; max-block-size: 10lh; }
 .review-example { max-width: 74ch; }
 .review-example strong { color: var(--muted); font-weight: 500; }
-.review-example p { margin-top: 4px; }
+.review-example p { margin-top: 4px; line-height: 1.55; }
 .review-example .command { display: inline-block; }
 .review-actions {
   position: sticky; bottom: 0; z-index: 1; background: var(--sheet);
@@ -151,6 +152,8 @@ article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: sta
 article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .candidate-content, .candidate-pane, .card.candidate { container-type: inline-size; }
 .candidate-content > .candidate-text { max-width: 74ch; font-size: 1rem; line-height: 1.55; }
+.source-lines { display: grid; justify-items: start; gap: 8px; }
+.source-lines ul { margin: 0; padding-inline-start: 18px; }
 .similar-memory { border-inline-start: 3px solid var(--rule); padding-inline-start: 12px; }
 .similar-memory > summary { padding-block: 5px; }
 .similar-memory > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }
@@ -173,7 +176,6 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 @container (max-width: 455px) {
   .candidate-content .facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .review-actions button { padding-inline: 8px; }
-  .actions.review-actions .spacer { flex-basis: 100%; }
 }
 #view[inert] { opacity: 0.5; }
 .review-content { display: grid; gap: 14px; }
@@ -312,7 +314,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .candidate-list span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .candidate-list button[aria-pressed="true"] { background: var(--ours-soft); }
 .candidate-list button[aria-pressed="true"] small { color: var(--ours); }
-.task-review .shortcuts { font-size: 0.86rem; }
 .task-review .plain-list li + li { margin-top: 12px; }
 @container task (min-width: 680px) {
   .task-queue:has(.candidate-list:not([hidden])) { grid-template-columns: minmax(12rem, 26%) minmax(0, 1fr); gap: 24px; }
@@ -326,7 +327,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .task-toolbar .actions { justify-content: space-between; }
   .task-tabs { gap: 0 10px; justify-content: space-between; }
   .task-tabs button { font-size: 0.875rem; }
-  .task-review .shortcuts { display: none; }
   .candidate-list { scroll-snap-type: x proximity; }
   .candidate-list button { scroll-snap-align: start; }
 }
@@ -924,6 +924,8 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
   .inspector-body { max-height: calc(100dvh - 24px); overflow: auto; }
   .inspector > .resize-handle { left: 0; right: auto; z-index: 3; }
   .inspect-layout .memory-table { min-width: 510px; }
+  .inspect-layout .memory-table td:has(> .memory-line) { width: 50%; }
+  .inspect-layout .memory-table td:is([data-label="Domains"], [data-label="Check"]) { width: auto; }
 }
 @media (max-width: 979px) {
   .inspector { grid-row: 1; }

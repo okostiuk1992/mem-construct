@@ -120,6 +120,14 @@ async function act(button, work) {
 
 // Small parts.
 
+// A focused field can stay behind the sticky action bar, so scroll it to the center.
+function revealField(input) {
+  const section = input.closest("details");
+  if (section) { section.open = true; }
+  input.focus();
+  input.scrollIntoView({ block: "center" });
+}
+
 let workspaceWrites = Promise.resolve();
 function saveWorkspace(changes) {
   Object.assign(state.workspace, changes);
@@ -1247,7 +1255,7 @@ function pageIntro(heading, title, explanation) {
 
 function memoriesIntro(heading) {
   return pageIntro(heading, "How verification works",
-    "Review the evidence before accepting a memory. Agents can recall only active memories. Skipping a candidate keeps it in the queue.");
+    "Read the claim and its evidence. Approve makes the memory active and saves the evidence as its proof, unless you enter your own. Agents can recall only active memories. Skipping a candidate keeps it in the queue. Shortcuts: Alt+A approves, Alt+S skips, Alt+R focuses Reject, and Alt+V opens the proof field.");
 }
 
 function inMemoryTab(status, tab) {
@@ -1310,7 +1318,6 @@ function reviewProgress(position, total, skipped) {
   return [
     h("strong", {}, `Candidate ${position + 1} of ${total}`),
     skipped ? tag(`${skipped} skipped`) : null,
-    h("span", { class: "muted shortcuts" }, "Alt + V to enter proof · Alt + R to focus Reject · Alt + S to skip"),
   ].filter(Boolean);
 }
 
@@ -1422,6 +1429,25 @@ function inlineCode(value) {
     i % 2 ? h("code", { class: "inline-code" }, part.slice(1, -1)) : part);
 }
 
+// Show the rule first. Put its details, its condition and its exceptions after it.
+function claimParts(text) {
+  const [, main, exceptions] = /^(.*?)(?:\nExceptions: (.*))?$/s.exec(String(text || ""));
+  const sentences = Array.from(new Intl.Segmenter("en", { granularity: "sentence" }).segment(main.trim()), part => part.segment);
+  const condition = sentences.length > 1 && sentences[0].startsWith("Applies when ") ? sentences.shift().trim() : "";
+  const lead = (sentences.shift() || "").trim();
+  const rest = sentences.join("").trim();
+  return { lead, details: [
+    condition ? h("p", { class: "candidate-text" }, inlineCode(condition)) : null,
+    rest ? h("p", { class: "candidate-text" }, inlineCode(rest)) : null,
+    exceptions ? h("p", { class: "candidate-text" }, h("strong", {}, "Exceptions: "), inlineCode(exceptions)) : null,
+  ].filter(Boolean) };
+}
+
+function claimText(text) {
+  const { lead, details } = claimParts(text);
+  return h("div", { class: "claim-text" }, h("strong", {}, inlineCode(lead)), details);
+}
+
 function decisionLabel(review) {
   return review.needs_verification ? "Needs verification" : review.accept ? "Accept" : "Reject";
 }
@@ -1430,10 +1456,11 @@ function decisionTag(review) {
   return tag(decisionLabel(review), review.stale || review.needs_verification ? "candidate" : review.accept ? "active" : "forgotten");
 }
 
-function proposedReview(proposal, acceptButton = null) {
-  return h("div", { class: "section-disclosure card-body" },
-    h("div", { class: "card-head" }, h("h3", {}, proposal.stale ? `Earlier ${state.judge} recommendation` : `${state.judge} recommendation`),
-      decisionTag(proposal)),
+function proposedReview(proposal, acceptButton = null, open = false) {
+  // A stale recommendation stays closed, unless its objection still applies to this memory.
+  return h(proposal.stale ? "details" : "div", { class: "section-disclosure card-body", open },
+    proposal.stale ? h("summary", {}, `Earlier ${state.judge} recommendation (out of date)`)
+      : h("div", { class: "card-head" }, h("h3", {}, `${state.judge} recommendation`), decisionTag(proposal)),
     proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), inlineCode(proposal.reason)) : null,
     h("p", {}, inlineCode(proposal.evidence)),
     proposal.review_head ? h("small", { class: "muted" }, "Reviewed at " + proposal.review_head.slice(0, 10)) : null,
@@ -1471,7 +1498,7 @@ function reviewHistoryList(entries) {
 }
 
 function reviewNotes(record, acceptButton) {
-  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton) : null, recordReviewHistory(record)].filter(Boolean);
+  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton, Boolean(record.approval_needs_proof)) : null, recordReviewHistory(record)].filter(Boolean);
 }
 
 function refreshReviewedCandidate(record, changed, slot, refresh = render, acceptButton = null) {
@@ -1988,9 +2015,11 @@ function relatedClaims(record) {
 }
 
 function comparisons(record, claimVisible = false) {
-  const matches = record.related || [];
-  const vector = record.possible_duplicate;
+  const newer = record.newer_claim;
+  const matches = (record.related || []).filter(match => match.id !== newer?.id || match.relation === "conflict");
+  const vector = record.possible_duplicate?.id === newer?.id ? null : record.possible_duplicate;
   return [
+    ...(newer ? [similarMemory({ ...record, possible_duplicate: { ...newer, relation: "newer" } }, claimVisible)] : []),
     ...matches.map(match => similarMemory({ ...record, possible_duplicate: match }, claimVisible)),
     vector && !matches.some(match => match.id === vector.id) ? similarMemory(record, claimVisible) : null,
   ];
@@ -2000,8 +2029,9 @@ function similarMemory(record, claimVisible) {
   const match = record.possible_duplicate;
   if (!match) { return null; }
   // Similar wording alone does not show a duplicate or a conflict.
-  const label = { conflict: "Possible conflict with", complement: "May complement", duplicate: "Same claim as" }[match.relation] || "Similar to";
-  const warn = ["conflict", "duplicate"].includes(match.relation);
+  const label = { conflict: "Possible conflict with", complement: "May complement", duplicate: "Same claim as",
+    newer: "Possibly out of date. The same task later submitted" }[match.relation] || "Similar to";
+  const warn = ["conflict", "duplicate", "newer"].includes(match.relation);
   return h("details", { class: warn ? "similar-memory warn" : "similar-memory" },
     h("summary", {}, label + " #" + match.id,
       h("span", { class: "when-closed" }, "Compare memories"), h("span", { class: "when-open" }, "Hide comparison")),
@@ -2009,7 +2039,7 @@ function similarMemory(record, claimVisible) {
     h("div", { class: "memory-comparison" },
       claimVisible ? null : h("div", {}, h("strong", {}, "This memory"),
         h("p", { class: "candidate-text" }, comparedClaim(record.text, match.text))),
-      h("div", {}, recordReference(match.id, `Active memory #${match.id}`),
+      h("div", {}, recordReference(match.id, `${match.relation === "newer" ? "Newer memory" : "Active memory"} #${match.id}`),
         h("p", { class: "candidate-text" }, comparedClaim(match.text, record.text)))));
 }
 
@@ -2033,9 +2063,7 @@ function suggestedCheck(record, example, update) {
   return h("div", { class: "terminal-command" }, code,
     h("button", { type: "button", class: "quiet", onclick: (event) => act(event.currentTarget, async () => {
       if (record.kind === "rule" && record.status === "candidate" && !example.value.trim()) {
-        const section = example.closest("details");
-        if (section) { section.open = true; }
-        example.focus();
+        revealField(example);
         throw new Error("Enter an example before you copy the command.");
       }
       await navigator.clipboard.writeText(code.textContent);
@@ -2053,7 +2081,6 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   example.input.required = rule;
   example.input.setSelectionRange(0, 0);
   const proof = textField("What did you verify?", "", { multiline: true, rows: 2 });
-  proof.input.required = true;
   const draftKey = [digest, record.id, record.record_version].join("/");
   const draft = verificationDrafts.get(draftKey);
   if (draft) {
@@ -2068,7 +2095,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   const exampleValue = () => example.input.value.trim();
   const needExample = (message) => {
     if (!rule || exampleValue()) { return; }
-    example.input.focus();
+    revealField(example.input);
     throw new Error(message);
   };
 
@@ -2077,34 +2104,35 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     return refresh();
   };
 
-  const verifyWith = async (proofText) => {
+  const verifyWith = async (proofBody) => {
     needExample("Enter a concrete input and its expected result.");
     const updated = await projectApi(`records/${record.id}/verify`, {
-      body: { proof: proofText, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
+      body: { ...proofBody, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
     }, digest);
     resolved(updated);
     return finish(`Memory #${record.id} is active.`);
   };
   const acceptRecommendation = h("button", {
     type: "button",
-    onclick: (event) => act(event.currentTarget, () => verifyWith(recommendationProof(record.proposed_review))),
+    onclick: (event) => act(event.currentTarget, () => verifyWith({ proof: recommendationProof(record.proposed_review) })),
   }, ACCEPT_RECOMMENDATION_LABEL);
   const accept = h("button", {
-    type: "button",
-    class: "primary",
+    type: "button", "data-approve": "",
+    class: "primary", title: "Alt+A",
     onclick: (event) => act(event.currentTarget, async () => {
-      if (!proof.input.value.trim()) {
-        proof.input.focus();
-        throw new Error("Enter what you checked.");
+      const typed = proof.input.value.trim();
+      if (!typed && record.approval_needs_proof) {
+        revealField(proof.input);
+        throw new Error("This memory has a warning. Enter what you checked.");
       }
-      return verifyWith(proof.input.value);
+      return verifyWith(typed ? { proof: typed } : { submitted_evidence: true });
     }),
   }, ACCEPT_LABEL);
   const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
     () => finish("Domains saved. The verification fields were reset."), "candidate");
   const reject = h("button", {
     type: "button", "data-reject": "",
-    class: "danger",
+    class: "danger", title: "Alt+R moves the focus here",
     onclick: (event) => act(event.currentTarget, async () => {
       const updated = await projectApi(`records/${record.id}/forget`, { body: { expect: "candidate", record_version: record.record_version } }, digest);
       resolved(updated);
@@ -2124,7 +2152,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     }),
   }, "Reject");
   const skip = h("button", {
-    type: "button", class: "quiet", "data-skip": "", onclick: () => {
+    type: "button", class: "quiet", "data-skip": "", title: "Alt+S", onclick: () => {
       if (!state.actions) return skipCandidate();
     },
   }, "Skip");
@@ -2142,30 +2170,42 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     update.hidden = false;
     say("Task copied. Paste it into your coding agent in this project.");
   }) }, "Copy task for agent");
-  const fields = h("div", { class: "verification-fields" },
-    rule || record.proposed_example ? example.label
-      : h("details", { open: Boolean(exampleValue()) }, h("summary", {}, "Add an example"), h("div", { class: "disclosure-body" }, example.label)),
-    h("p", { class: "muted" }, "Check when the claim applies and test a boundary case. Cite the file, test result, or user confirmation."),
-    proof.label);
-  return h("article", { class: inline ? "candidate inline-candidate" : "card candidate" },
-    h("div", { class: "candidate-content" },
-      h("div", { class: "candidate-heading" },
-        h(inline ? "h3" : "h2", { id: "candidate-claim", tabindex: "-1" }, `Memory #${record.id}`), tag(record.kind)),
-      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
-      h("p", { class: "candidate-text" }, record.text),
-      comparisons(record, true),
-      record.revision_of ? revisionComparison(record) : null,
+  const { lead, details } = claimParts(record.text);
+  // Approve needs no text in these fields, so they open only when the user must enter something.
+  const checks = h("details", { class: "section-disclosure",
+    open: Boolean(record.approval_needs_proof) || (rule && !exampleValue()) || Boolean(proof.input.value) },
+    h("summary", {}, "Not sure? Check the claim first"),
+    h("div", { class: "disclosure-body verification-fields" },
+      h("div", { class: "actions" }, ask, copyTask),
       hasSuggestedCommand(record) ? h("div", { class: "review-example" }, h("strong", {}, "Suggested check"),
         suggestedCheck(record, example.input, update)) : null,
       record.manual_check ? h("div", { class: "review-example" }, h("strong", {}, "Manual verification"),
-        h("p", { class: "candidate-text" }, inlineCode(record.manual_check)),
-        h("p", { class: "muted" }, "Enter what you checked below.")) : null,
-      sourceLines(record, refresh),
-      h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
-      facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]]),
-      recallNote(record)),
-    h("div", { class: "decision" }, notes, fields),
-    h("div", { class: "actions review-actions" }, editCandidateButton(record, refresh), copyTask, ask, update, h("span", { class: "spacer" }), skip, reject, accept));
+        h("p", { class: "candidate-text" }, inlineCode(record.manual_check))) : null,
+      proof.label,
+      h("p", { class: "muted" }, "Your text replaces the submitted evidence as the proof. Cite the file, the test result or the user confirmation."),
+      record.proposed_example ? null : example.label));
+  const lines = sourceLines(record, refresh);
+  return h("article", { class: inline ? "candidate inline-candidate" : "card candidate" },
+    h("div", { class: "candidate-content" },
+      h("div", { class: "candidate-meta" }, tag(record.kind), h("span", {}, `Memory #${record.id}`), domainTags(record),
+        inline ? null : sourceTaskFact(record)?.[1]),
+      h(inline ? "h3" : "h2", { id: "candidate-claim", tabindex: "-1" }, inlineCode(lead)),
+      details,
+      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
+      record.source_removed ? lines : null,
+      comparisons(record, true),
+      record.revision_of ? revisionComparison(record) : null,
+      record.proposed_example ? h("div", { class: "review-example" }, h("strong", {}, "Example"),
+        h("p", { class: "candidate-text" }, inlineCode(record.proposed_example))) : null,
+      record.evidence ? h("div", { class: "review-example" }, h("strong", {}, "Evidence"),
+        h("p", { class: "candidate-text" }, inlineCode(record.evidence))) : null),
+    h("div", { class: "decision" }, notes),
+    checks,
+    // A domain problem changes which prompts recall the memory, so the user must see it.
+    h("details", { class: "section-disclosure", open: Boolean(record.suggested_domains?.length || recordDomainIssue(record)) },
+      h("summary", {}, "Domains, source lines and note"),
+      h("div", { class: "disclosure-body" }, domainEditor, record.source_removed ? null : lines, recallNote(record))),
+    h("div", { class: "actions review-actions" }, editCandidateButton(record, refresh), update, h("span", { class: "spacer" }), skip, reject, accept));
 }
 
 // Record table.
@@ -2909,8 +2949,8 @@ function recordDetail(record, reload, onDomainsSaved) {
 
   return h("div", { class: "detail-content" },
     facts([
-      ["Claim", record.text],
-      ["Evidence", record.evidence],
+      ["Claim", claimText(record.text)],
+      ["Evidence", inlineCode(record.evidence)],
       sourceTaskFact(record),
       record.proposed_example && record.proposed_example !== record.example ? ["Proposed example", inlineCode(record.proposed_example)] : null,
       record.revision_of ? ["Revision of", h("span", {}, recordReference(record.revision_of), ". Verification replaces that source only if its captured version is still active.")] : null,
@@ -4977,7 +5017,7 @@ async function settingsView() {
       preference("Task view", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]]),
       h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
         ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
-        ["Alt + V / R / S", "Focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next pending item."]])),
+        ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next pending item."]])),
     panel("Agents", installed, h("p", {}, "These checks inspect the hook and MCP files in this worktree. They cannot confirm a live agent session."),
       h("p", {}, "Gemini CLI has no configuration check in this installer. Antigravity has its own integration.")),
     panel("Memory", facts([["Verification", "Only active memories qualify for recall."],
@@ -5139,12 +5179,15 @@ document.addEventListener("DOMContentLoaded", () => {
     if (event.key === "Escape") { hidePrivacyTip(); }
     if (event.altKey && event.code === "KeyN" && !event.repeat && !state.actions && !$("dialog[open]") &&
         !event.target.closest("input,textarea,select,[contenteditable]") && advanceInbox(location.hash)) event.preventDefault();
-    if (!(state.view === "review" || (state.view === "tasks" && $(".task-review:not([hidden]) [data-skip]"))) || !event.altKey || event.repeat || state.actions || $("dialog[open]")) { return; }
+    if (!(state.view === "review" || (state.view === "tasks" && $(".task-review:not([hidden]) [data-skip]"))) || !event.altKey || event.getModifierState("AltGraph") || event.repeat || state.actions || $("dialog[open]")) { return; }
     if (event.code === "KeyR") { event.preventDefault(); $("[data-reject]")?.focus(); }
     if (event.code === "KeyV") {
       event.preventDefault();
-      $("[data-proof]")?.focus();
+      const proof = $("[data-proof]");
+      if (proof) { revealField(proof); }
     }
+    // Option+A types a letter in some keyboard layouts, so a text field keeps it.
+    if (event.code === "KeyA" && !event.target.closest("input,textarea,select,[contenteditable]")) { event.preventDefault(); $("[data-approve]")?.click(); }
     if (event.code === "KeyS") { event.preventDefault(); $("[data-skip]")?.click(); }
   });
   window.addEventListener("hashchange", event => {

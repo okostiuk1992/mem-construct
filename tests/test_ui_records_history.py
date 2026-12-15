@@ -137,7 +137,7 @@ vm.runInContext(`
 h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){}},querySelector(){return null;},
  contains(node){return this===node||this.children.some(child=>child?.contains?.(node));},
  closest(){return null;},append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
- setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){const old=this.listeners[key];this.listeners[key]=(...args)=>{old?.(...args);return fn(...args);};},focus(){},showModal(){},close(){this.closed=true;},remove(){}});
+ setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){const old=this.listeners[key];this.listeners[key]=(...args)=>{old?.(...args);return fn(...args);};},focus(){},scrollIntoView(){},showModal(){},close(){this.closed=true;},remove(){}});
 textField=(label,value)=>{const input=h("input");return {input,label:h("label",{},label,input)};};
 const renderView=render;
 refreshChrome=()=>{};say=()=>{};render=()=>{};
@@ -584,7 +584,7 @@ candidateCard({id:7,record_version:"v1",kind:"rule",status:"candidate",scopes:"[
 const match={id:5,text:"Another claim.",similarity:0.75};
 const view=card({task_title:"Fix refunds",possible_duplicate:match});
 const shown=text(view);
-const order=["The claim.","Similar to #5","memc check '--example=1 gives 2.' 7 -- make 'test -k x'","The evidence.","Fix refunds","Add note for agents"].map(part=>shown.indexOf(part));
+const order=["Fix refunds","The claim.","Similar to #5","1 gives 2.","The evidence.","memc check '--example=1 gives 2.' 7 -- make 'test -k x'","Add note for agents"].map(part=>shown.indexOf(part));
 assert.ok(order.every((at,i)=>at>(i?order[i-1]:-1)),String(order));
 assert.equal(shown.split("The claim.").length,2);
 assert.doesNotMatch(shown,/0\.75|uplicate|long-task-id/);
@@ -616,6 +616,72 @@ assert.equal(command("a\u001b[201~\u0003\u202eb\nc"),"memc check '--example=a [2
 assert.equal(command("--verbose"),"memc check --example=--verbose 7 -- make");
 """)
 
+    def test_the_claim_shows_the_rule_before_its_condition_and_exceptions(self) -> None:
+        self.run_frontend(r"""
+const parts=value=>{const {lead,details}=context.claimParts(value);return [lead,...details.map(n=>text(n).trim().replace(/\s+/g," "))];};
+assert.deepEqual([...parts("Applies when tax applies. Refunds round down. See app.js 4.4.2 for `round`.\nExceptions: Gift cards.")],
+  ["Refunds round down.","Applies when tax applies.","See app.js 4.4.2 for round .","Exceptions: Gift cards."]);
+assert.deepEqual([...parts("A.\nExceptions: B.\nExceptions: C.")],["A.","Exceptions: B. Exceptions: C."]);
+assert.deepEqual([...parts("One claim")],["One claim"]);
+assert.deepEqual([...parts("Applies when tax applies.")],["Applies when tax applies."]);
+assert.deepEqual([...parts(undefined)],[""]);
+""")
+
+    def test_approve_needs_typed_proof_only_for_a_memory_with_a_warning(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{
+  const result=field(...args);
+  result.input.setSelectionRange=()=>{};
+  result.input.value=args[1];
+  result.input.focus=()=>{globalThis.focused=args[0];};
+  return result;
+};
+act=(_,work)=>work();
+globalThis.calls=[];
+projectApi=async(path,options)=>{calls.push([path,options.body]);return {id:7,status:"active"};};
+`,context);
+const record={id:7,kind:"rule",status:"candidate",scopes:"[]",record_version:"v1",text:"The claim.",
+  evidence:"12 tests passed.",proposed_example:"1 gives 2."};
+const card=change=>context.candidateCard({...record,...change},()=>{},()=>{});
+const approve=view=>nodes(view).find(n=>n.attrs?.["data-approve"]==="").attrs.onclick({});
+const section=view=>nodes(view).find(n=>n.tag==="details"&&text(n).includes("Check the claim first"));
+const review={accept:true,evidence:"Seen.",stale:false,record_version:"v1"};
+const match={id:5,text:"Another claim."};
+
+for(const change of [{},{proposed_review:review},{newer_claim:match}]){
+  const view=card(change);
+  assert.equal(section(view).attrs.open,false);
+  await approve(view);
+  const [path,body]=context.calls.pop();
+  assert.equal(path,"records/7/verify");
+  assert.deepEqual({...body},{submitted_evidence:true,
+    example:"1 gives 2.",expect:"candidate",record_version:"v1"});
+}
+for(const change of [{source_removed:true},{proposed_review:{...review,accept:false,stale:true}}]){
+  const view=card({...change,approval_needs_proof:true});
+  assert.equal(section(view).attrs.open,true);
+  context.focused=null;
+  await assert.rejects(approve(view),/Enter what you checked/);
+  assert.equal(context.focused,"What did you verify?");
+  assert.equal(context.calls.length,0);
+  nodes(view).find(n=>n.attrs?.["data-proof"]==="").value="Read the source.";
+  await approve(view);
+  assert.equal(context.calls.pop()[1].proof,"Read the source.");
+}
+assert.match(text(card({newer_claim:match})),/Possibly out of date\. The same task later submitted #5/);
+// One later claim appears once, although the wording also matches.
+assert.equal(nodes(card({newer_claim:match,possible_duplicate:match,related:[{...match,relation:"complement"}]}))
+  .filter(n=>/^similar-memory/.test(n.attrs?.class)).length,1);
+const domains=change=>nodes(card(change)).find(n=>n.tag==="details"&&text(n).includes("Domains, source lines and note")&&!text(n).includes("Check the claim first"));
+assert.ok(!domains({}).attrs.open);
+assert.ok(domains({suggested_domains:["refunds"]}).attrs.open);
+const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag==="details"&&text(n).includes("Earlier Codex recommendation"));
+assert.ok(!stale.attrs.open);
+""")
+
     def test_candidate_shows_proof_and_decisions_without_a_toggle(self) -> None:
         self.run_frontend(r"""
 const copied=[];
@@ -643,10 +709,13 @@ const buttons=view=>nodes(view).filter(n=>n.tag==="button").map(n=>text(n).trim(
 const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
 const input=(view,label)=>nodes(nodes(view).find(n=>n.tag==="label"&&text(n).includes(label))).find(n=>n.tag==="input");
 const closedAround=(view,node)=>nodes(view).filter(n=>n.tag==="details"&&!n.attrs.open&&n.contains(node)).length;
+const checks=nodes(card).find(n=>n.tag==="details"&&text(n).includes("Check the claim first"));
 const bar=nodes(card).find(n=>n.attrs.class==="actions review-actions");
-assert.deepEqual(buttons(bar),["Edit","Copy task for agent","Ask Codex","Reload memory","Skip","Reject","Approve"]);
+assert.deepEqual(buttons(bar),["Edit","Reload memory","Skip","Reject","Approve"]);
 assert.equal(button(card,"Approve").attrs.class,"primary");
-assert.equal(closedAround(card,input(card,"What did you verify?")),0);
+// The rule has no example, so the section with the required field is open.
+assert.equal(closedAround(card,input(card,"Example (required)")),0);
+for(const label of ["Ask Codex","Copy task for agent","Copy command"]){assert.ok(checks.contains(button(card,label)),label);}
 for(const view of [card,detail,active]){assert.doesNotMatch(buttons(view).join(),/Run|Recheck|Verify…|Hide fields/);}
 
 // A rule needs an example before the user copies its command.

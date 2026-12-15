@@ -25,6 +25,7 @@ from mem_construct.memory.domain.tasks import (
 from mem_construct.memory.domain.records import (
     NOTE_MAX_CHARS,
     RelatedMemory,
+    approval_needs_proof,
     compose_claim,
     possible_relation,
     RecordImprovement,
@@ -38,6 +39,7 @@ from mem_construct.memory.domain.records import (
     checked_command,
     is_manual_check,
     record_digest,
+    shares_subject,
     usable_example,
 )
 from mem_construct.memory.domain.sources import (
@@ -170,6 +172,11 @@ class PossibleDuplicate(TypedDict):
     id: int
     text: str
     similarity: float
+
+
+class NewerClaim(TypedDict):
+    id: int
+    text: str
 
 
 def record_list(ids: list[int]) -> str:
@@ -495,7 +502,7 @@ class RecordStore(SourceLineStore):
         proposal = self.db.execute(
             "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
         ).fetchone()
-        return {
+        review = {
             **record,
             "proposed_review": self._proposed_review(proposal, record, current_head)
             if proposal
@@ -503,8 +510,11 @@ class RecordStore(SourceLineStore):
             "review_history": self.record_review_history(memory),
             "possible_duplicate": self.read_possible_duplicate(memory),
             "related": self.related_memories(memory, record["text"]),
+            "newer_claim": self.read_newer_claim(memory),
             "task_title": self.task_title(record["task"]) if record["task"] else None,
         }
+        review["approval_needs_proof"] = approval_needs_proof(review)
+        return review
 
     def read_possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
         """Return the active record that a candidate can repeat, or None."""
@@ -518,6 +528,25 @@ class RecordStore(SourceLineStore):
         return PossibleDuplicate(
             id=row["id"], text=row["text"], similarity=row["similarity"]
         )
+
+    def read_newer_claim(self, memory: int) -> NewerClaim | None:
+        """Return the latest open claim that can correct this candidate, or None.
+
+        A later claim of the same task with the same subject and the same proposed check
+        often corrects the first claim. Only the user decides which claim is correct.
+        """
+        rows = self.db.execute(
+            """SELECT n.id,n.text,m.text AS claim FROM memories m
+            JOIN proposed_checks c ON c.memory=m.id
+            JOIN memories n ON n.task=m.task AND n.id>m.id AND n.status IN ('candidate','active')
+            JOIN proposed_checks d ON d.memory=n.id AND d.command=c.command
+            WHERE m.id=? ORDER BY n.id DESC""",
+            (memory,),
+        )
+        for row in rows:
+            if shares_subject(row["claim"], row["text"]):
+                return NewerClaim(id=row["id"], text=row["text"])
+        return None
 
     def _nearest_active_record(self, text: str) -> tuple[int, float] | None:
         """Return the most similar active record at the duplicate cutoff, and its score.

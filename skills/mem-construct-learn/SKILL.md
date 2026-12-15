@@ -16,6 +16,8 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
 
 - State the claim in `text`. In `evidence`, identify the relevant test or file and the observed result.
 - State the condition in `applies_when` and any verified exceptions in `exceptions`. Include `rationale` only when evidence explains the reason.
+- Start `text` with one short sentence that states the rule. The review shows this sentence as the title.
+  Put details in later sentences. Put file names and code names in backticks.
 - Keep the claim concise. Include only details that change how the agent applies it.
 - Choose `fact` for project behavior or `pitfall` for a demonstrated failure cause.
 - For a business rule, choose `rule`. Include one concrete input and expected result in `example`.

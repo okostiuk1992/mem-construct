@@ -11,7 +11,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_store import ProjectFixture
 
-from mem_construct.memory.interface.review import review
+from mem_construct.memory.interface.review import review, show
 from mem_construct.memory.application.store import Store
 
 PASS = [sys.executable, "-c", "pass"]
@@ -120,6 +120,33 @@ class ReviewTests(ProjectFixture):
         run = self.cli("review", stdin="q\n")
         self.assertIn("Claim: Fake\\r\\x1b[2KClaim: safe.", run.stdout)
         self.assertIn("Evidence: Seen\\u202e.", run.stdout)
+
+    def test_a_later_claim_with_the_same_check_flags_the_earlier_claim(self):
+        self.s.start("first", "Fix scans")
+        self.s.start("second", "Fix scans")
+
+        def submit(task: str, text: str, check: list[str] | None) -> int:
+            return self.s.submit(task, text, "Seen.", ["r"], check=check)["id"]
+
+        old = submit("first", "Scans omit aliases.", PASS)
+        submit("first", "Seed one egg.", FAIL)
+        submit("first", "Keep the photo.", None)
+        submit("first", "Seed one egg for each recipe.", PASS)
+        submit("second", "Scans keep aliases.", PASS)
+
+        def newer() -> dict | None:
+            record = next(r for r in self.s.candidates() if r["id"] == old)
+            self.assertEqual("out of date" in show(record), bool(record["newer_claim"]))
+            return record["newer_claim"]
+
+        self.assertIsNone(newer())
+        fixed = submit("first", "Only raw scans omit aliases.", PASS)
+        expected = {"id": fixed, "text": "Only raw scans omit aliases."}
+        self.assertEqual(newer(), expected)
+        self.s.edit(fixed, "verify", "Read it.")
+        self.assertEqual(newer(), expected)
+        self.s.edit(fixed, "forget")
+        self.assertIsNone(newer())
 
     def test_review_never_overwrites_a_decision_made_elsewhere(self):
         accepted = self.s.submit("old", "Ship by sea.", "Seen.", ["s"], check=PASS)[

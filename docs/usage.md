@@ -122,6 +122,12 @@ Use **Settings** to choose the memory sort order and task view for this project.
 
 - Use **Review queue** to verify, reject, or skip a candidate. **To review** opens the same queue.
 - On **Memories**, select a row to inspect the evidence or change the memory.
+  **Review** opens the review card of a candidate. **Archive** retires an active memory.
+  **More** contains the domains, source lines, note, and new verification of a memory without a warning.
+  Use `memc pin ID` to pin a memory.
+- To return to the chat that submitted a memory, use the link beside its source task.
+  For a chat that Agent Sessions does not show, select **Resume Claude chat** or **Resume Codex chat**.
+  This copies a command. Run it in a terminal in the project.
 - On **Domains & aliases**, expand **Project domains** to see domain IDs. Select proposals to accept or reject them.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
@@ -475,7 +481,7 @@ flowchart LR
 
 A memory can name up to five source lines that its claim depends on, such as `"run_at": "document_idle",` in `extension/manifest.json`.
 Agents supply them with the `source_lines` argument of `submit`. The CLI accepts `memc submit --line PATH TEXT`.
-To add lines to an existing memory, expand **Domains, source lines and note** on a candidate and select **Add source lines**, or run `memc source-lines ID --line PATH TEXT`.
+To add lines to an existing memory, expand **Domains, source lines and note** on a candidate, or **More** on an active memory. Select **Add source lines**, or run `memc source-lines ID --line PATH TEXT`.
 The new lines replace the stored lines. The claim and its verification stay unchanged.
 Copy the whole line. Indentation is not significant.
 MemConstruct refuses a line that no worktree of the repository contains, and a file that Git ignores.

@@ -447,6 +447,9 @@ class RecordStore(SourceLineStore):
                 record = self._include_candidate_review(record, current_head)
             else:
                 self._suggest_missing_domains(record)
+                record["chat"] = (
+                    self.task_chat(record["task"]) if record["task"] else None
+                )
                 record["review_history"] = self.record_review_history(record["id"])
             records.append(record)
 
@@ -512,6 +515,7 @@ class RecordStore(SourceLineStore):
             "related": self.related_memories(memory, record["text"]),
             "newer_claim": self.read_newer_claim(memory),
             "task_title": self.task_title(record["task"]) if record["task"] else None,
+            "chat": self.task_chat(record["task"]) if record["task"] else None,
         }
         review["approval_needs_proof"] = approval_needs_proof(review)
         return review

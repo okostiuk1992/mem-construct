@@ -1294,7 +1294,20 @@ function sourceTaskFact(record) {
   const query = new URLSearchParams({ task: record.task });
   const link = h("a", { href: `#/${state.digest}/tasks?${query}`, title: record.task },
     record.task_title?.slice(0, 140) || ["Open task ", h("code", {}, record.task)]);
-  return ["Source task", h("span", {}, link, sessionSlot(record.task))];
+  return ["Source task", h("span", { class: "source-task" }, link, sessionSlot(record.task), resumeChat(record.chat))];
+}
+
+const RESUME_COMMANDS = { claude: ["claude", "--resume"], codex: ["codex", "resume"] };
+
+// Agent Sessions links only recent chats. The style sheet hides this button while such a link shows.
+function resumeChat(chat) {
+  const command = RESUME_COMMANDS[chat?.agent];
+  if (!command || !/^\w[\w-]*$/.test(chat.session)) { return null; }
+  const label = chat.agent === "claude" ? "Claude" : "Codex";
+  return h("button", { type: "button", class: "quiet resume-chat", onclick: event => act(event.currentTarget, async () => {
+    await navigator.clipboard.writeText(shellLine([...command, chat.session]));
+    say(`Command copied. Run it in a terminal in this project to open the ${label} chat.`);
+  }) }, `Resume ${label} chat`);
 }
 
 const verificationDrafts = new Map();
@@ -1458,7 +1471,7 @@ function decisionTag(review) {
 
 function proposedReview(proposal, acceptButton = null, open = false) {
   // A stale recommendation stays closed, unless its objection still applies to this memory.
-  return h(proposal.stale ? "details" : "div", { class: "section-disclosure card-body", open },
+  return h(proposal.stale ? "details" : "div", { class: "section-disclosure card-body", open: Boolean(proposal.stale && open) },
     proposal.stale ? h("summary", {}, `Earlier ${state.judge} recommendation (out of date)`)
       : h("div", { class: "card-head" }, h("h3", {}, `${state.judge} recommendation`), decisionTag(proposal)),
     proposal.reason ? h("p", {}, h("strong", {}, "Reason: "), inlineCode(proposal.reason)) : null,
@@ -1498,7 +1511,10 @@ function reviewHistoryList(entries) {
 }
 
 function reviewNotes(record, acceptButton) {
-  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton, Boolean(record.approval_needs_proof)) : null, recordReviewHistory(record)].filter(Boolean);
+  const review = record.proposed_review;
+  const objects = Boolean(review && record.approval_needs_proof && (review.needs_verification || !review.accept)
+    && (!review.record_version || review.record_version === record.record_version));
+  return [record.proposed_review ? proposedReview(record.proposed_review, acceptButton, objects) : null, recordReviewHistory(record)].filter(Boolean);
 }
 
 function refreshReviewedCandidate(record, changed, slot, refresh = render, acceptButton = null) {
@@ -2125,7 +2141,12 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         revealField(proof.input);
         throw new Error("This memory has a warning. Enter what you checked.");
       }
-      return verifyWith(typed ? { proof: typed } : { submitted_evidence: true });
+      try { return await verifyWith(typed ? { proof: typed } : { submitted_evidence: true }); }
+      catch (error) {
+        // The memory or its warnings changed after the page loaded. Show the current ones.
+        if (error.code === "record_changed") { await refresh(); }
+        throw error;
+      }
     }),
   }, ACCEPT_LABEL);
   const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
@@ -2863,71 +2884,36 @@ async function deleteTasksDialog(ids, reload, trigger) {
 function recordDetail(record, reload, onDomainsSaved) {
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
-  const actions = h("div", { class: "actions" }, copyButton("memory ID", String(record.id)));
-  const verify = h("details", { class: "section-disclosure", open: record.status === "candidate" });
+  const button = (label, cls, work) => h("button", {
+    type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
+  }, label);
+  const active = record.status === "active";
+  const flagged = Boolean(record.check_failed || record.source_removed);
   const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
-  const canVerify = record.status === "candidate" || record.status === "active";
   const update = reloadButton(reload);
-  const draftKey = [state.digest, record.id, record.record_version].join("/");
-  const replaces = textField(record.revision_of ? "Source memory replaced after verification" : "Replaces active memory ID (optional)", record.revision_of || "", { type: "text", inputmode: "numeric" });
-  replaces.input.readOnly = Boolean(record.revision_of);
-  const verifyWith = async (proofText) => {
-    const old = replaces.input.value.trim();
-    if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
-    await post("verify", {
-      proof: proofText,
-      example: example.input.value.trim() || null,
-      replaces: old ? Number(old) : null,
-      expect: record.status,
-    });
-    verificationDrafts.delete(draftKey);
-    changed(`Memory #${record.id} is verified.`);
-  };
-
-  if (canVerify) {
-    const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
-    const draft = verificationDrafts.get(draftKey);
-    if (draft) {
-      proof.input.value = draft.proof;
-      example.input.value = draft.example;
-      // A draft from the review card has no replacement.
-      if (!record.revision_of && draft.replaces) { replaces.input.value = draft.replaces; }
-      verify.open = true;
-    }
-    const saveDraft = () => verificationDrafts.set(draftKey,
-      { proof: proof.input.value, example: example.input.value, replaces: replaces.input.value });
-    replaces.input.addEventListener("input", saveDraft);
-    proof.input.addEventListener("input", saveDraft);
-    example.input.addEventListener("input", saveDraft);
-    verify.append(h("summary", {}, record.status === "active" ? "Verify again with proof" : "Verify with proof"),
-      h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
-        h("div", { class: "actions" }, h("button", {
-          type: "button",
-          class: "primary",
-          onclick: (event) => act(event.currentTarget, () => verifyWith(proof.input.value)),
-        }, record.status === "candidate" ? ACCEPT_LABEL : "Verify"))));
-  }
-  const acceptRecommendation = h("button", {
-    type: "button",
-    onclick: (event) => act(event.currentTarget, () => verifyWith(recommendationProof(record.proposed_review))),
-  }, ACCEPT_RECOMMENDATION_LABEL);
-  const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
+  const notes = h("div", { class: "review-notes card-body" }, recordReviewHistory(record));
   const editDomains = recordDomainsEditor(record, saved => {
     say(`The domains of memory #${saved.id} changed.`);
     return onDomainsSaved(saved, record);
   }).node;
 
-  const button = (label, cls, work) => h("button", {
-    type: "button", class: cls, onclick: (event) => act(event.currentTarget, work),
-  }, label);
-  actions.append(record.pinned
-    ? button("Unpin", "", async () => { await post("unpin"); changed(`Memory #${record.id} is not pinned.`); })
-    : button("Pin", "", async () => { await post("pin"); changed(`Memory #${record.id} is pinned.`); }));
-  if (record.status === "active" || record.status === "candidate") {
-    actions.append(button("Archive", "", async () => {
-      await post("forget", { expect: record.status });
-      changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);
+  const actions = h("div", { class: "actions inspector-actions" });
+  if (record.status === "candidate") {
+    // The review card is the only place that approves a candidate.
+    actions.append(button("Review", "primary", async () => {
+      state.skipped.delete(record.id);
+      location.hash = `#/${state.digest}/review?record=${record.id}`;
     }));
+  }
+  if (active) {
+    actions.append(update,
+      button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
+        updated => refreshReviewedCandidate(record, updated, notes, reload),
+        { reload, copied: () => { update.hidden = false; } })),
+      button("Archive", "", async () => {
+        await post("forget", { expect: record.status });
+        changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);
+      }));
   }
   if (["forgotten", "superseded"].includes(record.status)) {
     const toReview = record.status === "superseded" || record.previous === "candidate";
@@ -2947,6 +2933,9 @@ function recordDetail(record, reload, onDomainsSaved) {
     }));
   }
 
+  const verify = active ? verifyAgain(record, example, flagged, post, changed) : null;
+  const lines = active ? sourceLines(record, reload) : null;
+  const domainIssue = Boolean(recordDomainIssue(record) || record.suggested_domains?.length);
   return h("div", { class: "detail-content" },
     facts([
       ["Claim", claimText(record.text)],
@@ -2957,41 +2946,69 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
       record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
       record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
-      hasSuggestedCommand(record) ? ["Suggested check", canVerify ? suggestedCheck(record, example.input, update) : commandList(record.proposed_check)] : null,
+      hasSuggestedCommand(record) ? ["Suggested check", active ? suggestedCheck(record, example.input, update) : commandList(record.proposed_check)] : null,
     ]),
-    canVerify ? sourceLines(record, reload) : null,
-    verificationEvidence(record),
-    record.status === "active" && !record.saved_check && !record.proposed_check
+    flagged ? [lines, verify] : null,
+    domainIssue ? editDomains : null,
+    record.status === "candidate" ? null : verificationEvidence(record),
+    active && !record.saved_check && !record.proposed_check
       ? h("p", { class: "muted" }, "No saved check. Ask for an assessment to find a suitable test.") : null,
-    record.status === "active" ? relatedClaims(record) : comparisons(record),
-    canVerify ? recallNote(record) : null,
+    active ? relatedClaims(record) : comparisons(record),
     notes,
-    h("div", { class: "actions inspector-actions" },
-      record.status === "candidate" ? editCandidateButton(record, reload) : null,
-      update,
-      canVerify ? button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
-        updated => refreshReviewedCandidate(record, updated, notes, reload, acceptRecommendation), { reload, acceptRecommendation, copied: () => { update.hidden = false; }, reject: button("Reject", "danger", async () => {
-          await post("forget", { expect: "candidate" });
-          changed("The candidate was rejected. You can restore it from Archived.");
-        }) })) : null,
-      button("Copy as Markdown", "", async () => {
-        await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
-        say("Memory copied.");
-      }), h("details", { class: "team-help" }, h("summary", {}, "More actions"), actions)),
-    canVerify ? verify : null,
-    editDomains,
-    h("details", { class: "section-disclosure" }, h("summary", {}, "Memory metadata"),
-      h("div", { class: "disclosure-body" }, facts([
-        ["Domain IDs", h("code", {}, domains(record).join(", "))],
-        ["Submission revision", h("code", {}, record.revision)],
-        ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
-        ["Recall", lastRecalled(record)],
-      ]))),
+    actions,
+    h("details", { class: "section-disclosure" }, h("summary", {}, "More"),
+      h("div", { class: "disclosure-body" },
+        domainIssue ? null : editDomains,
+        flagged ? null : [lines, verify],
+        active || record.user_note ? recallNote(record) : null,
+        h("div", {}, button("Copy as Markdown", "", async () => {
+          await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
+          say("Memory copied.");
+        })),
+        facts([
+          ["Domain IDs", h("code", {}, domains(record).join(", "))],
+          ["Submission revision", h("code", {}, record.revision)],
+          ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
+          ["Recall", lastRecalled(record)],
+        ]))),
     ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
       h("summary", {}, "Permanent removal"),
       h("p", {}, "Permanent deletion cannot be undone. Review the memory and its deletion effects before confirming."),
       button("Delete permanently…", "danger", () => deleteRecordDialog(record, reload))) : null,
   );
+}
+
+function verifyAgain(record, example, open, post, changed) {
+  const draftKey = [state.digest, record.id, record.record_version].join("/");
+  const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
+  const replaces = textField("Replaces active memory ID (optional)", "", { type: "text", inputmode: "numeric" });
+  const draft = verificationDrafts.get(draftKey);
+  if (draft) {
+    proof.input.value = draft.proof;
+    example.input.value = draft.example;
+    replaces.input.value = draft.replaces || "";
+  }
+  const saveDraft = () => verificationDrafts.set(draftKey,
+    { proof: proof.input.value, example: example.input.value, replaces: replaces.input.value });
+  for (const field of [proof, example, replaces]) { field.input.addEventListener("input", saveDraft); }
+  return h("details", { class: "section-disclosure", open: open || Boolean(draft) }, h("summary", {}, "Verify again with proof"),
+    h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
+      h("div", { class: "actions" }, h("button", {
+        type: "button",
+        class: "primary",
+        onclick: (event) => act(event.currentTarget, async () => {
+          const old = replaces.input.value.trim();
+          if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
+          await post("verify", {
+            proof: proof.input.value,
+            example: example.input.value.trim() || null,
+            replaces: old ? Number(old) : null,
+            expect: record.status,
+          });
+          verificationDrafts.delete(draftKey);
+          changed(`Memory #${record.id} is verified.`);
+        }),
+      }, "Verify"))));
 }
 
 // Alias proposals.

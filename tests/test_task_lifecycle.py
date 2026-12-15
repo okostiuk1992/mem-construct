@@ -22,6 +22,24 @@ class TaskLifecycleTests(ProjectFixture):
         self.assertLess(len(statements), 20)
         self.assertEqual(self.s.task_item("old"), next(item for item in items if item["id"] == "old"))
 
+    def test_records_name_the_latest_chat_of_their_task(self) -> None:
+        self.s.start("chat", "Refunds")
+        memory = self.s.submit("chat", "Refunds round down.", "Seen.")["id"]
+
+        def chats() -> list[dict | None]:
+            record = next(r for r in self.s.records() if r["id"] == memory)
+            (candidate,) = [r for r in self.s.candidates() if r["id"] == memory]
+            return [record["chat"], candidate["chat"]]
+
+        self.assertEqual(chats(), [None, None])
+        self.s.record_host_turn("chat", "s-0", "t-0", "/elsewhere/log")
+        self.assertEqual(chats(), [None, None])
+        # Rows from before the agent column have only the transcript path.
+        self.s.record_host_turn("chat", "s-1", "t-1", "/home/me/.codex/log")
+        self.assertEqual(chats(), [{"agent": "codex", "session": "s-1"}] * 2)
+        self.s.record_host_turn("chat", "s-2", "t-2", None, agent="claude")
+        self.assertEqual(chats(), [{"agent": "claude", "session": "s-2"}] * 2)
+
     def test_dismiss_restore_preserves_policy(self) -> None:
         self.s.record_stop("new", False)
         self.assertTrue(self.s.task_deletion_preview("new")["allowed"])

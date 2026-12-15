@@ -350,7 +350,7 @@ The **No saved check** filter lists active memories without a reusable verificat
 
 ### Notes for agents
 
-Select **Add note for agents** during review or in the active memory details.
+To add a note, expand **Domains, source lines and note** during review, or **More** in the active memory details. Then select **Add note for agents**.
 Enter up to 240 characters. Save an empty note to remove it.
 A note belongs to one local memory. Team exports exclude notes. A replacement has its own note.
 Agents can receive notes during recall and inspection. Omit secrets.

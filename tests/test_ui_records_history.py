@@ -450,7 +450,7 @@ const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]
   proposed_example:"Proposed before.",example:"Verified before.",proposed_check:["make","old"],saved_check:["make","test"]};
 const reload=()=>{context.reloads++;};
 const edit=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Edit");
-const views=[context.candidateCard(record,()=>{},()=>{},reload),context.recordDetail(record,reload,()=>{})];
+const views=[context.candidateCard(record,()=>{},()=>{},reload)];
 assert.equal(edit(context.recordDetail({...record,status:"active"},reload,()=>{})),undefined);
 for(const view of views){
   context.calls.length=0;context.reloads=0;
@@ -682,6 +682,41 @@ const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag=
 assert.ok(!stale.attrs.open);
 """)
 
+    def test_the_inspector_shows_only_the_actions_of_the_status(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.catalog={domains:[]};act=(_,work)=>work();',context);
+const copied=[];
+context.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+const base={id:7,kind:"fact",scopes:"[]",text:"The claim.",evidence:"Seen.",task:"t",source_lines:[]};
+const detail=change=>context.recordDetail({...base,...change},()=>{},()=>{});
+const bar=view=>nodes(nodes(view).find(n=>n.attrs?.class==="actions inspector-actions"))
+  .filter(n=>n.tag==="button"&&!n.attrs.hidden).map(n=>text(n).trim());
+const more=view=>nodes(view).find(n=>n.tag==="details"&&text(n.children[0]).trim()==="More");
+const verify=view=>nodes(view).find(n=>n.tag==="summary"&&text(n).trim()==="Verify again with proof");
+assert.deepEqual(bar(detail({status:"active"})),["Ask Codex","Archive"]);
+assert.deepEqual(bar(detail({status:"candidate"})),["Review"]);
+assert.deepEqual(bar(detail({status:"forgotten",previous:"active"})),["Restore"]);
+assert.equal(verify(detail({status:"candidate"})),undefined);
+const healthy=detail({status:"active"}),flagged=detail({status:"active",source_removed:true});
+assert.ok(more(healthy).contains(verify(healthy)));
+assert.ok(!more(flagged).contains(verify(flagged)));
+const domains=view=>nodes(view).find(n=>n.tag==="summary"&&/^Edit domains/.test(text(n).trim()));
+const moved=detail({status:"active",missing_domains:["old"]});
+assert.ok(more(healthy).contains(domains(healthy)));
+assert.ok(!more(moved).contains(domains(moved)));
+
+const chat=view=>nodes(view).find(n=>n.tag==="button"&&/^Resume/.test(text(n).trim()));
+for(const [agent,session,command] of [["claude","2f39-a","claude --resume 2f39-a"],["codex","01a2","codex resume 01a2"]]){
+  for(const view of [detail({status:"active",chat:{agent,session}}),detail({status:"candidate",chat:{agent,session}})]){
+    await chat(view).attrs.onclick({});
+    assert.equal(copied.pop(),command);
+  }
+}
+for(const value of [null,{agent:"agy",session:"1"},{agent:"claude",session:"--help"},{agent:"claude",session:"a; b"}]){
+  assert.equal(chat(detail({status:"active",chat:value})),undefined);
+}
+""")
+
     def test_candidate_shows_proof_and_decisions_without_a_toggle(self) -> None:
         self.run_frontend(r"""
 const copied=[];
@@ -702,7 +737,7 @@ textField=(...args)=>{
 const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',text:"The claim.",evidence:"The evidence.",
   proposed_check:["make","test"],proposed_example:""};
 globalThis.record=record;globalThis.reloads=0;const reload=()=>{reloads++;};
-[candidateCard(record,()=>{},()=>{},reload),recordDetail(record,reload,()=>{}),
+[candidateCard(record,()=>{},()=>{},reload),recordDetail({...record,status:"active",saved_check:["make","old"]},reload,()=>{}),
   recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{},()=>{})]
 `,context);
 const buttons=view=>nodes(view).filter(n=>n.tag==="button").map(n=>text(n).trim());
@@ -719,7 +754,7 @@ for(const label of ["Ask Codex","Copy task for agent","Copy command"]){assert.ok
 for(const view of [card,detail,active]){assert.doesNotMatch(buttons(view).join(),/Run|Recheck|Verify…|Hide fields/);}
 
 // A rule needs an example before the user copies its command.
-for(const [view,label] of [[card,"Example (required)"],[detail,"Verified example"]]){
+for(const [view,label] of [[card,"Example (required)"]]){
   context.focused=null;
   const section={open:false};
   input(view,label).closest=()=>section;
@@ -740,6 +775,9 @@ for(const [view,label] of [[card,"Example (required)"],[detail,"Verified example
   await button(view,"Reload memory").attrs.onclick({});
   assert.equal(context.reloads,before+1);
 }
+await button(detail,"Copy command").attrs.onclick({});
+assert.equal(copied.pop(),"memc check 7 -- make test");
+assert.equal(button(detail,"Reload memory").hidden,false);
 button(card,"Reload memory").hidden=true;
 await button(card,"Copy task for agent").attrs.onclick({});
 assert.equal(button(card,"Reload memory").hidden,false);
@@ -747,16 +785,17 @@ const task=copied.pop();
 // A reload keeps the text that the user typed in the inspector.
 input(detail,"Proof: what you checked").value="Read the test.";
 input(detail,"Proof: what you checked").listeners.input();
+input(detail,"Verified example").value="1 isn't 2.";
 input(detail,"Replaces active memory ID").value="3";
 input(detail,"Replaces active memory ID").listeners.input();
-const reopened=context.recordDetail(context.record,()=>{},()=>{});
+const reopened=context.recordDetail({...context.record,status:"active"},()=>{},()=>{});
 assert.equal(input(reopened,"Proof: what you checked").value,"Read the test.");
 assert.equal(input(reopened,"Verified example").value,"1 isn't 2.");
 assert.equal(input(reopened,"Replaces active memory ID").value,"3");
 // A task that the user copies in the assessment dialog also shows the button.
 context.recordAssistanceDialog=(_record,_reviewed,options)=>options.copied();
 const plain={...context.record,id:8,proposed_check:null};
-for(const view of [context.candidateCard(plain,()=>{},()=>{}),context.recordDetail(plain,()=>{},()=>{})]){
+for(const view of [context.candidateCard(plain,()=>{},()=>{}),context.recordDetail({...plain,status:"active"},()=>{},()=>{})]){
   assert.equal(button(view,"Reload memory").attrs.hidden,true);
   await button(view,"Ask Codex").attrs.onclick({});
   assert.equal(button(view,"Reload memory").hidden,false);
@@ -788,24 +827,22 @@ const review={accept:true,reason:"Tests pass.",evidence:"12 tests passed.",stale
 const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',record_version:"v1",
   proposed_example:"1 gives 2.",proposed_review:review,review_history:[]};
 const button=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Accept recommendation");
-const views=item=>[context.candidateCard(item,()=>{},()=>{}),context.recordDetail(item,()=>{},()=>{})];
-const [card,detail]=views(record);
-const replaces=nodes(detail).find(n=>n.tag==="label"&&text(n).includes("Replaces active memory ID"));
-nodes(replaces).find(n=>n.tag==="input").value="3";
-for(const [view,extra] of [[card,{}],[detail,{replaces:3}]]){
-  await button(view).attrs.onclick({});
-  const [path,body]=context.calls.pop();
-  assert.equal(path,"records/7/verify");
-  assert.deepEqual({...body},{proof:"Accepted the judge recommendation: 12 tests passed.",
-    example:"1 gives 2.",expect:"candidate",record_version:"v1",...extra});
-}
+const views=item=>[context.candidateCard(item,()=>{},()=>{})];
+const [card]=views(record);
+await button(card).attrs.onclick({});
+const [path,body]=context.calls.pop();
+assert.equal(path,"records/7/verify");
+assert.deepEqual({...body},{proof:"Accepted the judge recommendation: 12 tests passed.",
+  example:"1 gives 2.",expect:"candidate",record_version:"v1"});
+// The inspector sends a candidate to the review card.
+assert.equal(button(context.recordDetail(record,()=>{},()=>{})),undefined);
 for(const change of [{accept:false},{stale:true},{record_version:null}]){
   for(const view of views({...record,proposed_review:{...review,...change}})){assert.equal(button(view),undefined);}
 }
 for(const view of views({...record,proposed_review:null})){assert.equal(button(view),undefined);}
 
 assert.match(text(card),/saves this evidence as its proof/);
-assert.match(text(views({...record,proposed_review:{...review,stale:true}})[1]),/Ask Codex for a new review on To review/);
+assert.match(text(views({...record,proposed_review:{...review,stale:true}})[0]),/Ask Codex for a new review on To review/);
 assert.match(text(context.proposedReview(review)),/Close this dialog to accept the recommendation/);
 
 context.recordAssistanceDialog=(_,reviewed)=>reviewed({...record});

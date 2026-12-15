@@ -136,6 +136,9 @@ article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: sta
 .candidate-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--muted); font-size: 0.86rem; }
 #candidate-claim { max-width: 60ch; font-size: 1.25rem; line-height: 1.4; text-wrap: pretty; }
 .claim-text { display: grid; gap: 6px; }
+.source-task { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.resume-chat { padding: 2px 8px; font-size: 0.82rem; }
+[data-sessions]:not([hidden]) + .resume-chat { display: none; }
 .candidate-text { white-space: pre-wrap; }
 .decision, .verification-fields { display: grid; gap: 12px; min-width: 0; }
 .decision:not(:has(> :not([hidden]):not(:empty))) { display: none; }

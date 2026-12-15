@@ -68,6 +68,11 @@ TASK_OWNED_TABLES = (
 )
 
 
+class TaskChat(TypedDict):
+    agent: str
+    session: str
+
+
 class TaskDeletionPreview(TypedDict):
     task: str
     title: str
@@ -168,6 +173,23 @@ class TaskStore(CatalogStore):
         return json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
+
+    def task_chat(self, task: str) -> TaskChat | None:
+        """Return the latest chat of a task, or None.
+
+        An older row has no agent. The folder of its transcript names the agent.
+        """
+        row = self.db.execute(
+            """SELECT session,coalesce(agent,
+            CASE WHEN transcript LIKE '%/.claude/%' THEN 'claude'
+            WHEN transcript LIKE '%/.codex/%' THEN 'codex' END) AS agent
+            FROM host_turns WHERE task=? AND session IS NOT NULL
+            ORDER BY rowid DESC LIMIT 1""",
+            (task,),
+        ).fetchone()
+        if row is None or row["agent"] is None:
+            return None
+        return TaskChat(agent=row["agent"], session=row["session"])
 
     def task_title(self, task: str) -> str | None:
         """Return the summary title, or the start of the first query of a task."""

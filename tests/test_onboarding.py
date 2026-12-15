@@ -39,20 +39,19 @@ class OnboardingTests(unittest.TestCase):
         )
 
     def cli(self, *args: str, answers: str = "", code: int = 0) -> str:
-        run = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                *args,
-            ],
-            cwd=self.base if args[0] == "demo" else self.project,
-            env=self.env,
-            input=answers,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        # macOS can shrink pipes to 512 bytes. A file cannot block long answers.
+        with tempfile.TemporaryFile("w+") as stdin:
+            stdin.write(answers)
+            stdin.seek(0)
+            run = subprocess.run(
+                [sys.executable, "-m", "mem_construct.cli", *args],
+                cwd=self.base if args[0] == "demo" else self.project,
+                env=self.env,
+                stdin=stdin,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
         self.assertEqual(run.returncode, code, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         return run.stdout

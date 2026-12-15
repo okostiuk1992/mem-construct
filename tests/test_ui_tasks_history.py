@@ -852,7 +852,7 @@ await new Promise(resolve=>setImmediate(resolve));
 const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim().replace(/\s+/g," ")===label);
 findButton("Proposed memories (2)").attrs.onclick();
 await new Promise(resolve=>setImmediate(resolve));
-await findButton("Ask Codex").attrs.onclick();
+await findButton("Get a second opinion from Codex").attrs.onclick();
 assert.match(text(task),/Improved claim\.\s+Full text/);
 const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
 const proofInput=nodes(proof).find(n=>n.tag==="input");

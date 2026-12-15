@@ -243,7 +243,7 @@ The judge agent reads the task summary, commits, and transcript excerpts. Your p
 
 To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. Your Claude provider then receives the excerpt. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
 
-Select **Ask Codex** or **Ask Claude** to assess a candidate or active memory.
+Select **Get a second opinion** to ask Codex or Claude about a candidate or active memory.
 The judge can recommend acceptance, request verification or recommend rejection. A recommendation alone never activates a memory.
 Review the exact request before sending it. It can contain transcript excerpts, related claims, checks and evidence.
 You can include your local note or excerpts from the latest local commit.
@@ -341,7 +341,7 @@ Use `--rationale` for a reason that the evidence supports.
 The MCP tool `submit` accepts `applies_when`, `exceptions`, and `rationale`.
 Reviewers see the complete claim. The rationale stays with the evidence for inspection.
 If the task has no domain, MemConstruct checks the claim and then the example for catalog terms.
-An explicit scope takes priority. For existing unclassified memories, review suggestions under **Edit domains**.
+An explicit scope takes priority. For existing unclassified memories, select **Edit** to review the suggested domains.
 
 Review compares each candidate with active memories. Similar wording can indicate a duplicate, a conflict, or a complementary rule.
 Compare conditions and examples before accepting a candidate. MemConstruct never merges these suggestions automatically.
@@ -350,7 +350,7 @@ The **No saved check** filter lists active memories without a reusable verificat
 
 ### Notes for agents
 
-To add a note, expand **Domains, source lines and note** during review, or **More** in the active memory details. Then select **Add note for agents**.
+To add a note, select **Edit** on a candidate or an active memory. For a candidate, expand **Advanced**.
 Enter up to 240 characters. Save an empty note to remove it.
 A note belongs to one local memory. Team exports exclude notes. A replacement has its own note.
 Agents can receive notes during recall and inspection. Omit secrets.
@@ -411,7 +411,7 @@ Each store records its repository in the file `project.json` when a task starts 
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
 
-The UI does not run checks. It shows a `memc check` or `memc recheck` command that you copy and run in a terminal in the project. The command runs with your permissions, so read it first.
+The UI does not run checks. For an active memory, it shows a `memc check` or `memc recheck` command that you copy and run in a terminal in the project. The command runs with your permissions, so read it first.
 
 The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
 

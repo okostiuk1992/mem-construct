@@ -166,8 +166,6 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .terminal-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .terminal-command .command { min-width: 0; overflow-wrap: anywhere; }
 .terminal-command p { flex-basis: 100%; max-width: 74ch; margin: 0; }
-.recall-note { display: grid; justify-items: start; gap: 6px; min-width: 0; }
-.recall-note p { max-width: 70ch; overflow-wrap: anywhere; }
 .memory-comparison { display: grid; gap: 14px; margin-block-start: 12px; }
 .memory-comparison mark { color: var(--ink); background: var(--ours-soft); text-decoration: underline var(--ours); text-underline-offset: 3px; }
 .memory-comparison p { margin-block-start: 6px; white-space: pre-wrap; }
@@ -220,8 +218,7 @@ label.check-option input { accent-color: var(--ours); margin: 0.2em 0 0; flex: n
 .domain-picker input { accent-color: var(--ours); margin: 0.2em 0 0; flex: none; }
 .domain-picker code { color: var(--muted); font-size: 0.78em; font-weight: 400; }
 .domain-picker label:has(:checked) { font-weight: 600; }
-.domain-cell, .domain-editor[open] { display: grid; gap: 8px; }
-.domain-editor > summary { font-size: 0.9rem; color: var(--ours); justify-self: start; }
+.domain-cell { display: grid; gap: 8px; }
 .card-body { display: grid; gap: 4px; }
 details > summary { cursor: pointer; font-weight: 500; }
 

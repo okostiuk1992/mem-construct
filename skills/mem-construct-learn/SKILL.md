@@ -63,7 +63,7 @@ A candidate stays outside recall until a verifier or the user confirms it.
 Keep manual verification instructions in the evidence. Never pass them as an executable check.
 Leave verification to the reviewer. The user can inspect the proposed command in `memc review` before running it.
 
-For optional assistance in 0.5.0 and later, guide the reviewer to **Ask Codex** or **Ask Claude**.
+For optional assistance in 0.5.0 and later, guide the reviewer to **Get a second opinion** in the UI. Older versions show **Ask Codex** or **Ask Claude**.
 Ask the reviewer to check the exact request for sensitive information before selecting **Send request**. Repository excerpts and local notes are optional.
 A generated test runs with user permissions. Execution, committing and pushing each require a separate decision.
 A passing generated test supplies evidence. The reviewer must still verify the candidate.

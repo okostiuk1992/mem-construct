@@ -123,7 +123,8 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - Use **Review queue** to verify, reject, or skip a candidate. **To review** opens the same queue.
 - On **Memories**, select a row to inspect the evidence or change the memory.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
-  **More** contains the domains, source lines, note, and new verification of a memory without a warning.
+  **Edit** changes its domains, source lines, and note. **More** contains the second opinion and the technical details.
+  **Verify again** appears only after a failed check or a removed source line. Use `memc verify ID` at other times.
   Use `memc pin ID` to pin a memory.
 - To return to the chat that submitted a memory, use the link beside its source task.
   For a chat that Agent Sessions does not show, select **Resume Claude chat** or **Resume Codex chat**.
@@ -142,7 +143,7 @@ Select active memories and choose **Export selected** to review them in **Team s
 The review card shows the claim, its example, and its evidence first. The first sentence of the claim is the title.
 Select **Approve** to make the memory active. MemConstruct saves the submitted evidence as the proof.
 To save your own proof, or to check the claim, expand **Not sure? Check the claim first**.
-The section contains the suggested check, **Ask Codex** or **Ask Claude**, **Copy task for agent**, and the proof field.
+The section contains **Check with agent**, **Get a second opinion**, the source lines, and the proof field.
 **Approve** needs your own proof when the card shows one of these warnings:
 
 - A commit removed a source line of the claim.
@@ -159,7 +160,7 @@ You can also restore the candidate from **Archived**.
 
 ### Ask Codex or Claude to review a memory
 
-Select **Ask Codex** or **Ask Claude** on a candidate or active memory. The judge setting selects the provider.
+Select **Get a second opinion** on a candidate. On an active memory, the button is under **More**. The judge setting selects Codex or Claude.
 
 One request reviews the claim, compares related memories, suggests verification steps and proposes edits.
 Add context if necessary. Select **Include my note** only if you want to send the local note with this request.
@@ -185,7 +186,7 @@ Select **Ask again** to change the context. The dialog keeps the previous assess
 
 ### Give the test to your coding agent
 
-Select **Copy task for agent** on a candidate, or in a review that says **Needs verification**.
+Select **Check with agent** on a candidate, or in a review that says **Needs verification**.
 The task contains the claim, the example, the submitted evidence, the suggested check and the latest review. It does not contain your local note.
 Paste it into Codex or Claude Code in the project. The agent can read all the code, run the test and correct it.
 The task tells the agent not to confirm the memory. The agent returns a `memc check` command with the test.
@@ -193,7 +194,9 @@ Review the test. Then run the command in the project. If the test passes, a cand
 
 ### Review memory changes
 
-Select **Edit** on a candidate to change its claim, evidence, example, or check yourself. This action sends no request to a provider.
+Select **Edit** on a candidate to change its claim, evidence, example, and domains. Expand **Advanced** to change its check, source lines, and note.
+On an active memory, **Edit** changes only the domains, source lines, and note. The verified content stays unchanged.
+Saving sends no request to a provider. The form saves each changed part separately. If one part fails, the form names it and keeps your text.
 After you save the changes, the memory remains a candidate. Earlier recommendations become stale. Verify the new claim before you approve it.
 
 Select **Improve memory** to compare and edit proposed changes when available.
@@ -244,11 +247,12 @@ A previous success does not establish that the check passes now.
 Details show the actual verification proof and the recorded successful command and revision.
 
 The UI does not run checks. Your terminal has the tools and the settings that a check needs.
-A candidate or active record with a suggested check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command.
+An active record with a suggested check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command.
+For a candidate, **Check with agent** copies a task that contains the suggested check.
 Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
 When `memc check` passes, a candidate becomes active. An active record keeps its proof, and the store saves the command.
 `memc recheck` records the result without changing the verification state.
-After you copy a `memc check` command or a task and run its check, select **Reload memory** to see the result. The page does not update by itself while it holds your text.
+After you copy a task from the review card and run its check, select **Reload memory** to see the result. The page does not update by itself while it holds your text.
 
 A store from an earlier version shows its digest in place of the repository name. The next task in that repository, or `memc install`, records the name and the path. The server listens on `127.0.0.1` only. Its address contains a token for the session, so keep the address private. The [README](../README.md#web-ui) gives the details.
 
@@ -481,7 +485,7 @@ flowchart LR
 
 A memory can name up to five source lines that its claim depends on, such as `"run_at": "document_idle",` in `extension/manifest.json`.
 Agents supply them with the `source_lines` argument of `submit`. The CLI accepts `memc submit --line PATH TEXT`.
-To add lines to an existing memory, expand **Domains, source lines and note** on a candidate, or **More** on an active memory. Select **Add source lines**, or run `memc source-lines ID --line PATH TEXT`.
+To add lines to an existing memory, select **Edit** in the UI, or run `memc source-lines ID --line PATH TEXT`.
 The new lines replace the stored lines. The claim and its verification stay unchanged.
 Copy the whole line. Indentation is not significant.
 MemConstruct refuses a line that no worktree of the repository contains, and a file that Git ignores.
@@ -642,7 +646,7 @@ Select **Proposed memories** to open the first pending memory. Select another me
 The page shows similar active memories. Similar wording does not prove a duplicate.
 Use **Compare memories** to inspect the conditions and exceptions. Read **Evidence** on the card.
 Select **Approve** to save the submitted evidence as the proof, or enter your own proof first. Use **Skip** to leave a candidate pending.
-Select **Copy task for agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
+Select **Check with agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
 The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.

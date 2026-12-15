@@ -373,7 +373,7 @@ function newDomainEditor(item, picker, actions, onCreate) {
     picker.addDomain(entry);
     onCreate?.();
     clearDraft();
-    status.textContent = "Domain created. Save domains to assign it.";
+    status.textContent = "Domain created. Save to assign it.";
   });
   const node = h("details", { class: "section-disclosure" },
     h("summary", {}, "Add to the project catalog"),
@@ -389,7 +389,7 @@ function newDomainEditor(item, picker, actions, onCreate) {
     showUncreatedDraft() {
       if (!fields.some(input => input.value.trim())) { return false; }
       node.open = true;
-      status.textContent = "Select Create domain first. Then use Save domains to assign it. Select Clear draft to discard it.";
+      status.textContent = "Select Create domain first. Then use Save to assign it. Select Clear draft to discard it.";
       return true;
     },
   };
@@ -1684,7 +1684,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     button.onclick = () => { if (!busy && originalProject()) { return work(); } };
     return button;
   };
-  const copyTask = (result) => action("Copy task for agent", async () => {
+  const copyTask = (result) => action("Check with agent", async () => {
     try {
       await navigator.clipboard.writeText(agentTask(record, result));
       options.copied?.();
@@ -1764,7 +1764,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     actions.replaceChildren(...buttons);
     const sections = [assessmentSummary(result), changes || h("p", { class: "muted" }, "No changes proposed.")];
     if (result.review.needs_verification) {
-      sections.push(h("p", { class: "muted" }, "Copy task for agent copies the claim and this review for your coding agent in this project. The agent can read the code and run the test. You confirm the memory."));
+      sections.push(h("p", { class: "muted" }, "Check with agent copies the claim and this review for your coding agent in this project. The agent can read the code and run the test. You confirm the memory."));
       if (!result.includedRepository) {
         sections.push(h("p", { class: "muted" }, "Or select Verify against repository to search the latest commit for existing coverage."));
       }
@@ -1820,60 +1820,108 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
 }
 
 // The button opens the fields of a candidate. The user changes them without a judge request.
-function editCandidateButton(record, reload) {
-  return h("button", { type: "button", onclick: () => candidateEditDialog(record, reload) }, "Edit");
+function editButton(record, reload) {
+  return h("button", { type: "button", onclick: () => memoryEditDialog(record, reload) }, "Edit");
 }
 
-function candidateEditDialog(record, reload) {
+// One form edits a memory. The content of an active memory is verified, so only a candidate shows it here.
+function memoryEditDialog(record, reload) {
   const digest = state.digest;
+  const candidate = record.status === "candidate";
   // A restored candidate keeps its verified example and its saved check. They are newer than the proposed ones.
-  const check = record.saved_check || record.proposed_check;
-  const fields = {
-    text: textField("Claim", record.text, { multiline: true, rows: 5 }),
-    evidence: textField("Evidence", record.evidence, { multiline: true, rows: 5 }),
-    example: textField(record.kind === "rule" ? "Example" : "Example (optional)",
-      record.example || record.proposed_example, { multiline: true, rows: 3 }),
-    check: textField("Check (optional)", check ? JSON.stringify(check) : "", { multiline: true, rows: 2 }),
-  };
-  const inputs = Object.values(fields).map(field => field.input);
-  const values = () => inputs.map(input => input.value.trim());
-  const original = values();
+  const savedCheck = record.saved_check || record.proposed_check;
+  const savedLines = (record.source_lines || []).map(({ path, line }) => ({ path, line }));
+  const text = textField("Claim", record.text, { multiline: true, rows: 5 });
+  const evidence = textField("Evidence", record.evidence, { multiline: true, rows: 5 });
+  const example = textField(record.kind === "rule" ? "Example" : "Example (optional)",
+    record.example || record.proposed_example, { multiline: true, rows: 3 });
+  const check = textField("Check (optional)", savedCheck ? JSON.stringify(savedCheck) : "", { multiline: true, rows: 2 });
+  const lines = textField("Source lines (optional)", savedLines.map(item => `${item.path}: ${item.line}`).join("\n"), { multiline: true, rows: 3 });
+  const note = textField("Note for agents (optional)", record.user_note || "", { multiline: true, rows: 2 });
+  note.input.maxLength = 240;
+  const picker = domainPicker(domains(record));
+  const suggested = record.suggested_domains || [];
   const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
   const save = h("button", { type: "button", class: "primary" }, "Save changes");
+  const newDomain = newDomainEditor({ record: record.id }, picker, [save, cancel]);
+  const inputs = [text, evidence, example, check, lines, note].map(field => field.input);
+
+  let version = record.record_version;
   let outdated = false;
+  const post = async (path, body) => {
+    const saved = await projectApi(`records/${record.id}/${path}`, { body: { ...body, record_version: version } }, digest);
+    version = saved.record_version || version;
+  };
+  const content = () => [text, evidence, example, check].map(field => field.input.value.trim());
+  // Each part has its own request. A part that was saved is not sent again after a failure.
+  const parts = [
+    { name: "domains", read: () => picker.values().sort(), send: scopes => post("scope", { scopes, expect: record.status }) },
+    candidate ? { name: "content", read: content, check: values => checkArguments(values[3]), send: values => post("edit",
+      { text: values[0], evidence: values[1], example: values[2] || null, check: checkArguments(values[3]) }) } : null,
+    { name: "note", read: () => note.input.value.trim(), send: value => post("note", { note: value, previous: record.user_note || "" }) },
+    { name: "source lines", read: () => lines.input.value.trim(), check: parsedSourceLines,
+      send: value => post("source-lines", { lines: parsedSourceLines(value), previous: savedLines }) },
+  ].filter(Boolean);
+  const snapshot = part => JSON.stringify(part.read());
+  for (const part of parts) { part.saved = snapshot(part); }
+
+  const more = [
+    candidate ? [check.label, h("small", { class: "muted" }, CHECK_FORMAT_HINT)] : null,
+    lines.label, h("small", { class: "muted" }, "Enter up to 5 whole lines that the claim depends on, as PATH: TEXT. MemConstruct flags the memory when a commit removes one."),
+    note.label, h("small", { class: "muted" }, "Agents read this note with the memory. It stays out of verification and team exports. Omit secrets."),
+    newDomain.node,
+  ];
   const closed = () => {
     dialog.remove();
     if (outdated && digest === state.digest) { reload(); }
   };
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "edit-title", onclose: closed },
     h("div", { class: "dialog-body" }, h("h2", { id: "edit-title" }, `Edit memory #${record.id}`),
-      h("p", { class: "muted" }, "The memory stays a candidate, and no check runs. Saving clears the verification fields that you entered and makes earlier reviews out of date."),
-      fields.text.label, fields.evidence.label, fields.example.label, fields.check.label,
-      h("small", { class: "muted" }, CHECK_FORMAT_HINT),
+      candidate ? [text.label, evidence.label, example.label]
+        : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. To propose a new version, select Get a second opinion under More."),
+      h("div", {}, h("strong", {}, "Domains"),
+        suggested.length ? h("button", { type: "button", class: "quiet", onclick: () => {
+          for (const domain of state.catalog.domains) { if (suggested.includes(domain.id)) { picker.addDomain(domain); } }
+        } }, `Use suggested: ${suggested.map(domainName).join(", ")}`) : null,
+        picker.node),
+      candidate ? h("details", { class: "section-disclosure", open: Boolean(record.source_removed) }, h("summary", {}, "Advanced"),
+        h("div", { class: "disclosure-body" }, more)) : more,
       status, h("div", { class: "actions" }, cancel, save)));
-  const lock = value => { for (const control of [save, cancel, ...inputs]) { control.disabled = value; } };
   dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
-  save.onclick = async () => {
-    const [text, evidence, example, command] = values();
-    lock(true);
+
+  save.onclick = () => newDomain.lock(async () => {
+    if (newDomain.showUncreatedDraft()) { return; }
+    for (const input of inputs) { input.disabled = true; }
+    const done = [];
+    let current = null;
     try {
-      if (values().every((value, index) => value === original[index])) { throw new Error("Change at least one field."); }
-      await projectApi(`records/${record.id}/edit`, {
-        body: { text, evidence, example: example || null, check: checkArguments(command), record_version: record.record_version },
-      }, digest);
-      outdated = true;
+      const changed = parts.filter(part => snapshot(part) !== part.saved);
+      if (!changed.length) { throw new Error("Change at least one field."); }
+      // Refuse invalid text before the first request.
+      for (const part of changed) { part.check?.(part.read()); }
+      for (current of changed) {
+        await current.send(current.read());
+        outdated = true;
+        current.saved = snapshot(current);
+        done.push(current.name);
+      }
       dialog.close();
-      say(`Memory #${record.id} was updated. It remains a candidate.`);
+      say(`Memory #${record.id} was updated.${candidate ? " It remains a candidate." : ""}`);
     } catch (error) {
-      // The card behind the dialog shows the old content, so closing the dialog reloads it.
+      // The page behind the dialog shows the old content, so closing the dialog reloads it.
       outdated ||= error.code === "record_changed";
-      status.textContent = error.message;
-    } finally { lock(false); }
-  };
+      status.textContent = done.length ? `Saved: ${done.join(", ")}. Not saved: ${current.name}. ${error.message}` : error.message;
+    } finally {
+      for (const input of inputs) { input.disabled = false; }
+    }
+  });
   document.body.append(dialog);
   dialog.showModal();
-  fields.text.input.focus();
+  if (candidate) { text.input.focus(); }
+  loadCatalog(true).then(catalog => {
+    if (digest === state.digest && dialog.isConnected) { for (const domain of catalog.domains) { picker.includeDomain(domain); } }
+  }).catch(error => { status.textContent = error.message; });
 }
 
 function reviewOwnsFocus(container) {
@@ -1901,18 +1949,25 @@ function comparedClaim(text, other) {
 const SOURCE_STATES = { absent: "Not in the current commit", unknown: "Git cannot compare this line" };
 
 // Show the lines that the claim depends on. Only the user decides if the claim is still correct.
-function sourceLines(record, reload) {
+function sourceLines(record) {
   const lines = record.source_lines || [];
-  const removed = lines.filter(item => item.state === "removed");
+  if (!lines.length) { return null; }
   return h("div", { class: "source-lines" },
-    removed.length ? h("p", { class: "callout" }, h("strong", {}, "Source changed. "),
-      "A commit removed a line that this claim depends on. Verify the claim again. Then update the claim or its source lines.") : null,
-    lines.length ? h("strong", {}, "Source lines") : null,
-    lines.length ? h("ul", {}, lines.map(item => h("li", {}, h("code", {}, item.path), " ", h("code", { class: "source-line" }, item.line), " ",
+    record.source_removed ? h("p", { class: "callout" }, h("strong", {}, "Source changed. "),
+      "A commit removed a line that this claim depends on. Verify the claim again. Then select Edit to update its source lines.") : null,
+    h("strong", {}, "Source lines"),
+    h("ul", {}, lines.map(item => h("li", {}, h("code", {}, item.path), " ", h("code", { class: "source-line" }, item.line), " ",
       item.state === "removed" ? tag("Removed in " + item.commit.slice(0, 10), "forgotten")
-        : SOURCE_STATES[item.state] ? tag(SOURCE_STATES[item.state]) : null))) : null,
-    h("button", { type: "button", class: "quiet", onclick: () => sourceLinesDialog(record, reload) },
-      lines.length ? "Edit source lines" : "Add source lines"));
+        : SOURCE_STATES[item.state] ? tag(SOURCE_STATES[item.state]) : null))));
+}
+
+// A domain problem changes which prompts recall the memory, so the user must see it.
+function domainNotice(record) {
+  const suggested = record.suggested_domains || [];
+  if (!isCurrentRecord(record) || (!suggested.length && !record.missing_domains?.length)) { return null; }
+  return h("p", { class: "callout" }, h("strong", {}, "Check the domains. "),
+    suggested.length ? `Suggested: ${suggested.map(domainName).join(", ")}. ` : `Removed from the catalog: ${record.missing_domains.join(", ")}. `,
+    "Select Edit to change them.");
 }
 
 function parsedSourceLines(text) {
@@ -1921,91 +1976,6 @@ function parsedSourceLines(text) {
     if (at < 1) { throw new Error("Enter each source line as PATH: TEXT."); }
     return { path: row.slice(0, at).trim(), line: row.slice(at + 2).trim() };
   });
-}
-
-function sourceLinesDialog(record, reload) {
-  const digest = state.digest;
-  const previous = (record.source_lines || []).map(({ path, line }) => ({ path, line }));
-  const field = textField("Source lines", previous.map(item => `${item.path}: ${item.line}`).join("\n"), { multiline: true, rows: 5 });
-  const status = h("p", { role: "alert" });
-  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
-  const save = h("button", { type: "button", class: "primary" }, "Save source lines");
-  let outdated = false;
-  const closed = () => {
-    dialog.remove();
-    if (outdated && digest === state.digest) { reload(); }
-  };
-  const lock = value => { for (const control of [save, cancel, field.input]) { control.disabled = value; } };
-  const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "source-lines-title", onclose: closed },
-    h("div", { class: "dialog-body" }, h("h2", { id: "source-lines-title" }, `Source lines of memory #${record.id}`),
-      h("p", { class: "muted" }, "Copy up to 5 whole lines that the claim depends on. MemConstruct flags the memory when a commit removes one. The claim and its verification stay unchanged."),
-      field.label, h("small", { class: "muted" }, "Enter one line for each row as PATH: TEXT. Use paths from the repository root. Leave the field empty to remove all lines."),
-      status, h("div", { class: "actions" }, cancel, save)));
-  dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
-  save.onclick = async () => {
-    lock(true);
-    try {
-      await projectApi(`records/${record.id}/source-lines`, { body: { lines: parsedSourceLines(field.input.value), previous } }, digest);
-      outdated = true;
-      dialog.close();
-      say(`The source lines of memory #${record.id} were saved.`);
-    } catch (error) {
-      outdated ||= error.code === "record_changed";
-      status.textContent = error.message;
-    } finally { lock(false); }
-  };
-  document.body.append(dialog);
-  dialog.showModal();
-  field.input.focus();
-}
-
-function recallNote(record) {
-  const digest = state.digest;
-  const line = h("div", { class: "recall-note" });
-  const paint = () => line.replaceChildren(
-    h("button", { type: "button", class: "quiet", onclick: edit },
-      record.user_note ? "Edit note for agents" : "Add note for agents"),
-    record.user_note ? h("p", { class: "candidate-text" }, record.user_note) : "");
-  function edit() {
-    const previous = record.user_note || "";
-    const field = textField("Note for agents (optional)", previous, { multiline: true, rows: 3 });
-    field.input.maxLength = 240;
-    const hint = h("p", { class: "muted" });
-    const count = () => { hint.textContent = field.input.value.length + " / " + field.input.maxLength; };
-    field.input.oninput = count;
-    count();
-    const status = h("p", { role: "alert" });
-    const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
-    const save = h("button", { type: "button", class: "primary" }, "Save note");
-    const dialog = h("dialog", { "aria-labelledby": "note-title", onclose: () => dialog.remove() },
-      h("div", { class: "dialog-body" }, h("h2", { id: "note-title" }, "Memory #" + record.id),
-        h("p", {}, "Agents can read this note when they recall the active memory. It stays out of verification and team exports."),
-        field.label, hint, h("p", { class: "muted" }, "Leave the field empty to remove the note. Omit secrets."),
-        status, h("div", { class: "actions" }, cancel, save)));
-    dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
-    save.onclick = async () => {
-      save.disabled = cancel.disabled = field.input.disabled = true;
-      try {
-        const updated = await projectApi("records/" + record.id + "/note", {
-          body: { note: field.input.value, previous, record_version: record.record_version },
-        }, digest);
-        record.user_note = updated.user_note;
-        dialog.close();
-        paint();
-        line.firstElementChild?.focus();
-        say(record.user_note ? "Note saved." : "Note removed.");
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        save.disabled = cancel.disabled = field.input.disabled = false;
-      }
-    };
-    document.body.append(dialog);
-    dialog.showModal();
-    field.input.focus();
-  }
-  paint();
-  return line;
 }
 
 function relatedClaims(record) {
@@ -2071,59 +2041,33 @@ function reloadButton(reload) {
 }
 
 // The page runs no check. The terminal of the user has the tools and the settings that the check needs.
-function suggestedCheck(record, example, update) {
-  const code = h("code", { class: "command" });
-  const paint = () => { code.textContent = checkCommand(record, record.proposed_check, example.value.trim()); };
-  example.addEventListener("input", paint);
-  paint();
-  return h("div", { class: "terminal-command" }, code,
-    h("button", { type: "button", class: "quiet", onclick: (event) => act(event.currentTarget, async () => {
-      if (record.kind === "rule" && record.status === "candidate" && !example.value.trim()) {
-        revealField(example);
-        throw new Error("Enter an example before you copy the command.");
-      }
-      await navigator.clipboard.writeText(code.textContent);
-      update.hidden = false;
-      say("Copied to the clipboard.");
-    }) }, "Copy command"),
-    h("p", { class: "muted" }, "Make sure that the command tests this claim. Then run it in a terminal in this project. "
-      + (record.status === "candidate" ? "If it passes, the memory becomes active." : "If it passes, the store keeps the check.")));
+function terminalCommand(command) {
+  return h("div", { class: "terminal-command" }, h("code", { class: "command" }, command), copyButton("command", command));
 }
 
 function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => render("#candidate-claim"), inline = false) {
   const digest = state.digest;
   const rule = record.kind === "rule";
-  const example = textField(rule ? "Example (required)" : "Example", record.proposed_example || "", { multiline: true, rows: 4 });
-  example.input.required = rule;
-  example.input.setSelectionRange(0, 0);
+  const example = record.proposed_example || record.example || null;
   const proof = textField("What did you verify?", "", { multiline: true, rows: 2 });
   const draftKey = [digest, record.id, record.record_version].join("/");
   const draft = verificationDrafts.get(draftKey);
-  if (draft) {
-    proof.input.value = draft.proof;
-    example.input.value = draft.example;
-  }
-  const saveDraft = () => verificationDrafts.set(draftKey, { proof: proof.input.value, example: example.input.value });
+  if (draft) { proof.input.value = draft; }
   proof.input.setAttribute("data-proof", "");
-  proof.input.addEventListener("input", saveDraft);
-  example.input.addEventListener("input", saveDraft);
+  proof.input.addEventListener("input", () => verificationDrafts.set(draftKey, proof.input.value));
   const resolved = updated => { verificationDrafts.delete(draftKey); resolveCandidate(updated); };
-  const exampleValue = () => example.input.value.trim();
-  const needExample = (message) => {
-    if (!rule || exampleValue()) { return; }
-    revealField(example.input);
-    throw new Error(message);
-  };
-
   const finish = (message) => {
     say(message);
     return refresh();
   };
 
   const verifyWith = async (proofBody) => {
-    needExample("Enter a concrete input and its expected result.");
+    if (rule && !example) {
+      memoryEditDialog(record, refresh);
+      throw new Error("This rule needs an example. Add a concrete input and its expected result.");
+    }
     const updated = await projectApi(`records/${record.id}/verify`, {
-      body: { ...proofBody, example: exampleValue() || null, expect: "candidate", record_version: record.record_version },
+      body: { ...proofBody, example, expect: "candidate", record_version: record.record_version },
     }, digest);
     resolved(updated);
     return finish(`Memory #${record.id} is active.`);
@@ -2149,8 +2093,6 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       }
     }),
   }, ACCEPT_LABEL);
-  const { node: domainEditor, save: saveDomains } = recordDomainsEditor(record,
-    () => finish("Domains saved. The verification fields were reset."), "candidate");
   const reject = h("button", {
     type: "button", "data-reject": "",
     class: "danger", title: "Alt+R moves the focus here",
@@ -2180,32 +2122,31 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
 
   const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
   const ask = h("button", {
-    type: "button",
+    type: "button", class: "quiet",
     onclick: () => recordAssistanceDialog(record, (changed) =>
       refreshReviewedCandidate(record, changed, notes, inline ? refresh : render, acceptRecommendation),
       { reload: inline ? refresh : render, acceptRecommendation, reject, copied: () => { update.hidden = false; } }),
-  }, `Ask ${state.judge}`);
+  }, `Get a second opinion from ${state.judge}`);
   const update = reloadButton(refresh);
   const copyTask = h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
-    await navigator.clipboard.writeText(agentTask({ ...record, proposed_example: exampleValue() || record.proposed_example }));
+    await navigator.clipboard.writeText(agentTask(record));
     update.hidden = false;
     say("Task copied. Paste it into your coding agent in this project.");
-  }) }, "Copy task for agent");
+  }) }, "Check with agent");
   const { lead, details } = claimParts(record.text);
-  // Approve needs no text in these fields, so they open only when the user must enter something.
+  const lines = sourceLines(record);
+  // Approve needs no text here, so the section opens only when the user must enter something.
   const checks = h("details", { class: "section-disclosure",
-    open: Boolean(record.approval_needs_proof) || (rule && !exampleValue()) || Boolean(proof.input.value) },
+    open: Boolean(record.approval_needs_proof) || Boolean(proof.input.value) },
     h("summary", {}, "Not sure? Check the claim first"),
     h("div", { class: "disclosure-body verification-fields" },
-      h("div", { class: "actions" }, ask, copyTask),
-      hasSuggestedCommand(record) ? h("div", { class: "review-example" }, h("strong", {}, "Suggested check"),
-        suggestedCheck(record, example.input, update)) : null,
+      h("div", { class: "actions" }, copyTask, ask),
+      h("p", { class: "muted" }, "Check with agent copies a task for your coding agent. The agent finds or runs a test and reports the result."),
       record.manual_check ? h("div", { class: "review-example" }, h("strong", {}, "Manual verification"),
         h("p", { class: "candidate-text" }, inlineCode(record.manual_check))) : null,
       proof.label,
       h("p", { class: "muted" }, "Your text replaces the submitted evidence as the proof. Cite the file, the test result or the user confirmation."),
-      record.proposed_example ? null : example.label));
-  const lines = sourceLines(record, refresh);
+      record.source_removed ? null : lines));
   return h("article", { class: inline ? "candidate inline-candidate" : "card candidate" },
     h("div", { class: "candidate-content" },
       h("div", { class: "candidate-meta" }, tag(record.kind), h("span", {}, `Memory #${record.id}`), domainTags(record),
@@ -2214,19 +2155,18 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       details,
       record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
       record.source_removed ? lines : null,
+      domainNotice(record),
       comparisons(record, true),
       record.revision_of ? revisionComparison(record) : null,
-      record.proposed_example ? h("div", { class: "review-example" }, h("strong", {}, "Example"),
-        h("p", { class: "candidate-text" }, inlineCode(record.proposed_example))) : null,
+      example ? h("div", { class: "review-example" }, h("strong", {}, "Example"),
+        h("p", { class: "candidate-text" }, inlineCode(example))) : null,
       record.evidence ? h("div", { class: "review-example" }, h("strong", {}, "Evidence"),
-        h("p", { class: "candidate-text" }, inlineCode(record.evidence))) : null),
+        h("p", { class: "candidate-text" }, inlineCode(record.evidence))) : null,
+      record.user_note ? h("div", { class: "review-example" }, h("strong", {}, "Note for agents"),
+        h("p", { class: "candidate-text" }, record.user_note)) : null),
     h("div", { class: "decision" }, notes),
     checks,
-    // A domain problem changes which prompts recall the memory, so the user must see it.
-    h("details", { class: "section-disclosure", open: Boolean(record.suggested_domains?.length || recordDomainIssue(record)) },
-      h("summary", {}, "Domains, source lines and note"),
-      h("div", { class: "disclosure-body" }, domainEditor, record.source_removed ? null : lines, recallNote(record))),
-    h("div", { class: "actions review-actions" }, editCandidateButton(record, refresh), update, h("span", { class: "spacer" }), skip, reject, accept));
+    h("div", { class: "actions review-actions" }, editButton(record, refresh), update, h("span", { class: "spacer" }), skip, reject, accept));
 }
 
 // Record table.
@@ -2376,9 +2316,7 @@ async function recordsView(linkedRecord) {
   let records = null;
   // The records that you selected for a domain revalidation.
   const revalidate = new Set();
-  let loadedDomain = "";
   let loadNumber = 0;
-  let settledLoad = 0;
   async function loadTable() {
     const load = ++loadNumber;
     const params = new URLSearchParams({ visibility: "all" });
@@ -2391,7 +2329,6 @@ async function recordsView(linkedRecord) {
       fetched = await projectApi(`records?${params}`);
     } catch (error) {
       if (load === loadNumber) {
-        settledLoad = load;
         records = null;
         updateStatusOptions();
         table.replaceChildren(h("div", { class: "callout load-error" }, h("p", {}, error.message)));
@@ -2399,23 +2336,7 @@ async function recordsView(linkedRecord) {
       return;
     }
     if (load !== loadNumber) { return; }
-    settledLoad = load;
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
-    loadedDomain = params.get("domain") || "";
-    paint();
-  }
-
-  function onDomainsSaved(saved, previous) {
-    if (!section.isConnected) { return; }
-    const index = records?.indexOf(previous) ?? -1;
-    if (settledLoad !== loadNumber || index < 0) { return loadTable(); }
-    if (health) { return loadTable(); }
-    if (!loadedDomain || domains(saved).includes(loadedDomain)) {
-      records[index] = saved;
-    } else {
-      records.splice(index, 1);
-      if (state.openRecord === saved.id) { state.openRecord = null; }
-    }
     paint();
   }
 
@@ -2443,7 +2364,7 @@ async function recordsView(linkedRecord) {
     }
     if (state.recordTab === "archived") {
       issueFilter.hidden = true;
-      table.replaceChildren(recordTable(visible, loadTable, paintRows, onDomainsSaved));
+      table.replaceChildren(recordTable(visible, loadTable, paintRows));
       return;
     }
     const current = visible.filter(isCurrentRecord);
@@ -2463,7 +2384,7 @@ async function recordsView(linkedRecord) {
     }
     table.replaceChildren(
       toolbar,
-      recordTable(shown, loadTable, paintRows, onDomainsSaved, revalidate));
+      recordTable(shown, loadTable, paintRows, revalidate));
   }
 
   function domainIssues(current, count) {
@@ -2488,52 +2409,6 @@ async function recordsView(linkedRecord) {
     section.append(empty("This memory is no longer available."));
   }
   return section;
-}
-
-function refreshDomainsOnOpen(editor, picker) {
-  const digest = state.digest;
-  editor.addEventListener("toggle", async () => {
-    if (!editor.open) { return; }
-    try {
-      const catalog = await loadCatalog(true);
-      if (state.digest !== digest || !editor.isConnected) { return; }
-      for (const domain of catalog.domains) { picker.includeDomain(domain); }
-    } catch (error) {
-      if (editor.isConnected) { say(error.message, true); }
-    }
-  });
-}
-
-function recordDomainsEditor(record, onSaved, expect) {
-  const picker = domainPicker(domains(record));
-  const save = h("button", { type: "button" }, "Save domains");
-  const newDomain = newDomainEditor({ record: record.id }, picker, [save]);
-  save.onclick = () => newDomain.lock(() => act(save, async () => {
-    if (newDomain.showUncreatedDraft()) { return; }
-    const scopes = picker.values();
-    const previous = domains(record);
-    if (scopes.length === previous.length && scopes.every(id => previous.includes(id))) {
-      say("No domain changes to save.");
-      return;
-    }
-    const saved = await projectApi(`records/${record.id}/scope`, {
-      body: { scopes, expect, record_version: record.record_version },
-    });
-    return onSaved(saved);
-  }));
-  const suggestions = record.suggested_domains || [];
-  const select = suggestions.length ? h("button", { type: "button", class: "quiet", onclick: () => {
-    for (const id of suggestions) {
-      const domain = state.catalog.domains.find(item => item.id === id);
-      if (domain) { picker.addDomain(domain); }
-    }
-  } }, "Select suggested domains") : null;
-  const contents = [select, picker.node, h("div", { class: "actions" }, save), newDomain.node];
-  const editor = h("details", { class: expect ? "domain-editor" : "section-disclosure" },
-    h("summary", {}, "Edit domains", suggestions.length ? " · Suggested " + suggestions.map(domainName).join(", ") : ""),
-    expect ? contents : h("div", { class: "disclosure-body" }, contents));
-  refreshDomainsOnOpen(editor, picker);
-  return { node: editor, save };
 }
 
 function automatedCheckLabel(record) {
@@ -2574,7 +2449,7 @@ function recordDomainIssue(record) {
 }
 
 // With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
-function recordTable(records, reload, paint = reload, onDomainsSaved = reload, selection = null) {
+function recordTable(records, reload, paint = reload, selection = null) {
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
@@ -2618,7 +2493,7 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
         toggle();
         document.getElementById("record-toggle-" + record.id)?.focus();
       };
-      const detail = recordDetail(record, reload, onDomainsSaved);
+      const detail = recordDetail(record, reload);
       const actions = $(".inspector-actions", detail);
       inspector = h("aside", { class: "inspector", id: "record-detail-" + record.id, "aria-label": "Memory inspector" },
         resizeHandle("detailWidth", 470, 320, 800, "Inspector width", -1),
@@ -2647,11 +2522,6 @@ function memoryConnections(record, records) {
     h("ul", {}, related.map(other => h("li", {}, recordReference(other.id, other.text))))) : null;
 }
 
-function recheckCommand(record) {
-  const command = `memc recheck ${record.id}`;
-  return h("div", { class: "terminal-command" }, h("code", { class: "command" }, command), copyButton("command", command));
-}
-
 function verificationEvidence(record) {
   return h("section", { class: "card-body" }, h("h3", {}, "Verification evidence"), facts([
     record.status === "active" ? ["Health", healthTags(record)] : null,
@@ -2660,7 +2530,7 @@ function verificationEvidence(record) {
     record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
       h("p", { class: "muted" }, record.saved_check_revision
         ? `The successful check was recorded at revision ${record.saved_check_revision}.` : "The successful check has no recorded revision."),
-      record.status === "active" ? recheckCommand(record) : null,
+      record.status === "active" ? terminalCommand(`memc recheck ${record.id}`) : null,
       h("p", { class: "muted" }, "This records an earlier success. Run the command in a terminal in this project for a current result."))] : null,
   ]));
 }
@@ -2881,7 +2751,7 @@ async function deleteTasksDialog(ids, reload, trigger) {
   dialog.showModal();
 }
 
-function recordDetail(record, reload, onDomainsSaved) {
+function recordDetail(record, reload) {
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const button = (label, cls, work) => h("button", {
@@ -2889,14 +2759,7 @@ function recordDetail(record, reload, onDomainsSaved) {
   }, label);
   const active = record.status === "active";
   const flagged = Boolean(record.check_failed || record.source_removed);
-  const example = textField("Verified example", record.example || record.proposed_example, { multiline: true, rows: 2 });
-  const update = reloadButton(reload);
   const notes = h("div", { class: "review-notes card-body" }, recordReviewHistory(record));
-  const editDomains = recordDomainsEditor(record, saved => {
-    say(`The domains of memory #${saved.id} changed.`);
-    return onDomainsSaved(saved, record);
-  }).node;
-
   const actions = h("div", { class: "actions inspector-actions" });
   if (record.status === "candidate") {
     // The review card is the only place that approves a candidate.
@@ -2906,14 +2769,10 @@ function recordDetail(record, reload, onDomainsSaved) {
     }));
   }
   if (active) {
-    actions.append(update,
-      button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
-        updated => refreshReviewedCandidate(record, updated, notes, reload),
-        { reload, copied: () => { update.hidden = false; } })),
-      button("Archive", "", async () => {
-        await post("forget", { expect: record.status });
-        changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);
-      }));
+    actions.append(editButton(record, reload), button("Archive", "", async () => {
+      await post("forget", { expect: record.status });
+      changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);
+    }));
   }
   if (["forgotten", "superseded"].includes(record.status)) {
     const toReview = record.status === "superseded" || record.previous === "candidate";
@@ -2933,9 +2792,6 @@ function recordDetail(record, reload, onDomainsSaved) {
     }));
   }
 
-  const verify = active ? verifyAgain(record, example, flagged, post, changed) : null;
-  const lines = active ? sourceLines(record, reload) : null;
-  const domainIssue = Boolean(recordDomainIssue(record) || record.suggested_domains?.length);
   return h("div", { class: "detail-content" },
     facts([
       ["Claim", claimText(record.text)],
@@ -2946,22 +2802,22 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
       record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
       record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
-      hasSuggestedCommand(record) ? ["Suggested check", active ? suggestedCheck(record, example.input, update) : commandList(record.proposed_check)] : null,
+      hasSuggestedCommand(record) ? ["Suggested check", active ? terminalCommand(checkCommand(record, record.proposed_check)) : commandList(record.proposed_check)] : null,
+      record.user_note ? ["Note for agents", record.user_note] : null,
     ]),
-    flagged ? [lines, verify] : null,
-    domainIssue ? editDomains : null,
+    domainNotice(record),
+    sourceLines(record),
+    active && flagged ? verifyAgain(record, post, changed) : null,
     record.status === "candidate" ? null : verificationEvidence(record),
     active && !record.saved_check && !record.proposed_check
-      ? h("p", { class: "muted" }, "No saved check. Ask for an assessment to find a suitable test.") : null,
+      ? h("p", { class: "muted" }, "No saved check. Get a second opinion under More to find a suitable test.") : null,
     active ? relatedClaims(record) : comparisons(record),
     notes,
     actions,
     h("details", { class: "section-disclosure" }, h("summary", {}, "More"),
       h("div", { class: "disclosure-body" },
-        domainIssue ? null : editDomains,
-        flagged ? null : [lines, verify],
-        active || record.user_note ? recallNote(record) : null,
-        h("div", {}, button("Copy as Markdown", "", async () => {
+        h("div", { class: "actions" }, active ? button(`Get a second opinion from ${state.judge}`, "", () => recordAssistanceDialog(record,
+          updated => refreshReviewedCandidate(record, updated, notes, reload), { reload })) : null, button("Copy as Markdown", "", async () => {
           await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
           say("Memory copied.");
         })),
@@ -2978,37 +2834,20 @@ function recordDetail(record, reload, onDomainsSaved) {
   );
 }
 
-function verifyAgain(record, example, open, post, changed) {
+function verifyAgain(record, post, changed) {
   const draftKey = [state.digest, record.id, record.record_version].join("/");
-  const proof = textField("Proof: what you checked", "", { multiline: true, rows: 2 });
-  const replaces = textField("Replaces active memory ID (optional)", "", { type: "text", inputmode: "numeric" });
-  const draft = verificationDrafts.get(draftKey);
-  if (draft) {
-    proof.input.value = draft.proof;
-    example.input.value = draft.example;
-    replaces.input.value = draft.replaces || "";
-  }
-  const saveDraft = () => verificationDrafts.set(draftKey,
-    { proof: proof.input.value, example: example.input.value, replaces: replaces.input.value });
-  for (const field of [proof, example, replaces]) { field.input.addEventListener("input", saveDraft); }
-  return h("details", { class: "section-disclosure", open: open || Boolean(draft) }, h("summary", {}, "Verify again with proof"),
-    h("div", { class: "disclosure-body" }, proof.label, example.label, replaces.label,
-      h("div", { class: "actions" }, h("button", {
-        type: "button",
-        class: "primary",
-        onclick: (event) => act(event.currentTarget, async () => {
-          const old = replaces.input.value.trim();
-          if (old && !/^[1-9][0-9]*$/.test(old)) { throw new Error("Enter the number of the memory to replace."); }
-          await post("verify", {
-            proof: proof.input.value,
-            example: example.input.value.trim() || null,
-            replaces: old ? Number(old) : null,
-            expect: record.status,
-          });
-          verificationDrafts.delete(draftKey);
-          changed(`Memory #${record.id} is verified.`);
-        }),
-      }, "Verify"))));
+  const proof = textField("What did you verify?", verificationDrafts.get(draftKey) || "", { multiline: true, rows: 2 });
+  proof.input.addEventListener("input", () => verificationDrafts.set(draftKey, proof.input.value));
+  return h("div", { class: "verification-fields" }, proof.label,
+    h("div", { class: "actions" }, h("button", {
+      type: "button",
+      class: "primary",
+      onclick: (event) => act(event.currentTarget, async () => {
+        await post("verify", { proof: proof.input.value, example: record.example || record.proposed_example || null, expect: record.status });
+        verificationDrafts.delete(draftKey);
+        changed(`Memory #${record.id} is verified.`);
+      }),
+    }, "Verify again")));
 }
 
 // Alias proposals.

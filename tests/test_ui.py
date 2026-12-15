@@ -2666,11 +2666,11 @@ const unchanged = {...proposal, text: current.text};
   assert.ok(find("button", "Improve memory"));
   context.navigator = {clipboard: {writeText: async value => {context.copied = value;}}};
   const sent = requests.length;
-  await find("button", "Copy task for agent").onclick();
+  await find("button", "Check with agent").onclick();
   assert.match(context.copied, /memory #7[^]*Missing assertion[^]*No test[^]*Which date\?[^]*Read the test/);
   assert.match(text(context.dialog), /Task copied/);
   context.navigator.clipboard.writeText = async () => {throw new Error("Clipboard blocked.");};
-  await find("button", "Copy task for agent").onclick();
+  await find("button", "Check with agent").onclick();
   assert.match(text(context.dialog), /Clipboard blocked/);
   assert.equal(requests.length, sent);
   assert.equal(find("button", "Accept recommendation"), undefined);
@@ -2693,7 +2693,7 @@ const unchanged = {...proposal, text: current.text};
   assert.equal(find("button", "Apply selected changes"), undefined);
 
   // Repository evidence gives the same hand-off and no test steps in the dialog.
-  await find("button", "Copy task for agent").onclick();
+  await find("button", "Check with agent").onclick();
   assert.doesNotMatch(text(context.dialog), /Or select Verify against repository/);
 
   const saved = {title: "Old title", goal: "Goal", current_state: "State", decisions: [], changes: [], validation: [], remaining: [], covered_turn: null};

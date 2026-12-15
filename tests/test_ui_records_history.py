@@ -8,25 +8,8 @@ from pathlib import Path
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required for frontend tests.")
 class RecordsHistoryFrontendTests(unittest.TestCase):
-    def test_agent_note_editor_uses_the_captured_project_and_previous_note(
-        self,
-    ) -> None:
+    def test_two_signals_for_one_memory_show_one_comparison(self) -> None:
         self.run_frontend(r"""
-const record = {id: 6, status: "active", record_version: "v1", user_note: "First"};
-vm.runInContext('state.digest="original";projectApi=async(path,{body},digest)=>{globalThis.sent={path,body,digest};return {user_note:body.note}};',context);
-const line = context.recallNote(record);
-line.children[0].attrs.onclick();
-vm.runInContext('state.digest="different"',context);
-const field = nodes(context.dialog).find(n=>n.tag==="input");
-assert.equal(field.maxLength,240);
-field.value = "Updated";
-await nodes(context.dialog).find(n=>text(n).trim()==="Save note").onclick();
-assert.equal(context.sent.path,"records/6/note");
-assert.equal(context.sent.digest,"original");
-assert.equal(context.sent.body.previous,"First");
-assert.equal(context.sent.body.record_version,"v1");
-assert.equal(record.user_note,"Updated");
-assert.match(text(line),/Updated/);
 const matches = context.comparisons({text:"Refund after 7 days.",possible_duplicate:{id:5,similarity:0.87},
   related:[{id:5,relation:"conflict",text:"Refund after 9 days."}]}).filter(Boolean);
 assert.equal(matches.length,1);
@@ -155,39 +138,6 @@ function text(node){return typeof node==="string" ? node : [node.textContent||""
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_unchanged_record_domains_show_the_uncreated_draft(self) -> None:
-        self.run_frontend(r"""
-const notices=[];const saved=[];const writes=[];
-context.notice=(message)=>notices.push(message);
-context.saved=(record)=>saved.push(record);
-context.write=(path,options)=>{writes.push(options.body);return {id:7,scopes:'["food"]'};};
-const editor=vm.runInContext(`
-state.catalog={domains:[{id:"food",name:"Food"}]};
-say=(message)=>notice(message);
-projectApi=(...args)=>write(...args);
-recordDomainsEditor({id:7,scopes:'["unknown"]',record_version:"v1"},saved).node
-`,context);
-const all=nodes(editor);
-all.find(n=>n.tag==="input"&&n.value==="unknown").checked=true;
-const save=all.find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
-const draft=all.find(n=>n.tag==="details"&&n!==editor);
-assert.ok(all.indexOf(save)<all.indexOf(draft));
-await save.onclick();
-assert.deepEqual(notices,["No domain changes to save."]);
-nodes(draft).find(n=>n.tag==="input").value="new-domain";
-await save.onclick();
-assert.equal(draft.open,true);
-assert.match(text(draft),/Select Create domain first/);
-all.find(n=>n.tag==="input"&&n.value==="unknown").checked=false;
-all.find(n=>n.tag==="input"&&n.value==="food").checked=true;
-await save.onclick();
-assert.equal(writes.length,0);
-nodes(draft).find(n=>n.tag==="button"&&text(n).trim()==="Clear draft").onclick();
-await save.onclick();
-assert.deepEqual(Array.from(writes[0].scopes),["food"]);
-assert.equal(saved[0].scopes,'["food"]');
-""")
-
     def test_record_picker_preserves_assigned_ids_missing_from_cached_catalog(
         self,
     ) -> None:
@@ -205,36 +155,6 @@ assert.equal(nodes(picker.node).find(n=>n.tag==="input"&&n.value==="other-tab"),
 assert.match(text(picker.node),/Other tab/);
 assert.match(text(picker.node),/New option/);
 assert.deepEqual(Array.from(picker.values()),["other-tab"]);
-""")
-
-    def test_record_domain_save_updates_filtered_list_and_counts_without_reload(
-        self,
-    ) -> None:
-        self.run_frontend(r"""
-let reads=0;
-context.fetchRecords=async()=>{reads++;return [
-  {id:7,status:"active",scopes:'["food"]'},
-  {id:8,status:"active",scopes:'["food"]'}
-];};
-vm.runInContext(`
-state.filters.domain="food";
-loadCatalog=async()=>({domains:[],kinds:[]});
-projectApi=fetchRecords;
-recordTable=(rows,reload,paint,onSaved)=>{
-  globalThis.rows=rows;
-  globalThis.onSaved=onSaved;
-  return h("div");
-};
-`,context);
-const view=await vm.runInContext("recordsView()",context);
-view.isConnected=true;
-assert.match(text(view),/food \(removed\)/);
-context.onSaved({id:7,status:"active",scopes:'["food","training"]'},context.rows[0]);
-assert.equal(context.rows[0].scopes,'["food","training"]');
-context.onSaved({id:7,status:"active",scopes:'["training"]'},context.rows[0]);
-assert.deepEqual(Array.from(context.rows,r=>r.id),[8]);
-assert.ok(nodes(view).some(n=>n.tag==="button"&&n.textContent==="Active (1)"));
-assert.equal(reads,1);
 """)
 
     def test_records_page_shows_domain_issues_and_filters_them(self) -> None:
@@ -358,7 +278,7 @@ api=async(path,options)=>{
   return {};
 };
 projectApi=(path,options)=>api("projects/d/"+path,options);
-recordTable=(rows,reload,paint,onSaved,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
+recordTable=(rows,reload,paint,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext('state.recordTab="all";recordsView()',context);
 assert.doesNotMatch(text(view),/Revalidate domains \(0\)/);
@@ -416,87 +336,126 @@ assert.equal(proof(show("first","v1",8)).value,"");
 assert.equal(proof(show("first","v1")).value,input.value);
 """)
 
-    def test_review_candidate_renders_the_shared_domain_editor(self) -> None:
-        self.run_frontend(r"""
-const card=vm.runInContext(`
-state.catalog={domains:[]};
+    def edit_form(self, assertions: str) -> None:
+        self.run_frontend(
+            r"""
+vm.runInContext(`
+state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
+loadCatalog=async()=>state.catalog;
 const field=textField;
-textField=(...args)=>{
-  const result=field(...args);
-  result.input.setSelectionRange=()=>{};
-  return result;
+textField=(...args)=>{const f=field(...args);f.input.value=args[1]||"";f.label.attrs.title=args[0];return f;};
+globalThis.calls=[];globalThis.reloads=0;globalThis.fail={};
+projectApi=async(path,{body},digest)=>{
+  const part=path.split("/").pop();
+  if(fail[part]){throw fail[part];}
+  calls.push([part,{...body},digest]);
+  return part==="note"?{user_note:body.note}:{record_version:"after-"+part};
 };
-candidateCard({id:7,kind:"fact",status:"candidate",scopes:'["unknown"]'},()=>{},()=>{})
 `,context);
-const editor=nodes(card).find(n=>n.tag==="details"&&n.attrs.class==="domain-editor");
-const controls=nodes(editor);
-const picker=controls.find(n=>n.attrs.class==="domain-picker");
-const save=controls.find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
-const catalog=controls.find(n=>n.tag==="summary"&&text(n).trim()==="Add to the project catalog");
-assert.ok(controls.indexOf(picker)<controls.indexOf(save));
-assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
+const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:'["food"]',text:"Old claim.",evidence:"Seen.",
+  proposed_example:"Proposed before.",example:"Verified before.",proposed_check:["make","old"],saved_check:["make","test"],user_note:"First",
+  source_lines:[{path:"app/manifest.json",line:'"run_at": "document_idle"',state:"current",commit:null}]};
+const open=change=>{context.calls.length=0;context.reloads=0;context.memoryEditDialog({...record,...change},()=>{context.reloads++;});return context.dialog;};
+const input=title=>{const label=nodes(context.dialog).find(n=>n.attrs?.title===title);return label&&nodes(label).find(n=>n.tag==="input");};
+const domain=id=>nodes(context.dialog).find(n=>n.attrs?.type==="checkbox"&&n.value===id);
+const button=label=>nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()===label);
+const save=()=>button("Save changes").onclick();
+const plain=value=>JSON.parse(JSON.stringify(value));
+vm.runInContext('state.digest="project"',context);
+"""
+            + assertions
+        )
+
+    def test_one_form_saves_only_the_changed_parts_of_a_candidate(self) -> None:
+        self.edit_form(r"""
+let dialog=open();
+assert.equal(input("Example (optional)").value,"Verified before.");
+assert.equal(input("Check (optional)").value,'["make","test"]');
+assert.equal(input("Source lines (optional)").value,'app/manifest.json: "run_at": "document_idle"');
+assert.equal(input("Note for agents (optional)").maxLength,240);
+await save();
+assert.match(text(dialog),/Change at least one field/);
+
+// Invalid text in one part stops every request.
+input("Claim").value=" New claim. ";
+input("Check (optional)").value="make test";
+await save();
+assert.match(text(dialog),/JSON array/);
+input("Check (optional)").value="";
+input("Source lines (optional)").value="no separator";
+await save();
+assert.match(text(dialog),/PATH: TEXT/);
+assert.deepEqual(plain(context.calls),[]);
+
+// Each request uses the version that the previous request returned.
+input("Source lines (optional)").value='app/manifest.json: "run_at": "document_end"\n\n';
+input("Note for agents (optional)").value="Second";
+domain("food").checked=false;domain("training").checked=true;
+vm.runInContext('state.digest="different"',context);
+await save();
+assert.deepEqual(plain(context.calls),[
+  ["scope",{scopes:["training"],expect:"candidate",record_version:"v1"},"project"],
+  ["edit",{text:"New claim.",evidence:"Seen.",example:"Verified before.",check:null,record_version:"after-scope"},"project"],
+  ["note",{note:"Second",previous:"First",record_version:"after-edit"},"project"],
+  ["source-lines",{lines:[{path:"app/manifest.json",line:'"run_at": "document_end"'}],
+    previous:[{path:"app/manifest.json",line:'"run_at": "document_idle"'}],record_version:"after-edit"},"project"]]);
+assert.ok(dialog.closed);
+dialog.attrs.onclose();
+assert.equal(context.reloads,0);
+vm.runInContext('state.digest="project"',context);
+
+// One change sends one request, and closing the form loads the new content.
+dialog=open();
+input("Note for agents (optional)").value="";
+await save();
+assert.deepEqual(plain(context.calls),[["note",{note:"",previous:"First",record_version:"v1"},"project"]]);
+dialog.attrs.onclose();
+assert.equal(context.reloads,1);
 """)
 
-    def test_a_candidate_is_edited_without_a_judge_request(self) -> None:
-        self.run_frontend(r"""
-vm.runInContext(`
-state.catalog={domains:[]};
-const field=textField;
-textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1]||"";f.label.attrs.title=args[0];return f;};
-globalThis.calls=[];globalThis.reloads=0;globalThis.failure=null;
-projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});if(failure){throw new Error(failure);}return {};};
-`,context);
-const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"Old claim.",evidence:"Seen.",
-  proposed_example:"Proposed before.",example:"Verified before.",proposed_check:["make","old"],saved_check:["make","test"]};
-const reload=()=>{context.reloads++;};
-const edit=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Edit");
-const views=[context.candidateCard(record,()=>{},()=>{},reload)];
-assert.equal(edit(context.recordDetail({...record,status:"active"},reload,()=>{})),undefined);
-for(const view of views){
-  context.calls.length=0;context.reloads=0;
-  vm.runInContext('state.digest="project"',context);
-  edit(view).attrs.onclick();
-  const dialog=context.dialog;
-  const input=title=>nodes(nodes(dialog).find(n=>n.attrs?.title===title)).find(n=>n.tag==="input");
-  const save=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save changes");
-  assert.equal(input("Example (optional)").value,"Verified before.");
-  assert.equal(input("Check (optional)").value,'["make","test"]');
-  await save.onclick();
-  assert.match(text(dialog),/Change at least one field/);
-  input("Claim").value=" New claim. ";
-  input("Check (optional)").value="make test";
-  await save.onclick();
-  assert.match(text(dialog),/JSON array/);
-  assert.equal(context.calls.length,0);
-  input("Check (optional)").value="";
-  context.failure="The record changed.";
-  await save.onclick();
-  assert.match(text(dialog),/The record changed/);
-  assert.equal(input("Claim").value," New claim. ");
-  assert.equal(save.disabled,false);
-  assert.ok(!dialog.closed);
-  context.failure=null;
-  await save.onclick();
-  const {path,body,digest}=context.calls.at(-1);
-  assert.equal(path,"records/7/edit");
-  assert.equal(digest,"project");
-  assert.equal(JSON.stringify(body),JSON.stringify({text:"New claim.",evidence:"Seen.",example:"Verified before.",check:null,record_version:"v1"}));
-  assert.ok(dialog.closed);
-  dialog.attrs.onclose();
-  assert.equal(context.reloads,1);
+    def test_a_partial_save_names_the_failed_part_and_retries_only_that_part(
+        self,
+    ) -> None:
+        self.edit_form(r"""
+const dialog=open();
+domain("training").checked=true;
+input("Claim").value="New claim.";
+context.fail.edit=new Error("Use a shorter claim.");
+await save();
+assert.match(text(dialog),/Saved: domains\. Not saved: content\. Use a shorter claim\./);
+assert.equal(input("Claim").value,"New claim.");
+assert.equal(input("Claim").disabled,false);
+assert.ok(!dialog.closed);
+context.calls.length=0;
+delete context.fail.edit;
+await save();
+assert.deepEqual(plain(context.calls.map(([part,body])=>[part,body.record_version])),[["edit","after-scope"]]);
+assert.ok(dialog.closed);
 
-  // After a refusal of an old version, closing the dialog loads the current memory.
-  edit(view).attrs.onclick();
-  const refused=context.dialog;
-  refused.attrs.onclose();
-  assert.equal(context.reloads,1);
-  nodes(nodes(refused).find(n=>n.attrs?.title==="Claim")).find(n=>n.tag==="input").value="Other.";
-  context.projectApi=async()=>{throw Object.assign(new Error("The record changed."),{code:"record_changed"});};
-  await nodes(refused).find(n=>n.tag==="button"&&text(n).trim()==="Save changes").onclick();
-  refused.attrs.onclose();
-  assert.equal(context.reloads,2);
-  vm.runInContext('projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});if(failure){throw new Error(failure);}return {};}',context);
-}
+// After a refusal of an old version, closing the form loads the current memory.
+const refused=open();
+input("Claim").value="Other.";
+context.fail.edit=Object.assign(new Error("The record changed."),{code:"record_changed"});
+await save();
+assert.match(text(refused),/The record changed/);
+refused.attrs.onclose();
+assert.equal(context.reloads,1);
+""")
+
+    def test_the_form_of_an_active_memory_keeps_the_verified_content(self) -> None:
+        self.edit_form(r"""
+open({status:"active",suggested_domains:["training"]});
+for(const title of ["Claim","Evidence","Example (optional)","Check (optional)"]){assert.equal(input(title),undefined);}
+button("Use suggested: Training").attrs.onclick();
+const draft=nodes(context.dialog).find(n=>n.tag==="details"&&text(n).includes("Add to the project catalog"));
+nodes(draft).find(n=>n.tag==="input").value="new-domain";
+await save();
+assert.equal(draft.open,true);
+assert.match(text(draft),/Select Create domain first/);
+assert.deepEqual(plain(context.calls),[]);
+button("Clear draft").onclick();
+await save();
+assert.deepEqual(plain(context.calls),[["scope",{scopes:["food","training"],expect:"active",record_version:"v1"},"project"]]);
 """)
 
     def test_a_failed_check_keeps_its_place_beside_a_changed_source(self) -> None:
@@ -513,44 +472,20 @@ assert.equal(failed.length,1);
 assert.match(failed[0].attrs.href,/record=1&/);
 """)
 
-    def test_a_removed_source_line_is_flagged_and_can_be_replaced(self) -> None:
+    def test_a_removed_source_line_is_flagged_in_both_views(self) -> None:
         self.run_frontend(r"""
-vm.runInContext(`
-state.catalog={domains:[]};
-const field=textField;
-textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1]||"";f.label.attrs.title=args[0];return f;};
-globalThis.calls=[];globalThis.reloads=0;
-projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});return {};};
-`,context);
+vm.runInContext('state.catalog={domains:[]};',context);
 const current={path:"app/manifest.json",line:'"run_at": "document_idle"',state:"current",commit:null};
 const removed={...current,state:"removed",commit:"abcdef0123456789"};
 const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"Claim.",evidence:"Seen.",
   source_lines:[removed],source_removed:true};
-const reload=()=>{context.reloads++;};
-const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
-for(const view of [context.candidateCard(record,()=>{},()=>{},reload),context.recordDetail({...record,status:"active"},reload,()=>{})]){
+for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail({...record,status:"active"},()=>{},()=>{})]){
   assert.match(text(view),/Source changed/);
   assert.match(text(view),/Removed in abcdef0123/);
-  context.calls.length=0;context.reloads=0;
-  button(view,"Edit source lines").attrs.onclick();
-  const input=nodes(nodes(context.dialog).find(n=>n.attrs?.title==="Source lines")).find(n=>n.tag==="input");
-  assert.equal(input.value,'app/manifest.json: "run_at": "document_idle"');
-  const save=button(context.dialog,"Save source lines");
-  input.value="no separator";
-  await save.onclick();
-  assert.match(text(context.dialog),/PATH: TEXT/);
-  assert.equal(context.calls.length,0);
-  input.value='app/manifest.json: "run_at": "document_end"\n\n';
-  await save.onclick();
-  context.dialog.attrs.onclose();
-  assert.equal(JSON.stringify(context.calls),JSON.stringify([{path:"records/7/source-lines",body:{
-    lines:[{path:"app/manifest.json",line:'"run_at": "document_end"'}],
-    previous:[{path:"app/manifest.json",line:'"run_at": "document_idle"'}]},digest:"project"}]));
-  assert.equal(context.reloads,1);
 }
-const fine=context.candidateCard({...record,source_lines:[current],source_removed:false},()=>{},()=>{},reload);
-assert.doesNotMatch(text(fine),/Source changed|Removed in/);
-assert.ok(button(context.candidateCard({...record,source_lines:[],source_removed:false},()=>{},()=>{},reload),"Add source lines"));
+const card=change=>text(context.candidateCard({...record,source_removed:false,...change},()=>{},()=>{}));
+assert.doesNotMatch(card({source_lines:[current]}),/Source changed|Removed in/);
+assert.doesNotMatch(card({source_lines:[]}),/Source lines/);
 assert.equal(context.reviewSuggested(record),true);
 """)
 
@@ -584,7 +519,7 @@ candidateCard({id:7,record_version:"v1",kind:"rule",status:"candidate",scopes:"[
 const match={id:5,text:"Another claim.",similarity:0.75};
 const view=card({task_title:"Fix refunds",possible_duplicate:match});
 const shown=text(view);
-const order=["Fix refunds","The claim.","Similar to #5","1 gives 2.","The evidence.","memc check '--example=1 gives 2.' 7 -- make 'test -k x'","Add note for agents"].map(part=>shown.indexOf(part));
+const order=["Fix refunds","The claim.","Similar to #5","1 gives 2.","The evidence.","Check with agent"].map(part=>shown.indexOf(part));
 assert.ok(order.every((at,i)=>at>(i?order[i-1]:-1)),String(order));
 assert.equal(shown.split("The claim.").length,2);
 assert.doesNotMatch(shown,/0\.75|uplicate|long-task-id/);
@@ -675,9 +610,8 @@ assert.match(text(card({newer_claim:match})),/Possibly out of date\. The same ta
 // One later claim appears once, although the wording also matches.
 assert.equal(nodes(card({newer_claim:match,possible_duplicate:match,related:[{...match,relation:"complement"}]}))
   .filter(n=>/^similar-memory/.test(n.attrs?.class)).length,1);
-const domains=change=>nodes(card(change)).find(n=>n.tag==="details"&&text(n).includes("Domains, source lines and note")&&!text(n).includes("Check the claim first"));
-assert.ok(!domains({}).attrs.open);
-assert.ok(domains({suggested_domains:["refunds"]}).attrs.open);
+assert.match(text(card({suggested_domains:["refunds"]})),/Check the domains\.\s+Suggested: refunds/);
+assert.doesNotMatch(text(card({})),/Check the domains/);
 const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag==="details"&&text(n).includes("Earlier Codex recommendation"));
 assert.ok(!stale.attrs.open);
 """)
@@ -692,18 +626,20 @@ const detail=change=>context.recordDetail({...base,...change},()=>{},()=>{});
 const bar=view=>nodes(nodes(view).find(n=>n.attrs?.class==="actions inspector-actions"))
   .filter(n=>n.tag==="button"&&!n.attrs.hidden).map(n=>text(n).trim());
 const more=view=>nodes(view).find(n=>n.tag==="details"&&text(n.children[0]).trim()==="More");
-const verify=view=>nodes(view).find(n=>n.tag==="summary"&&text(n).trim()==="Verify again with proof");
-assert.deepEqual(bar(detail({status:"active"})),["Ask Codex","Archive"]);
+const verify=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Verify again");
+assert.deepEqual(bar(detail({status:"active"})),["Edit","Archive"]);
 assert.deepEqual(bar(detail({status:"candidate"})),["Review"]);
 assert.deepEqual(bar(detail({status:"forgotten",previous:"active"})),["Restore"]);
-assert.equal(verify(detail({status:"candidate"})),undefined);
-const healthy=detail({status:"active"}),flagged=detail({status:"active",source_removed:true});
-assert.ok(more(healthy).contains(verify(healthy)));
-assert.ok(!more(flagged).contains(verify(flagged)));
-const domains=view=>nodes(view).find(n=>n.tag==="summary"&&/^Edit domains/.test(text(n).trim()));
-const moved=detail({status:"active",missing_domains:["old"]});
-assert.ok(more(healthy).contains(domains(healthy)));
-assert.ok(!more(moved).contains(domains(moved)));
+for(const status of ["candidate","forgotten"]){assert.equal(verify(detail({status,source_removed:true})),undefined);}
+assert.equal(verify(detail({status:"active"})),undefined);
+assert.ok(verify(detail({status:"active",source_removed:true})));
+assert.ok(verify(detail({status:"active",check_failed:true})));
+assert.match(text(more(detail({status:"active"}))),/Get a second opinion from Codex\s+Copy as Markdown/);
+assert.doesNotMatch(text(more(detail({status:"candidate"}))),/second opinion/);
+for(const view of [detail({status:"active",missing_domains:["old"]}),context.candidateCard({...base,status:"candidate",missing_domains:["old"]},()=>{},()=>{})]){
+  assert.match(text(view),/Check the domains\.\s+Removed from the catalog: old/);
+}
+assert.doesNotMatch(text(detail({status:"forgotten",missing_domains:["old"]})),/Check the domains/);
 
 const chat=view=>nodes(view).find(n=>n.tag==="button"&&/^Resume/.test(text(n).trim()));
 for(const [agent,session,command] of [["claude","2f39-a","claude --resume 2f39-a"],["codex","01a2","codex resume 01a2"]]){
@@ -717,92 +653,40 @@ for(const value of [null,{agent:"agy",session:"1"},{agent:"claude",session:"--he
 }
 """)
 
-    def test_candidate_shows_proof_and_decisions_without_a_toggle(self) -> None:
+    def test_the_review_card_has_one_way_to_check_and_one_text_field(self) -> None:
         self.run_frontend(r"""
 const copied=[];
 context.navigator={clipboard:{writeText:async value=>copied.push(value)}};
-const said=[];context.said=said;
-const [card,detail,active]=vm.runInContext(`
-state.catalog={domains:[]};
-say=message=>said.push(message);
-act=(_,work)=>work();
-const field=textField;
-textField=(...args)=>{
-  const result=field(...args);
-  result.input.setSelectionRange=()=>{};
-  result.input.focus=()=>{globalThis.focused=args[0];};
-  result.input.value=args[1];
-  return result;
-};
+vm.runInContext('state.catalog={domains:[]};act=(_,work)=>work();',context);
 const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',text:"The claim.",evidence:"The evidence.",
-  proposed_check:["make","test"],proposed_example:""};
-globalThis.record=record;globalThis.reloads=0;const reload=()=>{reloads++;};
-[candidateCard(record,()=>{},()=>{},reload),recordDetail({...record,status:"active",saved_check:["make","old"]},reload,()=>{}),
-  recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{},()=>{})]
-`,context);
+  proposed_check:["make","test"],proposed_example:"1 isn't 2."};
+let reloads=0;
+const card=context.candidateCard(record,()=>{},()=>{},()=>{reloads++;});
 const buttons=view=>nodes(view).filter(n=>n.tag==="button").map(n=>text(n).trim());
 const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
-const input=(view,label)=>nodes(nodes(view).find(n=>n.tag==="label"&&text(n).includes(label))).find(n=>n.tag==="input");
-const closedAround=(view,node)=>nodes(view).filter(n=>n.tag==="details"&&!n.attrs.open&&n.contains(node)).length;
-const checks=nodes(card).find(n=>n.tag==="details"&&text(n).includes("Check the claim first"));
 const bar=nodes(card).find(n=>n.attrs.class==="actions review-actions");
 assert.deepEqual(buttons(bar),["Edit","Reload memory","Skip","Reject","Approve"]);
 assert.equal(button(card,"Approve").attrs.class,"primary");
-// The rule has no example, so the section with the required field is open.
-assert.equal(closedAround(card,input(card,"Example (required)")),0);
-for(const label of ["Ask Codex","Copy task for agent","Copy command"]){assert.ok(checks.contains(button(card,label)),label);}
-for(const view of [card,detail,active]){assert.doesNotMatch(buttons(view).join(),/Run|Recheck|Verify…|Hide fields/);}
+const checks=nodes(card).find(n=>n.tag==="details");
+assert.deepEqual(buttons(checks),["Check with agent","Get a second opinion from Codex"]);
+assert.equal(nodes(card).filter(n=>n.tag==="input").length,1);
 
-// A rule needs an example before the user copies its command.
-for(const [view,label] of [[card,"Example (required)"]]){
-  context.focused=null;
-  const section={open:false};
-  input(view,label).closest=()=>section;
-  await assert.rejects(button(view,"Copy command").attrs.onclick({}),/Enter an example/);
-  assert.equal(context.focused,label);
-  assert.equal(section.open,true);
-  assert.deepEqual(copied,[]);
-  assert.equal(button(view,"Reload memory").attrs.hidden,true);
-  const example=input(view,label);
-  example.value="1 isn't 2.";
-  example.listeners.input();
-  const command=`memc check '--example=1 isn'\\''t 2.' 7 -- make test`;
-  assert.ok(nodes(view).some(n=>n.tag==="code"&&n.textContent===command));
-  await button(view,"Copy command").attrs.onclick({});
-  assert.equal(copied.pop(),command);
-  const before=context.reloads;
-  assert.equal(button(view,"Reload memory").hidden,false);
-  await button(view,"Reload memory").attrs.onclick({});
-  assert.equal(context.reloads,before+1);
-}
-await button(detail,"Copy command").attrs.onclick({});
-assert.equal(copied.pop(),"memc check 7 -- make test");
-assert.equal(button(detail,"Reload memory").hidden,false);
-button(card,"Reload memory").hidden=true;
-await button(card,"Copy task for agent").attrs.onclick({});
-assert.equal(button(card,"Reload memory").hidden,false);
-const task=copied.pop();
-// A reload keeps the text that the user typed in the inspector.
-input(detail,"Proof: what you checked").value="Read the test.";
-input(detail,"Proof: what you checked").listeners.input();
-input(detail,"Verified example").value="1 isn't 2.";
-input(detail,"Replaces active memory ID").value="3";
-input(detail,"Replaces active memory ID").listeners.input();
-const reopened=context.recordDetail({...context.record,status:"active"},()=>{},()=>{});
-assert.equal(input(reopened,"Proof: what you checked").value,"Read the test.");
-assert.equal(input(reopened,"Verified example").value,"1 isn't 2.");
-assert.equal(input(reopened,"Replaces active memory ID").value,"3");
-// A task that the user copies in the assessment dialog also shows the button.
-context.recordAssistanceDialog=(_record,_reviewed,options)=>options.copied();
-const plain={...context.record,id:8,proposed_check:null};
-for(const view of [context.candidateCard(plain,()=>{},()=>{}),context.recordDetail({...plain,status:"active"},()=>{},()=>{})]){
-  assert.equal(button(view,"Reload memory").attrs.hidden,true);
-  await button(view,"Ask Codex").attrs.onclick({});
-  assert.equal(button(view,"Reload memory").hidden,false);
-}
-for(const part of ["## Claim\nThe claim.","## Example\n1 isn't 2.","## Suggested check\nmake test"]){assert.ok(task.includes(part),part);}
+const update=button(card,"Reload memory");
+assert.equal(update.attrs.hidden,true);
+await button(card,"Check with agent").attrs.onclick({});
+for(const part of ["## Claim\nThe claim.","## Example\n1 isn't 2.","## Suggested check\nmake test"]){assert.ok(copied[0].includes(part),part);}
+assert.equal(update.hidden,false);
+await update.attrs.onclick({});
+assert.equal(reloads,1);
 
-assert.ok(nodes(active).some(n=>n.tag==="code"&&n.textContent==="memc check 7 -- make test"));
+// A rule without an example opens the form. The server needs an example to verify a rule.
+context.memoryEditDialog=edited=>{context.edited=edited;};
+const bare=context.candidateCard({...record,proposed_example:null},()=>{},()=>{});
+await assert.rejects(button(bare,"Approve").attrs.onclick({}),/This rule needs an example/);
+assert.equal(context.edited.id,7);
+
+const active=context.recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{},()=>{});
+assert.match(text(active),/memc check 7 -- make test/);
 assert.match(text(active),/memc recheck 7/);
 """)
 
@@ -847,44 +731,8 @@ assert.match(text(context.proposedReview(review)),/Close this dialog to accept t
 
 context.recordAssistanceDialog=(_,reviewed)=>reviewed({...record});
 const asked=context.candidateCard({...record,proposed_review:null},()=>{},()=>{});
-nodes(asked).find(n=>n.tag==="button"&&text(n).trim()==="Ask Codex").attrs.onclick();
+nodes(asked).find(n=>n.tag==="button"&&text(n).trim()==="Get a second opinion from Codex").attrs.onclick();
 assert.ok(button(asked));
-""")
-
-    def test_record_domain_save_reconciles_an_overlapping_filter_request(self) -> None:
-        self.run_frontend(r"""
-const pending=[];
-const old={id:7,status:"active",scopes:'["food"]'};
-const saved={id:7,status:"active",scopes:'["training"]'};
-context.fetchRecords=()=>pending.length===0 ? (pending.push(null),[old]) :
-  new Promise(resolve=>pending.push(resolve));
-vm.runInContext(`
-loadCatalog=async()=>({domains:[],kinds:[]});
-projectApi=fetchRecords;
-recordTable=(rows,reload,paint,onSaved)=>{
-  globalThis.rows=rows;
-  globalThis.onSaved=onSaved;
-  globalThis.reloadRecords=reload;
-  return h("div");
-};
-`,context);
-const view=await vm.runInContext("recordsView()",context);
-view.isConnected=true;
-const flush=()=>new Promise(resolve=>setImmediate(resolve));
-vm.runInContext('state.filters.domain="training"',context);
-let filter=context.reloadRecords();
-let save=context.onSaved(saved,old);
-assert.equal(pending.length,3);
-pending[2]([saved]); await save;
-pending[1]([]); await filter;
-assert.equal(context.rows[0].scopes,saved.scopes);
-
-filter=context.reloadRecords();
-pending[3]([]); await filter;
-save=context.onSaved(saved,old);
-assert.equal(pending.length,5);
-pending[4]([saved]); await save; await flush();
-assert.equal(context.rows[0].scopes,saved.scopes);
 """)
 
     def test_memory_view_remembers_explicit_choices_without_saving_search_text(

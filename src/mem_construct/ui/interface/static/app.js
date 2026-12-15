@@ -1255,7 +1255,7 @@ function pageIntro(heading, title, explanation) {
 
 function memoriesIntro(heading) {
   return pageIntro(heading, "How verification works",
-    "Read the claim and its evidence. Approve makes the memory active and saves the evidence as its proof, unless you enter your own. Agents can recall only active memories. Skipping a candidate keeps it in the queue. Shortcuts: Alt+A approves, Alt+S skips, Alt+R focuses Reject, and Alt+V opens the proof field.");
+    "Read the claim and its evidence. Approve makes the memory active and saves the evidence as its proof, unless you enter your own. Agents can recall only active memories. Later keeps a candidate in the queue and shows the next one. Shortcuts: Alt+A approves, Alt+S selects Later, Alt+R focuses Reject, and Alt+V opens the proof field.");
 }
 
 function inMemoryTab(status, tab) {
@@ -1330,7 +1330,7 @@ function revisionComparison(record) {
 function reviewProgress(position, total, skipped) {
   return [
     h("strong", {}, `Candidate ${position + 1} of ${total}`),
-    skipped ? tag(`${skipped} skipped`) : null,
+    skipped ? tag(`${skipped} for later`) : null,
   ].filter(Boolean);
 }
 
@@ -1382,8 +1382,8 @@ async function reviewView(linkedRecord) {
     }
     if (!waiting.length) {
       content.replaceChildren(empty(
-        candidates.length === 1 ? "You skipped the only candidate." : `You skipped all ${candidates.length} candidates.`,
-        h("button", { type: "button", onclick: () => { state.skipped.clear(); advance(); } }, "Show skipped candidates")));
+        candidates.length === 1 ? "You left the only candidate for later." : `You left all ${candidates.length} candidates for later.`,
+        h("button", { type: "button", onclick: () => { state.skipped.clear(); advance(); } }, "Show them now")));
       return;
     }
     const record = linked ?? waiting[0];
@@ -2135,10 +2135,10 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     }),
   }, "Reject");
   const skip = h("button", {
-    type: "button", class: "quiet", "data-skip": "", title: "Alt+S", onclick: () => {
+    type: "button", class: "quiet", "data-skip": "", title: "Keep it in the queue and show the next one (Alt+S)", onclick: () => {
       if (!state.actions) return skipCandidate();
     },
-  }, "Skip");
+  }, "Later");
 
   const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
   const ask = h("button", {
@@ -3784,7 +3784,7 @@ function producedMemories(task) {
     list.replaceChildren(...waiting.map(item => h("button", {
       type: "button", "aria-pressed": String(item === selected), title: item.preview,
       onclick: () => { if (!state.actions && item !== selected) return show(item, true); },
-    }, h("small", {}, `#${item.id}`, skipped.has(item.id) && " · Skipped"), h("span", {}, item.preview))));
+    }, h("small", {}, `#${item.id}`, skipped.has(item.id) && " · Later"), h("span", {}, item.preview))));
     list.hidden = !waiting.length;
     const active = list.querySelector('[aria-pressed="true"]');
     if (active) {
@@ -3805,8 +3805,8 @@ function producedMemories(task) {
     if (item) skipped.delete(item.id);
     navigation();
     if (!item) {
-      const end = skipped.size ? empty("You skipped the remaining candidates.",
-        h("button", { onclick: () => { skipped.clear(); return advance(null, true); } }, "Show skipped candidates"))
+      const end = skipped.size ? empty("You left the remaining candidates for later.",
+        h("button", { onclick: () => { skipped.clear(); return advance(null, true); } }, "Show them now"))
         : empty(records.length ? "No memories need review." : "This task has no memories.");
       pane.replaceChildren(end);
       if (focus && !section.hidden) { pane.tabIndex = -1; pane.focus(); }
@@ -4893,7 +4893,7 @@ async function settingsView() {
       preference("Task view", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]]),
       h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
         ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
-        ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or skip the candidate."], ["Alt + N", "Open the next pending item."]])),
+        ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or leave the candidate for later."], ["Alt + N", "Open the next pending item."]])),
     panel("Agents", installed, h("p", {}, "These checks inspect the hook and MCP files in this worktree. They cannot confirm a live agent session."),
       h("p", {}, "Gemini CLI has no configuration check in this installer. Antigravity has its own integration.")),
     panel("Memory", facts([["Verification", "Only active memories qualify for recall."],

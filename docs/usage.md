@@ -120,7 +120,7 @@ Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias pro
 The search includes memories, tasks, and proposals only from the current project.
 Use **Settings** to choose the memory sort order and task view for this project.
 
-- Use **Review queue** to verify, reject, or skip a candidate. **To review** opens the same queue.
+- Use **Review queue** to verify or reject a candidate, or to leave it for later. **To review** opens the same queue.
 - On **Memories**, select a row to inspect the evidence or change the memory.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
   **Edit** changes its domains, source lines, and note. **More** contains the second opinion and the technical details.
@@ -153,7 +153,7 @@ The section contains **Check with agent**, **Get a second opinion**, the source 
 **Possibly out of date** means that the same task later submitted a similar claim with the same check. Compare the two claims before you approve the first one.
 Recommendations that no longer apply stay closed under **Earlier Codex recommendation** or **Earlier Claude recommendation**.
 
-Press `Alt+A` to approve, `Alt+S` to skip, `Alt+R` to focus **Reject**, or `Alt+V` to open the proof field. `Alt+A` does nothing while you type in a field.
+Press `Alt+A` to approve, `Alt+S` to select **Later**, `Alt+R` to focus **Reject**, or `Alt+V` to open the proof field. `Alt+A` does nothing while you type in a field.
 The page keeps draft proof and examples for each project and memory version until you reload or close it.
 After a rejection, you have up to 12 seconds to select **Undo rejection**.
 You can also restore the candidate from **Archived**.
@@ -645,9 +645,9 @@ This range can include changes from other work in the same branch.
 Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
 The page shows similar active memories. Similar wording does not prove a duplicate.
 Use **Compare memories** to inspect the conditions and exceptions. Read **Evidence** on the card.
-Select **Approve** to save the submitted evidence as the proof, or enter your own proof first. Use **Skip** to leave a candidate pending.
+Select **Approve** to save the submitted evidence as the proof, or enter your own proof first. Select **Later** to keep the candidate in the queue and show the next one.
 Select **Check with agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
-The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
+The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to select **Later**, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.
@@ -661,7 +661,7 @@ Deletion removes the task, its stored history, and the links from its memory rec
 The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
 
 Open a memory on **Memories** to read its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
-**Skip** hides a candidate temporarily. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
+**Later** hides a candidate until you reload the page or select **Show them now**. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
 
 ## Review a chat with Agent Sessions
 

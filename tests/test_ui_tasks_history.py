@@ -299,7 +299,7 @@ projectApi=async path=>{
 };
 producedMemories("booking")
 `,context);
-const click=label=>nodes(review.section).find(n=>n.tag==="button"&&(label==="Skip"?text(n).trim()===label:text(n).includes(label))).attrs.onclick();
+const click=label=>nodes(review.section).find(n=>n.tag==="button"&&(label==="Later"?text(n).trim()===label:text(n).includes(label))).attrs.onclick();
 const started=review.start();
 await new Promise(resolve=>setImmediate(resolve));
 await click("Pick 2");
@@ -309,9 +309,9 @@ assert.doesNotMatch(text(review.section),/Full 1/);
 const duplicate=nodes(review.section).find(n=>n.attrs.class==="similar-memory");
 assert.ok(!duplicate.attrs.open);
 assert.match(text(duplicate),/Earlier rule/);
-await click("Skip");await click("Skip");
-assert.match(text(review.section),/You skipped the remaining candidates/);
-await click("Show skipped candidates");
+await click("Later");await click("Later");
+assert.match(text(review.section),/You left the remaining candidates for later/);
+await click("Show them now");
 assert.match(text(review.section),/Full 1/);
 assert.match(text(review.label),/Proposed\s+memories \(2\)/);
 """)

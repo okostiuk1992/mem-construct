@@ -390,7 +390,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Page | Contents |
 |---|---|
 | Overview | Review pending memories, failed checks, alias proposals and recent tasks across visible projects or in one repository. |
-| Memories | Open **To review** to compare candidates, inspect evidence and verify, skip or reject a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
+| Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
 | Domains & aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |

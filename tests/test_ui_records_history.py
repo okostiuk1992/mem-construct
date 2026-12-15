@@ -710,7 +710,7 @@ const card=context.candidateCard(record,()=>{},()=>{},()=>{reloads++;});
 const buttons=view=>nodes(view).filter(n=>n.tag==="button").map(n=>text(n).trim());
 const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
 const bar=nodes(card).find(n=>n.attrs.class==="actions review-actions");
-assert.deepEqual(buttons(bar),["Edit","Reload memory","Skip","Reject","Approve"]);
+assert.deepEqual(buttons(bar),["Edit","Reload memory","Later","Reject","Approve"]);
 assert.equal(button(card,"Approve").attrs.class,"primary");
 const checks=nodes(card).find(n=>n.tag==="details");
 assert.deepEqual(buttons(checks),["Check with agent","Get a second opinion from Codex"]);

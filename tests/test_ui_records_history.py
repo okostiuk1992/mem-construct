@@ -686,16 +686,25 @@ for(const view of [detail({status:"active",missing_domains:["old"]}),context.can
 }
 assert.doesNotMatch(text(detail({status:"forgotten",missing_domains:["old"]})),/Check the domains/);
 
-const chat=view=>nodes(view).find(n=>n.tag==="button"&&/^Resume/.test(text(n).trim()));
-for(const [agent,session,command] of [["claude","2f39-a","claude --resume 2f39-a"],["codex","01a2","codex resume 01a2"]]){
-  for(const view of [detail({status:"active",chat:{agent,session}}),detail({status:"candidate",chat:{agent,session}})]){
+const chat=view=>nodes(view).find(n=>n.tag==="button"&&/^Open in/.test(text(n).trim()));
+vm.runInContext('globalThis.said=[];say=(...args)=>said.push(args);projectApi=async(path,options)=>{globalThis.sent=[path,options.body];return reply;};',context);
+for(const [agent,app] of [["claude","Claude"],["codex","Codex"]]){
+  for(const view of [detail({status:"active",chat:{agent,session:"s-1"}}),detail({status:"candidate",chat:{agent,session:"s-1"}})]){
+    assert.equal(text(chat(view)).trim(),"Open in "+app);
+    for(const [where,message] of [["app",`Opened the chat in ${app}.`],["terminal",`Resumed the ${app} chat in Terminal.`]]){
+      context.reply={where,command:"resume"};
+      await chat(view).attrs.onclick({});
+      assert.deepEqual([...context.sent.map(value=>JSON.stringify(value))],['"records/7/open-chat"',"{}"]);
+      assert.equal(context.said.pop()[0],message);
+      assert.deepEqual(copied,[]);
+    }
+    context.reply={where:null,command:"codex resume s-1"};
     await chat(view).attrs.onclick({});
-    assert.equal(copied.pop(),command);
+    assert.equal(copied.pop(),"codex resume s-1");
+    assert.match(context.said.pop()[0],/did not open/);
   }
 }
-for(const value of [null,{agent:"agy",session:"1"},{agent:"claude",session:"--help"},{agent:"claude",session:"a; b"}]){
-  assert.equal(chat(detail({status:"active",chat:value})),undefined);
-}
+for(const value of [null,{agent:"agy",session:"1"}]){assert.equal(chat(detail({status:"active",chat:value})),undefined);}
 """)
 
     def test_the_review_card_has_one_way_to_check_and_one_text_field(self) -> None:

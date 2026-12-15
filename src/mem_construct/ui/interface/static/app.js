@@ -1294,20 +1294,24 @@ function sourceTaskFact(record) {
   const query = new URLSearchParams({ task: record.task });
   const link = h("a", { href: `#/${state.digest}/tasks?${query}`, title: record.task },
     record.task_title?.slice(0, 140) || ["Open task ", h("code", {}, record.task)]);
-  return ["Source task", h("span", { class: "source-task" }, link, sessionSlot(record.task), resumeChat(record.chat))];
+  return ["Source task", h("span", { class: "source-task" }, link, openChat(record))];
 }
 
-const RESUME_COMMANDS = { claude: ["claude", "--resume"], codex: ["codex", "resume"] };
+const CHAT_APPS = { claude: "Claude", codex: "Codex" };
 
-// Agent Sessions links only recent chats. The style sheet hides this button while such a link shows.
-function resumeChat(chat) {
-  const command = RESUME_COMMANDS[chat?.agent];
-  if (!command || !/^\w[\w-]*$/.test(chat.session)) { return null; }
-  const label = chat.agent === "claude" ? "Claude" : "Codex";
-  return h("button", { type: "button", class: "quiet resume-chat", onclick: event => act(event.currentTarget, async () => {
-    await navigator.clipboard.writeText(shellLine([...command, chat.session]));
-    say(`Command copied. Run it in a terminal in this project to open the ${label} chat.`);
-  }) }, `Resume ${label} chat`);
+// The server opens the desktop app of the chat, or resumes the chat in Terminal.
+function openChat(record) {
+  const app = CHAT_APPS[record.chat?.agent];
+  if (!app) { return null; }
+  return h("button", { type: "button", class: "quiet open-chat", onclick: event => act(event.currentTarget, async () => {
+    const { where, command } = await projectApi(`records/${record.id}/open-chat`, { body: {} });
+    if (where) {
+      say(where === "app" ? `Opened the chat in ${app}.` : `Resumed the ${app} chat in Terminal.`);
+      return;
+    }
+    await navigator.clipboard.writeText(command);
+    say("The chat did not open. The command is in the clipboard. Run it in a terminal.", true);
+  }) }, `Open in ${app}`);
 }
 
 const verificationDrafts = new Map();

@@ -191,6 +191,15 @@ class TaskStore(CatalogStore):
             return None
         return TaskChat(agent=row["agent"], session=row["session"])
 
+    def chat_transcript(self, session: str) -> str | None:
+        """Return the latest transcript path of a chat, or None."""
+        row = self.db.execute(
+            """SELECT transcript FROM host_turns WHERE session=?
+            AND transcript IS NOT NULL ORDER BY rowid DESC LIMIT 1""",
+            (session,),
+        ).fetchone()
+        return row["transcript"] if row else None
+
     def task_title(self, task: str) -> str | None:
         """Return the summary title, or the start of the first query of a task."""
         row = self.db.execute(

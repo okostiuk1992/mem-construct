@@ -50,6 +50,7 @@ from mem_construct.agents.application.summarize_task import (
     prepare_summary,
     suggest_summary_domains,
 )
+from mem_construct.agents.infrastructure.open_chat import OpenedChat, open_chat
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
     analyze_domain_skew,
@@ -491,6 +492,10 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.open_store(digest, vectors=False) as store:
                     saved = store.save_recall_note(memory, note, previous, version)
                 return self.send_json(HTTPStatus.OK, {"user_note": saved})
+            if action == ["open-chat"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.open_source_chat(digest, memory)
+                )
             if action == ["review"] and get:
                 with self.server.open_store(digest, vectors=False) as store:
                     record = store.read_record_review(memory)
@@ -1179,6 +1184,18 @@ class Handler(BaseHTTPRequestHandler):
             pending["result"] = result
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return result
+
+    def open_source_chat(self, digest: str, memory: int) -> OpenedChat:
+        """Open the chat that submitted a memory. The store names the chat, not the page."""
+        with self.server.open_store(digest, vectors=False) as store:
+            chat = find_record(store, memory)["chat"]
+            if chat is None:
+                raise HTTPProblem(
+                    HTTPStatus.NOT_FOUND, "This memory has no recorded chat."
+                )
+            transcript = store.chat_transcript(chat["session"])
+        # macOS can wait for the user, so the store is closed first.
+        return open_chat(chat["agent"], chat["session"], transcript)
 
     def edit_candidate(self, digest: str, memory: int, body: dict) -> dict:
         """Save the fields that the user typed. The memory stays a candidate."""

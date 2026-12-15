@@ -3405,6 +3405,23 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             "Approved after review of the submitted evidence: " + record["evidence"],
         )
 
+    def test_open_chat_uses_the_chat_that_the_store_recorded(self) -> None:
+        memory = self.candidate()
+        path = f"records/{memory}/open-chat"
+        opener = "mem_construct.ui.interface.handler.open_chat"
+        with patch(opener) as opened:
+            opened.return_value = {"where": "app", "command": "codex resume s-1"}
+            self.assertEqual(self.api("POST", path, {}).status, 404)
+            opened.assert_not_called()
+
+            task = self.s.inspect(memory)["task"]
+            self.s.record_host_turn(task, "s-1", "t-1", "/x/.codex/log", agent="codex")
+            # The page cannot choose another chat.
+            reply = self.api("POST", path, {"session": "s-2", "agent": "claude"})
+            self.assertEqual(reply.json()["where"], "app")
+            opened.assert_called_once_with("codex", "s-1", "/x/.codex/log")
+            self.assertNotEqual(self.api("GET", path).status, 200)
+
     def test_edit_changes_a_candidate_without_verifying_it(self) -> None:
         memory = self.candidate(check=self.marking())
         path = f"records/{memory}/edit"

@@ -357,9 +357,7 @@ projectApi=async()=>[
 taskTable=(rows)=>{globalThis.rows=rows;return h("div");};
 const source=sourceTaskFact({task:id})[1];
 location.hash=source.children.find(node=>node.tag==="a").attrs.href;
-globalThis.conversationSlot=source.children.find(node=>node.attrs["data-sessions"]===id);
 `,context);
-assert.equal(context.conversationSlot.attrs.hidden,true);
 const route=vm.runInContext("parseHash()",context);
 assert.equal(route.view,"tasks");
 assert.equal(route.task,id);

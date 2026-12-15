@@ -126,9 +126,9 @@ Use **Settings** to choose the memory sort order and task view for this project.
   **Edit** changes its domains, source lines, and note. **More** contains the second opinion and the technical details.
   **Verify again** appears only after a failed check or a removed source line. Use `memc verify ID` at other times.
   Use `memc pin ID` to pin a memory.
-- To return to the chat that submitted a memory, use the link beside its source task.
-  For a chat that Agent Sessions does not show, select **Resume Claude chat** or **Resume Codex chat**.
-  This copies a command. Run it in a terminal in the project.
+- To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
+  On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
+  If neither opens, MemConstruct copies the command. Run it in a terminal.
 - On **Domains & aliases**, expand **Project domains** to see domain IDs. Select proposals to accept or reject them.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.

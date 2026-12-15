@@ -22,7 +22,6 @@ from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.workspace.infrastructure.project import git
 from mem_construct.ui.interface.sharing import sharing_request
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
-from mem_construct.memory.application.checks import accept_check
 from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
@@ -83,7 +82,6 @@ from mem_construct.memory.application.store_evidence import (
 )
 
 from typing import TYPE_CHECKING
-from mem_construct.ui.infrastructure.check_runs import run_command
 from mem_construct.ui.infrastructure.projects import (
     Project,
     evidence_changes,
@@ -95,7 +93,6 @@ from mem_construct.ui.infrastructure.projects import (
 from mem_construct.ui.interface.requests import (
     HTTPProblem,
     choice_value,
-    command_value,
     find_record,
     int_value,
     matches,
@@ -126,7 +123,6 @@ STATIC_FILES = {
 EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
 MAX_RECORD_ID = 2**63 - 1
-CHECK_PURPOSES = ("proposed", "saved")
 BODY_MAX_BYTES = 64_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
@@ -518,20 +514,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK,
                     self.apply_record_improvement(digest, memory, self.body()),
-                )
-            if action == ["check"] and get:
-                return self.send_json(
-                    HTTPStatus.OK,
-                    self.preview_check(
-                        digest,
-                        memory,
-                        query.get("purpose"),
-                        text_value(query, "record_version", 128),
-                    ),
-                )
-            if action == ["check"] and not get:
-                return self.send_json(
-                    HTTPStatus.OK, self.run_check(digest, memory, self.body())
                 )
             if action == ["domains", "revalidate"] and not get:
                 return self.send_json(
@@ -1520,149 +1502,6 @@ class Handler(BaseHTTPRequestHandler):
                 expected_version=expected_version,
             )
             return find_record(store, memory)
-
-    def check_of(self, record: dict, purpose: str | None) -> list[str]:
-        if purpose == "proposed":
-            if record["status"] not in ("candidate", "active"):
-                raise HTTPProblem(
-                    HTTPStatus.CONFLICT,
-                    "Only a candidate or active record runs its suggested check.",
-                )
-            if record.get("manual_check"):
-                raise HTTPProblem(
-                    HTTPStatus.CONFLICT,
-                    "This check needs manual verification. Use Verify to enter your proof.",
-                )
-            command = record["proposed_check"]
-        elif purpose == "saved":
-            if record["status"] != "active":
-                raise HTTPProblem(
-                    HTTPStatus.CONFLICT, "Only an active record runs its saved check."
-                )
-            command = record["saved_check"]
-        else:
-            raise HTTPProblem(
-                HTTPStatus.BAD_REQUEST, "purpose must be proposed or saved."
-            )
-
-        if not command:
-            raise HTTPProblem(
-                HTTPStatus.NOT_FOUND, f"The record has no {purpose} check."
-            )
-        return command
-
-    def preview_check(
-        self,
-        digest: str,
-        memory: int,
-        purpose: str | None,
-        expected_version: str | None = None,
-    ) -> dict:
-        """Show the exact argument list, and issue a one-time confirmation for it."""
-        with self.server.open_store(digest, vectors=False) as store:
-            record = find_record(store, memory)
-            if (
-                expected_version is not None
-                and record["record_version"] != expected_version
-            ):
-                raise HTTPProblem(
-                    HTTPStatus.CONFLICT,
-                    "The record changed. Reload it before running its check.",
-                )
-            command = self.check_of(record, purpose)
-            root = str(store.root)
-        assert purpose is not None
-        return {
-            "memory": memory,
-            "purpose": purpose,
-            "command": command,
-            "shell": shlex.join(command),
-            "cwd": root,
-            "confirmation": self.server.confirm_later(
-                digest, memory, purpose, command, record["record_version"]
-            ),
-        }
-
-    def run_check(self, digest: str, memory: int, body: dict) -> dict:
-        """Run a confirmed check. A passing proposed check verifies the candidate.
-
-        A saved check only reports drift, like memc recheck. The command runs outside
-        the store lock and outside any transaction.
-        """
-        purpose = choice_value(body, "purpose", CHECK_PURPOSES)
-        command = command_value(body)
-        example = text_value(body, "example", 4000)
-        pending = self.server.take_confirmation(body.get("confirmation"))
-
-        if (pending["digest"], pending["memory"], pending["purpose"]) != (
-            digest,
-            memory,
-            purpose,
-        ):
-            raise HTTPProblem(
-                HTTPStatus.FORBIDDEN, "The confirmation is for another check."
-            )
-
-        with self.server.open_store(digest, vectors=False) as store:
-            record = find_record(store, memory)
-            current = self.check_of(record, purpose)
-            root = store.root
-            revision = store.head()
-        if record["record_version"] != pending["record_version"]:
-            raise HTTPProblem(
-                HTTPStatus.CONFLICT,
-                "The record changed after you read it. Review the check again.",
-            )
-        if not command == pending["command"] == current:
-            raise HTTPProblem(
-                HTTPStatus.CONFLICT,
-                "The check changed after you read it. Read it again.",
-            )
-
-        if (
-            purpose == "proposed"
-            and record["kind"] == "rule"
-            and not (example or record["example"])
-        ):
-            raise HTTPProblem(
-                HTTPStatus.BAD_REQUEST,
-                "A rule needs an example before its check can verify it.",
-            )
-
-        result: dict[str, Any] = {
-            "memory": memory,
-            "purpose": purpose,
-            "command": command,
-            **run_command(command, root),
-            "verified": False,
-        }
-        if purpose == "saved":
-            with self.server.open_store(digest, vectors=False) as store:
-                store.record_recheck(
-                    memory, command, record["record_version"], result["exit_code"] == 0
-                )
-            result.update(
-                verified_revision=record["saved_check_revision"],
-                current_revision=revision,
-            )
-        elif result["exit_code"] == 0:
-            with self.server.open_store(digest, vectors=True) as store:
-                try:
-                    accept_check(
-                        store,
-                        memory,
-                        command,
-                        example,
-                        record["status"],
-                        expected_version=record["record_version"],
-                    )
-                    result["verified"] = True
-                except ValueError as exc:
-                    result["error"] = (
-                        f"The check passed, but the record did not change: {exc}"
-                    )
-                result["record"] = find_record(store, memory)
-        return result
 
     def send_report(self) -> None:
         path = self.server.benchmark_report

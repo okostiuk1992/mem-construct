@@ -34,7 +34,6 @@ from mem_construct.ui.interface import server as server_module
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
 
 PASS = [sys.executable, "-c", "print('1 passed')"]
-FAIL = [sys.executable, "-c", "import sys; print('boom'); sys.exit(3)"]
 OMIT = object()
 
 
@@ -1490,18 +1489,12 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         refused = self.api("POST", f"records/{memory}/delete", body)
         self.assertEqual(refused.status, 400, refused.body)
         self.assertEqual(self.s.inspect(memory)["status"], "candidate")
-        check_token = self.server.confirm_later(
-            self.digest,
-            memory,
-            "proposed",
-            ["echo", "ok"],
-            self.s.inspect(memory)["record_version"],
-        )
+        judge_token = self.server.confirm_judge_later(self.digest, memory)
         self.assertEqual(
             self.api(
                 "POST",
                 f"records/{memory}/delete",
-                {**body, "confirmation": check_token},
+                {**body, "confirmation": judge_token},
             ).status,
             403,
         )
@@ -1767,144 +1760,19 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
 
     # Checks.
 
-    def test_a_proposed_check_runs_only_after_confirmation(self):
+    def test_the_server_never_runs_a_check(self):
         memory = self.candidate(check=self.marking())
-        preview = self.api("GET", f"records/{memory}/check?purpose=proposed")
-        self.assertEqual(preview.status, 200)
-        shown = preview.json()
-        self.assertEqual(shown["command"], self.marking())
-        self.assertEqual(Path(shown["cwd"]).resolve(), self.root.resolve())
-        self.assertFalse(self.marker.exists(), "a preview runs nothing")
-
-        refused = [
-            {"purpose": "proposed", "command": shown["command"]},
-            {
-                "purpose": "proposed",
-                "command": shown["command"],
-                "confirmation": "guess",
-            },
-            {"purpose": "proposed", "command": shown["command"], "confirmation": None},
-        ]
-        for body in refused:
-            reply = self.api("POST", f"records/{memory}/check", body)
-            self.assertEqual(reply.status, 403, body)
+        active = self.record("Ship in one box.", "s")
+        self.s.save_check(active, self.marking())
+        for record, purpose in ((memory, "proposed"), (active, "saved")):
+            path = f"records/{record}/check"
+            body = {"purpose": purpose, "command": self.marking()}
+            self.assertEqual(self.api("GET", f"{path}?purpose={purpose}").status, 404)
+            self.assertEqual(self.api("POST", path, body).status, 404)
         self.assertFalse(self.marker.exists())
-
-        # The confirmation names one argument list. Another list does not run.
-        other = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": PASS,
-                "confirmation": shown["confirmation"],
-            },
-        )
-        self.assertEqual(other.status, 409)
-        self.assertFalse(self.marker.exists())
-
-        # A confirmation is good for one run.
-        fresh = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        body = {
-            "purpose": "proposed",
-            "command": fresh["command"],
-            "confirmation": fresh["confirmation"],
-        }
-        ran = self.api("POST", f"records/{memory}/check", body)
-        self.assertEqual(ran.status, 200, ran.body)
-        result = ran.json()
-        self.assertEqual(result["exit_code"], 0)
-        self.assertTrue(result["verified"])
-        self.assertEqual(result["record"]["status"], "active")
-        self.assertEqual(result["record"]["saved_check"], self.marking())
-        self.assertEqual(self.marker.read_text(), "x")
-        self.assertEqual(self.s.stored_checks()[0]["command"], self.marking())
-        self.assertIn("Exit code 0 from", self.s.inspect(memory)["proof"])
-
-        replay = self.api("POST", f"records/{memory}/check", body)
-        self.assertEqual(replay.status, 403)
-        self.assertEqual(self.marker.read_text(), "x")
-
-    def test_a_failed_check_shows_its_output_and_keeps_the_candidate(self):
-        memory = self.candidate(check=FAIL)
-        shown = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        result = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": FAIL,
-                "confirmation": shown["confirmation"],
-            },
-        ).json()
-        self.assertEqual(result["exit_code"], 3)
-        self.assertIn("boom", result["output"])
-        self.assertFalse(result["verified"])
-        self.assertEqual(self.s.inspect(memory)["status"], "candidate")
-        self.assertEqual(self.s.stored_checks(), [])
-
-    def test_a_missing_program_reports_that_it_did_not_start(self):
-        command = [str(self.base / "no-such-program")]
-        memory = self.candidate(check=command)
-        shown = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        result = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": command,
-                "confirmation": shown["confirmation"],
-            },
-        ).json()
-        self.assertIsNone(result["exit_code"])
         self.assertEqual(self.s.inspect(memory)["status"], "candidate")
 
-    def test_a_confirmation_is_for_one_record_and_purpose(self):
-        first = self.candidate("First claim.", check=self.marking())
-        second = self.candidate("Second claim.", check=self.marking())
-        shown = self.api("GET", f"records/{first}/check?purpose=proposed").json()
-        reply = self.api(
-            "POST",
-            f"records/{second}/check",
-            {
-                "purpose": "proposed",
-                "command": shown["command"],
-                "confirmation": shown["confirmation"],
-            },
-        )
-        self.assertEqual(reply.status, 403)
-        self.assertFalse(self.marker.exists())
-
-    def test_a_rule_needs_an_example_before_its_check_runs(self):
-        memory = self.candidate(kind="rule", check=self.marking())
-        shown = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        reply = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": shown["command"],
-                "confirmation": shown["confirmation"],
-            },
-        )
-        self.assertEqual(reply.status, 400)
-        self.assertFalse(self.marker.exists())
-
-        shown = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        ran = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": shown["command"],
-                "confirmation": shown["confirmation"],
-                "example": "Charge 10 gives refund 10.",
-            },
-        ).json()
-        self.assertTrue(ran["verified"])
-        self.assertEqual(ran["record"]["example"], "Charge 10 gives refund 10.")
-
-    def test_manual_check_has_no_confirmation_and_keeps_review_history(self):
+    def test_manual_check_keeps_review_history(self):
         memory = self.candidate()
         steps = "Run the resolver test with mixed routing."
         with self.s.db:
@@ -1914,9 +1782,6 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             )
         record = self.s.inspect(memory)
         self.assertEqual(record["manual_check"], steps)
-        preview = self.api("GET", f"records/{memory}/check?purpose=proposed")
-        self.assertEqual(preview.status, 409)
-        self.assertNotIn("confirmation", preview.json())
         self.s.propose_review(memory, False, "Check routing.", needs_verification=True)
         changed = self.s.apply_record_improvement(
             memory,
@@ -1937,43 +1802,11 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             [steps],
         )
 
-    def test_check_preview_errors(self):
-        plain = self.candidate("No check.")
-        self.assertEqual(
-            self.api("GET", f"records/{plain}/check?purpose=proposed").status, 404
-        )
-        self.assertEqual(self.api("GET", f"records/{plain}/check").status, 400)
-        self.assertEqual(
-            self.api("GET", f"records/{plain}/check?purpose=shell").status, 400
-        )
-        active = self.record("Ship in one box.", "s")
-        self.assertEqual(
-            self.api("GET", f"records/{active}/check?purpose=saved").status, 404
-        )
-        checked = self.candidate("Has a check.", check=PASS)
-        self.assertEqual(
-            self.api("GET", f"records/{checked}/check?purpose=saved").status, 409
-        )
-
-    def test_recheck_reports_drift_and_changes_nothing(self):
+    def test_a_failed_recheck_shows_until_a_check_passes(self):
         memory = self.record("Ship in one box.", "s")
-        self.s.save_check(memory, self.marking(code=4))
-        shown = self.api("GET", f"records/{memory}/check?purpose=saved").json()
-        self.assertEqual(shown["command"], self.marking(code=4))
-        self.assertFalse(self.marker.exists())
-        result = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "saved",
-                "command": shown["command"],
-                "confirmation": shown["confirmation"],
-            },
-        ).json()
-        self.assertEqual(result["exit_code"], 4)
-        self.assertFalse(result["verified"])
-        self.assertEqual(result["current_revision"], "unborn")
-        self.assertTrue(self.marker.exists())
+        self.s.save_check(memory, PASS)
+        version = self.s.inspect(memory)["record_version"]
+        self.s.record_recheck(memory, PASS, version, False)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
         self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
         events = self.api("GET", "overview").json()["activity"]
@@ -1981,63 +1814,10 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(
             self.request("GET", "api/projects").json()[0]["failed_checks"], 1
         )
-        self.s.save_check(memory, self.marking(code=0))
+        self.s.save_check(memory, PASS)
         self.assertFalse(self.api("GET", "records").json()[0]["check_failed"])
         self.assertEqual(
             self.request("GET", "api/projects").json()[0]["failed_checks"], 0
-        )
-        # This active record has no suggested check.
-        self.assertEqual(
-            self.api("GET", f"records/{memory}/check?purpose=proposed").status, 404
-        )
-
-    def test_active_record_suggested_check_requires_confirmation_and_records_success(
-        self,
-    ):
-        memory = self.candidate(check=PASS)
-        self.s.edit(memory, "verify", "I independently verified the claim.")
-        original = self.s.inspect(memory)
-        preview = self.api(
-            "GET",
-            f"records/{memory}/check?purpose=proposed&record_version={original['record_version']}",
-        )
-        self.assertEqual(preview.status, 200, preview.body)
-        body = {
-            "purpose": "proposed",
-            "command": PASS,
-            "confirmation": preview.json()["confirmation"],
-        }
-        refused = self.api(
-            "POST", f"records/{memory}/check", {**body, "confirmation": "unknown"}
-        )
-        self.assertEqual(refused.status, 403)
-        checked = self.api("POST", f"records/{memory}/check", body)
-        self.assertEqual(checked.status, 200, checked.body)
-        self.assertTrue(checked.json()["verified"])
-        record = self.api("GET", f"records/{memory}").json()
-        self.assertEqual(record["status"], "active")
-        self.assertEqual(record["saved_check"], PASS)
-        self.assertEqual(record["saved_check_revision"], "unborn")
-        self.assertEqual(record["proof"], "I independently verified the claim.")
-
-    def test_failed_suggested_check_preserves_active_verification(self):
-        memory = self.candidate(check=FAIL)
-        self.s.edit(memory, "verify", "Independent proof stays recorded.")
-        preview = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-        checked = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": FAIL,
-                "confirmation": preview["confirmation"],
-            },
-        )
-        self.assertEqual(checked.status, 200, checked.body)
-        self.assertFalse(checked.json()["verified"])
-        self.assertEqual(self.s.inspect(memory)["status"], "active")
-        self.assertEqual(
-            self.s.inspect(memory)["proof"], "Independent proof stays recorded."
         )
 
     def test_active_record_revision_creates_a_candidate_before_replacement(self):
@@ -2848,7 +2628,7 @@ h = (tag, attrs, ...children) => {
   node.value = attrs?.value ?? (tag === "select" ? node.children[0].value : "");
   return node;
 };
-confirmCheck = async () => true;
+confirmRequest = async () => true;
 render = () => {};
 refreshChrome = () => {};
 `, context);
@@ -3511,12 +3291,9 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                 self.api("POST", f"records/{memory}/assistance/apply", body).status, 200
             )
 
-    def test_stale_displayed_record_cannot_be_verified_or_checked(self):
+    def test_stale_displayed_record_cannot_be_verified(self):
         memory = self.candidate(check=self.marking())
         version = self.s.inspect(memory)["record_version"]
-        preview = self.api(
-            "GET", f"records/{memory}/check?purpose=proposed&record_version={version}"
-        ).json()
         self.s.edit(memory, "scope", scopes=["s"])
         verify = self.api(
             "POST",
@@ -3524,42 +3301,6 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             {"proof": "Checked an old version.", "record_version": version},
         )
         self.assertEqual(verify.status, 400, verify.body)
-        checked = self.api(
-            "POST",
-            f"records/{memory}/check",
-            {
-                "purpose": "proposed",
-                "command": preview["command"],
-                "confirmation": preview["confirmation"],
-            },
-        )
-        self.assertEqual(checked.status, 409, checked.body)
-        self.assertFalse(self.marker.exists())
-
-    def test_passing_check_cannot_activate_a_changed_candidate(self):
-        memory = self.candidate(check=PASS)
-        preview = self.api("GET", f"records/{memory}/check?purpose=proposed").json()
-
-        def concurrent_edit(command, root):
-            with self.server.open_store(self.digest, vectors=False) as store:
-                store.edit(memory, "scope", scopes=["s"])
-            return {"exit_code": 0, "output": "Passed.", "truncated": False}
-
-        with patch(
-            "mem_construct.ui.interface.handler.run_command",
-            side_effect=concurrent_edit,
-        ):
-            checked = self.api(
-                "POST",
-                f"records/{memory}/check",
-                {
-                    "purpose": "proposed",
-                    "command": preview["command"],
-                    "confirmation": preview["confirmation"],
-                },
-            )
-        self.assertEqual(checked.status, 200, checked.body)
-        self.assertFalse(checked.json()["verified"])
         self.assertEqual(self.s.inspect(memory)["status"], "candidate")
 
     def test_record_judge_request_needs_a_one_time_confirmation(self):

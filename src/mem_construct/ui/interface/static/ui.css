@@ -157,9 +157,9 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .similar-memory.warn { border-color: var(--gate); }
 .similar-memory.warn > summary { color: var(--gate); }
 .similar-memory[open] > summary .when-closed, .similar-memory:not([open]) > summary .when-open { display: none; }
-.check-progress { display: flex; align-items: center; gap: 12px; font-variant-numeric: tabular-nums; }
-.check-slot:empty { display: none; }
-.check-progress progress { accent-color: var(--ours); inline-size: 8rem; }
+.terminal-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+.terminal-command .command { min-width: 0; overflow-wrap: anywhere; }
+.terminal-command p { flex-basis: 100%; max-width: 74ch; margin: 0; }
 .recall-note { display: grid; justify-items: start; gap: 6px; min-width: 0; }
 .recall-note p { max-width: 70ch; overflow-wrap: anywhere; }
 .memory-comparison { display: grid; gap: 14px; margin-block-start: 12px; }
@@ -173,13 +173,11 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 @container (max-width: 455px) {
   .candidate-content .facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .review-actions button { padding-inline: 8px; }
-  .review-actions .spacer { display: none; }
+  .actions.review-actions .spacer { flex-basis: 100%; }
 }
 #view[inert] { opacity: 0.5; }
 .review-content { display: grid; gap: 14px; }
-.results:empty, .alias-outcome:empty, .review-notes:empty { display: none; }
-.results { display: grid; justify-items: start; gap: 10px; }
-.results > .result { width: 100%; }
+.alias-outcome:empty, .review-notes:empty { display: none; }
 .disclosure-body { display: grid; gap: 10px; margin-block-start: 10px; }
 .section-disclosure { border-block-start: 1px solid var(--rule); padding-block-start: 10px; }
 .actions .spacer { flex: 1 1 0; }
@@ -200,13 +198,7 @@ code.command { background: var(--sheet); border: 1px solid var(--rule); padding:
 @media (max-width: 760px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
 .args { margin: 0; padding-left: 1.6em; display: grid; gap: 4px; }
 .args code { background: var(--paper); padding: 1px 5px; border-radius: 3px; white-space: pre-wrap; }
-pre.output {
-  margin: 0; background: var(--paper); border: 1px solid var(--rule); border-radius: 5px;
-  padding: 12px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-}
 .result { border: 1px solid var(--rule); padding: 10px 14px; display: grid; gap: 8px; background: var(--paper); border-radius: 5px; }
-.result.pass > strong { color: var(--add); }
-.result.fail > strong { color: var(--del); }
 ul.plain-list { margin: 0; padding: 10px 14px 10px 32px; }
 .callout { border: 1px solid var(--gate); background: var(--gate-soft); padding: 12px 16px; border-radius: 5px; display: grid; gap: 6px; }
 .domain-picker {
@@ -345,7 +337,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .task-tabs { column-gap: 6px; }
   .similar-memory > summary span { display: block; margin-inline-start: 16px; }
   .review-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .review-actions button.primary:not([data-verify]) { grid-column: 1 / -1; }
+  .review-actions button.primary { grid-column: 1 / -1; }
+  .review-actions .spacer { display: none; }
 }
 @media (max-height: 480px) {
   .review-actions { position: static; }
@@ -380,7 +373,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .record-assistance-dialog:not(:has(.proposal-values)) { width: min(720px, calc(100vw - 32px)); }
 .proposal-comparison:empty { display: none; }
 .proposal-diff { display: grid; gap: 20px; }
-#check-prompt pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#request-prompt pre { max-height: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .record-assistance-dialog .assist-choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .record-assistance-dialog .assist-choice input { width: auto; }
 .record-assistance-dialog .proposal-comparison:not(:empty),

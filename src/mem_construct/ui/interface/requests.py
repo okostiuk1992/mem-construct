@@ -86,16 +86,6 @@ def tasks_value(body: dict) -> list[str]:
     return value
 
 
-def command_value(body: dict) -> list[str]:
-    value = body.get("command")
-    if not isinstance(value, list) or not all(isinstance(part, str) for part in value):
-        raise HTTPProblem(
-            HTTPStatus.BAD_REQUEST,
-            "command must be the argument list that you confirmed.",
-        )
-    return value
-
-
 def find_record(store: Store, memory: int) -> dict:
     for record in store.records():
         if record["id"] == memory:

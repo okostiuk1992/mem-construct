@@ -410,7 +410,7 @@ Each store records its repository in the file `project.json` when a task starts 
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
 
-A check runs a command with your permissions. Before a check runs, the page shows the folder and each argument of the command. The command runs only after you select **Run the command**, and each confirmation is good for one run. A proposed check that passes makes the candidate active, and the store keeps the check. A saved check that you run from **Memories** changes no record. Like `recheck`, it shows the exit code and the output.
+The UI does not run checks. It shows a `memc check` or `memc recheck` command that you copy and run in a terminal in the project. The command runs with your permissions, so read it first.
 
 The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
 

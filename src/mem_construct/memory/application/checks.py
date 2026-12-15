@@ -41,7 +41,7 @@ def accept_check(
     example: str | None,
     expect: str | None = None,
     *,
-    expected_version: str | None = None,
+    expected_version: str,
 ) -> dict:
     """Verify a record after its check passed, and keep the check for recheck."""
     current = store.inspect(memory)
@@ -49,7 +49,7 @@ def accept_check(
         return store.save_active_check(
             memory,
             command,
-            expected_version=expected_version or current["record_version"],
+            expected_version=expected_version,
         )
     proof = f"Exit code 0 from {shlex.join(command)}"
     record = store.edit(

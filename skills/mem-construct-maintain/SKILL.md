@@ -129,9 +129,9 @@ Stop after the report unless the user explicitly approves specific actions.
 
 - Show the exact proposed edits. Require explicit approval for each catalog, alias, or memory change, including scope changes.
 - Require separate approval for each stored verification command.
-  Guide the user to **Recheck** on the active memory in the UI.
-  Ask them to review the record ID, working directory, and command arguments before confirming the run themselves.
-  If the check changes, request a new review. Without the UI, leave execution to the user.
+  Give the user the `memc recheck ID` command and the stored check from `memc inspect ID`.
+  Ask them to review the record ID, working directory, and command arguments before they run it themselves.
+  If the check changes, request a new review.
   A failed recheck records the result and leaves verification unchanged.
 - After approved edits, repeat the same catalog checks or inspect the affected IDs. Report any regressions and remaining uncertainty.
 

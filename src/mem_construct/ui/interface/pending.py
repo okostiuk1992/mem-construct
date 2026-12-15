@@ -49,14 +49,6 @@ class PendingTasksDelete(PendingConfirmation):
     effects_version: str
 
 
-class PendingCheck(PendingConfirmation):
-    digest: str
-    memory: int
-    purpose: str
-    command: list[str]
-    record_version: str
-
-
 class PendingJudge(PendingConfirmation):
     digest: str
     memory: int

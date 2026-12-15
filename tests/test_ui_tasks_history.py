@@ -854,17 +854,13 @@ findButton("Proposed memories (2)").attrs.onclick();
 await new Promise(resolve=>setImmediate(resolve));
 await findButton("Ask Codex").attrs.onclick();
 assert.match(text(task),/Improved claim. Full text/);
-const fields=nodes(task).find(n=>n.attrs.class==="verification-fields");
-assert.equal(fields.hidden,true);
-findButton("Verify…").attrs.onclick();
-assert.equal(fields.hidden,false);
 const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
 const proofInput=nodes(proof).find(n=>n.tag==="input");
 proofInput.value="Checked against the source.";
 // The task has no verdict control. The memory review is the only decision.
 assert.ok(!findButton("Pass")&&!findButton("Fail"));
 assert.ok(!nodes(task).some(n=>n.id==="verdict-evidence-task"));
-const accept=findButton("Accept with proof");
+const accept=findButton("Approve");
 await accept.attrs.onclick({currentTarget:accept});
 assert.deepEqual(calls.map(([path])=>path),[
   "tasks?visibility=all","tasks/produced?task=task","records/7/review","records/7/review",
@@ -903,77 +899,58 @@ assert.match(text(task),/Proposed\s+memories \(1\)/);
 
     def test_completed_task_reviews_preserve_focus_outside_the_queue(self) -> None:
         self.run_frontend(r"""
-for (const action of ["Run suggested check","Accept with proof"]) {
-  let complete;
-  context.completion=new Promise(resolve=>{complete=resolve;});
-  context.useCheck=action==="Run suggested check";
-  const row=vm.runInContext(`
+let complete;
+context.completion=new Promise(resolve=>{complete=resolve;});
+const row=vm.runInContext(`
 (() => {
-  const makeNode=h;
-  h=(...args)=>{const node=makeNode(...args);node.focus=()=>{document.activeElement=node;};return node;};
-  const makeField=textField;
-  textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
-  state.catalog={domains:[]};
-  const candidate={id:7,status:"candidate",kind:"fact",text:"Claim.",preview:"Claim.",scopes:"[]",record_version:"v1"};
-  if(useCheck)candidate.proposed_check=["check"];
-  projectApi=async path=>path.startsWith("tasks/produced")?[candidate]:path.endsWith("/review")?candidate:completion;
-  runCheck=()=>completion;
-  return producedMemories("task");
+const makeNode=h;
+h=(...args)=>{const node=makeNode(...args);node.focus=()=>{document.activeElement=node;};return node;};
+const makeField=textField;
+textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
+state.catalog={domains:[]};
+const candidate={id:7,status:"candidate",kind:"fact",text:"Claim.",preview:"Claim.",scopes:"[]",record_version:"v1"};
+projectApi=async path=>path.startsWith("tasks/produced")?[candidate]:path.endsWith("/review")?candidate:completion;
+return producedMemories("task");
 })()
 `,context);
-  await row.start();
-  const proof=nodes(row.section).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
-  nodes(proof).find(n=>n.tag==="input").value="Proof.";
-  const button=nodes(row.section).find(n=>n.tag==="button"&&text(n).trim()===action);
-  const request=button.attrs.onclick({currentTarget:button});
-  const verdict={};context.document.activeElement=verdict;
-  const verified={id:7,status:"active"};
-  complete(context.useCheck?{exit_code:0,verified:true,record:verified}:verified);
-  await request;
-  assert.equal(context.document.activeElement,verdict);
-  assert.match(text(row.section),/Memory #7\s+Verified/);
-}
+await row.start();
+const proof=nodes(row.section).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
+nodes(proof).find(n=>n.tag==="input").value="Proof.";
+const button=nodes(row.section).find(n=>n.tag==="button"&&text(n).trim()==="Approve");
+const request=button.attrs.onclick({currentTarget:button});
+const verdict={};context.document.activeElement=verdict;
+const verified={id:7,status:"active"};
+complete(verified);
+await request;
+assert.equal(context.document.activeElement,verdict);
+assert.match(text(row.section),/Memory #7\s+Verified/);
 """)
 
-    def test_check_confirmation_cannot_replace_an_unfinished_confirmation(self) -> None:
+    def test_request_confirmation_cannot_replace_an_unfinished_confirmation(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 const dialog=h("dialog");
 dialog.showModal=()=>{dialog.open=true;};
 dialog.close=(value)=>{dialog.returnValue=value;dialog.open=false;};
-const parts=new Map([["#check-dialog",dialog]]);
-for (const part of ["cwd","args","copy","effect","run","cancel"])parts.set("#check-"+part,h("div"));
+const parts=new Map([["#request-dialog",dialog],["pre",h("pre")]]);
+for (const part of ["title","prompt","cwd","args","copy","effect","send","cancel"])parts.set("#request-"+part,h("div"));
+parts.get("#request-prompt").querySelector=()=>parts.get("pre");
 document.querySelector=selector=>parts.get(selector);
-globalThis.beginCheck=command=>confirmCheck({cwd:"/tmp",command:[command]});
-globalThis.finishCheck=()=>dialog.onclose();
-globalThis.clickRun=()=>parts.get("#check-run").onclick();
+globalThis.beginRequest=command=>confirmRequest({cwd:"/tmp",command:[command]});
+globalThis.finishRequest=()=>dialog.onclose();
+globalThis.clickSend=()=>parts.get("#request-send").onclick();
 `,context);
-const first=vm.runInContext('beginCheck("first")',context);
-assert.throws(()=>vm.runInContext('beginCheck("second")',context),/Finish the open confirmation/);
-vm.runInContext('clickRun()',context);
-assert.throws(()=>vm.runInContext('beginCheck("second")',context),/Finish the open confirmation/);
-vm.runInContext('finishCheck()',context);
+const first=vm.runInContext('beginRequest("first")',context);
+assert.throws(()=>vm.runInContext('beginRequest("second")',context),/Finish the open confirmation/);
+vm.runInContext('clickSend()',context);
+assert.throws(()=>vm.runInContext('beginRequest("second")',context),/Finish the open confirmation/);
+vm.runInContext('finishRequest()',context);
 assert.equal(await first,true);
-const second=vm.runInContext('beginCheck("second")',context);
-vm.runInContext('finishCheck()',context);
+const second=vm.runInContext('beginRequest("second")',context);
+vm.runInContext('finishRequest()',context);
 assert.equal(await second,false);
-""")
-
-    def test_a_check_preview_cannot_open_after_switching_projects(self) -> None:
-        self.run_frontend(r"""
-const paths=[];context.paths=paths;
-let sendPreview;
-context.preview=new Promise(resolve=>{sendPreview=resolve;});
-vm.runInContext(`
-projectApi=(path,options,digest)=>{paths.push([path,digest]);return preview;};
-confirmCheck=()=>{globalThis.confirmed=true;return true;};
-`,context);
-const check=vm.runInContext('runCheck(7,"proposed",null,"v1")',context);
-vm.runInContext('state.digest="other"',context);
-sendPreview({command:["check"],confirmation:"token"});
-assert.equal(await check,null);
-assert.equal(context.confirmed,undefined);
-assert.deepEqual(paths,[["records/7/check?purpose=proposed&record_version=v1","project"]]);
 """)
 
     def test_outgoing_controls_are_inert_during_a_project_switch(self) -> None:
@@ -997,27 +974,6 @@ await rendering;
 assert.equal(context.page.inert,false);
 """)
 
-    def test_check_does_not_report_running_after_leaving_its_project(self) -> None:
-        self.run_frontend(r"""
-let confirm;
-context.confirmation=new Promise(resolve=>{confirm=resolve;});
-const messages=[];context.messages=messages;
-vm.runInContext(`
-projectApi=async path=>{
-  if(!path.includes("?"))throw Error("Unexpected check write");
-  return {command:["check"],confirmation:"token"};
-};
-confirmCheck=()=>confirmation;
-say=message=>messages.push(message);
-`,context);
-const check=vm.runInContext('runCheck(7,"proposed",null,"v1")',context);
-await new Promise(resolve=>setImmediate(resolve));
-vm.runInContext('state.digest="other"',context);
-confirm(true);
-assert.equal(await check,null);
-assert.deepEqual(messages,["The command did not run."]);
-""")
-
     def test_assistance_does_not_cross_projects_during_preview_or_confirmation(
         self,
     ) -> None:
@@ -1031,7 +987,7 @@ for (const switchBeforeConfirmation of [true,false]) {
 state.digest="original";state.judge="Codex";
 projectApi=(path,options,digest)=>{calls.push([path,digest]);return preview;};
 globalThis.effect=undefined;
-confirmCheck=(_preview,text)=>{globalThis.effect=text;return confirmation;};
+confirmRequest=(_preview,text)=>{globalThis.effect=text;return confirmation;};
 recordAssistanceDialog({id:7},()=>{});
 `,context);
   const dialog=context.dialog;

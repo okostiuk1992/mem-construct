@@ -2,7 +2,7 @@
 
 The server binds to 127.0.0.1. Each session has a random token in the URL path, and
 each request must carry it. The server refuses a request whose Host or Origin header
-names another server. A check runs only after the user confirmed its argument list.
+names another server. The server never runs the check of a record.
 """
 
 import os
@@ -33,7 +33,6 @@ from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.pending import (
     CONFIRMATION_SECONDS,
     ConfirmationState,
-    PendingCheck,
     PendingDelete,
     PendingJudge,
     PendingRecordAssistance,
@@ -66,9 +65,8 @@ class UIServer(ThreadingHTTPServer):
         self.benchmark_report = benchmark_report
         self.quiet = quiet
         # Repository settings go into the process environment while a store is open.
-        # One store is open at a time. Checks run outside this lock.
+        # One store is open at a time.
         self.store_lock = threading.Lock()
-        self.pending: dict[str, PendingCheck] = {}
         self.pending_judges: dict[str, PendingJudge] = {}
         self.pending_deletions: dict[str, PendingDelete] = {}
         self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
@@ -128,27 +126,6 @@ class UIServer(ThreadingHTTPServer):
                 del confirmations[next(iter(confirmations))]
             confirmations[token] = pending
         return token
-
-    def confirm_later(
-        self,
-        digest: str,
-        memory: int,
-        purpose: str,
-        command: list[str],
-        record_version: str,
-    ) -> str:
-        """Return a one-time confirmation for a check that the user sees now."""
-        return self._keep_confirmation(
-            self.pending,
-            PendingCheck(
-                digest=digest,
-                memory=memory,
-                purpose=purpose,
-                command=command,
-                record_version=record_version,
-                expires=time.monotonic() + CONFIRMATION_SECONDS,
-            ),
-        )
 
     def confirm_judge_later(
         self,
@@ -310,20 +287,6 @@ class UIServer(ThreadingHTTPServer):
             "This record request is still running.",
         ) as pending:
             yield pending
-
-    def take_confirmation(self, confirmation: object) -> PendingCheck:
-        with self.pending_lock:
-            found = (
-                self.pending.pop(confirmation, None)
-                if isinstance(confirmation, str)
-                else None
-            )
-        if found is None or found["expires"] < time.monotonic():
-            raise HTTPProblem(
-                HTTPStatus.FORBIDDEN,
-                "Confirm the check again. A confirmation is good for one run.",
-            )
-        return found
 
 
 def stop_at_end_of_stdin(server: UIServer, failed: threading.Event) -> None:

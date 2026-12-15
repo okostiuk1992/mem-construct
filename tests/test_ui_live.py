@@ -136,7 +136,7 @@ assert.equal(run("holdsInput()"), true, "an opened section holds the page");
     def test_each_guard_blocks_a_repaint(self) -> None:
         self.run_frontend(
             r"""
-const SELECTED = `#view :is(.spinner, .results:not(:empty), ${run("SELECTED_ROWS")})`;
+const SELECTED = `#view :is(.spinner, ${run("SELECTED_ROWS")})`;
 assert.equal(run("canRepaint()"), true);
 const field = node("input", {matchSelectors: ["input, textarea, select, [contenteditable]"],
   ancestors: {"#view": view}});
@@ -155,7 +155,7 @@ assert.equal(run("canRepaint()"), false, "an edited task keeps its inputs");
 run('state.touched.clear(); state.view = "records"');
 delete found["#view tr.detail:not([hidden])"];
 found[SELECTED] = node("input");
-assert.equal(run("canRepaint()"), false, "rows are selected, or a result or a spinner shows");
+assert.equal(run("canRepaint()"), false, "rows are selected, or a spinner shows");
 delete found[SELECTED];
 run('state.view = "domain-health"');
 found["#view .domain-bar:not([hidden])"] = node("div");
@@ -173,6 +173,31 @@ assert.equal(run("canRepaint()"), false, "a navigation renders");
 view.inert = false;
 assert.equal(run("canRepaint()"), true);
 """
+        )
+
+    def test_a_task_link_shows_the_open_task_at_the_top(self) -> None:
+        self.run_frontend(
+            r"""
+context.projects = [project("DIGEST", 5)];
+let scrolled = null;
+const row = node("tr", {scrollIntoView: (options) => { scrolled = options.block; }});
+const details = node("button", {ancestors: {tr: row}});
+// The browser ignores a focus call in an inert page.
+details.focus = () => { details.focused = !view.inert; };
+const content = node("section", {}, node("h1"));
+const find = content.querySelector;
+content.querySelector = (selector) => selector.startsWith("button[aria-controls") ? details : find(selector);
+context.content = content;
+context.location.hash = "#/DIGEST/tasks?task=t1";
+run(`state.digest = "DIGEST"; state.judge = "Codex"; state.preferences = {};
+loadProjects = async () => { state.projects = projects; };
+updateChrome = () => {};
+saveWorkspace = () => {};
+RENDERERS.tasks = async () => content;`);
+await run('render("h1")');
+assert.equal(details.focused, true);
+assert.equal(scrolled, "start");
+""".replace("DIGEST", DIGEST)
         )
 
     def test_a_live_render_paints_only_when_the_page_allows_it(self) -> None:

@@ -136,8 +136,8 @@ vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
 h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){}},querySelector(){return null;},
  contains(node){return this===node||this.children.some(child=>child?.contains?.(node));},
- append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
- setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){this.listeners[key]=fn;},focus(){},showModal(){},close(){this.closed=true;},remove(){}});
+ closest(){return null;},append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
+ setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){const old=this.listeners[key];this.listeners[key]=(...args)=>{old?.(...args);return fn(...args);};},focus(){},showModal(){},close(){this.closed=true;},remove(){}});
 textField=(label,value)=>{const input=h("input");return {input,label:h("label",{},label,input)};};
 const renderView=render;
 refreshChrome=()=>{};say=()=>{};render=()=>{};
@@ -437,7 +437,7 @@ assert.ok(controls.indexOf(picker)<controls.indexOf(save));
 assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
 """)
 
-    def test_manual_steps_replace_the_run_button_in_both_views(self) -> None:
+    def test_manual_steps_replace_the_suggested_command_in_both_views(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};const field=textField;textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1];return f;};',context);
 const manual="Run the resolver test with `mode=mixed`.";
@@ -446,10 +446,11 @@ const record={id:7,kind:"fact",status:"candidate",scopes:"[]",proposed_check:[ma
 assert.equal(context.automatedCheckLabel(record),"Manual verification");
 for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail(record,()=>{},()=>{})]){
   assert.match(text(view),/Manual verification/);
-  assert.doesNotMatch(text(view),/Run suggested check/);
+  assert.doesNotMatch(text(view),/memc check|Copy command/);
   const code=nodes(view).filter(n=>n.tag==="code").map(n=>text(n).trim());
   assert.ok(code.includes("mode=mixed"));
-  assert.ok(code.includes("test@example.com"));
+  const example=nodes(view).some(n=>n.tag==="input"&&n.value==="Use `test@example.com`.");
+  assert.ok(example||code.includes("test@example.com"));
 }
 """)
 
@@ -466,7 +467,7 @@ candidateCard({id:7,record_version:"v1",kind:"rule",status:"candidate",scopes:"[
 const match={id:5,text:"Another claim.",similarity:0.75};
 const view=card({task_title:"Fix refunds",possible_duplicate:match});
 const shown=text(view);
-const order=["The claim.","Similar to #5","1 gives 2.","make 'test -k x'","The evidence.","Fix refunds","Add note for agents"].map(part=>shown.indexOf(part));
+const order=["The claim.","Similar to #5","memc check '--example=1 gives 2.' 7 -- make 'test -k x'","The evidence.","Fix refunds","Add note for agents"].map(part=>shown.indexOf(part));
 assert.ok(order.every((at,i)=>at>(i?order[i-1]:-1)),String(order));
 assert.equal(shown.split("The claim.").length,2);
 assert.doesNotMatch(shown,/0\.75|uplicate|long-task-id/);
@@ -484,104 +485,100 @@ const record={id:7,kind:"rule",status:"candidate",text:"The claim.",evidence:"Th
   proposed_example:"Day 42 isn't late.",user_note:"Private note."};
 const task=context.agentTask(record,result);
 for(const part of ["## Claim\nThe claim.","## Submitted evidence\nThe evidence.","## Review\nNo assertion.",
-  "## Missing evidence\nA boundary test.","Do not run `memc check`"]){assert.ok(task.includes(part),part);}
+  "## Missing evidence\nA boundary test.","Do not run `memc check`","The user can paste them as proof"]){assert.ok(task.includes(part),part);}
 assert.doesNotMatch(task,/Private note|Open questions|undefined|null/);
-assert.ok(task.endsWith(`memc check --example 'Day 42 isn'\\''t late.' 7 -- TEST_COMMAND`),task.slice(-120));
+assert.ok(task.endsWith(`memc check '--example=Day 42 isn'\\''t late.' 7 -- TEST_COMMAND`),task.slice(-120));
 const active=context.agentTask({...record,status:"active",proposed_example:null,example:"Verified."},result);
 assert.match(active,/## Example\nVerified\./);
 assert.ok(active.endsWith("memc check 7 -- TEST_COMMAND"));
+const stale=context.agentTask({...record,proposed_review:{reason:"Old reason.",stale:true}});
+assert.match(stale,/## Earlier review .*\nOld reason\./);
+// A control character must not reach the terminal. A leading dash must not look like an option.
+const command=example=>context.checkCommand(record,["make"],example);
+assert.equal(command("a\u001b[201~\u0003\u202eb\nc"),"memc check '--example=a [201~  b\nc' 7 -- make");
+assert.equal(command("--verbose"),"memc check --example=--verbose 7 -- make");
 """)
 
-    def test_running_check_shows_the_time_and_disables_the_other_actions(self) -> None:
+    def test_candidate_shows_proof_and_decisions_without_a_toggle(self) -> None:
         self.run_frontend(r"""
-let finish,tick,stopped=0;
-context.Date={now:()=>context.time};context.time=0;
-context.setInterval=fn=>{tick=fn;return 1;};
-context.clearInterval=()=>{stopped++;};
-context.reply=new Promise((resolve,reject)=>{finish={resolve,reject};});
-const card=vm.runInContext(`
-state.catalog={domains:[]};
-textField=(label,value)=>{const input=h("input",{value});input.setSelectionRange=()=>{};return {input,label:h("label",{},label,input)};};
-confirmCheck=async()=>true;
-projectApi=async(path,options)=>options?reply:{command:["make"],confirmation:"c"};
-candidateCard({id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"The claim.",proposed_check:["make"]},()=>{},()=>{})
-`,context);
-const button=label=>nodes(card).find(n=>n.tag==="button"&&text(n).trim()===label);
-const others=["Skip","Reject","Verify…","Ask Codex"];
-const running=button("Run suggested check").attrs.onclick({currentTarget:button("Run suggested check")});
-await new Promise(resolve=>setImmediate(resolve));
-context.time=75000;tick();
-assert.match(text(card),/Check running… 1:15/);
-assert.ok(nodes(card).some(n=>n.tag==="progress"));
-for(const label of others){assert.equal(button(label).disabled,true,label);}
-finish.reject(new Error("Connection lost."));
-await running;
-assert.equal(stopped,1);
-assert.doesNotMatch(text(card),/Check running/);
-const ready=()=>{for(const label of [...others,"Run suggested check"]){assert.equal(button(label).disabled,false,label);}};
-ready();
-vm.runInContext("confirmCheck=async()=>false",context);
-await button("Run suggested check").attrs.onclick({currentTarget:button("Run suggested check")});
-assert.equal(stopped,1);
-ready();
-""")
-
-    def test_candidate_with_a_suggested_check_shows_the_accept_button(self) -> None:
-        self.run_frontend(r"""
-const build=context.h;
-let focused=null;
-context.h=(...args)=>{const node=build(...args);node.focus=()=>{focused=text(node).trim();};return node;};
+const copied=[];
+context.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+const said=[];context.said=said;
 const [card,detail,active]=vm.runInContext(`
 state.catalog={domains:[]};
+say=message=>said.push(message);
+act=(_,work)=>work();
 const field=textField;
 textField=(...args)=>{
   const result=field(...args);
   result.input.setSelectionRange=()=>{};
+  result.input.focus=()=>{globalThis.focused=args[0];};
   result.input.value=args[1];
   return result;
 };
-const review={accept:true,reason:"Tests pass.",evidence:"12 tests passed.",stale:false,record_version:"v1"};
-const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',proposed_check:["make","test"],
-  proposed_example:"1 gives 2.",proposed_review:review,review_history:[{event:"recommendation",...review}]};
-globalThis.record=record;
-[candidateCard(record,()=>{},()=>{}),recordDetail(record,()=>{},()=>{}),
-  recordDetail({...record,status:"active"},()=>{},()=>{})]
+const record={id:7,kind:"rule",status:"candidate",scopes:'["unknown"]',text:"The claim.",evidence:"The evidence.",
+  proposed_check:["make","test"],proposed_example:""};
+globalThis.record=record;globalThis.reloads=0;const reload=()=>{reloads++;};
+[candidateCard(record,()=>{},()=>{},reload),recordDetail(record,reload,()=>{}),
+  recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{},()=>{})]
 `,context);
+const buttons=view=>nodes(view).filter(n=>n.tag==="button").map(n=>text(n).trim());
 const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+const input=(view,label)=>nodes(nodes(view).find(n=>n.tag==="label"&&text(n).includes(label))).find(n=>n.tag==="input");
 const closedAround=(view,node)=>nodes(view).filter(n=>n.tag==="details"&&!n.attrs.open&&n.contains(node)).length;
-for(const view of [card,detail]){
-  const accept=button(view,"Accept with proof");
-  assert.ok(accept);
-  assert.equal(closedAround(view,accept),0);
-  assert.equal(accept.attrs.class,"");
-  const proof=nodes(view).find(n=>n.tag==="label"&&/What did you verify|Proof: what you checked/.test(text(n)));
-  assert.equal(closedAround(view,proof),0);
-  assert.equal(nodes(proof).find(n=>n.tag==="input").value,"");
-  assert.equal(button(view,"Run suggested check").attrs.class,"primary");
-}
-assert.equal(button(active,"Accept with proof"),undefined);
-assert.equal(closedAround(active,button(active,"Verify")),1);
+const bar=nodes(card).find(n=>n.attrs.class==="actions review-actions");
+assert.deepEqual(buttons(bar),["Copy task for agent","Ask Codex","Reload memory","Skip","Reject","Approve"]);
+assert.equal(button(card,"Approve").attrs.class,"primary");
+assert.equal(closedAround(card,input(card,"What did you verify?")),0);
+for(const view of [card,detail,active]){assert.doesNotMatch(buttons(view).join(),/Run|Recheck|Verify…|Hide fields/);}
 
-vm.runInContext("act=(_,work)=>work();checkResult=()=>h('p');runCheck=async()=>({verified:true,record:{status:'active'}})",context);
-for(const [view,label,hidden] of [[detail,"Accept with proof",true],[active,"Verify",false]]){
-  const form=nodes(view).find(n=>n.tag==="details"&&n.contains(button(view,label)));
-  focused=null;
-  context.document.activeElement=button(view,label);
-  await button(view,"Run suggested check").attrs.onclick({});
-  assert.equal(Boolean(form.hidden),hidden);
-  assert.equal(focused,hidden?"Reload verification evidence":null);
+// A rule needs an example before the user copies its command.
+for(const [view,label] of [[card,"Example (required)"],[detail,"Verified example"]]){
+  context.focused=null;
+  const section={open:false};
+  input(view,label).closest=()=>section;
+  await assert.rejects(button(view,"Copy command").attrs.onclick({}),/Enter an example/);
+  assert.equal(context.focused,label);
+  assert.equal(section.open,true);
+  assert.deepEqual(copied,[]);
+  assert.equal(button(view,"Reload memory").attrs.hidden,true);
+  const example=input(view,label);
+  example.value="1 isn't 2.";
+  example.listeners.input();
+  const command=`memc check '--example=1 isn'\\''t 2.' 7 -- make test`;
+  assert.ok(nodes(view).some(n=>n.tag==="code"&&n.textContent===command));
+  await button(view,"Copy command").attrs.onclick({});
+  assert.equal(copied.pop(),command);
+  const before=context.reloads;
+  assert.equal(button(view,"Reload memory").hidden,false);
+  await button(view,"Reload memory").attrs.onclick({});
+  assert.equal(context.reloads,before+1);
 }
-// The server refuses a stale form only if the form keeps the status that it was rendered with.
-assert.equal(context.record.status,"candidate");
-const notes=view=>nodes(view).find(n=>n.attrs?.class==="review-notes card-body");
-assert.equal(notes(detail).hidden,true);
-assert.notEqual(notes(active).hidden,true);
+button(card,"Reload memory").hidden=true;
+await button(card,"Copy task for agent").attrs.onclick({});
+assert.equal(button(card,"Reload memory").hidden,false);
+const task=copied.pop();
+// A reload keeps the text that the user typed in the inspector.
+input(detail,"Proof: what you checked").value="Read the test.";
+input(detail,"Proof: what you checked").listeners.input();
+input(detail,"Replaces active memory ID").value="3";
+input(detail,"Replaces active memory ID").listeners.input();
 const reopened=context.recordDetail(context.record,()=>{},()=>{});
-assert.equal(notes(reopened).attrs.hidden,true);
-assert.equal(nodes(reopened).find(n=>n.tag==="details"&&n.contains(button(reopened,"Accept with proof"))).attrs.hidden,true);
-assert.ok(button(reopened,"Reload verification evidence"));
-await button(card,"Run suggested check").attrs.onclick({});
-assert.equal(notes(card).hidden,true);
+assert.equal(input(reopened,"Proof: what you checked").value,"Read the test.");
+assert.equal(input(reopened,"Verified example").value,"1 isn't 2.");
+assert.equal(input(reopened,"Replaces active memory ID").value,"3");
+// A task that the user copies in the assessment dialog also shows the button.
+context.recordAssistanceDialog=(_record,_reviewed,options)=>options.copied();
+const plain={...context.record,id:8,proposed_check:null};
+for(const view of [context.candidateCard(plain,()=>{},()=>{}),context.recordDetail(plain,()=>{},()=>{})]){
+  assert.equal(button(view,"Reload memory").attrs.hidden,true);
+  await button(view,"Ask Codex").attrs.onclick({});
+  assert.equal(button(view,"Reload memory").hidden,false);
+}
+for(const part of ["## Claim\nThe claim.","## Example\n1 isn't 2.","## Suggested check\nmake test"]){assert.ok(task.includes(part),part);}
+
+assert.ok(nodes(active).some(n=>n.tag==="code"&&n.textContent==="memc check 7 -- make test"));
+assert.match(text(active),/memc recheck 7/);
 """)
 
     def test_accept_recommendation_saves_the_evidence_of_the_judge_as_proof(

@@ -65,19 +65,19 @@
 <main id="view" tabindex="-1"></main>
 </div>
 <div id="status" class="status" role="status" aria-live="polite"></div>
-<dialog id="check-dialog" aria-labelledby="check-title">
+<dialog id="request-dialog" aria-labelledby="request-title">
   <div class="dialog-body">
-    <h2 id="check-title">Run this command?</h2>
-    <p>Review the arguments before you run the command. It runs with your permissions and uses no shell.</p>
+    <h2 id="request-title"></h2>
+    <p>Review the command and the request. The command runs with your permissions and uses no shell.</p>
     <dl class="facts">
-      <dt>Folder</dt><dd><code id="check-cwd"></code></dd>
-      <dt>Arguments</dt><dd><ol id="check-args" class="args"></ol><div id="check-copy"></div></dd>
+      <dt>Folder</dt><dd><code id="request-cwd"></code></dd>
+      <dt>Arguments</dt><dd><ol id="request-args" class="args"></ol><div id="request-copy"></div></dd>
     </dl>
-    <p id="check-effect" class="muted"></p>
-    <details id="check-prompt" hidden><summary>Exact request to the model</summary><pre tabindex="0"></pre></details>
+    <p id="request-effect" class="muted"></p>
+    <details id="request-prompt"><summary>Exact request to the model</summary><pre tabindex="0"></pre></details>
     <div class="actions">
-      <button type="button" id="check-cancel" class="quiet">Cancel</button>
-      <button type="button" id="check-run" class="primary">Run the command</button>
+      <button type="button" id="request-cancel" class="quiet">Cancel</button>
+      <button type="button" id="request-send" class="primary">Send request</button>
     </div>
   </div>
 </dialog>

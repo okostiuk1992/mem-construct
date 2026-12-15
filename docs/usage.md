@@ -165,8 +165,8 @@ Select **Ask again** to change the context. The dialog keeps the previous assess
 
 ### Give the test to your coding agent
 
-If a review says **Needs verification**, select **Copy task for agent**.
-The task contains the claim, the example, the submitted evidence and the review. It does not contain your local note.
+Select **Copy task for agent** on a candidate, or in a review that says **Needs verification**.
+The task contains the claim, the example, the submitted evidence, the suggested check and the latest review. It does not contain your local note.
 Paste it into Codex or Claude Code in the project. The agent can read all the code, run the test and correct it.
 The task tells the agent not to confirm the memory. The agent returns a `memc check` command with the test.
 Review the test. Then run the command in the project. If the test passes, a candidate becomes active and the store keeps the check.
@@ -220,13 +220,12 @@ The **Check** column shows **Suggested check**, **Previously passed**, **Verifie
 A previous success does not establish that the check passes now.
 Details show the actual verification proof and the recorded successful command and revision.
 
-Select **Run suggested check** to check a candidate or active record with its suggested command.
-A successful run activates a candidate. For an active record, it preserves the existing proof and records the successful command.
-Select **Recheck** to run a previously successful command without changing the record's verification state.
-The candidate shows its suggested command. While a check runs, the page shows the elapsed time and disables the review actions.
-Each action requires command confirmation. A changed record version prevents an outdated check from verifying new content.
-
-Before a check runs, the page shows the folder and each argument of the command. Read them before you select **Run the command**. The command runs with your permissions.
+The UI does not run checks. Your terminal has the tools and the settings that a check needs.
+A candidate or active record with a suggested check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command.
+Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
+When `memc check` passes, a candidate becomes active. An active record keeps its proof, and the store saves the command.
+`memc recheck` records the result without changing the verification state.
+After you copy a `memc check` command or a task and run its check, select **Reload memory** to see the result. The page does not update by itself while it holds your text.
 
 A store from an earlier version shows its digest in place of the repository name. The next task in that repository, or `memc install`, records the name and the path. The server listens on `127.0.0.1` only. Its address contains a token for the session, so keep the address private. The [README](../README.md#web-ui) gives the details.
 
@@ -455,9 +454,8 @@ flowchart LR
 
 ## Keep the knowledge correct
 
-In the UI, select **Recheck** on an active memory with a saved check.
-Review the command and working directory before you confirm execution. Maintain requires separate approval for each check.
-For manual CLI use, `memc recheck ID` runs the stored check for one active record.
+`memc recheck ID` runs the stored check for one active record. The UI shows this command on an active memory with a saved check.
+Review the stored command and the working directory before you run it. Maintain requires separate approval for each check.
 Without IDs, `memc recheck` runs all stored checks for active records.
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
 Investigate the cause before deciding whether to forget or replace a record.
@@ -598,8 +596,9 @@ This range can include changes from other work in the same branch.
 Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
 The page shows similar active memories. Similar wording does not prove a duplicate.
 Use **Compare memories** to inspect the conditions and exceptions. Expand **Submitted evidence** to read the supporting evidence.
-Select **Verify…** to enter an example or proof. Use **Skip** to leave a candidate pending.
-The task and the review queue support the same shortcuts. Press `Alt+V` to verify, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
+Enter what you verified, then select **Approve**. Use **Skip** to leave a candidate pending.
+Select **Copy task for agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
+The task and the review queue support the same shortcuts. Press `Alt+V` to enter proof, `Alt+S` to skip, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

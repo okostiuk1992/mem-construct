@@ -193,8 +193,8 @@ class MemoryTests(ProjectFixture):
             prefix
             + [
                 "check",
-                "--example",
-                "18 yields 17",
+                # The web UI copies this form.
+                "--example=--18 yields 17",
                 str(mid),
                 "--",
                 sys.executable,
@@ -204,6 +204,7 @@ class MemoryTests(ProjectFixture):
             capture_output=True,
             check=True,
         )
+        self.assertEqual(self.s.inspect(mid)["example"], "--18 yields 17")
         self.assertIsNone(uncached_tokens({"input_tokens": 200}))
 
     def test_unknown_scope_searches_the_project(self):

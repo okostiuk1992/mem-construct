@@ -112,7 +112,7 @@ Use these tools on an initialized project. They leave the catalog, memories, and
 | `preview_export(memories)` | Review selected memory IDs and their redacted content before sharing. |
 
 Only pass content that the agent may read. Automatic redaction can miss sensitive information.
-Use the UI to confirm changes or run saved checks. A preview never grants approval.
+Use the UI to confirm changes. Use `memc recheck` to run saved checks. A preview never grants approval.
 
 ### Connect an agent
 

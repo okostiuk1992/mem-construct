@@ -48,7 +48,12 @@ from mem_construct.memory.application.store_connection import (
     pack,
     vector_text,
 )
-from mem_construct.memory.application.store_tasks import TaskStore
+from mem_construct.workspace.infrastructure.source_lines import SavedLine
+from mem_construct.memory.application.store_source_lines import (
+    SourceLineStatus,
+    SourceLineStore,
+    removed_source,
+)
 
 
 RELATED_LIMIT = 3
@@ -84,6 +89,15 @@ def _decode_proposed_check(record: dict) -> None:
         record["proposed_check"] = command
         if is_manual_check(command):
             record["manual_check"] = " ".join(command)
+
+
+def _with_source_lines(
+    record: dict[str, Any], lines: list[SourceLineStatus]
+) -> dict[str, Any]:
+    """Add the source lines, and whether a commit removed one of them."""
+    record["source_lines"] = lines
+    record["source_removed"] = removed_source(lines)
+    return record
 
 
 def _record_snapshot(record: Mapping[str, Any]) -> RecordSnapshot:
@@ -172,7 +186,7 @@ def record_preview(text: str) -> str:
     return text
 
 
-class RecordStore(TaskStore):
+class RecordStore(SourceLineStore):
     def inspect(self, memory: int) -> dict[str, Any]:
         record = self._find_record(memory)
         if record is None:
@@ -193,6 +207,7 @@ class RecordStore(TaskStore):
             "saved_check": json.loads(check["command"]) if check else None,
             "saved_check_revision": check["revision"] if check else None,
             "source": dict(source) if source else None,
+            "source_lines": self.source_lines(memory),
             "related": self.related_memories(memory, record["text"]),
             "review_history": self.record_review_history(memory),
         }
@@ -368,6 +383,7 @@ class RecordStore(TaskStore):
         records = []
         current_head = self.head()
         current = self.current_catalog_version()
+        source_lines = self.all_source_lines()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
             """WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
@@ -419,6 +435,7 @@ class RecordStore(TaskStore):
                 self.nodes, json.loads(record["scopes"])
             )
             record["record_version"] = _record_version(record)
+            _with_source_lines(record, source_lines.get(record["id"], []))
             if record["status"] == "candidate":
                 record = self._include_candidate_review(record, current_head)
             else:
@@ -440,8 +457,13 @@ class RecordStore(TaskStore):
             )
         ]
         current_head = self.head()
+        # Compare the lines of all candidates in one Git process.
+        source_lines = self.all_source_lines(ids)
         return [
-            self._include_candidate_review(self.inspect(memory), current_head)
+            self._include_candidate_review(
+                _with_source_lines(self.inspect(memory), source_lines.get(memory, [])),
+                current_head,
+            )
             for memory in ids
         ]
 
@@ -451,6 +473,7 @@ class RecordStore(TaskStore):
         if record is None:
             return None
         record["preview"] = record_preview(record["text"])
+        _with_source_lines(record, self.source_lines(memory))
         if record["status"] == "candidate":
             return self._include_candidate_review(record, self.head())
         if record["status"] == "active":
@@ -463,6 +486,12 @@ class RecordStore(TaskStore):
         """Include the current recommendation and review history of a candidate."""
         memory = record["id"]
         self._suggest_missing_domains(record)
+        if "saved_check" not in record:
+            # A restored candidate keeps the check that verified it.
+            saved = self.db.execute(
+                "SELECT command FROM checks WHERE memory=?", (memory,)
+            ).fetchone()
+            record["saved_check"] = json.loads(saved["command"]) if saved else None
         proposal = self.db.execute(
             "SELECT * FROM proposed_reviews WHERE memory=?", (memory,)
         ).fetchone()
@@ -741,8 +770,12 @@ class RecordStore(TaskStore):
         applies_when: str | None = None,
         exceptions: str | None = None,
         rationale: str | None = None,
+        source_lines: list[dict[str, str]] | None = None,
     ) -> dict[str, Any]:
         """Record a candidate. A proposed check is stored, and only the user runs it.
+
+        The source lines are the lines of the project that the claim depends on. When a
+        commit removes one, the review shows it.
 
         A record with a source is one part of a longer document, for example a past
         conversation. A lookup that delivers one part then delivers the other parts too.
@@ -756,6 +789,7 @@ class RecordStore(TaskStore):
         check_source(source, part)
 
         command = checked_command(check) if check is not None else None
+        lines = self.existing_source_lines(source_lines or [])
         if scopes is None:
             # A record without scopes takes the domains of the task, so label it first.
             self.label_from_changes(task)
@@ -809,6 +843,17 @@ class RecordStore(TaskStore):
                 self.db.execute(
                     "INSERT OR IGNORE INTO record_sources(memory,source,part) VALUES(?,?,?)",
                     (row["id"], source.strip(), part),
+                )
+            if (
+                row["status"] == "candidate"
+                and not self.db.execute(
+                    "SELECT 1 FROM record_source_lines WHERE memory=?", (row["id"],)
+                ).fetchone()
+            ):
+                # A retry can add the lines that the first call left out.
+                self._insert_source_lines(
+                    row["id"],
+                    [SavedLine(x["path"], x["line"], revision) for x in lines],
                 )
             if command is not None and row["status"] == "candidate":
                 # A retry can add a check that the first call left out. It keeps an
@@ -914,6 +959,12 @@ class RecordStore(TaskStore):
                 "INSERT INTO record_sources(memory,source,part) SELECT ?,source,part FROM record_sources WHERE memory=?",
                 (candidate, memory),
             )
+            self.db.execute(
+                """INSERT INTO record_source_lines(memory,path,line,revision)
+                SELECT ?,path,line,revision FROM record_source_lines WHERE memory=?
+                ORDER BY rowid""",
+                (candidate, memory),
+            )
             return self.inspect(candidate)
 
     def apply_record_improvement(
@@ -941,10 +992,10 @@ class RecordStore(TaskStore):
             self.db.execute("BEGIN IMMEDIATE")
             record = self.inspect(memory)
             if record["status"] != "candidate":
-                raise ValueError(f"Record {memory} is not a candidate.")
+                raise RecordChangedError(f"Record {memory} is not a candidate.")
             if record["record_version"] != expected_version:
                 raise RecordChangedError(
-                    "The record changed. Generate a new improvement proposal."
+                    "The record changed. Reload it before you apply changes."
                 )
             check_submission(text, evidence, record["kind"], example)
             command = improvement["check"]
@@ -1267,6 +1318,7 @@ class RecordStore(TaskStore):
                 "record_review_history",
                 "verification_runs",
                 "record_sources",
+                "record_source_lines",
                 "record_duplicates",
                 "vector_sources",
             )
@@ -1406,6 +1458,7 @@ class RecordStore(TaskStore):
                 "record_review_history",
                 "verification_runs",
                 "record_sources",
+                "record_source_lines",
                 "record_duplicates",
                 "record_scope_catalogs",
                 "record_domain_reviews",

@@ -127,6 +127,17 @@ class ShowVersion(argparse.Action):
         parser.exit()
 
 
+def add_source_line_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--line",
+        nargs=2,
+        action="append",
+        metavar=("PATH", "TEXT"),
+        help="A whole line that the claim depends on, and its file from the repository "
+        "root. Repeat the option for up to 5 lines.",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     # The usage line names the command that ran. The hooks run the module.
     called = Path(sys.argv[0]).name
@@ -422,6 +433,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--check-command",
         help="A test command that proves the claim. The user reviews it before it runs.",
     )
+    add_source_line_option(p)
+
+    p = sub.add_parser(
+        "source-lines",
+        description="Replace the source lines that a memory depends on. Without --line, "
+        "print them with their state. The claim and its verification stay unchanged.",
+    )
+    p.add_argument("memory", type=int)
+    add_source_line_option(p)
 
     sub.add_parser(
         "remind",
@@ -833,6 +853,10 @@ def run_sync(c: StoreCommand) -> object:
         c.parser.error(str(exc))
 
 
+def source_line_values(pairs: list[list[str]] | None) -> list[dict[str, str]]:
+    return [{"path": path, "line": line} for path, line in pairs or []]
+
+
 def run_submit(c: StoreCommand) -> object:
     a = c.args
     check = shlex.split(a.check_command) if a.check_command else None
@@ -847,7 +871,15 @@ def run_submit(c: StoreCommand) -> object:
         applies_when=a.applies_when,
         exceptions=a.exceptions,
         rationale=a.rationale,
+        source_lines=source_line_values(a.line),
     )
+
+
+def run_source_lines(c: StoreCommand) -> object:
+    if c.args.line:
+        return c.store.save_source_lines(c.args.memory, source_line_values(c.args.line))
+    c.store.inspect(c.args.memory)
+    return c.store.source_lines(c.args.memory)
 
 
 def run_recall(c: StoreCommand) -> object:
@@ -1204,6 +1236,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "sync": run_sync,
     "import-jsonl": run_import_jsonl,
     "submit": run_submit,
+    "source-lines": run_source_lines,
     "recall": run_recall,
     "list": run_list,
     "check": run_check_command,

@@ -107,7 +107,7 @@ Use these tools on an initialized project. They leave the catalog, memories, and
 | `memory_health()` | Review record counts and retrieval statistics. |
 | `analyze_domains()` | Find broad domains, overlapping aliases, missing modules, and saved scope issues. |
 | `simulate_domains(domain, prompt, background=True)` | Compare automatic matches on one sanitized prompt with the proposed priority. |
-| `review_stale()` | Identify active records with failed checks or outdated catalog references. |
+| `review_stale()` | Identify active records with failed checks, removed source lines, or outdated catalog references. |
 | `preview_import(jsonl)` | Check supplied JSONL text for conflicts without opening a file. |
 | `preview_export(memories)` | Review selected memory IDs and their redacted content before sharing. |
 

@@ -25,6 +25,13 @@ RECORD_DUPLICATES_SCHEMA = """CREATE TABLE IF NOT EXISTS record_duplicates(memor
  REFERENCES memories(id) ON DELETE CASCADE, duplicate INTEGER NOT NULL, similarity REAL NOT NULL);"""
 
 
+# Each line that a claim depends on. HEAD at the time of the save limits the search for the
+# commit that removed the line. The cascade serves an earlier version that still runs.
+SOURCE_LINES_SCHEMA = """CREATE TABLE IF NOT EXISTS record_source_lines(
+ memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ path TEXT NOT NULL, line TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(memory,path,line));"""
+
+
 SCHEMA = (
     """
 CREATE TABLE IF NOT EXISTS schema_checks(id INTEGER PRIMARY KEY, cookie INTEGER NOT NULL);
@@ -126,6 +133,7 @@ CREATE TABLE IF NOT EXISTS record_sources(memory INTEGER PRIMARY KEY REFERENCES 
 CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
 """
     + RECORD_DUPLICATES_SCHEMA
+    + SOURCE_LINES_SCHEMA
     + """
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);

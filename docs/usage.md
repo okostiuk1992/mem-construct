@@ -173,6 +173,9 @@ Review the test. Then run the command in the project. If the test passes, a cand
 
 ### Review memory changes
 
+Select **Edit** on a candidate to change its claim, evidence, example, or check yourself. This action sends no request to a provider.
+After you save the changes, the memory remains a candidate. Earlier recommendations become stale. Verify the new claim before you approve it.
+
 Select **Improve memory** to compare and edit proposed changes when available.
 Clear **Apply** beside each change you want to omit. Select **Apply selected changes** to update a candidate.
 For an active memory, select **Create revision candidate** to save a separate candidate. The source stays active.
@@ -453,6 +456,28 @@ flowchart LR
 5. Commit catalog changes through a pull request.
 
 ## Keep the knowledge correct
+
+### Detect changed sources
+
+A memory can name up to five source lines that its claim depends on, such as `"run_at": "document_idle",` in `extension/manifest.json`.
+Agents supply them with the `source_lines` argument of `submit`. The CLI accepts `memc submit --line PATH TEXT`.
+To add lines to an existing memory, select **Add source lines** in the UI, or run `memc source-lines ID --line PATH TEXT`.
+The new lines replace the stored lines. The claim and its verification stay unchanged.
+Copy the whole line. Indentation is not significant.
+MemConstruct refuses a line that no worktree of the repository contains, and a file that Git ignores.
+
+MemConstruct compares the lines with the current commit when you open a page or run a command. It needs no manual check.
+If a commit removed a line, the memory shows **Source changed** and the commit. Other changes in the file cause no flag.
+Flagged memories appear under **Needs attention**, in the review queue and in the **Health center**. The Git reminder counts them.
+`review_stale()` reports them to agents.
+A line that exists only in another branch or in uncommitted work causes no flag.
+A moved file or a reworded line causes a flag, even if the claim is still correct.
+
+The flag changes neither the status nor the recall of the memory. Verify the claim again.
+Then correct the claim, replace the source lines, or archive the memory.
+Team exports do not include source lines. A memory without source lines gets no flag.
+
+### Run saved checks
 
 `memc recheck ID` runs the stored check for one active record. The UI shows this command on an active memory with a saved check.
 Review the stored command and the working directory before you run it. Maintain requires separate approval for each check.

@@ -437,6 +437,123 @@ assert.ok(controls.indexOf(picker)<controls.indexOf(save));
 assert.ok(controls.indexOf(save)<controls.indexOf(catalog));
 """)
 
+    def test_a_candidate_is_edited_without_a_judge_request(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1]||"";f.label.attrs.title=args[0];return f;};
+globalThis.calls=[];globalThis.reloads=0;globalThis.failure=null;
+projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});if(failure){throw new Error(failure);}return {};};
+`,context);
+const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"Old claim.",evidence:"Seen.",
+  proposed_example:"Proposed before.",example:"Verified before.",proposed_check:["make","old"],saved_check:["make","test"]};
+const reload=()=>{context.reloads++;};
+const edit=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Edit");
+const views=[context.candidateCard(record,()=>{},()=>{},reload),context.recordDetail(record,reload,()=>{})];
+assert.equal(edit(context.recordDetail({...record,status:"active"},reload,()=>{})),undefined);
+for(const view of views){
+  context.calls.length=0;context.reloads=0;
+  vm.runInContext('state.digest="project"',context);
+  edit(view).attrs.onclick();
+  const dialog=context.dialog;
+  const input=title=>nodes(nodes(dialog).find(n=>n.attrs?.title===title)).find(n=>n.tag==="input");
+  const save=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save changes");
+  assert.equal(input("Example (optional)").value,"Verified before.");
+  assert.equal(input("Check (optional)").value,'["make","test"]');
+  await save.onclick();
+  assert.match(text(dialog),/Change at least one field/);
+  input("Claim").value=" New claim. ";
+  input("Check (optional)").value="make test";
+  await save.onclick();
+  assert.match(text(dialog),/JSON array/);
+  assert.equal(context.calls.length,0);
+  input("Check (optional)").value="";
+  context.failure="The record changed.";
+  await save.onclick();
+  assert.match(text(dialog),/The record changed/);
+  assert.equal(input("Claim").value," New claim. ");
+  assert.equal(save.disabled,false);
+  assert.ok(!dialog.closed);
+  context.failure=null;
+  await save.onclick();
+  const {path,body,digest}=context.calls.at(-1);
+  assert.equal(path,"records/7/edit");
+  assert.equal(digest,"project");
+  assert.equal(JSON.stringify(body),JSON.stringify({text:"New claim.",evidence:"Seen.",example:"Verified before.",check:null,record_version:"v1"}));
+  assert.ok(dialog.closed);
+  dialog.attrs.onclose();
+  assert.equal(context.reloads,1);
+
+  // After a refusal of an old version, closing the dialog loads the current memory.
+  edit(view).attrs.onclick();
+  const refused=context.dialog;
+  refused.attrs.onclose();
+  assert.equal(context.reloads,1);
+  nodes(nodes(refused).find(n=>n.attrs?.title==="Claim")).find(n=>n.tag==="input").value="Other.";
+  context.projectApi=async()=>{throw Object.assign(new Error("The record changed."),{code:"record_changed"});};
+  await nodes(refused).find(n=>n.tag==="button"&&text(n).trim()==="Save changes").onclick();
+  refused.attrs.onclose();
+  assert.equal(context.reloads,2);
+  vm.runInContext('projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});if(failure){throw new Error(failure);}return {};}',context);
+}
+""")
+
+    def test_a_failed_check_keeps_its_place_beside_a_changed_source(self) -> None:
+        self.run_frontend(r"""
+const project={digest:"p",name:"P",root:"/p",records:{active:1}};
+const review={id:1,status:"active",text:"Claim.",created:null};
+const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
+  {...review,check_failed:true,source_removed:true},{...review,id:2,check_failed:false,source_removed:true}]}]]);
+const all=text(context.overviewPanels([project],feeds,true,null));
+assert.match(all,/Failed check/);
+assert.match(all,/Source changed/);
+const failed=nodes(context.overviewPanels([project],feeds,true,{id:"failed"})).filter(n=>n.attrs?.class==="inbox-row");
+assert.equal(failed.length,1);
+assert.match(failed[0].attrs.href,/record=1&/);
+""")
+
+    def test_a_removed_source_line_is_flagged_and_can_be_replaced(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1]||"";f.label.attrs.title=args[0];return f;};
+globalThis.calls=[];globalThis.reloads=0;
+projectApi=async(path,{body},digest)=>{calls.push({path,body,digest});return {};};
+`,context);
+const current={path:"app/manifest.json",line:'"run_at": "document_idle"',state:"current",commit:null};
+const removed={...current,state:"removed",commit:"abcdef0123456789"};
+const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"Claim.",evidence:"Seen.",
+  source_lines:[removed],source_removed:true};
+const reload=()=>{context.reloads++;};
+const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+for(const view of [context.candidateCard(record,()=>{},()=>{},reload),context.recordDetail({...record,status:"active"},reload,()=>{})]){
+  assert.match(text(view),/Source changed/);
+  assert.match(text(view),/Removed in abcdef0123/);
+  context.calls.length=0;context.reloads=0;
+  button(view,"Edit source lines").attrs.onclick();
+  const input=nodes(nodes(context.dialog).find(n=>n.attrs?.title==="Source lines")).find(n=>n.tag==="input");
+  assert.equal(input.value,'app/manifest.json: "run_at": "document_idle"');
+  const save=button(context.dialog,"Save source lines");
+  input.value="no separator";
+  await save.onclick();
+  assert.match(text(context.dialog),/PATH: TEXT/);
+  assert.equal(context.calls.length,0);
+  input.value='app/manifest.json: "run_at": "document_end"\n\n';
+  await save.onclick();
+  context.dialog.attrs.onclose();
+  assert.equal(JSON.stringify(context.calls),JSON.stringify([{path:"records/7/source-lines",body:{
+    lines:[{path:"app/manifest.json",line:'"run_at": "document_end"'}],
+    previous:[{path:"app/manifest.json",line:'"run_at": "document_idle"'}]},digest:"project"}]));
+  assert.equal(context.reloads,1);
+}
+const fine=context.candidateCard({...record,source_lines:[current],source_removed:false},()=>{},()=>{},reload);
+assert.doesNotMatch(text(fine),/Source changed|Removed in/);
+assert.ok(button(context.candidateCard({...record,source_lines:[],source_removed:false},()=>{},()=>{},reload),"Add source lines"));
+assert.equal(context.reviewSuggested(record),true);
+""")
+
     def test_manual_steps_replace_the_suggested_command_in_both_views(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};const field=textField;textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1];return f;};',context);
@@ -527,7 +644,7 @@ const button=(view,label)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()=
 const input=(view,label)=>nodes(nodes(view).find(n=>n.tag==="label"&&text(n).includes(label))).find(n=>n.tag==="input");
 const closedAround=(view,node)=>nodes(view).filter(n=>n.tag==="details"&&!n.attrs.open&&n.contains(node)).length;
 const bar=nodes(card).find(n=>n.attrs.class==="actions review-actions");
-assert.deepEqual(buttons(bar),["Copy task for agent","Ask Codex","Reload memory","Skip","Reject","Approve"]);
+assert.deepEqual(buttons(bar),["Edit","Copy task for agent","Ask Codex","Reload memory","Skip","Reject","Approve"]);
 assert.equal(button(card,"Approve").attrs.class,"primary");
 assert.equal(closedAround(card,input(card,"What did you verify?")),0);
 for(const view of [card,detail,active]){assert.doesNotMatch(buttons(view).join(),/Run|Recheck|Verify…|Hide fields/);}

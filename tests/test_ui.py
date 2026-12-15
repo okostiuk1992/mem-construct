@@ -3303,6 +3303,109 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(verify.status, 400, verify.body)
         self.assertEqual(self.s.inspect(memory)["status"], "candidate")
 
+    def test_a_restored_candidate_shows_its_saved_check(self) -> None:
+        memory = self.record("Ship in one box.", "s")
+        self.s.save_check(memory, PASS)
+        replacement = self.candidate("Ship in two boxes.")
+        self.s.edit(replacement, "verify", "Read it.", replaces=memory)
+        self.s.edit(memory, "restore")
+        (queued,) = self.api("GET", "candidates").json()
+        self.assertEqual(queued["saved_check"], PASS)
+        review = self.api("GET", f"records/{memory}/review").json()
+        self.assertEqual(review["saved_check"], PASS)
+
+    def test_a_removed_source_line_needs_attention(self) -> None:
+        commit(self.root)
+        memory = self.record("The project has a title.", "s")
+        path = f"records/{memory}/source-lines"
+        (self.root / "README.md").write_text("title = Refunds\n")
+        git = ["git", "-C", str(self.root), "-c", "user.name=t"]
+        git += ["-c", "user.email=t@example.com", "commit", "-qam", "Change"]
+        subprocess.run(git, check=True)
+        lines = [{"path": "README.md", "line": "title = Refunds"}]
+        saved = self.api("POST", path, {"lines": lines, "previous": []})
+        self.assertEqual(saved.status, 200, saved.body)
+        self.assertEqual(saved.json()["source_lines"][0]["state"], "current")
+        self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])
+
+        # Another window still shows the memory without source lines.
+        stale = self.api("POST", path, {"lines": [], "previous": []})
+        self.assertEqual(stale.status, 400)
+        self.assertEqual(stale.json()["code"], "record_changed")
+        self.assertEqual(self.api("POST", path, {"previous": lines}).status, 400)
+
+        (self.root / "README.md").write_text("title = Payments\n")
+        subprocess.run(git, check=True)
+        (review,) = self.api("GET", "dashboard").json()["reviews"]
+        self.assertEqual((review["id"], review["source_removed"]), (memory, True))
+        self.assertFalse(review["check_failed"])
+        self.s.save_check(memory, PASS)
+        version = self.s.inspect(memory)["record_version"]
+        self.s.record_recheck(memory, PASS, version, False)
+        (review,) = self.api("GET", "dashboard").json()["reviews"]
+        self.assertTrue(review["check_failed"] and review["source_removed"])
+        for previous in (None, "none"):
+            body = {"lines": [], "previous": previous}
+            self.assertEqual(self.api("POST", path, body).status, 400)
+        self.assertEqual(self.s.inspect(memory)["status"], "active")
+
+    def test_edit_changes_a_candidate_without_verifying_it(self) -> None:
+        memory = self.candidate(check=self.marking())
+        path = f"records/{memory}/edit"
+        before = self.s.inspect(memory)
+        self.s.propose_review(memory, True, "Read refunds.py.", review_head="a" * 40)
+        body = {
+            "text": "Refunds round to even.",
+            "evidence": "Read refunds.py.",
+            "example": "10.005 settles to 10.00.",
+            "check": ["make", "test"],
+            "record_version": before["record_version"],
+        }
+        for invalid in (
+            {"text": "  "},
+            {"text": 1},
+            {"text": "x" * 2001},
+            {"evidence": None},
+            {"example": "x" * 321},
+            {"check": "make test"},
+            {"check": ["Run the resolver test."]},
+            {"record_version": None},
+            {"record_version": "old"},
+        ):
+            with self.subTest(invalid=invalid):
+                refused = self.api("POST", path, {**body, **invalid})
+                self.assertEqual(refused.status, 400, refused.body)
+                self.assertEqual(
+                    self.s.inspect(memory)["record_version"], before["record_version"]
+                )
+
+        edited = self.api("POST", path, body)
+        self.assertEqual(edited.status, 200, edited.body)
+        record = edited.json()
+        self.assertEqual(record["status"], "candidate")
+        self.assertEqual(record["text"], "Refunds round to even.")
+        self.assertEqual(record["evidence"], "Read refunds.py.")
+        self.assertEqual(record["proposed_example"], "10.005 settles to 10.00.")
+        self.assertEqual(record["proposed_check"], ["make", "test"])
+        self.assertTrue(record["proposed_review"]["stale"])
+        self.assertFalse(self.marker.exists())
+
+        # A retry with the old version changes nothing.
+        self.assertEqual(self.api("POST", path, body).status, 400)
+        # A decision in another window is also a change of the record.
+        body["record_version"] = record["record_version"]
+        self.s.edit(memory, "verify", "Read it.")
+        decided = self.api("POST", path, body)
+        self.assertEqual(decided.json()["code"], "record_changed")
+        # An active memory needs a revision candidate.
+        active = self.record("Ship in one box.", "s")
+        version = self.s.inspect(active)["record_version"]
+        refused = self.api(
+            "POST", f"records/{active}/edit", {**body, "record_version": version}
+        )
+        self.assertEqual(refused.status, 400, refused.body)
+        self.assertEqual(self.s.inspect(active)["text"], "Ship in one box.")
+
     def test_record_judge_request_needs_a_one_time_confirmation(self):
         log, codex = self.base / "codex-log.json", self.base / "codex"
         codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))

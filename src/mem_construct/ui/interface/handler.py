@@ -29,10 +29,15 @@ from mem_construct.memory.interface.review import (
     sample_fingerprint,
 )
 from mem_construct.memory.domain.records import (
+    EVIDENCE_MAX_CHARS as RECORD_EVIDENCE_MAX_CHARS,
+    EXAMPLE_MAX_CHARS,
     NOTE_MAX_CHARS,
+    TEXT_MAX_CHARS,
     KINDS,
     STATUSES,
     RecordChangedError,
+    RecordImprovement,
+    checked_arguments,
 )
 from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
@@ -492,6 +497,19 @@ class Handler(BaseHTTPRequestHandler):
                             HTTPStatus.NOT_FOUND, f"Record {memory} does not exist."
                         )
                     return self.send_json(HTTPStatus.OK, record)
+            if action == ["edit"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.edit_candidate(digest, memory, self.body())
+                )
+            if action == ["source-lines"] and not get:
+                body = self.body()
+                if not isinstance(body.get("previous"), list):
+                    raise HTTPProblem(
+                        HTTPStatus.BAD_REQUEST, "Supply the displayed source lines."
+                    )
+                with self.server.open_store(digest, vectors=False) as store:
+                    store.save_source_lines(memory, body.get("lines"), body["previous"])
+                    return self.send_json(HTTPStatus.OK, find_record(store, memory))
             if action == ["delete-preview"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.preview_deletion(digest, memory, self.body())
@@ -1159,6 +1177,29 @@ class Handler(BaseHTTPRequestHandler):
             pending["result"] = result
             pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
             return result
+
+    def edit_candidate(self, digest: str, memory: int, body: dict) -> dict:
+        """Save the fields that the user typed. The memory stays a candidate."""
+        version = text_value(body, "record_version", 128)
+        text = text_value(body, "text", TEXT_MAX_CHARS)
+        evidence = text_value(body, "evidence", RECORD_EVIDENCE_MAX_CHARS)
+        if version is None or text is None or evidence is None:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                "Supply the claim, the evidence, and the displayed record version.",
+            )
+        check = body.get("check")
+        improvement = RecordImprovement(
+            text=text,
+            evidence=evidence,
+            example=text_value(body, "example", EXAMPLE_MAX_CHARS),
+            check=None if check is None else checked_arguments(check),
+        )
+        with self.server.open_store(digest, vectors=False) as store:
+            store.apply_record_improvement(
+                memory, improvement, expected_version=version
+            )
+            return find_record(store, memory)
 
     def preview_deletion(
         self, digest: str, memory: int, body: dict

@@ -5,6 +5,7 @@
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
 const VIEWS = ["overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "domain-health", "sharing"];
 const ACCEPT_LABEL = "Approve";
+const CHECK_FORMAT_HINT = "Enter the executable and each argument as separate strings in a JSON array. Leave it empty to remove the check.";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
 const MEMORY_TABS = [["active", "Active"], ["review", "To review"], ["archived", "Archived"], ["all", "All"]];
 const STATUSES = ["candidate", "active", "superseded", "forgotten"];
@@ -957,12 +958,12 @@ function overviewPanels(projects, feeds, scoped, filter) {
     };
     for (const r of data.reviews) {
       if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else { add("failed", "records?record=" + r.id, r.text, r.created); }
+      else { add(r.check_failed ? "failed" : "source", "records?record=" + r.id, r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", "aliases?alias=" + a.id, a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { failed: "Failed check", review: "Memory review", aliases: "Alias" };
+  const names = { failed: "Failed check", source: "Source changed", review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -979,7 +980,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], item.kind === "failed" ? "forgotten" : "candidate"),
+        tag(names[item.kind], ["failed", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
         h("small", { class: "muted" }, item.day));
@@ -1179,7 +1180,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(record.check_failed || recordDomainIssue(record) || record.domain_review?.status === "differs");
+  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || record.domain_review?.status === "differs");
 }
 
 const memoryHealth = [
@@ -1188,6 +1189,7 @@ const memoryHealth = [
   ["unchecked", "No saved check", record => record.status === "active" && !record.saved_check, ""],
   ["review", "Review suggested", reviewSuggested, "candidate"],
   ["failed", "Check failed", record => Boolean(record.check_failed), "forgotten"],
+  ["source", "Source changed", record => Boolean(record.source_removed), "forgotten"],
   ["unused", "Never recalled", record => record.deliveries === 0, ""],
   ["shared", "Shared revision", record => Boolean(record.shared), "pinned"]
 ];
@@ -1225,7 +1227,7 @@ async function projectDetails(project) {
         h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
           h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
         h("details", { class: "team-help" }, h("summary", {}, "How to read these counts"),
-          h("p", {}, "An active memory can appear in several groups. A failed check or a domain issue suggests a review."),
+          h("p", {}, "An active memory can appear in several groups. A failed check, a changed source, or a domain issue suggests a review."),
           h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active."))),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
       h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records))));
@@ -1507,7 +1509,7 @@ function proposalComparison(current, proposed, fields, labels = ["Current", "Pro
       box.checked = true;
       const value = key === "check" && after ? JSON.stringify(after) : after || "";
       const editor = h("textarea", { rows: key === "example" ? 3 : 5, "aria-label": "Proposed " + label, value });
-      proposedValue = [editor, key === "check" ? h("small", {}, "Enter the executable and each argument as separate strings in a JSON array. Leave it empty to remove the check.") : null];
+      proposedValue = [editor, key === "check" ? h("small", {}, CHECK_FORMAT_HINT) : null];
       box.onchange = () => { editor.disabled = !box.checked; };
       choices.set(key, { box, editor, value });
       control = h("label", { class: "assist-choice" }, box, "Apply");
@@ -1576,6 +1578,12 @@ function agentTask(record, result = {}) {
   ].join("\n\n");
 }
 
+function checkArguments(text) {
+  if (!text) { return null; }
+  try { return JSON.parse(text); }
+  catch { throw new Error("Enter the check as a JSON array of command arguments."); }
+}
+
 function selectedChanges(choices) {
   const fields = [];
   const edits = {};
@@ -1584,12 +1592,7 @@ function selectedChanges(choices) {
     fields.push(key);
     if (editor.value === value) { continue; }
     const text = editor.value.trim();
-    if (key === "check" && text) {
-      try { edits.check = JSON.parse(text); }
-      catch { throw new Error("Enter the check as a JSON array of command arguments."); }
-    } else {
-      edits[key] = text || null;
-    }
+    edits[key] = key === "check" ? checkArguments(text) : text || null;
   }
   if (!fields.length) { throw new Error("Select at least one change."); }
   return { fields, edits };
@@ -1773,6 +1776,63 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   context.input.focus();
 }
 
+// The button opens the fields of a candidate. The user changes them without a judge request.
+function editCandidateButton(record, reload) {
+  return h("button", { type: "button", onclick: () => candidateEditDialog(record, reload) }, "Edit");
+}
+
+function candidateEditDialog(record, reload) {
+  const digest = state.digest;
+  // A restored candidate keeps its verified example and its saved check. They are newer than the proposed ones.
+  const check = record.saved_check || record.proposed_check;
+  const fields = {
+    text: textField("Claim", record.text, { multiline: true, rows: 5 }),
+    evidence: textField("Evidence", record.evidence, { multiline: true, rows: 5 }),
+    example: textField(record.kind === "rule" ? "Example" : "Example (optional)",
+      record.example || record.proposed_example, { multiline: true, rows: 3 }),
+    check: textField("Check (optional)", check ? JSON.stringify(check) : "", { multiline: true, rows: 2 }),
+  };
+  const inputs = Object.values(fields).map(field => field.input);
+  const values = () => inputs.map(input => input.value.trim());
+  const original = values();
+  const status = h("p", { role: "alert" });
+  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
+  const save = h("button", { type: "button", class: "primary" }, "Save changes");
+  let outdated = false;
+  const closed = () => {
+    dialog.remove();
+    if (outdated && digest === state.digest) { reload(); }
+  };
+  const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "edit-title", onclose: closed },
+    h("div", { class: "dialog-body" }, h("h2", { id: "edit-title" }, `Edit memory #${record.id}`),
+      h("p", { class: "muted" }, "The memory stays a candidate, and no check runs. Saving clears the verification fields that you entered and makes earlier reviews out of date."),
+      fields.text.label, fields.evidence.label, fields.example.label, fields.check.label,
+      h("small", { class: "muted" }, CHECK_FORMAT_HINT),
+      status, h("div", { class: "actions" }, cancel, save)));
+  const lock = value => { for (const control of [save, cancel, ...inputs]) { control.disabled = value; } };
+  dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
+  save.onclick = async () => {
+    const [text, evidence, example, command] = values();
+    lock(true);
+    try {
+      if (values().every((value, index) => value === original[index])) { throw new Error("Change at least one field."); }
+      await projectApi(`records/${record.id}/edit`, {
+        body: { text, evidence, example: example || null, check: checkArguments(command), record_version: record.record_version },
+      }, digest);
+      outdated = true;
+      dialog.close();
+      say(`Memory #${record.id} was updated. It remains a candidate.`);
+    } catch (error) {
+      // The card behind the dialog shows the old content, so closing the dialog reloads it.
+      outdated ||= error.code === "record_changed";
+      status.textContent = error.message;
+    } finally { lock(false); }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  fields.text.input.focus();
+}
+
 function reviewOwnsFocus(container) {
   const active = document.activeElement;
   return !active || active === document.body || container.contains(active);
@@ -1793,6 +1853,67 @@ function comparedClaim(text, other) {
   if (end > from && !words[end - 1].trim()) end--;
   if (end <= from) return text;
   return [words.slice(0, from).join(""), h("mark", {}, words.slice(from, end).join("")), words.slice(end).join("")];
+}
+
+const SOURCE_STATES = { absent: "Not in the current commit", unknown: "Git cannot compare this line" };
+
+// Show the lines that the claim depends on. Only the user decides if the claim is still correct.
+function sourceLines(record, reload) {
+  const lines = record.source_lines || [];
+  const removed = lines.filter(item => item.state === "removed");
+  return h("div", { class: "source-lines" },
+    removed.length ? h("p", { class: "callout" }, h("strong", {}, "Source changed. "),
+      "A commit removed a line that this claim depends on. Verify the claim again. Then update the claim or its source lines.") : null,
+    lines.length ? h("strong", {}, "Source lines") : null,
+    lines.length ? h("ul", {}, lines.map(item => h("li", {}, h("code", {}, item.path), " ", h("code", { class: "source-line" }, item.line), " ",
+      item.state === "removed" ? tag("Removed in " + item.commit.slice(0, 10), "forgotten")
+        : SOURCE_STATES[item.state] ? tag(SOURCE_STATES[item.state]) : null))) : null,
+    h("button", { type: "button", class: "quiet", onclick: () => sourceLinesDialog(record, reload) },
+      lines.length ? "Edit source lines" : "Add source lines"));
+}
+
+function parsedSourceLines(text) {
+  return text.split("\n").filter(row => row.trim()).map(row => {
+    const at = row.indexOf(": ");
+    if (at < 1) { throw new Error("Enter each source line as PATH: TEXT."); }
+    return { path: row.slice(0, at).trim(), line: row.slice(at + 2).trim() };
+  });
+}
+
+function sourceLinesDialog(record, reload) {
+  const digest = state.digest;
+  const previous = (record.source_lines || []).map(({ path, line }) => ({ path, line }));
+  const field = textField("Source lines", previous.map(item => `${item.path}: ${item.line}`).join("\n"), { multiline: true, rows: 5 });
+  const status = h("p", { role: "alert" });
+  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
+  const save = h("button", { type: "button", class: "primary" }, "Save source lines");
+  let outdated = false;
+  const closed = () => {
+    dialog.remove();
+    if (outdated && digest === state.digest) { reload(); }
+  };
+  const lock = value => { for (const control of [save, cancel, field.input]) { control.disabled = value; } };
+  const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "source-lines-title", onclose: closed },
+    h("div", { class: "dialog-body" }, h("h2", { id: "source-lines-title" }, `Source lines of memory #${record.id}`),
+      h("p", { class: "muted" }, "Copy up to 5 whole lines that the claim depends on. MemConstruct flags the memory when a commit removes one. The claim and its verification stay unchanged."),
+      field.label, h("small", { class: "muted" }, "Enter one line for each row as PATH: TEXT. Use paths from the repository root. Leave the field empty to remove all lines."),
+      status, h("div", { class: "actions" }, cancel, save)));
+  dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
+  save.onclick = async () => {
+    lock(true);
+    try {
+      await projectApi(`records/${record.id}/source-lines`, { body: { lines: parsedSourceLines(field.input.value), previous } }, digest);
+      outdated = true;
+      dialog.close();
+      say(`The source lines of memory #${record.id} were saved.`);
+    } catch (error) {
+      outdated ||= error.code === "record_changed";
+      status.textContent = error.message;
+    } finally { lock(false); }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
+  field.input.focus();
 }
 
 function recallNote(record) {
@@ -2039,11 +2160,12 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       record.manual_check ? h("div", { class: "review-example" }, h("strong", {}, "Manual verification"),
         h("p", { class: "candidate-text" }, inlineCode(record.manual_check)),
         h("p", { class: "muted" }, "Enter what you checked below.")) : null,
+      sourceLines(record, refresh),
       h("details", {}, h("summary", {}, "Submitted evidence"), h("p", { class: "candidate-text" }, record.evidence)),
       facts([inline ? null : sourceTaskFact(record), ["Domains", h("div", { class: "domain-cell" }, domainTags(record), domainEditor)]]),
       recallNote(record)),
     h("div", { class: "decision" }, notes, fields),
-    h("div", { class: "actions review-actions" }, copyTask, ask, update, h("span", { class: "spacer" }), skip, reject, accept));
+    h("div", { class: "actions review-actions" }, editCandidateButton(record, refresh), copyTask, ask, update, h("span", { class: "spacer" }), skip, reject, accept));
 }
 
 // Record table.
@@ -2426,7 +2548,8 @@ function recordTable(records, reload, paint = reload, onDomainsSaved = reload, s
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
         revalidationResult(RECORD_DOMAINS, record, reload)),
       h("td", { "data-label": "Check" }, record.check_failed ? tag("Check failed", "forgotten") : automatedCheckLabel(record),
-        record.status === "active" && reviewSuggested(record) && !record.check_failed ? tag("Review suggested", "candidate") : null));
+        record.source_removed ? tag("Source changed", "forgotten") : null,
+        record.status === "active" && reviewSuggested(record) && !record.check_failed && !record.source_removed ? tag("Review suggested", "candidate") : null));
     row.addEventListener("click", toggle);
     body.append(row);
     if (isOpen) {
@@ -2796,6 +2919,7 @@ function recordDetail(record, reload, onDomainsSaved) {
       record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
       hasSuggestedCommand(record) ? ["Suggested check", canVerify ? suggestedCheck(record, example.input, update) : commandList(record.proposed_check)] : null,
     ]),
+    canVerify ? sourceLines(record, reload) : null,
     verificationEvidence(record),
     record.status === "active" && !record.saved_check && !record.proposed_check
       ? h("p", { class: "muted" }, "No saved check. Ask for an assessment to find a suitable test.") : null,
@@ -2803,6 +2927,7 @@ function recordDetail(record, reload, onDomainsSaved) {
     canVerify ? recallNote(record) : null,
     notes,
     h("div", { class: "actions inspector-actions" },
+      record.status === "candidate" ? editCandidateButton(record, reload) : null,
       update,
       canVerify ? button(`Ask ${state.judge}`, "", () => recordAssistanceDialog(record,
         updated => refreshReviewedCandidate(record, updated, notes, reload, acceptRecommendation), { reload, acceptRecommendation, copied: () => { update.hidden = false; }, reject: button("Reject", "danger", async () => {
@@ -4751,7 +4876,7 @@ async function healthView() {
   const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
   const review = r => h("a", { href: "#/" + digest + "/review?record=" + r.id }, "Compare and review");
   function group(title, items, hint, action) {
-    return h("details", { class: "section-disclosure", open: items.length > 0 && title === "Failed checks" },
+    return h("details", { class: "section-disclosure", open: items.length > 0 && ["Failed checks", "Changed sources"].includes(title) },
       h("summary", {}, title, " ", tag(String(items.length))),
       h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, hint),
         items.length ? items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
@@ -4763,6 +4888,8 @@ async function healthView() {
   section.append(
     group("Failed checks", active.filter(r => r.check_failed), "Run each command in a terminal in this project.",
       r => [link(r, "Review proof"), r.saved_check ? recheckCommand(r) : null]),
+    group("Changed sources", records.filter(r => r.source_removed), "A commit removed a source line of each claim. Verify the claim again.",
+      r => r.status === "candidate" ? review(r) : [link(r, "Review claim"), r.saved_check ? recheckCommand(r) : null]),
     group("Similar memories", proposals.filter(r => r.possible_duplicate), "Compare each candidate with the similar active memory.", review),
     group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
       r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),

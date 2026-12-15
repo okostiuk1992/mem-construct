@@ -26,6 +26,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import TaskLookup
+from mem_construct.memory.application.store_source_lines import removed_source
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
@@ -77,6 +78,15 @@ def show(record: dict) -> str:
         lines.append(f"Manual verification: {visible(record['manual_check'])}")
     elif record["proposed_check"]:
         lines.append(f"Proposed check: {visible(shlex.join(record['proposed_check']))}")
+    for source in record.get("source_lines", []):
+        removed = (
+            f" (removed in {source['commit'][:12]})"
+            if source["state"] == "removed"
+            else ""
+        )
+        lines.append(
+            f"Source line{removed}: {visible(source['path'])}: {visible(source['line'])}"
+        )
 
     return "\n".join(lines)
 
@@ -291,6 +301,14 @@ def reminder(store: Store) -> str:
             parts.append(
                 f"{len(scoped)} records keep a background scope (mem-construct catalog-check)"
             )
+
+    removed = sum(
+        1 for lines in store.all_source_lines().values() if removed_source(lines)
+    )
+    if removed:
+        parts.append(
+            f"{removed} memories depend on a removed source line (mem-construct ui)"
+        )
 
     checks = store.stored_checks()
     old = 0

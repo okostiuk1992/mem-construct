@@ -113,6 +113,7 @@ Do not run new recall queries during the review. They record lookup events.
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
 Check failed rechecks on the project overview when available.
+Use `review_stale()` to find removed source lines when available. A removed line suggests a review and does not disprove the claim.
 In 0.5.0 and later, run `memc inspect ID` for each relevant ID in `related`.
 Compare the claims, conditions, exceptions, verified examples and proofs.
 Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.

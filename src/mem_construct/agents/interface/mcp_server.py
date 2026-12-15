@@ -82,8 +82,9 @@ def serve(project: str) -> None:
         applies_when: str | None = None,
         exceptions: str | None = None,
         rationale: str | None = None,
+        source_lines: list[dict[str, str]] | None = None,
     ) -> str:
-        """Save a candidate and its evidence in the local project store. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, put the executable first in check. Supply each argument separately. Put manual steps in evidence. The user reads it before it runs."""
+        """Save a candidate and its evidence in the local project store. Include supported conditions in applies_when and limits in exceptions. Explain the reason in rationale only when evidence supports it. For a business rule, use kind=rule and give one boundary input and expected result. If a test proves the claim, put the executable first in check. Supply each argument separately. Put manual steps in evidence. The user reads it before it runs. If the claim depends on specific code or configuration, copy up to 5 whole lines into source_lines as {"path","line"}. Use paths from the repository root. The review flags the memory when a commit removes a line."""
         return compact_json(
             Store(project).submit(
                 task,
@@ -96,6 +97,7 @@ def serve(project: str) -> None:
                 applies_when=applies_when,
                 exceptions=exceptions,
                 rationale=rationale,
+                source_lines=source_lines,
             )
         )
 
@@ -195,7 +197,7 @@ def serve(project: str) -> None:
 
     @server.tool(structured_output=False, annotations=read)
     def review_stale() -> str:
-        """List active memory IDs with a failed check or an older domain catalog. Verify each claim before changing it."""
+        """List active memory IDs with a failed check, a removed source line or an older domain catalog. Verify each claim before changing it."""
         with closing(existing_store()) as store:
             return compact_json(
                 [
@@ -203,10 +205,19 @@ def serve(project: str) -> None:
                         "id": row["id"],
                         "check_failed": bool(row["check_failed"]),
                         "catalog_changed": row["scopes_catalog_changed"],
+                        "source_lines": [
+                            line
+                            for line in row["source_lines"]
+                            if line["state"] == "removed"
+                        ],
                     }
                     for row in store.records()
                     if row["status"] == "active"
-                    and (row["check_failed"] or row["scopes_catalog_changed"])
+                    and (
+                        row["check_failed"]
+                        or row["scopes_catalog_changed"]
+                        or row["source_removed"]
+                    )
                 ]
             )
 

@@ -1,0 +1,399 @@
+"""Source lines of a claim: the stored lines, and the commits that remove them."""
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from test_repository_install import mcp_calls
+from test_store import ProjectFixture
+
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.domain.records import RecordChangedError
+from mem_construct.memory.interface.review import reminder, show
+
+MANIFEST = "extension/manifest.json"
+IDLE = '"run_at": "document_idle",'
+
+
+class SourceLineTests(ProjectFixture):
+    def setUp(self) -> None:
+        super().setUp()
+        self.write(f'{{\n  {IDLE}\n  "js": []\n}}\n')
+        self.commit("Start")
+
+    def git(self, *args: str, root: Path | None = None) -> str:
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        return subprocess.check_output(
+            ["git", "-C", str(root or self.root), *identity, *args],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+
+    def write(self, text: str, root: Path | None = None, path: str = MANIFEST) -> None:
+        file = (root or self.root) / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
+
+    def commit(self, message: str, root: Path | None = None) -> str:
+        self.git("add", "-A", root=root)
+        self.git("commit", "-q", "-m", message, root=root)
+        return self.git("rev-parse", "HEAD", root=root)
+
+    def submit(self, text: str = "The script waits for the load.", **kw: object) -> int:
+        lines = kw.pop("source_lines", [{"path": MANIFEST, "line": IDLE}])
+        return self.s.submit("old", text, "Seen.", ["r"], source_lines=lines, **kw)[
+            "id"
+        ]
+
+    def removal(self, memory: int) -> str | None:
+        (line,) = self.s.source_lines(memory)
+        self.assertEqual(line["state"], "removed")
+        return line["commit"]
+
+    def state(self, memory: int, store: Store | None = None) -> str:
+        (line,) = (store or self.s).source_lines(memory)
+        return line["state"]
+
+    def test_only_a_commit_that_removes_the_line_flags_the_memory(self) -> None:
+        candidate = self.submit()
+        active = self.submit("Both scripts wait for the load.")
+        self.s.edit(active, "verify", "Checked.")
+
+        # Other lines and the indentation can change.
+        self.write(f'{{\n      {IDLE}\n  "js": ["a.ts"]\n}}\n')
+        self.commit("Add a script")
+        self.assertEqual(self.state(candidate), "current")
+
+        # An uncommitted edit is not a decision yet.
+        self.write("{}\n")
+        self.assertEqual(self.state(candidate), "current")
+
+        removed = self.commit("Run earlier")
+        records = {record["id"]: record for record in self.s.records()}
+        for memory in (candidate, active):
+            self.assertEqual(
+                records[memory]["source_lines"],
+                [
+                    {
+                        "path": MANIFEST,
+                        "line": IDLE,
+                        "state": "removed",
+                        "commit": removed,
+                    }
+                ],
+            )
+            self.assertTrue(records[memory]["source_removed"])
+        self.assertEqual(records[active]["status"], "active")
+        self.assertIn("2 memories depend on a removed source line", reminder(self.s))
+        self.assertIn(f"removed in {removed[:12]}", show(self.s.candidates()[0]))
+        self.assertTrue(self.s.read_record_review(active)["source_removed"])
+        # Recall does not use the state of the source.
+        delivered = self.s.recall("new", "scripts wait", "e")["records"]
+        self.assertEqual([record["id"] for record in delivered], [active])
+
+        self.s.edit(active, "forget")
+        self.assertEqual(self.s.source_lines(active), [])
+
+    def test_a_moved_file_and_a_returned_line(self) -> None:
+        memory = self.submit()
+        self.git("mv", MANIFEST, "manifest.json")
+        self.commit("Move")
+        self.assertEqual(self.state(memory), "removed")
+        self.git("mv", "manifest.json", MANIFEST)
+        self.commit("Move back")
+        self.assertEqual(self.state(memory), "current")
+
+    def test_a_line_of_another_branch_is_not_a_removed_line(self) -> None:
+        linked = self.base / "linked"
+        self.git("worktree", "add", "-q", "-b", "feature", str(linked))
+        self.write("run_at = load_event\n", linked, "settings.ini")
+        # The store opens in the main worktree. The new line exists only in the linked one.
+        lines = [{"path": "settings.ini", "line": "run_at = load_event"}]
+        memory = self.submit(source_lines=lines)
+        self.assertEqual(self.state(memory), "absent")
+        self.commit("Add a setting", linked)
+        with closing(Store(linked)) as other:
+            self.assertEqual(self.state(memory, other), "current")
+        self.assertEqual(self.state(memory), "absent")
+        self.assertFalse(self.s.records()[-1]["source_removed"])
+
+        self.git("merge", "-q", "--squash", "feature")
+        self.commit("Merge the setting")
+        self.assertEqual(self.state(memory), "current")
+        self.write("run_at = dom_event\n", path="settings.ini")
+        self.commit("Change the setting")
+        self.assertEqual(self.state(memory), "removed")
+        with closing(Store(linked)) as other:
+            self.assertEqual(self.state(memory, other), "current")
+
+    def test_a_longer_or_commented_line_is_another_line(self) -> None:
+        for changed in ("timeout = 300\n", "# timeout = 30\n", "x.timeout = 30;\n"):
+            with self.subTest(changed=changed):
+                self.write("a = 1\n\ttimeout = 30 \r\n", path="app.ini")
+                self.commit(f"Set the timeout before {changed!r}")
+                lines = [{"path": "app.ini", "line": "timeout = 30"}]
+                memory = self.submit(f"Waits. {changed}", source_lines=lines)
+                self.assertEqual(self.state(memory), "current")
+                self.write(changed, path="app.ini")
+                removed = self.commit("Change the timeout")
+                (line,) = self.s.source_lines(memory)
+                self.assertEqual((line["state"], line["commit"]), ("removed", removed))
+
+    def test_a_line_with_pattern_characters_is_literal(self) -> None:
+        text = r"re.match('^[a-z]+(.*)$', x) | {2} \d? --all"
+        self.write(text + "\n", path="-odd [name]*.py")
+        self.commit("Add")
+        memory = self.submit(source_lines=[{"path": "-odd [name]*.py", "line": text}])
+        self.assertEqual(self.state(memory), "current")
+        self.write("pass\n", path="-odd [name]*.py")
+        removed = self.commit("Remove")
+        self.assertEqual(self.s.source_lines(memory)[0]["commit"], removed)
+
+    def test_a_merge_that_drops_the_line_is_the_removing_commit(self) -> None:
+        memory = self.submit()
+        main = self.git("branch", "--show-current")
+        self.git("branch", "stale")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("other = value\n", path="other.ini")
+        self.commit("Side work")
+        self.git("checkout", "-q", main)
+        # A new indentation touches the line and keeps it.
+        self.write(f'{{\n        {IDLE}\n  "js": []\n}}\n')
+        self.commit("Indent")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "side")
+        self.write("{}\n")
+        merge = self.commit("Merge and drop the line")
+        self.assertEqual(self.removal(memory), merge)
+
+        # A later merge of a branch that still has the line removes nothing.
+        self.git("checkout", "-q", "stale")
+        self.write("late = value\n", path="late.ini")
+        self.commit("Late work")
+        self.git("checkout", "-q", main)
+        self.git("merge", "-q", "--no-commit", "--no-ff", "-s", "ours", "stale")
+        self.commit("Merge the stale branch")
+        self.assertEqual(self.removal(memory), merge)
+
+    def test_a_merge_that_refuses_a_side_line_flags_it_with_any_git_setting(
+        self,
+    ) -> None:
+        main = self.git("branch", "--show-current")
+        self.git("checkout", "-q", "-b", "side")
+        self.write("mode = strict\n", path="app.ini")
+        self.commit("Add a mode")
+        lines = [{"path": "app.ini", "line": "mode = strict"}]
+        memory = self.submit(source_lines=lines)
+        with self.s.db:
+            # Git pruned the commit that the memory was saved on.
+            self.s.db.execute("UPDATE record_source_lines SET revision=?", ("0" * 40,))
+        self.git("checkout", "-q", main)
+        self.write("more = value\n", path="more.ini")
+        self.commit("Main work")
+        self.git("config", "log.diffMerges", "first-parent")
+        self.git("merge", "-q", "--no-commit", "--no-ff", "-s", "ours", "side")
+        merge = self.commit("Merge without the mode")
+        self.assertEqual(self.removal(memory), merge)
+
+    def test_a_file_that_becomes_a_submodule_lost_its_lines(self) -> None:
+        memory = self.submit()
+        self.git("rm", "-q", "--cached", MANIFEST)
+        entry = f"160000,{'1' * 40},{MANIFEST}"
+        self.git("update-index", "--add", "--cacheinfo", entry)
+        self.git("commit", "-q", "-m", "Use a submodule")
+        self.assertEqual(self.removal(memory), self.git("rev-parse", "HEAD"))
+        self.assertEqual(len(self.s.records()), 1)
+
+    def test_a_missing_revision_searches_the_whole_history(self) -> None:
+        memory = self.submit()
+        self.write("{}\n")
+        removed = self.commit("Run earlier")
+        for revision in ("0" * 40, "unborn"):
+            with self.subTest(revision=revision), self.s.db:
+                self.s.db.execute(
+                    "UPDATE record_source_lines SET revision=?", (revision,)
+                )
+                (line,) = self.s.source_lines(memory)
+                self.assertEqual((line["state"], line["commit"]), ("removed", removed))
+
+    def test_a_git_failure_is_unknown_and_is_not_kept(self) -> None:
+        memory = self.submit()
+        self.write("{}\n")
+        self.commit("Run earlier")
+        target = "mem_construct.workspace.infrastructure.source_lines.git"
+        failure = subprocess.CalledProcessError(128, "git")
+        with patch(target, side_effect=failure):
+            self.assertEqual(self.state(memory), "unknown")
+        self.assertEqual(self.state(memory), "removed")
+
+    def test_many_lines_need_no_more_git_processes(self) -> None:
+        for number in range(6):
+            self.submit(f"Claim {number} waits.")
+        target = "mem_construct.workspace.infrastructure.source_lines.subprocess.run"
+        with patch(target, side_effect=subprocess.run) as run:
+            self.assertEqual(len(self.s.all_source_lines()), 6)
+        # One process reads HEAD, and one reads all files.
+        self.assertEqual(run.call_count, 2)
+
+    def test_files_that_git_does_not_track_are_refused(self) -> None:
+        self.write(".env\n", path=".gitignore")
+        self.write("TOKEN = private value\n", path=".env")
+        (self.root / "alias.json").symlink_to(self.root / MANIFEST)
+        (self.root / "folder").symlink_to(self.root / "extension")
+        for path, line in (
+            (".env", "TOKEN = private value"),
+            (".git/config", "repositoryformatversion = 0"),
+            ("alias.json", IDLE),
+            ("folder/manifest.json", IDLE),
+            ("extension/MANIFEST.json", IDLE),
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                self.submit(source_lines=[{"path": path, "line": line}])
+
+    def test_changing_one_line_keeps_the_flag_of_another(self) -> None:
+        memory = self.submit()
+        linked = self.base / "linked"
+        self.git("worktree", "add", "-q", "-b", "old", str(linked))
+        self.write("mode = strict\n", path="app.ini")
+        self.write("{}\n")
+        self.commit("Run earlier")
+        kept = {"path": MANIFEST, "line": IDLE}
+        added = {"path": "app.ini", "line": "mode = strict"}
+        states = [
+            line["state"] for line in self.s.save_source_lines(memory, [kept, added])
+        ]
+        self.assertEqual(states, ["removed", "current"])
+        self.git("worktree", "remove", "--force", str(linked))
+        # A stored line needs no file, so the user can still change the other lines.
+        (line,) = self.s.save_source_lines(memory, [kept])
+        self.assertEqual(line["state"], "removed")
+
+    def test_invalid_lines_save_nothing(self) -> None:
+        outside = self.base / "secret.txt"
+        outside.write_text("token = private value\n")
+        (self.root / "link.txt").symlink_to(outside)
+        self.write("mode = strict\n", path="docs/note: a.md")
+        valid = {"path": MANIFEST, "line": IDLE}
+        for lines in (
+            [{"path": MANIFEST, "line": '"run_at": "document_start"'}],
+            [{"path": "missing.json", "line": IDLE}],
+            [{"path": "../secret.txt", "line": "token = private value"}],
+            [{"path": str(outside), "line": "token = private value"}],
+            [{"path": "link.txt", "line": "token = private value"}],
+            # The editor separates the path and the line with a colon and a space.
+            [{"path": "docs/note: a.md", "line": "mode = strict"}],
+            [{"path": MANIFEST, "line": "}"}],
+            [{"path": MANIFEST, "line": f'{IDLE}\n  "js": []'}],
+            [{"path": MANIFEST, "line": 1}],
+            [{"path": MANIFEST}],
+            [valid] * 6,
+            "extension/manifest.json",
+        ):
+            with self.subTest(lines=lines), self.assertRaises(ValueError):
+                self.submit(source_lines=lines)
+        self.assertEqual(self.s.records(), [])
+
+    def test_a_retry_adds_lines_and_keeps_the_stored_ones(self) -> None:
+        memory = self.submit(source_lines=None)
+        self.assertEqual(self.s.source_lines(memory), [])
+        self.assertEqual(self.submit(), memory)
+        other = [{"path": MANIFEST, "line": '"js": []'}]
+        self.assertEqual(self.submit(source_lines=other), memory)
+        self.assertEqual([x["line"] for x in self.s.source_lines(memory)], [IDLE])
+
+    def test_replacing_the_lines_keeps_the_verification(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "Checked.")
+        before = self.s.inspect(memory)
+        self.write('{\n  "run_at": "document_end"\n}\n')
+        self.commit("Run earlier")
+        old = [{"path": MANIFEST, "line": IDLE}]
+        new = [{"path": MANIFEST, "line": '"run_at": "document_end"'}]
+        with self.assertRaises(RecordChangedError):
+            self.s.save_source_lines(memory, new, previous=[])
+        (saved,) = self.s.save_source_lines(memory, new, previous=old)
+        self.assertEqual(saved["state"], "current")
+        self.assertEqual(self.s.inspect(memory), before)
+
+    def test_a_revision_copies_the_lines_and_deletion_removes_them(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "Checked.")
+        record = self.s.inspect(memory)
+        revision = self.s.create_record_revision(
+            memory,
+            {"text": "Corrected.", "evidence": "Seen.", "example": None, "check": None},
+            expected_version=record["record_version"],
+        )["id"]
+        self.assertEqual(self.s.source_lines(revision), self.s.source_lines(memory))
+        # An earlier version deletes the memory without the new table.
+        with closing(sqlite3.connect(self.s.folder / "store.sqlite3")) as older:
+            older.execute("PRAGMA foreign_keys=ON")
+            with older:
+                older.execute("DELETE FROM search WHERE rowid=?", (revision,))
+                older.execute(
+                    "DELETE FROM record_scope_catalogs WHERE memory=?", (revision,)
+                )
+                older.execute("DELETE FROM memories WHERE id=?", (revision,))
+        self.assertEqual(self.s.source_lines(revision), [])
+
+    def test_an_older_store_gets_the_table(self) -> None:
+        memory = self.submit()
+        self.s.db.executescript("DROP TABLE record_source_lines;")
+        with closing(Store(self.root)) as upgraded:
+            self.assertEqual(upgraded.source_lines(memory), [])
+            upgraded.save_source_lines(memory, [{"path": MANIFEST, "line": IDLE}])
+            self.assertEqual(self.state(memory, upgraded), "current")
+
+    def test_agents_and_the_cli_submit_and_read_source_lines(self) -> None:
+        lines = [{"path": MANIFEST, "line": IDLE}]
+        claim = {"task": "old", "text": "The script waits.", "evidence": "Seen."}
+        ((failed, reply), (refused, reason)) = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [
+                ("submit", {**claim, "source_lines": lines}),
+                (
+                    "submit",
+                    {
+                        **claim,
+                        "text": "Another claim.",
+                        "source_lines": [{"path": MANIFEST, "line": "not in the file"}],
+                    },
+                ),
+            ],
+        )
+        self.assertFalse(failed, reply)
+        self.assertTrue(refused)
+        self.assertIn("does not contain this line", reason)
+        memory = json.loads(reply)["id"]
+        self.s.edit(memory, "verify", "Checked.")
+
+        self.write('{\n  "run_at": "document_end"\n}\n')
+        removed = self.commit("Run earlier")
+        ((_, stale), (_, details)) = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [("review_stale", {}), ("inspect", {"memory": memory})],
+        )
+        (flagged,) = json.loads(stale)
+        self.assertEqual(flagged["id"], memory)
+        self.assertEqual(flagged["source_lines"][0]["commit"], removed)
+        self.assertEqual(json.loads(details)["source_lines"][0]["state"], "removed")
+
+        def cli(*args: str) -> list[dict]:
+            run = subprocess.run(
+                [sys.executable, "-m", "mem_construct.cli", "--project"]
+                + [str(self.root), "source-lines", str(memory), *args],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return json.loads(run.stdout)
+
+        self.assertEqual(cli()[0]["state"], "removed")
+        (updated,) = cli("--line", MANIFEST, '"run_at": "document_end"')
+        self.assertEqual(updated["state"], "current")

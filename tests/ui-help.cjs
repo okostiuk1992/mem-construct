@@ -7,6 +7,7 @@ async function appPage(t) {
   t.after(() => browser.close());
   const page = await browser.newPage();
   page.setDefaultTimeout(3000);
+  await page.setContent('<!doctype html><body></body>');
   const assets = 'src/mem_construct/ui/interface/static';
   await page.addStyleTag({ path: assets + '/ui.css' });
   await page.addScriptTag({ path: assets + '/app.js' });
@@ -82,4 +83,52 @@ test('Task controls stay accessible when the table stacks', async t => {
   await page.getByText('Task metadata').click();
   await page.getByText('Show saved prompt').click();
   assert.equal(await page.locator('.task-query').innerText(), '<b>Original prompt</b>');
+});
+
+test('Memories keep the claim compact and show evidence in the inspector', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.catalog = { domains: [{ id: 'billing', name: 'Billing' }], kinds: ['rule'] };
+    state.filters.issue = 'changed';
+    state.preferences = {};
+    const records = Array.from({ length: 22 }, (_, i) => ({
+      id: 1000 + i, status: 'active', kind: 'rule', scopes: '["billing"]', scopes_catalog_changed: true,
+      deliveries: i, last_recalled: '2026-12-15 18:30:00', evidence: 'The refund export test passed.',
+      proof: 'Verified in the billing test suite.', review_history: [],
+      text: 'The refund export lists each transaction once. ' + 'A retry must preserve its original reference. '.repeat(6)
+    }));
+    projectApi = async path => path === 'preferences' ? {} : records;
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  const select = page.locator('.memory-table thead #select-all');
+  const first = page.locator('.memory-table tbody tr').first();
+  const evidence = 'The refund export test passed.';
+  for (const width of [1280, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.ok(await select.isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    assert.equal(await first.locator('.memory-line code').evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return range.getClientRects().length;
+    }), 1);
+    assert.ok(await first.locator('.record-claim').evaluate(el =>
+      el.scrollHeight > el.clientHeight && el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 1));
+    assert.ok(!(await first.innerText()).includes(evidence));
+  }
+  await page.getByLabel('Sort by').selectOption('deliveries');
+  assert.equal(await first.locator('code').innerText(), '#1021');
+  await select.click();
+  assert.equal(await page.locator('.memory-table input:checked').count(), 20);
+  assert.ok(await first.locator('input').isChecked());
+  await select.click();
+  await first.getByText('Show details').click();
+  assert.ok((await page.locator('.inspector').innerText()).includes(evidence));
+  await page.locator('.inspector').getByText('Close', { exact: true }).click();
+  assert.ok(await first.getByText('Show details').evaluate(el => el === document.activeElement));
+  await page.getByText('Saved filters').click();
+  await page.getByLabel('Filter name').fill('Review billing');
+  await page.getByText('Save current filter').click();
+  await page.getByText('Saved filters').click();
+  assert.ok(await page.getByText('Review billing', { exact: true }).isVisible());
 });

@@ -2307,7 +2307,7 @@ async function recordsView(linkedRecord) {
   section.append(health ? h("div", { class: "actions" }, tag(health[1]),
     h("a", { href: `#/${state.digest}/records` }, "Clear health filter")) : tabs.node,
     h("search", { class: "filters", "aria-label": "Filter memories" },
-      h("label", {}, h("span", {}, "Search"), search),
+      h("label", {}, h("span", {}, "Search memories"), search),
       statusFilter,
       select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions), issueFilter),
     h("div", { class: "actions memory-tools" }, h("label", {}, h("span", {}, "Sort by"), sort), savedViews()), table);
@@ -2398,11 +2398,12 @@ async function recordsView(linkedRecord) {
     const current = visible.filter(isCurrentRecord);
     const shown = state.filters.issue ? current.filter((record) => recordDomainIssue(record) === state.filters.issue) : visible;
     const eligible = shown.filter(isCurrentRecord);
-    const present = new Set(eligible.filter(record => !codexFailed(record)).map(record => record.id));
+    const selectable = eligible.filter(record => !codexFailed(record));
+    const present = new Set(selectable.map(record => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
     updateIssueOptions(current);
     const issues = domainIssues(eligible, shown.length);
-    const toolbar = revalidationToolbar(RECORD_DOMAINS, eligible, revalidate, loadTable, paintRows, issues);
+    const toolbar = revalidationToolbar(RECORD_DOMAINS, eligible, revalidate, loadTable, issues);
     if (revalidate.size) {
       const ids = eligible.filter(r => r.status === "active" && revalidate.has(r.id)).map(r => r.id);
       toolbar.append(h("button", { disabled: ids.length !== revalidate.size, onclick: () => {
@@ -2412,7 +2413,7 @@ async function recordsView(linkedRecord) {
     }
     table.replaceChildren(
       toolbar,
-      recordTable(shown, loadTable, paintRows, revalidate));
+      recordTable(shown, loadTable, paintRows, revalidate, selectable));
   }
 
   function domainIssues(current, count) {
@@ -2421,11 +2422,12 @@ async function recordsView(linkedRecord) {
     const filter = (issue, label) => h("button", { type: "button", class: "memory-link",
       onclick: () => filterIssue(issue) }, label);
     const summary = h("div", { class: "actions memory-count" },
-      (state.filters.status || state.filters.issue) && h("strong", { role: "status" }, counted(count, "memory", "memories")),
       state.filters.issue ? [
-        h("span", {}, state.filters.issue === "missing" ? "Removed domain" : "Older catalog"),
+        h("span", { role: "status" }, counted(count, "memory", "memories"),
+          count === 1 ? " uses " : " use ", state.filters.issue === "missing" ? "a removed domain." : "an older catalog."),
         filter(null, "Clear filter"),
       ] : [
+        state.filters.status && h("strong", { role: "status" }, counted(count, "memory", "memories")),
         missing.length ? filter("missing", `Removed domain (${missing.length})`) : null,
         changed.length ? filter("changed", `Catalog changed (${changed.length})`) : null,
       ]);
@@ -2463,7 +2465,7 @@ function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
         document.getElementById(buttonId)?.focus({ preventScroll: true });
       }
     },
-  }, kind === "record" ? h("span", { class: "expand-arrow", "aria-hidden": "true" }) : label);
+  }, label);
 }
 
 // The domain issues that the Memories filter offers, with their option labels.
@@ -2477,7 +2479,7 @@ function recordDomainIssue(record) {
 }
 
 // With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
-function recordTable(records, reload, paint = reload, selection = null) {
+function recordTable(records, reload, paint = reload, selection = null, selectable = []) {
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
@@ -2502,18 +2504,20 @@ function recordTable(records, reload, paint = reload, selection = null) {
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
       selection ? h("td", { class: "task-select" }, box) : null,
-      h("td", {}, h("div", { class: "memory-line" }, detailButton("record", record.id, isOpen, toggle),
-        h("code", { class: "muted" }, "#" + record.id), h("p", { class: "record-claim" }, record.text),
-        !showStatus && record.pinned ? tag("Pinned", "pinned") : null),
-        !isOpen && h("div", { class: "evidence-preview muted" }, record.kind, record.evidence && " · " + record.evidence),
-        h("div", { class: "row-meta muted" }, lastRecalled(record))),
+      h("td", {}, h("div", { class: "memory-line" },
+        h("code", { class: "muted" }, "#" + record.id), h("p", { class: "record-claim" }, record.text)),
+        h("div", { class: "row-meta" },
+          !showStatus && record.pinned ? tag("Pinned", "pinned") : null,
+          h("span", { class: "muted" }, record.kind && record.kind + " · ", lastRecalled(record)),
+          detailButton("record", record.id, isOpen, toggle))),
       showStatus && h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
         revalidationResult(RECORD_DOMAINS, record, reload)),
-      h("td", { "data-label": "Check" }, record.check_failed ? tag("Check failed", "forgotten") : automatedCheckLabel(record),
+      h("td", { "data-label": "Check" }, h("span", { class: "tags" },
+        tag(automatedCheckLabel(record), record.check_failed ? "forgotten" : ""),
         record.source_removed ? tag("Source changed", "forgotten") : null,
-        record.status === "active" && reviewSuggested(record) && !record.check_failed && !record.source_removed ? tag("Review suggested", "candidate") : null));
+        record.status === "active" && reviewSuggested(record) && !record.check_failed && !record.source_removed ? tag("Review suggested", "candidate") : null)));
     row.addEventListener("click", toggle);
     body.append(row);
     if (isOpen) {
@@ -2538,7 +2542,8 @@ function recordTable(records, reload, paint = reload, selection = null) {
     h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      ["Memory", ...(showStatus ? ["Status"] : []), "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
+      selectionHeading("Memory", selectable, selection, REVALIDATE_MAX, paint),
+      [...(showStatus ? ["Status"] : []), "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
   return inspector ? h("div", { class: "inspect-layout" }, list, inspector) : list;
 }
 
@@ -3082,7 +3087,7 @@ async function tasksView(linkedTask) {
         return;
       }
       if (key !== "dismissed") {
-        const toolbar = revalidationToolbar(TASK_DOMAINS, shown, chosen, load, paint);
+        const toolbar = revalidationToolbar(TASK_DOMAINS, shown, chosen, load);
         const checked = shown.filter(task => chosen.has(task.id));
         const job = revalidationJob(TASK_DOMAINS);
         if (checked.length && (!job || job.finished)) {
@@ -3361,8 +3366,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      h("th", { scope: "col", class: "task-heading" }, "Task",
-        selection && selectAllButton(tasks, selection, limit, paint)),
+      selectionHeading("Task", tasks, selection, limit, paint),
       h("th", { scope: "col" }, "Domains"), h("th", { scope: "col" }, "Status"))),
     body));
 }
@@ -3429,6 +3433,11 @@ function editTaskDomains(task, onSave) {
   dialog.showModal();
 }
 
+function selectionHeading(label, items, selection, limit, paint) {
+  return h("th", { scope: "col", class: "selection-heading" }, label,
+    selection && items.length > 0 && selectAllButton(items, selection, limit, paint));
+}
+
 // Select the shown items up to the limit, or clear the selection.
 function selectAllButton(shown, selection, limit, paint) {
   const count = Math.min(shown.length, limit);
@@ -3441,26 +3450,23 @@ function selectAllButton(shown, selection, limit, paint) {
 }
 
 // Select items and start a domain revalidation. The toolbar shows its progress and its results.
-function revalidationToolbar(subject, shown, selection, reload, paint, issues = null) {
+function revalidationToolbar(subject, shown, selection, reload, issues = null) {
   const job = revalidationJob(subject);
   const running = job && !job.finished;
   const many = (n) => counted(n, subject.noun, subject.plural);
-  const checkable = shown.filter(item => !codexFailed(item));
-  const selectable = issues ? checkable : shown;
   const parts = [];
   if (issues) { parts.push(issues.summary); }
-  if (subject === RECORD_DOMAINS && selectable.length) { parts.push(selectAllButton(selectable, selection, REVALIDATE_MAX, paint)); }
   if ((!issues && (selection.size || running)) || (selection.size && !running)) {
     parts.push(h("button", { type: "button", class: issues ? "primary" : null,
       disabled: !selection.size || running, onclick: () => {
-        const chosen = selectable.filter(item => selection.has(item.id));
+        const chosen = shown.filter(item => selection.has(item.id) && (!issues || !codexFailed(item)));
         selection.clear();
         startRevalidation(subject, chosen, reload);
       } }, issues ? `Revalidate selected (${selection.size})` : `Revalidate domains (${selection.size})`));
   } else if (issues && !running) {
     parts.push(revalidateNowButton(subject, issues.targets, selection, reload));
   }
-  const toolbar = () => h("div", { class: issues ? "actions memory-toolbar" : "actions task-bulk-actions" }, ...parts);
+  const toolbar = () => h("div", { class: issues ? "actions catalog-change memory-toolbar" : "actions task-bulk-actions" }, ...parts);
   if (running) {
     parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
       ` ${state.judge} is reading ${subject.noun} ${Math.min(job.done + 1, job.total)} of ${job.total}`),

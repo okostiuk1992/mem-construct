@@ -180,10 +180,10 @@ assert.deepEqual(issue.children.map(o=>text(o).trim()),["All","Removed domain (1
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Removed domain (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
 assert.equal(issue.value,"missing");
-assert.match(text(view),/1 memory\s+Removed domain/);
+assert.match(text(view),/1 memory\s+uses\s+a removed domain/);
 issue.value="changed";issue.listeners.change();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
-assert.match(text(view),/1 memory\s+Older catalog/);
+assert.match(text(view),/1 memory\s+uses\s+an older catalog/);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Clear filter").attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
 assert.equal(issue.value,"");
@@ -197,7 +197,7 @@ state.filters.issue="changed";
 loadCatalog=async()=>({domains:[],kinds:[]});
 projectApi=async()=>Array.from({length:24},(_,id)=>({
   id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==23,
-  domain_review:id===22?{status:"failed",error:"Timeout"}:null
+  domain_review:id===0?{status:"failed",error:"Timeout"}:null
 }));
 startRevalidation=(subject,chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
 `,context);
@@ -206,9 +206,13 @@ const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label
 const box=id=>nodes(view).find(n=>n.attrs.id==="record-select-"+id);
 const select=id=>box(id).attrs.onchange({currentTarget:{checked:true}});
 assert.ok(button("Revalidate first 20 memories"));
-assert.ok(box(22).disabled);
+assert.ok(box(0).disabled);
+const header=nodes(view).find(n=>n.tag==="thead");
+assert.ok(nodes(header).includes(button("Select first 20")));
 button("Select first 20").attrs.onclick();
-assert.ok(box(20).disabled);
+assert.ok(!box(0).checked);
+assert.ok(box(20).checked);
+assert.ok(box(21).disabled);
 assert.ok(button("Revalidate selected (20)"));
 assert.ok(!button("Revalidate first 20 memories"));
 button("Clear selection").attrs.onclick();

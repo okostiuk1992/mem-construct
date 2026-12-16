@@ -85,6 +85,51 @@ test('Task controls stay accessible when the table stacks', async t => {
   assert.equal(await page.locator('.task-query').innerText(), '<b>Original prompt</b>');
 });
 
+test('Task history lists the four recalled memories when the task created none', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.catalog = { domains: [] };
+    state.digest = 'project';
+    projectApi = async path => {
+      if (path === 'tasks?visibility=all') {
+        return [{ id: 'task', agent: 'codex', scopes: [], query_title: 'Review the dropdown', delivered: [1, 2, 3, 4] }];
+      }
+      if (path === 'tasks/produced?task=task') { return []; }
+      if (path === 'tasks/delivered?task=task') {
+        return { 1: 'Use the shared menu.', 2: 'Keep keyboard focus visible.',
+          3: 'Show the selected option.', 4: 'Close the menu on Escape.' };
+      }
+      throw Error(path);
+    };
+    document.body.append(await tasksView('task'));
+  });
+  assert.match(await page.locator('.task-table .row-meta').first().innerText(), /4 memories recalled/);
+  const tabs = page.locator('.task-tabs button');
+  assert.deepEqual(await tabs.allTextContents(), ['Summary', 'Recalled (4)', 'Created (0)', 'History']);
+  const recalled = page.getByRole('button', { name: 'Recalled (4)' });
+  const created = page.getByRole('button', { name: 'Created (0)' });
+  await recalled.click();
+  const panel = page.locator('.task-recalled');
+  const links = panel.getByRole('link');
+  await links.last().waitFor();
+  assert.equal(await links.count(), 4);
+  assert.equal(await links.last().getAttribute('href'), '#/project/records?record=4');
+  assert.doesNotMatch(await panel.innerText(), /This task has no memories/);
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await links.last().isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const rows = await tabs.evaluateAll(items => items.map(item => item.offsetTop));
+    assert.equal(rows[0], rows[1]);
+    assert.equal(rows[2], rows[3]);
+    assert.equal(new Set(rows).size, width === 320 ? 2 : 1);
+    await created.click();
+    assert.ok(await panel.isHidden());
+    assert.match(await page.locator('.task-review').innerText(), /did not create any memories/);
+    await recalled.click();
+  }
+});
+
 test('Memories keep the claim compact and show evidence in the inspector', async t => {
   const page = await appPage(t);
   await page.evaluate(async () => {

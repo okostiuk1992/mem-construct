@@ -177,6 +177,16 @@ class EvidenceStore(SummaryStore):
             self.root, "log", f"-{TASK_COMMIT_LIMIT}", "--format=%h %s", revision, "--"
         ).splitlines()
 
+    def delivered_previews(self, task: str) -> dict[int, str]:
+        """Return the last saved delivery preview for each memory in this task."""
+        rows = self.db.execute(
+            """SELECT json_extract(r.value,'$.id'),substr(json_extract(r.value,'$.text'),1,?)
+            FROM events e,json_each(e.result,'$.records') r
+            WHERE e.task=? ORDER BY e.seq""",
+            (PRODUCED_MEMORY_PREVIEW + 1, task),
+        )
+        return {memory: record_preview(text) for memory, text in rows if text}
+
     def list_produced_memories(self, task: str) -> list[ProducedMemory]:
         """Return previews of the memories submitted by a task."""
         produced = []

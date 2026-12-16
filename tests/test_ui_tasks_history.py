@@ -230,9 +230,63 @@ const section=review.section;
 assert.match(text(section),/Memory #2/);
 const reject=nodes(section).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
 await reject.attrs.onclick({currentTarget:reject});
-assert.match(text(review.label),/Proposed\s+memories \(1\)/);
+assert.match(text(review.section),/Proposed\s+memories \(1\)/);
 assert.match(text(section),/Memory #4/);
 assert.match(text(section),/Memory #2\s+Archived/);
+""")
+
+    def test_task_shows_recalled_memories_without_proposals(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+const detail=vm.runInContext(`
+projectApi=async path=>{
+  calls.push(path);
+  if(path==="tasks/produced?task=booking")return [];
+  if(path==="tasks/delivered?task=booking")return {1:"Check time",2:"Hold slot",3:"Confirm booking"};
+  throw Error(path);
+};
+taskDetail({id:"booking",delivered:[1,2,3,4]},()=>{})
+`,context);
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(calls,["tasks/produced?task=booking"]);
+const select=name=>nodes(detail).find(n=>n.tag==="button"&&text(n).trim()===name).attrs.onclick();
+await select("Recalled (4)");
+const section=nodes(detail).find(n=>n.attrs["aria-label"]==="Recalled memories");
+assert.equal(section.hidden,false);
+assert.match(text(section),/Check time/);
+assert.match(text(section),/Memory #4 is no longer available/);
+assert.doesNotMatch(text(section),/This task has no memories/);
+assert.equal(nodes(section).filter(n=>n.tag==="a").length,3);
+await select("Created (0)");
+assert.equal(section.hidden,true);
+assert.match(text(detail),/The agent did not create any memories during this task/);
+await select("Recalled (4)");
+assert.deepEqual(calls,["tasks/produced?task=booking","tasks/delivered?task=booking"]);
+""")
+
+    def test_task_counts_each_group_and_retries_recall_previews(self) -> None:
+        self.run_frontend(r"""
+const detail=vm.runInContext(`
+let failed=false;
+projectApi=async path=>{
+  if(path.startsWith("tasks/produced"))return [{id:1,status:"active",preview:"Hold slot"}];
+  if(!failed){failed=true;throw Error("Unavailable");}
+  return {1:"Hold slot",2:"Confirm booking"};
+};
+taskDetail({id:"booking",delivered:[1,2]},()=>{})
+`,context);
+await new Promise(resolve=>setImmediate(resolve));
+const select=name=>nodes(detail).find(n=>n.tag==="button"&&text(n).trim()===name).attrs.onclick();
+await select("Created (1)");
+const created=nodes(detail).find(n=>n.attrs.class==="task-review");
+assert.match(text(created),/Reviewed memories \(1\)/);
+assert.doesNotMatch(text(detail),/Unavailable/);
+await select("Recalled (2)");
+assert.equal(created.hidden,true);
+assert.match(text(detail),/Unavailable/);
+await nodes(detail).find(n=>n.tag==="button"&&text(n).includes("Retry")).attrs.onclick();
+assert.match(text(detail),/Confirm booking/);
+assert.doesNotMatch(text(detail),/Unavailable/);
 """)
 
     def test_task_sections_keep_history_and_review_requests_lazy(self) -> None:
@@ -256,6 +310,8 @@ assert.match(text(summary),/Notify patient/);
 assert.doesNotMatch(text(summary),/turn-1|Agent-reported/);
 assert.match(text(history),/turn-1/);
 assert.equal(nodes(summary).filter(n=>n.tag==="details"&&!n.attrs.open).length,3);
+await select("Recalled (0)");
+assert.match(text(detail),/MemConstruct did not recall any memories for this task/);
 assert.deepEqual(calls,["tasks/produced?task=booking"]);
 await select("History");
 assert.equal(summary.hidden,true);
@@ -313,7 +369,7 @@ await click("Later");await click("Later");
 assert.match(text(review.section),/You left the remaining candidates for later/);
 await click("Show them now");
 assert.match(text(review.section),/Full 1/);
-assert.match(text(review.label),/Proposed\s+memories \(2\)/);
+assert.match(text(review.section),/Proposed\s+memories \(2\)/);
 """)
 
     def test_task_views_show_current_and_dismissed_tasks(self) -> None:
@@ -853,13 +909,16 @@ projectApi=async(path,options)=>{
 const task=await vm.runInContext('tasksView("task")',context);
 await new Promise(resolve=>setImmediate(resolve));
 const findButton=label=>nodes(task).find(n=>n.tag==="button"&&text(n).trim().replace(/\s+/g," ")===label);
-findButton("Proposed memories (2)").attrs.onclick();
+findButton("Created (3)").attrs.onclick();
 await new Promise(resolve=>setImmediate(resolve));
 await findButton("Get a second opinion from Codex").attrs.onclick();
 assert.match(text(task),/Improved claim\.\s+Full text/);
 const proof=nodes(task).find(n=>n.tag==="label"&&text(n).includes("What did you verify?"));
 const proofInput=nodes(proof).find(n=>n.tag==="input");
 proofInput.value="Checked against the source.";
+await findButton("Recalled (0)").attrs.onclick();
+await findButton("Created (3)").attrs.onclick();
+assert.equal(nodes(task).includes(proofInput),true);
 // The task has no verdict control. The memory review is the only decision.
 assert.ok(!findButton("Pass")&&!findButton("Fail"));
 assert.ok(!nodes(task).some(n=>n.id==="verdict-evidence-task"));

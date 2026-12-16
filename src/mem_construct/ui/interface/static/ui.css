@@ -333,7 +333,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .candidate-list span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .candidate-list button[aria-pressed="true"] { background: var(--ours-soft); }
 .candidate-list button[aria-pressed="true"] small { color: var(--ours); }
-.task-review .plain-list li + li { margin-top: 12px; }
+.task-review .plain-list li + li, .task-recalled .plain-list li + li { margin-top: 12px; }
 @container task (min-width: 680px) {
   .task-queue:has(.candidate-list:not([hidden])) { grid-template-columns: minmax(12rem, 26%) minmax(0, 1fr); gap: 24px; }
   .candidate-list {
@@ -344,16 +344,13 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 @container task (max-width: 679px) {
   .task-toolbar { flex-direction: column-reverse; align-items: stretch; }
   .task-toolbar .actions { justify-content: space-between; }
-  .task-tabs { gap: 0 10px; justify-content: space-between; }
+  .task-tabs { gap: 0 6px; justify-content: space-between; }
   .task-tabs button { font-size: 0.875rem; }
   .candidate-list { scroll-snap-type: x proximity; }
   .candidate-list button { scroll-snap-align: start; }
 }
 @container task (max-width: 315px) {
-  .proposal-prefix { display: none; }
-  .memory-tab-name { display: inline-block; }
-  .memory-tab-name::first-letter { text-transform: uppercase; }
-  .task-tabs { column-gap: 6px; }
+  .task-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .similar-memory > summary span { display: block; margin-inline-start: 16px; }
   .review-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .review-actions button.primary { grid-column: 1 / -1; }

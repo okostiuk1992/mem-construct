@@ -2115,6 +2115,24 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertTrue(result[0].endswith(" Billing update"))
         self.assertEqual(self.api("GET", "tasks/commits?task=new").json(), [])
 
+    def test_deliveries_keep_one_preview_per_memory_until_deletion(self) -> None:
+        memory = self.record("Refunds round down.", "r")
+        self.s.recall("new", "refund rounding")
+        self.s.recall("new", "refund rounding again")
+        path = "tasks/delivered?task=new"
+        self.assertEqual(
+            self.api("GET", path).json(), {str(memory): "Refunds round down."}
+        )
+        self.assertEqual(self.api("GET", "tasks/delivered?task=old").json(), {})
+        self.assertEqual(self.api("GET", "tasks/delivered").status, 400)
+        self.s.edit(memory, "forget")
+        response = self.api(
+            "POST", f"records/{memory}/delete", self.deletion_body(memory)
+        )
+        self.assertEqual(response.status, 200)
+        self.assertEqual(self.api("GET", path).json(), {})
+        self.assertEqual(self.s.task_item("new")["delivered"], [memory])
+
     def test_produced_memories_are_loaded_for_one_source_task(self) -> None:
         verified = self.record("Refunds round down.", "r")
         pending = self.s.submit(

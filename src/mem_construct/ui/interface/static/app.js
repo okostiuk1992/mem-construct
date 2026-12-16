@@ -734,7 +734,7 @@ function canRepaint() {
   const active = document.activeElement;
   const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
-    && !$("#view .task-workspace :is(.task-review, .task-history):not([hidden])")
+    && !$("#view .task-workspace :is(.task-recalled, .task-review, .task-history):not([hidden])")
     && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
     && (state.view !== "domain-health" || !$("#view .domain-bar:not([hidden])"))
     && !$(`#view :is(.spinner, ${SELECTED_ROWS})`)
@@ -3001,6 +3001,7 @@ function taskHelp() {
   const list = (...items) => h("ul", {}, items.map(item => h("li", {}, item)));
   return [
     h("p", {}, "Open a task to review its summary, domains, milestones, and memories."),
+    h("p", {}, "Recalled shows the memories that MemConstruct sent to the agent. Created shows the agent’s proposals and the memories you reviewed."),
     h("p", {}, h("strong", {}, "Dismissed tasks")),
     list("Dismiss a task that was only a question. You can restore it from Dismissed.",
       "Delete permanently removes a dismissed task."),
@@ -3339,7 +3340,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
       !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" },
         h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
-          " · ", counted(task.delivered?.length || 0, "memory delivered", "memories delivered")),
+          " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled")),
         readyDraft ? null : details)),
     h("td", { "data-label": "Domains" },
       domainTags,
@@ -3698,25 +3699,28 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const review = taskMemories(task.id);
   const summary = h("section", { class: "task-overview", "aria-label": "Summary" },
     summaryDraft(task, reload), taskSummary(task));
-  const history = taskHistory(task);
-  const panels = [summary, review.section, history.section];
-  const buttons = ["Summary", review.label, "History"].map((label, index) =>
+  const tabs = [
+    { label: "Summary", section: summary },
+    recalledMemories(task.id, task.delivered),
+    review,
+    { label: "History", ...taskHistory(task) },
+  ];
+  const buttons = tabs.map(({ label }, index) =>
     h("button", { type: "button", onclick: () => select(index) }, label));
   function select(index) {
     review.tab = index;
-    panels.forEach((panel, i) => {
-      panel.hidden = i !== index;
+    tabs.forEach(({ section }, i) => {
+      section.hidden = i !== index;
       buttons[i].setAttribute("aria-pressed", String(i === index));
     });
-    if (index === 1) return review.start();
-    if (index === 2) return history.start();
+    return tabs[index].start?.();
   }
   select(review.tab);
   return h("div", { class: "detail-content task-workspace" },
     h("div", { class: "task-toolbar" },
       h("div", { class: "task-tabs", role: "group", "aria-label": "Task details" }, buttons),
       taskActions(task, reload)),
-    sessionSlot(task.id, true), panels,
+    sessionSlot(task.id, true), tabs.map(tab => tab.section),
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
       h("p", {}, "Check whether you can permanently delete this task and its stored history."),
       h("button", { type: "button", onclick: event => {
@@ -3771,7 +3775,7 @@ function taskHistory(task) {
         task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
         task.first_query || task.query_shortened ? ["First query", firstQuery(task)] : null,
         ["Lookups", task.lookups],
-        ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
+        ["Recalled memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
         task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
       ]))));
   return { section, start };
@@ -3782,14 +3786,42 @@ function producedMemoryLink(record) {
   return [recordReference(record.id), " ", tag(status, record.status), h("p", { class: "muted" }, record.preview)];
 }
 
+function recalledMemories(task, ids) {
+  const digest = state.digest;
+  const label = `Recalled (${ids.length})`;
+  const section = h("section", { class: "task-recalled task-reading", "aria-label": "Recalled memories" });
+  if (!ids.length) {
+    section.append(empty("MemConstruct did not recall any memories for this task."));
+    return { label, section };
+  }
+  const list = h("ul", { class: "plain-list" });
+  section.append(list);
+  let loaded = false;
+  async function start() {
+    if (loaded) return;
+    loaded = true;
+    list.replaceChildren(h("li", { role: "status" }, "Loading recalled memories…"));
+    try {
+      const previews = await projectApi(`tasks/delivered?${new URLSearchParams({ task })}`, undefined, digest);
+      if (state.digest !== digest) { return; }
+      list.replaceChildren(...ids.map(id => h("li", {}, previews[id]
+        ? [recordReference(id), " · ", previews[id]]
+        : h("span", { class: "muted" }, `Memory #${id} is no longer available.`))));
+    } catch (error) {
+      loaded = false;
+      list.replaceChildren(h("li", { role: "alert" }, error.message, " ",
+        h("button", { type: "button", onclick: start }, "Retry recalled memories")));
+    }
+  }
+  return { label, section, start };
+}
+
 function producedMemories(task) {
   const digest = state.digest;
   const label = h("span", {});
-  const proposal = h("span", { class: "proposal-prefix" }, "Proposed ");
-  const name = h("span", { class: "memory-tab-name" });
-  label.append(proposal, name);
-  name.textContent = "memories";
-  const section = h("section", { class: "task-review", "aria-label": "Task memories" });
+  label.textContent = "Created";
+  const heading = h("h3", {});
+  const section = h("section", { class: "task-review", "aria-label": "Created memories" });
   const list = h("div", { class: "candidate-list", role: "group", "aria-label": "Choose a memory" });
   const pane = h("div", { class: "candidate-pane" });
   const progress = h("div", { class: "queue-progress actions", role: "status" });
@@ -3803,8 +3835,8 @@ function producedMemories(task) {
   const pending = () => records.filter(item => item.status === "candidate");
   function counts() {
     const waiting = pending();
-    proposal.hidden = !waiting.length;
-    name.textContent = waiting.length ? `memories (${waiting.length})` : `Memories (${records.length})`;
+    heading.hidden = !waiting.length;
+    heading.textContent = `Proposed memories (${waiting.length})`;
     const done = records.filter(item => item.status !== "candidate");
     resolvedList.hidden = !done.length;
     resolvedList.replaceChildren(h("summary", {}, `Reviewed memories (${done.length})`),
@@ -3841,7 +3873,7 @@ function producedMemories(task) {
     if (!item) {
       const end = skipped.size ? empty("You left the remaining candidates for later.",
         h("button", { onclick: () => { skipped.clear(); return advance(null, true); } }, "Show them now"))
-        : empty(records.length ? "No memories need review." : "This task has no memories.");
+        : empty(records.length ? "No memories need review." : "The agent did not create any memories during this task.");
       pane.replaceChildren(end);
       if (focus && !section.hidden) { pane.tabIndex = -1; pane.focus(); }
       return;
@@ -3884,14 +3916,15 @@ function producedMemories(task) {
     }
   }
   async function read() {
-    section.replaceChildren(h("p", { role: "status" }, "Loading memories…"));
+    section.replaceChildren(h("p", { role: "status" }, "Loading created memories…"));
     try {
       records = await projectApi(`tasks/produced?${new URLSearchParams({ task })}`, undefined, digest);
+      label.textContent = `Created (${records.length})`;
       counts();
-      section.replaceChildren(progress, layout, resolvedList);
+      section.replaceChildren(heading, progress, layout, resolvedList);
       if (started) await advance(null, false);
     } catch (error) {
-      section.replaceChildren(h("p", { role: "alert" }, error.message), h("button", { onclick: read }, "Retry memories"));
+      section.replaceChildren(h("p", { role: "alert" }, error.message), h("button", { onclick: read }, "Retry created memories"));
     }
   }
   const ready = read();

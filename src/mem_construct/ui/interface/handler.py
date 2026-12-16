@@ -73,6 +73,7 @@ from mem_construct.agents.application.judge_record import (
     current_fields,
     select_improvements,
     save_record_review,
+    source_review,
 )
 from mem_construct.agents.infrastructure.judge import (
     EVIDENCE_MAX_CHARS,
@@ -514,14 +515,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.edit_candidate(digest, memory, self.body())
                 )
+            if action == ["source-changes"] and get:
+                with self.server.open_store(digest, vectors=False) as store:
+                    return self.send_json(HTTPStatus.OK, source_review(store, memory))
             if action == ["source-lines"] and not get:
                 body = self.body()
                 if not isinstance(body.get("previous"), list):
                     raise HTTPProblem(
                         HTTPStatus.BAD_REQUEST, "Supply the displayed source lines."
                     )
+                head = text_value(body, "source_head", 64)
+                source_version = text_value(body, "record_version", 128)
+                if "source_head" in body and not (head and source_version):
+                    raise ValueError(
+                        "Supply the reviewed commit and the displayed record version."
+                    )
                 with self.server.open_store(digest, vectors=False) as store:
-                    store.save_source_lines(memory, body.get("lines"), body["previous"])
+                    store.save_source_lines(
+                        memory,
+                        body.get("lines"),
+                        body["previous"],
+                        expected_head=head,
+                        expected_version=source_version,
+                    )
                     return self.send_json(HTTPStatus.OK, find_record(store, memory))
             if action == ["delete-preview"] and not get:
                 return self.send_json(
@@ -1284,6 +1300,18 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(include_note, bool):
             raise ValueError("Choose whether to include the note.")
         with self.server.open_store(digest, vectors=False) as store:
+            sources = None
+            if "source_head" in body:
+                if not include_repository:
+                    raise ValueError(
+                        "Include repository evidence to review source changes."
+                    )
+                sources = source_review(store, memory)
+                if (
+                    body["source_head"] != sources["head"]
+                    or body.get("source_lines") != sources["lines"]
+                ):
+                    raise RecordChangedError("The sources changed. Reload the memory.")
             prepared = prepare_assistance(
                 store,
                 memory,
@@ -1292,6 +1320,7 @@ class Handler(BaseHTTPRequestHandler):
                 include_note,
                 text_value(body, "expected_note", NOTE_MAX_CHARS),
                 include_repository,
+                sources,
             )
             current = find_record(store, memory)
             if (
@@ -1339,6 +1368,7 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.open_store(digest, vectors=False) as store:
                     if (
                         store.head() != prepared.review_head
+                        or prepared.sources_changed(store, memory)
                         or store.inspect(memory)["record_version"]
                         != prepared.record_version
                     ):
@@ -1352,13 +1382,18 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.open_store(digest, vectors=False) as store:
                     if (
                         store.head() != prepared.review_head
+                        or prepared.sources_changed(store, memory)
                         or store.inspect(memory)["record_version"]
                         != prepared.record_version
                     ):
                         raise RecordChangedError(
                             "The project changed during review. Prepare a new request."
                         )
-                    if pending["current_record"]["status"] == "candidate":
+                    # The saved record version does not cover the source lines.
+                    if (
+                        prepared.source_lines is None
+                        and pending["current_record"]["status"] == "candidate"
+                    ):
                         save_record_review(
                             store,
                             memory,
@@ -1371,7 +1406,9 @@ class Handler(BaseHTTPRequestHandler):
                 pending["proposal"] = assessment["proposal"]
                 combined: dict[str, object] = {
                     **assessment,
-                    "review": {**review, **(current.get("proposed_review") or {})},
+                    "review": review
+                    if prepared.source_lines is not None
+                    else {**review, **(current.get("proposed_review") or {})},
                     "record": current,
                     "original": current_fields(pending["current_record"]),
                     "review_head": prepared.review_head,
@@ -1455,7 +1492,7 @@ class Handler(BaseHTTPRequestHandler):
                 body.get("edits", {}) if pending["mode"] == "assess" else {},
             )
             with self.server.open_store(digest, vectors=False) as store:
-                if (
+                if pending["prepared"].sources_changed(store, memory) or (
                     pending["prepared"].review_head
                     and pending["prepared"].review_head != store.head()
                 ):

@@ -734,6 +734,56 @@ assert.doesNotMatch(card({source_lines:[]}),/Source lines/);
 assert.equal(context.reviewSuggested(record),true);
 """)
 
+    def test_source_review_previews_before_sending_and_prefills_without_saving(
+        self,
+    ) -> None:
+        self.edit_form(r"""
+const removed={...record.source_lines[0],state:"removed",commit:"abc123"};
+const other={path:"README.md",line:"Keep this line.",state:"current",commit:null};
+const replacement={path:removed.path,line:'"run_at": "document_end"'};
+const sources={head:"current123",lines:[removed,other],changes:[{...removed,
+  diff:["-"+removed.line,"+"+replacement.line],suggestions:[replacement]}]};
+const active={...record,status:"active",source_lines:sources.lines,source_removed:true};
+const post=context.projectApi;
+let confirm=false;
+context.confirmRequest=async preview=>{assert.equal(preview.expand,true);return confirm;};
+context.projectApi=async(path,options,digest)=>{
+  assert.equal(digest,"project");
+  if(path.endsWith("source-lines")){return post(path,options,digest);}
+  context.calls.push(path);
+  if(path.endsWith("/source-changes")){return sources;}
+  if(path.endsWith("/preview")){
+    assert.equal(options.body.source_head,sources.head);
+    assert.deepEqual(options.body.source_lines,sources.lines);
+    assert.equal(options.body.include_repository,true);
+    assert.equal(options.body.include_note,false);
+    return {agent:"Codex",review_head:sources.head,token:"token"};
+  }
+  assert.deepEqual(plain(options.body),{token:"token"});
+  return {review:{reason:"The claim still holds.",accept:true},review_head:sources.head};
+};
+const view=context.recordDetail(active,()=>{});
+const find=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+assert.equal(context.calls.length,0);
+await find("Verification").attrs.onclick();
+assert.match(text(view),/document_end/);
+assert.doesNotMatch(text(view),/Get a second opinion/);
+await find("Review source change").attrs.onclick();
+assert.deepEqual(plain(context.calls),["records/7/source-changes","records/7/assistance/preview"]);
+assert.match(text(context.dialog),/Request cancelled/);
+confirm=true;
+await button("Ask Codex").onclick();
+assert.equal(context.calls.at(-1),"records/7/assistance/generate");
+assert.match(text(context.dialog),/The claim still holds/);
+button("Use in editor").attrs.onclick();
+assert.equal(input("Source lines (optional)").value,replacement.path+": "+replacement.line+"\nREADME.md: Keep this line.");
+assert.equal(context.calls.length,4);
+await save();
+assert.deepEqual(plain(context.calls.at(-1)),["source-lines",{source_head:sources.head,record_version:"v1",
+  previous:[{path:removed.path,line:removed.line},{path:other.path,line:other.line}],
+  lines:[replacement,{path:other.path,line:other.line}]},"project"]);
+""")
+
     def test_manual_steps_replace_the_suggested_command_in_both_views(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};const field=textField;textField=(...args)=>{const f=field(...args);f.input.setSelectionRange=()=>{};f.input.value=args[1];return f;};',context);

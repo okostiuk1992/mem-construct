@@ -12,6 +12,7 @@ from unittest.mock import patch
 from test_repository_install import mcp_calls
 from test_store import ProjectFixture
 
+from mem_construct.agents.application.judge_record import source_review
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import RecordChangedError
 from mem_construct.memory.interface.review import reminder, show
@@ -104,9 +105,59 @@ class SourceLineTests(ProjectFixture):
         self.git("mv", MANIFEST, "manifest.json")
         self.commit("Move")
         self.assertEqual(self.state(memory), "removed")
+        change = source_review(self.s, memory)["changes"][0]
+        self.assertEqual(
+            change["suggestions"], [{"path": "manifest.json", "line": IDLE}]
+        )
         self.git("mv", "manifest.json", MANIFEST)
         self.commit("Move back")
         self.assertEqual(self.state(memory), "current")
+
+    def test_suggestions_use_the_matching_hunk_and_current_commit(self) -> None:
+        memory = self.submit()
+        new = '"run_at": "document_end",'
+        self.write(f'{{\n  {new}\n  "js": []\n  "run_at": "document_start",\n}}\n')
+        removed = self.commit("Change two settings")
+        self.write(IDLE)
+        change = source_review(self.s, memory)["changes"][0]
+        self.assertEqual(change["commit"], removed)
+        self.assertEqual(change["diff"], ["-  " + IDLE, "+  " + new])
+        self.assertEqual(change["suggestions"], [{"path": MANIFEST, "line": new}])
+
+        self.write("{}\n")
+        self.write(IDLE, path="secrets.json")
+        self.commit("Remove the replacement")
+        later = source_review(self.s, memory)["changes"][0]
+        self.assertEqual(later["diff"], change["diff"])
+        self.assertEqual(later["suggestions"], [])
+
+    def test_an_existing_copy_does_not_hide_the_local_replacement(self) -> None:
+        memory = self.submit()
+        new = '"run_at": "document_end",'
+        self.write(new + "\n")
+        self.write(IDLE + "\n", path="fixture.json")
+        self.commit("Keep the old value in a fixture")
+        change = source_review(self.s, memory)["changes"][0]
+        self.assertIn({"path": MANIFEST, "line": new}, change["suggestions"])
+
+    def test_private_paths_and_large_hunks_do_not_supply_excerpts(self) -> None:
+        self.write(IDLE, path=".env")
+        self.commit("Add private settings")
+        memory = self.submit(
+            source_lines=[
+                {"path": ".env", "line": IDLE},
+                {"path": MANIFEST, "line": IDLE},
+            ]
+        )
+        self.write("private value", path=".env")
+        self.write("large change\n" * 100)
+        self.commit("Replace both files")
+        private, large = source_review(self.s, memory)["changes"]
+        self.assertIn("excludes", private["notice"])
+        self.assertIn("too large", large["notice"])
+        for change in (private, large):
+            self.assertEqual(change["diff"], [])
+            self.assertEqual(change["suggestions"], [])
 
     def test_a_line_of_another_branch_is_not_a_removed_line(self) -> None:
         linked = self.base / "linked"

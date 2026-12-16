@@ -154,8 +154,21 @@ article.candidate { padding: clamp(16px, 3vw, 28px); gap: 20px; align-items: sta
 article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .candidate-content, .candidate-pane, .card.candidate { container-type: inline-size; }
 .candidate-content > .candidate-text { max-width: 74ch; font-size: 1rem; line-height: 1.55; }
-.source-lines { display: grid; justify-items: start; gap: 8px; }
-.source-lines ul { margin: 0; padding-inline-start: 18px; }
+.source-lines, .source-change, .source-choices {
+  display: grid; gap: 8px; min-width: 0; grid-template-columns: minmax(0, 1fr);
+}
+.source-lines { max-width: var(--reading-width); }
+.source-change { border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; padding-block: 10px; }
+.source-change .actions, .source-diff > small, .source-diff .source-choices { padding-inline: 12px; }
+.source-diff > code {
+  display: block; padding: 5px 12px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 0;
+}
+.source-diff .removed { color: var(--del); background: var(--del-soft); }
+.source-diff .added { color: var(--add); background: var(--add-soft); }
+.source-diff > small { display: block; color: var(--muted); margin-top: 6px; }
+.source-choices { margin-top: 10px; font-size: 0.9rem; }
+.source-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-choice code { flex: 1 1 24ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .similar-memory { border-inline-start: 3px solid var(--rule); padding-inline-start: 12px; }
 .similar-memory > summary { padding-block: 5px; }
 .similar-memory > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }

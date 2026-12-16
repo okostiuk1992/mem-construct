@@ -127,7 +127,7 @@ def _removal_commit(
     commits = head
     if _has_commit(root, revision):
         commits = f"{revision}..{head}"
-    pattern = f"^[[:space:]]*{_escaped(line)}[[:space:]]*$"
+    pattern = source_line_pattern(line)
     # The pattern also matches a commit that adds or indents the line. Along the first
     # parents, history is one sequence, so its last match is the removal. A line that only
     # another parent of a merge had needs the search through all parents.
@@ -168,9 +168,10 @@ def _has_commit(root: str, revision: str) -> bool:
     return True
 
 
-def _escaped(line: str) -> str:
-    """Escape the characters of a POSIX extended regular expression."""
-    return re.sub(r"([\\.\[\](){}*+?^$|])", r"\\\1", line)
+def source_line_pattern(line: str) -> str:
+    """Match the complete source line without surrounding whitespace."""
+    escaped = re.sub(r"([\\.\[\](){}*+?^$|])", r"\\\1", line)
+    return f"^[[:space:]]*{escaped}[[:space:]]*$"
 
 
 def _literal(path: str) -> str:

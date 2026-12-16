@@ -23,7 +23,7 @@ PRIVATE_PATH = re.compile(
 )
 
 
-def _read(root: Path, limit: int, *args: str) -> str:
+def read_git_excerpt(root: Path, limit: int, *args: str) -> str:
     """Stop reading after the budget. Disable external diff and text conversion."""
     command = ["git", "-C", str(root), "--no-pager", *args]
     with subprocess.Popen(
@@ -69,7 +69,7 @@ def _ranked_paths(root: Path, head: str, terms: list[str]) -> list[str]:
     searches = [["-i", "-F", "-e", term] for term in terms]
     scores: dict[str, float] = {}
     for search in [*searches, ["-w", "-E", "-e", definition]]:
-        found = _read(
+        found = read_git_excerpt(
             root, MATCH_LIST_BYTES, *SEARCH, "-l", "-z", *search, head, "--", *globs
         ).split("\0")[:-1]
         # A definition outweighs a use, even in the only file that has the term.
@@ -82,12 +82,20 @@ def _ranked_paths(root: Path, head: str, terms: list[str]) -> list[str]:
 
 
 def repository_evidence(
-    root: Path, head: str, start: str | None, claim: str, context: str
+    root: Path,
+    head: str,
+    start: str | None,
+    claim: str,
+    context: str,
+    *,
+    source_terms: str | None = None,
 ) -> str:
     """Rank files by their matches and distribute excerpts across file types."""
     if head == "unborn":
         raise ValueError("The project has no commit to inspect.")
-    terms = _search_terms(context + " " + claim)
+    terms = _search_terms(context + " " + claim + " " + (source_terms or ""))
+    if not terms and source_terms is not None:
+        return "No search terms matched the repository search criteria. Use the supplied source changes."
     if not terms:
         raise ValueError(
             "Add a source identifier to the context for the repository search."
@@ -103,7 +111,7 @@ def repository_evidence(
             if index < len(group) and len(paths) < MAX_FILES:
                 path = group[index]
                 paths.append(":(literal)" + path)
-                lines = _read(
+                lines = read_git_excerpt(
                     root,
                     EXCERPT_BYTES,
                     *SEARCH,
@@ -118,7 +126,7 @@ def repository_evidence(
         return sections[0] + "\nNo matching excerpts were found."
     options = ["--no-ext-diff", "--no-textconv", "--no-renames"]
     sections.append(
-        _read(
+        read_git_excerpt(
             root,
             HISTORY_BYTES,
             "log",
@@ -138,7 +146,7 @@ def repository_evidence(
     ):
         sections.append(
             f"Changes since task start {start} (possibly unrelated):\n"
-            + _read(
+            + read_git_excerpt(
                 root, HISTORY_BYTES, "diff", *options, "-U2", start, head, "--", *paths
             )
         )

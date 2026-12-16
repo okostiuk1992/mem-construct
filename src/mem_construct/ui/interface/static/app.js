@@ -1638,10 +1638,11 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   const digest = state.digest;
   const path = `records/${record.id}/assistance`;
   const revision = record.status === "active";
+  const sources = options.sources;
   const context = textField("Additional context (optional)", "", { multiline: true, rows: 3 });
   context.input.maxLength = 8000;
   const note = h("input", { type: "checkbox" });
-  const repository = h("input", { type: "checkbox" });
+  const repository = h("input", { type: "checkbox", checked: Boolean(sources) });
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
@@ -1656,7 +1657,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     h("div", { class: "actions" }, submit));
   const actions = h("div", { class: "actions" });
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "record-assistance-title" },
-    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" }, `Ask ${state.judge} about memory #${record.id}`),
+    h("div", { class: "dialog-body" }, h("h2", { id: "record-assistance-title" },
+      sources ? `Review source change for memory #${record.id}` : `Ask ${state.judge} about memory #${record.id}`),
       h("p", { class: "candidate-text" }, inlineCode(record.text)), request, comparison,
       status, h("div", { class: "actions assessment-footer" }, actions, cancel)));
   let busy = false;
@@ -1721,7 +1723,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     } finally { lock(false); }
   }
   function showResult(result, token) {
-    const changed = !revision && reviewed(result.record);
+    const sourceReview = sources && result.includedRepository;
+    const changed = !revision && !sourceReview && reviewed(result.record);
     const choices = new Map();
     const diff = result.proposal ? proposalComparison(result.original, result.proposal,
       [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]], undefined, choices) : null;
@@ -1756,6 +1759,14 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     cancel.textContent = "Close";
     actions.replaceChildren(...buttons);
     const sections = [assessmentSummary(result), changes || h("p", { class: "muted" }, "No changes proposed.")];
+    if (sourceReview) {
+      const replacements = replacementChoices(sources, (change, suggestion) => {
+        if (!originalProject()) { return; }
+        dialog.close();
+        memoryEditDialog(record, options.reload, { change, suggestion, head: sources.head });
+      });
+      if (replacements) { sections.push(replacements); }
+    }
     if (result.review.needs_verification) {
       sections.push(h("p", { class: "muted" }, "Check with agent copies the claim and this review for your coding agent in this project. The agent can read the code and run the test. You confirm the memory."));
       if (!result.includedRepository) {
@@ -1766,6 +1777,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     comparison.replaceChildren(...sections);
     previous = result;
     status.textContent = revision ? "The active memory has not changed. Applying edits creates a revision candidate."
+      : sourceReview ? "This review stays in the dialog. The candidate still needs verification."
       : "The recommendation is saved. The candidate stays inactive until you accept it.";
     dialog.scrollTop = 0;
     cancel.focus({ preventScroll: true });
@@ -1779,6 +1791,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     const body = {
       mode: "assess", additional_context: context.input.value, record_version: record.record_version,
       include_repository: Boolean(repository.checked), include_note: Boolean(note.checked),
+      ...(sources && repository.checked ? { source_head: sources.head, source_lines: sources.lines } : {}),
       expected_note: note.checked ? record.user_note : undefined,
     };
     status.textContent = "Preparing the request…";
@@ -1789,7 +1802,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
         if (!originalProject()) { return; }
         const effect = `Your ${next.agent} provider receives ${next.prompt_chars} characters. Check the exact request for sensitive information. `
           + (body.include_repository ? `This includes repository evidence at ${next.review_head.slice(0, 10)}. ` : "")
-          + (revision ? "The active memory stays unchanged." : "Only the recommendation is saved.")
+          + (body.source_head ? "This review stays in the dialog."
+            : revision ? "The active memory stays unchanged." : "Only the recommendation is saved.")
           + " The request runs no check.";
         const confirmed = await confirmRequest({ ...next, cwd: "A new empty temporary folder", expand: body.include_repository }, effect);
         if (!originalProject()) { return; }
@@ -1809,6 +1823,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   };
   document.body.append(dialog);
   dialog.showModal();
+  if (sources) { return submit.onclick(); }
   context.input.focus();
 }
 
@@ -1818,7 +1833,7 @@ function editButton(record, reload) {
 }
 
 // One form edits a memory. The content of an active memory is verified, so only a candidate shows it here.
-function memoryEditDialog(record, reload) {
+function memoryEditDialog(record, reload, replacement = null) {
   const digest = state.digest;
   const judge = state.judge;
   const candidate = record.status === "candidate";
@@ -1874,13 +1889,20 @@ function memoryEditDialog(record, reload) {
       savedNote = (await post("note", { note: value, previous: savedNote })).user_note || "";
     } },
     { name: "source lines", read: () => lines.input.value.trim(), check: parsedSourceLines,
-      send: value => post("source-lines", { lines: parsedSourceLines(value), previous: savedLines }) },
+      send: value => post("source-lines", { lines: parsedSourceLines(value), previous: savedLines,
+        ...(replacement ? { source_head: replacement.head } : {}) }) },
   ].filter(Boolean);
   const snapshot = part => JSON.stringify(part.read());
   for (const part of parts) { part.saved = snapshot(part); }
+  if (replacement) {
+    const { change, suggestion } = replacement;
+    lines.input.value = savedLines.map(item => item.path === change.path && item.line === change.line ? suggestion : item)
+      .map(item => `${item.path}: ${item.line}`).join("\n");
+  }
 
   const more = [
     candidate ? [check.label, h("small", { class: "muted" }, CHECK_FORMAT_HINT)] : null,
+    replacement ? h("p", { class: "callout" }, "Check the suggested line before saving. Saving does not verify the claim.") : null,
     lines.label, h("small", { class: "muted" }, "Enter up to 5 whole lines that the claim depends on, as PATH: TEXT. MemConstruct flags the memory when a commit removes one."),
     note.label, h("small", { class: "muted" }, "Agents read this note with the memory. It stays out of verification and team exports. Omit secrets."),
   ];
@@ -1891,7 +1913,9 @@ function memoryEditDialog(record, reload) {
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "edit-title", onclose: closed },
     h("div", { class: "dialog-body" }, h("h2", { id: "edit-title" }, `Edit memory #${record.id}`),
       candidate ? [text.label, evidence.label, example.label]
-        : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. To propose a new version, select Get a second opinion under Verification."),
+        : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. ",
+          record.source_removed ? "To propose a revision, select Review source change under Verification."
+            : "To propose a new version, select Get a second opinion under Verification."),
       h("section", {}, h("div", { class: "card-head" }, h("strong", {}, "Domains"), newDomain),
         suggested.length ? h("button", { type: "button", class: "quiet", onclick: () => {
           for (const domain of state.catalog.domains) { if (suggested.includes(domain.id)) { picker.addDomain(domain); } }
@@ -1936,7 +1960,7 @@ function memoryEditDialog(record, reload) {
   });
   document.body.append(dialog);
   dialog.showModal();
-  if (candidate) { text.input.focus(); }
+  if (replacement) { lines.input.focus(); } else if (candidate) { text.input.focus(); }
   loadCatalog(true).then(catalog => {
     if (digest === state.digest && dialog.isConnected) { for (const domain of catalog.domains) { picker.includeDomain(domain); } }
   }).catch(error => { status.textContent = error.message; });
@@ -1966,17 +1990,70 @@ function comparedClaim(text, other) {
 
 const SOURCE_STATES = { absent: "Not in the current commit", unknown: "Git cannot compare this line" };
 
-// Show the lines that the claim depends on. Only the user decides if the claim is still correct.
-function sourceLines(record) {
+function replacementChoices(sources, choose) {
+  const choices = sources.changes.flatMap(change => change.suggestions.map(suggestion =>
+    h("div", { class: "source-choice" },
+      h("code", {}, `${suggestion.path}: ${suggestion.line}`),
+      h("button", { type: "button", onclick: () => choose(change, suggestion) }, "Use in editor"))));
+  return choices.length ? h("div", { class: "source-choices" },
+    h("strong", {}, "Suggested replacements"), choices) : null;
+}
+
+function sourceLines(record, reload, review) {
   const lines = record.source_lines || [];
-  if (!lines.length) { return null; }
-  return h("div", { class: "source-lines" },
-    record.source_removed ? h("p", { class: "callout" }, h("strong", {}, "Source changed. "),
-      "A commit removed a line that this claim depends on. Verify the claim again. Then select Edit to update its source lines.") : null,
-    h("strong", {}, "Source lines"),
-    h("ul", {}, lines.map(item => h("li", {}, h("code", {}, item.path), " ", h("code", { class: "source-line" }, item.line), " ",
-      item.state === "removed" ? tag("Removed in " + item.commit.slice(0, 10), "forgotten")
-        : SOURCE_STATES[item.state] ? tag(SOURCE_STATES[item.state]) : null))));
+  if (!lines.length) { return {}; }
+  const digest = state.digest;
+  const panel = h("div", { class: "source-lines" }, h("strong", {}, record.source_removed ? "Source changed" : "Source lines"));
+  const slots = new Map();
+  for (const item of lines) {
+    if (item.state !== "removed") {
+      panel.append(h("div", {}, h("code", {}, item.path), " ", h("code", {}, item.line), " ",
+        SOURCE_STATES[item.state] ? tag(SOURCE_STATES[item.state]) : null));
+      continue;
+    }
+    const slot = h("div", { class: "source-diff" }, h("code", { class: "removed" }, "- " + item.line));
+    slots.set(item, slot);
+    panel.append(h("div", { class: "source-change" },
+      h("div", { class: "actions" }, h("code", {}, item.path), tag("Removed in " + item.commit.slice(0, 10), "forgotten")),
+      slot));
+  }
+  if (!slots.size) { return { node: panel }; }
+  const status = h("div", { role: "status", class: "muted" }, "Reading the Git diff…");
+  panel.append(status);
+  let started = false;
+  async function start() {
+    if (started || digest !== state.digest) { return; }
+    started = true;
+    try {
+      const sources = await projectApi(`records/${record.id}/source-changes`, {}, digest);
+      if (digest !== state.digest) { return; }
+      if (sources.lines.length !== lines.length || lines.some((item, index) => {
+        const saved = sources.lines[index];
+        return item.path !== saved.path || item.line !== saved.line || item.commit !== saved.commit;
+      })) { throw new Error("The sources changed. Reload the memory."); }
+      for (const [item, slot] of slots) {
+        const change = sources.changes.find(row => row.path === item.path && row.line === item.line);
+        if (change.diff.length) {
+          slot.replaceChildren(...change.diff.map(row =>
+            h("code", { class: row.startsWith("+") ? "added" : "removed" }, row)));
+        }
+        if (change.notice) { slot.append(h("small", {}, change.notice)); }
+        const choices = replacementChoices({ changes: [change] }, (old, suggestion) => {
+          if (state.digest === digest) { memoryEditDialog(record, reload, { change: old, suggestion, head: sources.head }); }
+        });
+        slot.append(choices || h("small", {}, "No replacement found in the current commit."));
+      }
+      status.replaceChildren(h("div", { class: "actions" },
+        h("button", { type: "button", class: "primary", onclick: () => {
+          if (digest === state.digest) { return review(sources); }
+        } }, "Review source change"),
+        h("small", {}, `Preview the request before sending it to ${state.judge}.`)));
+    } catch (error) {
+      started = false;
+      status.replaceChildren(error.message, " ", h("button", { type: "button", onclick: start }, "Retry"));
+    }
+  }
+  return { node: panel, start };
 }
 
 // A domain problem changes which prompts recall the memory, so the user must see it.
@@ -2152,11 +2229,11 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   }, "Later");
 
   const notes = h("div", { class: "review-notes card-body" }, reviewNotes(record, acceptRecommendation));
-  const ask = h("button", {
-    type: "button", class: "quiet",
-    onclick: () => recordAssistanceDialog(record, (changed) =>
+  const askForReview = sources => recordAssistanceDialog(record, (changed) =>
       refreshReviewedCandidate(record, changed, notes, inline ? refresh : render, acceptRecommendation),
-      { reload: inline ? refresh : render, acceptRecommendation, reject, copied: () => { update.hidden = false; } }),
+      { sources, reload: inline ? refresh : render, acceptRecommendation, reject, copied: () => { update.hidden = false; } });
+  const ask = record.source_removed ? null : h("button", {
+    type: "button", class: "quiet", onclick: () => askForReview(),
   }, `Get a second opinion from ${state.judge}`);
   const update = reloadButton(refresh);
   const copyTask = h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
@@ -2165,7 +2242,8 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     say("Task copied. Paste it into your coding agent in this project.");
   }) }, "Check with agent");
   const { lead, details } = claimParts(record.text);
-  const lines = sourceLines(record);
+  const { node: lines, start } = sourceLines(record, refresh, askForReview);
+  start?.();
   // Approve needs no text here, so the section opens only when the user must enter something.
   const checks = h("details", { class: "section-disclosure",
     open: Boolean(record.approval_needs_proof) || Boolean(proof.input.value) },
@@ -2837,11 +2915,13 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
       say("Memory copied.");
     })));
 
+  const sources = sourceLines(record, reload, changes =>
+    recordAssistanceDialog(record, active ? null : () => { reload(); return false; }, { reload, sources: changes }));
   const verification = h("section", { "aria-label": "Verification" },
     verificationEvidence(record),
-    sourceLines(record),
+    sources.node,
     active && flagged ? verifyAgain(record, post, changed) : null,
-    active ? h("div", { class: "actions" }, button(`Get a second opinion from ${state.judge}`, "",
+    active && !record.source_removed ? h("div", { class: "actions" }, button(`Get a second opinion from ${state.judge}`, "",
       () => recordAssistanceDialog(record, null, { reload }))) : null);
 
   const history = h("section", { "aria-label": "History" },
@@ -2860,7 +2940,7 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
   );
   const tabs = [
     { label: "Summary", section: summary },
-    { label: "Verification", section: verification },
+    { label: "Verification", section: verification, start: sources.start },
     relatedMemories(record, records),
     { label: "History", section: history },
   ];

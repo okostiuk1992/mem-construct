@@ -151,6 +151,7 @@ The review card shows the claim, its example, and its evidence first. The first 
 Select **Approve** to make the memory active. MemConstruct saves the submitted evidence as the proof.
 To save your own proof, or to check the claim, expand **Not sure? Check the claim first**.
 The section contains **Check with agent**, **Get a second opinion**, the source lines, and the proof field.
+If a commit removed a source line, the card shows [**Review source change**](#detect-changed-sources) beside the Git diff instead of **Get a second opinion**.
 **Approve** needs your own proof when the card shows one of these warnings:
 
 - A commit removed a source line of the claim.
@@ -526,8 +527,21 @@ Flagged memories appear under **Needs attention**, in the review queue and in th
 A line that exists only in another branch or in uncommitted work causes no flag.
 A moved file or a reworded line causes a flag, even if the claim is still correct.
 
-The flag changes neither the status nor the recall of the memory. Verify the claim again.
-Then correct the claim, replace the source lines, or archive the memory.
+The flag changes neither the status nor the recall of the memory.
+Open **Verification** on an active memory or open the review card of a candidate.
+The Git diff shows the change that removed the line.
+MemConstruct searches the current commit for the same line in other files or similar lines from that change.
+It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
+
+Select **Review source change** to preview a request to the configured judge, Codex or Claude.
+Review the diff, suggestions, and repository evidence before you select **Send request**.
+The judge assesses the claim, example, and proof. The assessment stays in the dialog.
+The judge cannot change the source lines or run tests.
+
+If the claim still applies, verify it again. Select **Use in editor** beside a replacement.
+Review the source lines before you select **Save changes**. Saving the lines does not verify the claim.
+If the claim changed, review the suggested improvements. For an active memory, select **Create revision candidate** when available.
+Update the source lines on the revision before you approve it. Archive the original memory if the rule no longer applies.
 Team exports do not include source lines. A memory without source lines gets no flag.
 
 ### Run saved checks

@@ -52,6 +52,7 @@ from mem_construct.memory.application.store_connection import (
 )
 from mem_construct.workspace.infrastructure.source_lines import SavedLine
 from mem_construct.memory.application.store_source_lines import (
+    LINES_CHANGED,
     SourceLineStatus,
     SourceLineStore,
     removed_source,
@@ -237,6 +238,41 @@ class RecordStore(SourceLineStore):
                 matches.append(RelatedMemory(id=other, text=claim, relation=relation))
         matches.sort(key=lambda item: item["relation"] == "complement")
         return matches[:RELATED_LIMIT]
+
+    def save_source_lines(
+        self,
+        memory: int,
+        lines: object,
+        previous: object = None,
+        *,
+        expected_head: str | None = None,
+        expected_version: str | None = None,
+    ) -> list[SourceLineStatus]:
+        """Replace the source lines of a record. The claim and its verification stay unchanged.
+
+        A line that stays keeps its revision, so a removed line keeps its flag. With
+        previous, refuse when another process changed the lines.
+        """
+        stored, replacements = self._prepare_source_lines(
+            memory, lines, previous, expected_head
+        )
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self.inspect(memory)
+            if record["status"] not in VERIFIABLE_STATUSES:
+                raise RecordChangedError("Select a candidate or an active record.")
+            if (
+                expected_version is not None
+                and record["record_version"] != expected_version
+            ):
+                raise RecordChangedError(
+                    "The memory changed. Reload it before saving the source lines."
+                )
+            if self._saved_lines(memory) != stored:
+                raise RecordChangedError(LINES_CHANGED)
+            self.db.execute("DELETE FROM record_source_lines WHERE memory=?", (memory,))
+            self._insert_source_lines(memory, replacements)
+        return self.source_lines(memory)
 
     def save_recall_note(
         self, memory: int, note: str, previous: str, expected_version: str

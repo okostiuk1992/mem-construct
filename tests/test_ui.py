@@ -3380,6 +3380,167 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(self.api("POST", path, body).status, 400)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
 
+    def test_source_review_binds_the_diff_and_replacement_to_the_preview(self) -> None:
+        original = {"path": "rules.md", "line": "Use PageSpinner on Home."}
+        replacement = {"path": "rules.md", "line": "Use PageSpinner on empty pages."}
+        file = self.root / "rules.md"
+        git = ["git", "-C", str(self.root)]
+        for line in (original, replacement):
+            file.write_text(line["line"] + "\n")
+            subprocess.run([*git, "add", "rules.md"], check=True)
+            commit(self.root)
+            if line == original:
+                memory = self.record("Home uses PageSpinner.", "r")
+                self.s.save_source_lines(memory, [original])
+
+        base = f"records/{memory}/"
+        before = self.s.inspect(memory)
+        sources = self.api("GET", base + "source-changes").json()
+        self.assertEqual(sources["changes"][0]["suggestions"], [replacement])
+        body = {
+            "mode": "assess",
+            "include_repository": True,
+            "source_head": sources["head"],
+            "source_lines": sources["lines"],
+        }
+        preview = base + "assistance/preview"
+        for invalid in (
+            {"source_head": "stale"},
+            {"source_lines": []},
+            {"include_repository": False},
+        ):
+            self.assertEqual(self.api("POST", preview, {**body, **invalid}).status, 400)
+        result = self.api("POST", preview, body).json()
+        self.assertIn("Source changes and possible replacements", result["prompt"])
+        self.assertIn("-" + original["line"], result["prompt"])
+        self.assertIn("+" + replacement["line"], result["prompt"])
+        self.assertNotIn(
+            "Source changes and possible replacements",
+            self.api("POST", preview, {"mode": "assess"}).json()["prompt"],
+        )
+        self.assertEqual(self.s.inspect(memory), before)
+        update = {
+            "previous": [original],
+            "lines": [replacement],
+            "record_version": before["record_version"],
+        }
+        save = base + "source-lines"
+        self.assertEqual(
+            self.api("POST", save, {**update, "source_head": "stale"}).status, 400
+        )
+        saved = self.api("POST", save, {**update, "source_head": sources["head"]})
+        self.assertFalse(saved.json()["source_removed"])
+        self.assertEqual(self.s.inspect(memory), before)
+        with patch("mem_construct.ui.interface.handler.run_record_assessment") as judge:
+            stale = self.api(
+                "POST", base + "assistance/generate", {"token": result["token"]}
+            )
+        self.assertEqual(stale.json()["code"], "record_changed")
+        judge.assert_not_called()
+
+    def test_source_review_of_a_candidate_is_advisory_even_for_short_claims(
+        self,
+    ) -> None:
+        commit(self.root)
+        git = [
+            "git",
+            "-C",
+            str(self.root),
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.com",
+            "commit",
+            "-qam",
+            "Update",
+        ]
+        file = self.root / "README.md"
+        file.write_text("TZ = UTC\n")
+        subprocess.run(git, check=True)
+        memory = self.candidate("Use UTC.")
+        old = [{"path": "README.md", "line": "TZ = UTC"}]
+        self.s.save_source_lines(memory, old)
+        file.write_text("TZ = GMT\n")
+        subprocess.run(git, check=True)
+        base = f"records/{memory}/"
+        sources = self.api("GET", base + "source-changes").json()
+        body = {
+            "mode": "assess",
+            "include_repository": True,
+            "source_head": sources["head"],
+            "source_lines": sources["lines"],
+        }
+        preview = self.api("POST", base + "assistance/preview", body)
+        self.assertEqual(preview.status, 200, preview.body)
+        token = {"token": preview.json()["token"]}
+        result = {
+            "review": {
+                "accept": True,
+                "evidence": "Equivalent.",
+                "reason": "Same zone.",
+            },
+            "proposal": self.record_improvement(),
+        }
+        with patch(
+            "mem_construct.ui.interface.handler.run_record_assessment",
+            return_value=result,
+        ):
+            assessment = self.api("POST", base + "assistance/generate", token)
+        self.assertEqual(assessment.status, 200, assessment.body)
+        self.assertIsNone(self.s.read_record_review(memory)["proposed_review"])
+
+        validate = Store.existing_source_lines
+
+        def change_head(store: Store, lines: object) -> list:
+            checked = validate(store, lines)
+            file.write_text("TZ = CET\n")
+            subprocess.run(git, check=True)
+            return checked
+
+        update = {
+            "source_head": sources["head"],
+            "record_version": self.s.inspect(memory)["record_version"],
+            "previous": old,
+            "lines": [{"path": "README.md", "line": "TZ = GMT"}],
+        }
+        with patch.object(Store, "existing_source_lines", change_head):
+            stale = self.api("POST", base + "source-lines", update)
+        self.assertEqual(stale.status, 400, stale.body)
+        self.assertEqual(self.s.source_lines(memory), sources["lines"])
+
+    def test_another_window_changes_the_claim_before_the_replacement_save(self) -> None:
+        commit(self.root)
+        file = self.root / "DESIGN.md"
+        file.write_text("Use the gallery on Home.\n")
+        git = ["git", "-C", str(self.root)]
+        subprocess.run([*git, "add", "DESIGN.md"], check=True)
+        commit(self.root)
+        memory = self.candidate("Home shows the gallery.")
+        previous = [{"path": "DESIGN.md", "line": "Use the gallery on Home."}]
+        self.s.save_source_lines(memory, previous)
+        file.write_text("Use the gallery on empty pages.\n")
+        subprocess.run([*git, "add", "DESIGN.md"], check=True)
+        commit(self.root)
+        base = f"records/{memory}/"
+        sources = self.api("GET", base + "source-changes").json()
+        version = self.s.inspect(memory)["record_version"]
+        update = {
+            "source_head": sources["head"],
+            "record_version": version,
+            "previous": previous,
+            "lines": sources["changes"][0]["suggestions"],
+        }
+        edit = {
+            "record_version": version,
+            "text": "Home shows a list.",
+            "evidence": "New design.",
+        }
+        self.assertEqual(self.api("POST", base + "edit", edit).status, 200)
+        stale = self.api("POST", base + "source-lines", update)
+        self.assertEqual(stale.status, 400, stale.body)
+        self.assertEqual(stale.json()["code"], "record_changed")
+        self.assertEqual(self.s.source_lines(memory), sources["lines"])
+
     def test_submitted_evidence_cannot_verify_a_claim_with_a_removed_line(self) -> None:
         commit(self.root)
         memory = self.candidate()

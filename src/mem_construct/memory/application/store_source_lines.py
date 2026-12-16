@@ -68,17 +68,10 @@ class SourceLineStore(TaskStore):
             )
         return found
 
-    def save_source_lines(
-        self,
-        memory: int,
-        lines: object,
-        previous: object = None,
-    ) -> list[SourceLineStatus]:
-        """Replace the source lines of a record. The claim and its verification stay unchanged.
-
-        A line that stays keeps its revision, so a removed line keeps its flag. With
-        previous, refuse when another process changed the lines.
-        """
+    def _prepare_source_lines(
+        self, memory: int, lines: object, previous: object, expected_head: str | None
+    ) -> tuple[list[SavedLine], list[SavedLine]]:
+        """Validate replacements before the transaction. Preserve the revision of each unchanged line."""
         checked = checked_source_lines(lines)
         stored = self._saved_lines(memory)
         if previous is not None and checked_source_lines(previous) != [
@@ -91,26 +84,17 @@ class SourceLineStore(TaskStore):
             [item for item in checked if (item["path"], item["line"]) not in revisions]
         )
         head = self.head()
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            record = self.one("SELECT status FROM memories WHERE id=?", (memory,))
-            if record["status"] not in VERIFIABLE_STATUSES:
-                raise RecordChangedError("Select a candidate or an active record.")
-            if self._saved_lines(memory) != stored:
-                raise RecordChangedError(LINES_CHANGED)
-            self.db.execute("DELETE FROM record_source_lines WHERE memory=?", (memory,))
-            self._insert_source_lines(
-                memory,
-                [
-                    SavedLine(
-                        item["path"],
-                        item["line"],
-                        revisions.get((item["path"], item["line"]), head),
-                    )
-                    for item in checked
-                ],
+        if expected_head is not None and head != expected_head:
+            raise RecordChangedError("The repository changed. Reload the memory.")
+        replacements = [
+            SavedLine(
+                item["path"],
+                item["line"],
+                revisions.get((item["path"], item["line"]), head),
             )
-        return self.source_lines(memory)
+            for item in checked
+        ]
+        return stored, replacements
 
     def _saved_lines(self, memory: int) -> list[SavedLine]:
         return [

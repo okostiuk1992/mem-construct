@@ -167,7 +167,13 @@ test('Memories show evidence below the selected row without narrowing the list',
       text: i === 0 ? 'Keep the original payment reference and transaction date when a refund request times out during a retry on a device with an intermittent network connection and the server has already processed the first request.'
         : 'Applies when the export runs. List each transaction once. Keep the original reference.\nExceptions: Reversals.'
     }));
-    projectApi = async path => path.endsWith('/review') ? {} : path === 'preferences' ? {} : records;
+    state.judge = 'Codex';
+    const lines = records.at(-1).source_lines;
+    const line = 'Retry only once before asking for confirmation.';
+    projectApi = async path => path.endsWith('/source-changes') ? {
+      head: 'def456', lines, changes: [{ ...lines[0], diff: ['-Retry once.', '+' + line],
+        suggestions: [{ path: 'README.md', line }] }],
+    } : path.endsWith('/review') ? {} : path === 'preferences' ? {} : records;
     document.body.append(h('main', {}, await recordsView()));
   });
   const select = page.locator('.memory-table thead #select-all');
@@ -223,6 +229,11 @@ test('Memories show evidence below the selected row without narrowing the list',
       assert.ok(await detail.getByText('Edit', { exact: true }).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (label === 'Verification') {
+        await detail.getByRole('button', { name: 'Review source change' }).waitFor();
+        assert.ok(await detail.getByRole('button', { name: 'Use in editor' }).isVisible());
+        assert.equal(await detail.locator('.source-diff .removed').textContent(), '-Retry once.');
+        assert.equal(await detail.locator('.source-diff .added').textContent(), '+Retry only once before asking for confirmation.');
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         assert.ok(await detail.getByText('Verify again').isVisible());
         await detail.getByLabel('What did you verify?').fill('I checked the export.');
       }

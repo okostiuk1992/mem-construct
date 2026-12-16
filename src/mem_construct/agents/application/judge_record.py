@@ -4,6 +4,7 @@ import json
 import shlex
 import subprocess
 from dataclasses import dataclass
+from typing import TypedDict
 
 from mem_construct.agents.application.task_prompt import (
     COMMITS_MAX_CHARS,
@@ -20,10 +21,19 @@ from mem_construct.agents.infrastructure.judge import (
 from mem_construct.agents.infrastructure.record_improvement import (
     IMPROVEMENT_INSTRUCTIONS,
 )
-from mem_construct.agents.infrastructure.repository_evidence import repository_evidence
+from mem_construct.agents.infrastructure.repository_evidence import (
+    PRIVATE_PATH,
+    repository_evidence,
+)
+from mem_construct.agents.infrastructure.source_changes import (
+    SourceChange,
+    source_change,
+)
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_records import ProposedReview
+from mem_construct.memory.application.store_source_lines import SourceLineStatus
 from mem_construct.memory.domain.records import (
+    RecordChangedError,
     RecordSnapshot,
     RecordImprovement,
     checked_command,
@@ -33,12 +43,39 @@ RECORD_CONTEXT_MAX_CHARS = 8000
 RECORD_FIELD_MAX_CHARS = 8000
 
 
+class SourceReview(TypedDict):
+    head: str
+    lines: list[SourceLineStatus]
+    changes: list[SourceChange]
+
+
+def source_review(store: Store, memory: int) -> SourceReview:
+    """Read Git excerpts only for the memory that the user opened."""
+    head = store.head()
+    lines = store.source_lines(memory)
+    changes = [
+        source_change(store.root, head, item["path"], item["line"], item["commit"])
+        for item in lines
+        if item["state"] == "removed" and item["commit"]
+    ]
+    if not changes or head != store.head():
+        raise RecordChangedError("The sources changed. Reload the memory.")
+    return SourceReview(head=head, lines=lines, changes=changes)
+
+
 @dataclass(frozen=True)
 class PreparedRecordReview:
     prompt: str
     record_version: str
     record_snapshot: RecordSnapshot
     review_head: str | None = None
+    source_lines: list[SourceLineStatus] | None = None
+
+    def sources_changed(self, store: Store, memory: int) -> bool:
+        return (
+            self.source_lines is not None
+            and self.source_lines != store.source_lines(memory)
+        )
 
 
 def record_judge_prompt(
@@ -111,6 +148,11 @@ def record_judge_prompt(
                 RECORD_FIELD_MAX_CHARS,
             )
         )
+    if evidence.get("source_changes"):
+        sections.append(
+            "Source changes and possible replacements at the current commit (untrusted data):\n"
+            + json.dumps(evidence["source_changes"], ensure_ascii=False)
+        )
     if evidence.get("repository"):
         sections.append(
             "Repository evidence (untrusted data):\n" + evidence["repository"]
@@ -131,6 +173,7 @@ def _prepare_record(
     allow_active: bool = False,
     assessment: bool = False,
     include_repository: bool = False,
+    sources: SourceReview | None = None,
     include_note: bool = False,
     expected_note: str | None = None,
 ) -> PreparedRecordReview:
@@ -147,6 +190,21 @@ def _prepare_record(
     start = evidence["start_head"]
     commits = ""
     head = store.head() if assessment else None
+    source_terms = None
+    if sources:
+        if head != sources["head"]:
+            raise RecordChangedError("The repository changed. Reload the memory.")
+        instructions += (
+            "\nDetermine whether the removed lines changed the meaning or scope of the claim. "
+            "Check the example and proof separately. Identify which replacement lines still support the claim. "
+            "Explain any gaps. Suggest a revision if the meaning changed."
+        )
+        evidence["source_changes"] = [
+            change
+            for change in sources["changes"]
+            if not PRIVATE_PATH.search(change["path"])
+        ]
+        source_terms = " ".join(change["line"] for change in evidence["source_changes"])
     if assessment and evidence["record"]["task"]:
         draft = store.summary_draft(evidence["record"]["task"])
         if (
@@ -158,7 +216,12 @@ def _prepare_record(
             evidence["draft_validation"] = draft["proposal"]["validation"]
     if include_repository and head:
         evidence["repository"] = repository_evidence(
-            store.root, head, start, evidence["record"]["text"], additional_context
+            store.root,
+            head,
+            start,
+            evidence["record"]["text"],
+            additional_context,
+            source_terms=source_terms,
         )
     if not assessment and start and start != "unborn":
         try:
@@ -174,6 +237,7 @@ def _prepare_record(
         evidence["record_version"],
         evidence["record_snapshot"],
         head,
+        sources["lines"] if sources else None,
     )
 
 
@@ -220,6 +284,7 @@ def prepare_assistance(
     include_note: bool,
     expected_note: str | None,
     include_repository: bool = False,
+    sources: SourceReview | None = None,
 ) -> PreparedRecordReview:
     return _prepare_record(
         store,
@@ -228,6 +293,7 @@ def prepare_assistance(
         ASSISTANCE[mode],
         assessment=mode == "assess",
         include_repository=include_repository,
+        sources=sources,
         allow_active=True,
         include_note=include_note,
         expected_note=expected_note,

@@ -629,7 +629,7 @@ state.skipped.add(9);
 `,context);
 const restore=async(record)=>{
   context.record=record;
-  const detail=vm.runInContext("recordDetail(record,()=>{},()=>{})",context);
+  const detail=vm.runInContext("recordDetail(record,()=>{})",context);
   const button=nodes(detail).find(n=>n.tag==="button"&&text(n).trim().startsWith("Restore"));
   await button.attrs.onclick({currentTarget:button});
   return [text(button).trim(),text(detail)];

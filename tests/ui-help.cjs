@@ -128,14 +128,16 @@ test('Task history lists the four recalled memories when the task created none',
   }
 });
 
-test('Memories keep the claim compact and show evidence in the inspector', async t => {
+test('Memories show evidence below the selected row without narrowing the list', async t => {
   const page = await appPage(t);
   await page.evaluate(async () => {
     state.catalog = { domains: [{ id: 'billing', name: 'Billing' }], kinds: ['rule'] };
+    state.recordTab = 'all';
     state.filters.issue = 'changed';
     state.preferences = {};
     const records = Array.from({ length: 22 }, (_, i) => ({
-      id: 1000 + i, status: 'active', kind: 'rule', scopes: '["billing"]', scopes_catalog_changed: true,
+      id: 1000 + i, status: 'active', kind: 'rule', scopes: i === 21 ? '["unknown"]' : '["billing"]', scopes_catalog_changed: true,
+      source_removed: true, source_lines: [{ path: 'README.md', line: 'Retry once.', state: 'removed', commit: 'abc123' }],
       deliveries: i, last_recalled: '2026-12-15 18:30:00', evidence: 'The refund export test passed.',
       proof: 'Verified in the billing test suite.', review_history: [],
       text: 'The refund export lists each transaction once. ' + 'A retry must preserve its original reference. '.repeat(6)
@@ -165,15 +167,40 @@ test('Memories keep the claim compact and show evidence in the inspector', async
   assert.equal(await page.locator('.memory-table input:checked').count(), 20);
   assert.ok(await first.locator('input').isChecked());
   await select.click();
-  await first.getByText('Show details').click();
-  assert.ok((await page.locator('.inspector').innerText()).includes(evidence));
-  await page.locator('.inspector').getByText('Close', { exact: true }).click();
-  assert.ok(await first.getByText('Show details').evaluate(el => el === document.activeElement));
-  await page.getByText('Saved filters').click();
-  await page.getByLabel('Filter name').fill('Review billing');
-  await page.getByText('Save current filter').click();
-  await page.getByText('Saved filters').click();
-  assert.ok(await page.getByText('Review billing', { exact: true }).isVisible());
+  assert.equal(await page.getByText('Saved filters').count(), 0);
+  assert.ok(await page.getByRole('search').getByLabel('Sort by').isVisible());
+  const toggle = first.locator('.row-expand');
+  const detail = page.locator('#record-detail-1021');
+  for (const width of [1440, 980, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 });
+    const before = await first.boundingBox();
+    await toggle.press('Enter');
+    assert.equal((await first.boundingBox()).width, before.width);
+    assert.ok(await detail.evaluate(row => row.previousElementSibling.matches('tr.open')));
+    assert.ok((await detail.innerText()).includes(evidence));
+    assert.ok(await detail.getByText('Verify again').isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    for (const label of ['Active', 'Unclassified']) {
+      const badge = first.getByText(label, { exact: true });
+      assert.ok(await badge.evaluate(el => el.clientHeight < 2 * parseFloat(getComputedStyle(el).lineHeight)));
+    }
+    await toggle.press('Space');
+    assert.ok(await detail.isHidden());
+    assert.ok(await toggle.evaluate(el => el === document.activeElement));
+  }
+  await first.locator('.record-claim').click();
+  await page.locator('#record-toggle-1020').click();
+  assert.ok(await detail.isHidden());
+  assert.ok(await page.locator('#record-detail-1020').isVisible());
+  assert.ok(await page.locator('#record-toggle-1020').evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+  }));
+  const sort = page.getByLabel('Sort by');
+  const search = page.getByPlaceholder('Claim, evidence, proof, or example');
+  assert.equal((await sort.boundingBox()).width, (await search.boundingBox()).width);
+  await page.getByRole('button', { name: 'Active (22)' }).click();
+  assert.equal((await sort.boundingBox()).y, (await page.locator('#domain-status').boundingBox()).y);
 });
 
 test('Domain changes stay readable and keyboard accessible on narrow screens', async t => {
@@ -204,7 +231,7 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
     assert.ok(await review.isVisible());
     await review.press('Enter');
     assert.ok(await dialog.isVisible());
-    assert.equal(await page.locator('.inspector').count(), 0);
+    assert.equal(await page.locator('tr.detail:visible').count(), 0);
     assert.deepEqual(await dialog.locator('li strong').allTextContents(), ['Refunds', 'Shipping', 'Billing']);
     assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);

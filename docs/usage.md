@@ -127,7 +127,7 @@ The search includes memories, tasks, and proposals only from the current project
 Use **Settings** to choose the memory sort order and task view for this project.
 
 - Use **Review queue** to verify or reject a candidate, or to leave it for later. **To review** opens the same queue.
-- On **Memories**, select a row to inspect the evidence or change the memory.
+- On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
   **Edit** changes its domains, source lines, and note. **More** contains the second opinion and the technical details.
   **Verify again** appears only after a failed check or a removed source line. Use `memc verify ID` at other times.
@@ -142,8 +142,9 @@ Use **Settings** to choose the memory sort order and task view for this project.
 
 The UI calls a record a memory. The CLI and the store use the word record.
 The app stores view preferences in each project’s local `ui-preferences.json` file.
-On **Memories**, use **Saved filters** to save up to 20 searches with their filters and sort orders.
-Only named filters save your search text to disk. Direct links open their targets without replacing your preferences.
+On **Memories**, the app remembers the filters and sort order for each project.
+The app keeps new search text only until you reload or close the page.
+Direct links open their targets without replacing your preferences.
 Select active memories and choose **Export selected** to review them in **Team sharing**.
 
 The review card shows the claim, its example, and its evidence first. The first sentence of the claim is the title.

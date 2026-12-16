@@ -26,7 +26,6 @@ from mem_construct.memory.infrastructure.database import store_summary
 
 
 class ViewPreferences(TypedDict, total=False):
-    savedFilters: list[dict[str, str]]
     memorySort: str
     memoryTab: str
     taskFilter: str
@@ -50,36 +49,7 @@ def checked_preferences(data: object) -> ViewPreferences:
     if not isinstance(data, dict):
         raise ValueError("Supply the view preferences as an object.")
     for key, value in data.items():
-        if key == "savedFilters":
-            if not isinstance(value, list) or len(value) > 20:
-                raise ValueError("Save up to 20 filters per project.")
-            for entry in value:
-                if (
-                    not isinstance(entry, dict)
-                    or set(entry)
-                    != {
-                        "name",
-                        "q",
-                        "domain",
-                        "status",
-                        "kind",
-                        "issue",
-                        "memoryTab",
-                        "memorySort",
-                    }
-                    or not all(isinstance(field, str) for field in entry.values())
-                ):
-                    raise ValueError("Supply a complete memory filter.")
-                if (
-                    not entry["name"].strip()
-                    or len(entry["name"]) > 60
-                    or len(entry["q"]) > 200
-                ):
-                    raise ValueError("Use a short filter name and search query.")
-                checked_preferences(
-                    {k: v for k, v in entry.items() if k not in ("name", "q")}
-                )
-        elif key == "domain":
+        if key == "domain":
             if not isinstance(value, str) or len(value) > DOMAIN_FIELD_LIMITS["id"]:
                 raise ValueError("Supply a valid domain ID or an empty string.")
         elif key not in VIEW_OPTIONS or value not in VIEW_OPTIONS[key]:
@@ -91,12 +61,17 @@ def view_preferences(folder: Path, changes: dict | None) -> ViewPreferences:
     """Read or update the operator's view preferences under the project store lock."""
     path = folder / "ui-preferences.json"
     try:
-        saved = checked_preferences(json.loads(path.read_text(encoding="utf-8")))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        saved = ViewPreferences()
+        data = {}
+    # Keep named searches from older versions on disk only.
+    legacy = {}
+    if isinstance(data, dict) and "savedFilters" in data:
+        legacy["savedFilters"] = data.pop("savedFilters")
+    saved = checked_preferences(data)
     if changes is not None:
         saved.update(checked_preferences(changes))
-        atomic(path, json.dumps(saved))
+        atomic(path, json.dumps({**legacy, **saved}))
     return saved
 
 

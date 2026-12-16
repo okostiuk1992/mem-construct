@@ -142,7 +142,7 @@ function copyButton(label, value) {
     }) }, "Copy " + label);
 }
 
-function resizeHandle(key, initial, min, max, label, direction = 1) {
+function resizeHandle(key, initial, min, max, label) {
   let width = state.workspace[key] ?? initial;
   const handle = h("div", { class: "resize-handle", role: "separator", tabindex: 0,
     "aria-orientation": "vertical", "aria-label": label, "aria-valuemin": min, "aria-valuemax": max });
@@ -155,13 +155,13 @@ function resizeHandle(key, initial, min, max, label, direction = 1) {
   handle.addEventListener("keydown", event => {
     if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
     event.preventDefault();
-    resize(width + direction * (event.key === "ArrowRight" ? 10 : -10));
+    resize(width + (event.key === "ArrowRight" ? 10 : -10));
     saveWorkspace({ [key]: width });
   });
   handle.addEventListener("pointerdown", event => {
     const start = event.clientX, original = width;
     handle.setPointerCapture(event.pointerId);
-    handle.onpointermove = move => resize(original + direction * (move.clientX - start));
+    handle.onpointermove = move => resize(original + move.clientX - start);
     handle.onlostpointercapture = () => {
       handle.onpointermove = null;
       saveWorkspace({ [key]: width });
@@ -658,13 +658,12 @@ async function render(focus, live = false) {
       const selector = detail
         ? `button[aria-controls^="${detail}-detail-"][aria-expanded="true"]`
         : route.record ? "#candidate-claim" : focus;
-      const narrow = detail === "record" && window.matchMedia?.("(max-width: 979px)")?.matches;
-      const target = (narrow && $(".inspector button", content)) || $(selector, content) || heading;
+      const target = $(selector, content) || heading;
       if (target && target === heading) { target.tabIndex = -1; }
       // The browser ignores a focus call in an inert page.
       view.inert = false;
       target?.focus();
-      if (detail === "task") { target?.closest("tr")?.scrollIntoView({ block: "start" }); }
+      if (detail) { target?.closest("tr")?.scrollIntoView({ block: "start" }); }
     }
   } catch (error) {
     // A failed live render keeps the page and marks the Live label. The next poll tries again.
@@ -2270,7 +2269,8 @@ async function recordsView(linkedRecord) {
     paint();
   });
   const select = (label, key, options) => {
-    const node = h("select", {}, h("option", { value: "" }, "All"), options.map(([value, text]) => h("option", { value }, text)));
+    const node = h("select", {}, h("option", { value: "" }, key === "domain" ? "All domains" : "All kinds"),
+      options.map(([value, text]) => h("option", { value }, text)));
     node.value = state.filters[key];
     node.addEventListener("change", () => {
       state.filters[key] = node.value;
@@ -2300,38 +2300,11 @@ async function recordsView(linkedRecord) {
     h("a", { href: `#/${state.digest}/records` }, "Clear health filter")) : tabs.node,
     h("search", { class: "filters", "aria-label": "Filter memories" },
       h("label", {}, h("span", {}, "Search memories"), search),
-      statusFilter,
-      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])), select("Domain", "domain", domainOptions), issueFilter),
-    h("div", { class: "actions memory-tools" }, h("label", {}, h("span", {}, "Sort by"), sort), savedViews()), table);
-
-  function savedViews() {
-    const saved = state.preferences?.savedFilters || [];
-    const panel = h("details", { class: "team-help saved-views" }, h("summary", {}, "Saved filters"));
-    const name = h("input", { type: "text", maxlength: 60, placeholder: "Filter name", "aria-label": "Filter name" });
-    function update(savedFilters) {
-      rememberView({ savedFilters });
-      panel.replaceWith(savedViews());
-    }
-    for (const entry of saved) {
-      const apply = () => {
-        const { name, q, ...prefs } = entry;
-        searches.set(state.digest, q);
-        rememberView(prefs);
-        if (location.hash.includes("?")) { location.hash = `#/${state.digest}/records`; } else { render(); }
-      };
-      panel.append(h("div", { class: "actions" }, h("button", { onclick: apply }, entry.name),
-        h("button", { onclick: () => update(saved.filter(x => x !== entry)), "aria-label": "Remove " + entry.name }, "Remove")));
-    }
-    panel.append(h("div", { class: "actions" }, name, h("button", { onclick: () => {
-      const label = name.value.trim();
-      if (!label || saved.some(x => x.name === label)) { say("Enter a unique filter name.", true); return; }
-      if (saved.length >= 20) { say("Remove a saved filter before adding another.", true); return; }
-      update([...saved, { ...state.filters, issue: state.filters.issue || "", name: label, memorySort: sort.value, memoryTab: state.recordTab }]);
-    } }, "Save current filter")), h("p", { class: "muted" },
-      "This saves the search text and filters in this project’s local preferences.",
-      health ? " The health filter applies only to this page." : ""));
-    return panel;
-  }
+      select("Domain", "domain", domainOptions),
+      select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])),
+      statusFilter, issueFilter,
+      h("label", {}, h("span", {}, "Sort by"), sort)),
+    table);
 
   let records = null;
   // The records that you selected for a domain revalidation.
@@ -2450,15 +2423,11 @@ function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
   const label = isOpen ? "Hide details" : openLabel;
   return h("button", {
     id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
-    "aria-controls": kind === "record" && !isOpen ? null : `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
+    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
     onclick: (event) => {
       event.stopPropagation();
       toggle();
-      if (kind === "record" && !isOpen && window.matchMedia("(max-width: 979px)").matches) {
-        $(".inspector button")?.focus();
-      } else {
-        document.getElementById(buttonId)?.focus({ preventScroll: true });
-      }
+      document.getElementById(buttonId)?.focus({ preventScroll: true });
     },
   }, label);
 }
@@ -2487,14 +2456,13 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
-  let inspector = null;
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
     const toggle = () => {
       state.openRecord = isOpen ? null : record.id;
       paint();
-      if (!isOpen && window.matchMedia("(max-width: 979px)").matches) {
-        $(".inspector")?.scrollIntoView({ block: "start" });
+      if (!isOpen) {
+        document.getElementById("record-toggle-" + record.id)?.closest("tr")?.scrollIntoView({ block: "nearest" });
       }
     };
     const boxId = `record-select-${record.id}`;
@@ -2511,43 +2479,27 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       h("td", {}, h("div", { class: "memory-line" },
         h("code", { class: "muted" }, "#" + record.id), h("p", { class: "record-claim" }, record.text)),
         h("div", { class: "row-meta" },
-          !showStatus && record.pinned ? tag("Pinned", "pinned") : null,
           h("span", { class: "muted" }, record.kind && record.kind + " · ", lastRecalled(record)),
           detailButton("record", record.id, isOpen, toggle))),
-      showStatus && h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
-      h("td", { "data-label": "Check" }, h("span", { class: "tags" },
+      h("td", { "data-label": "Status" }, h("span", { class: "tags" },
+        showStatus ? tag(recordStatusLabel(record.status), record.status) : null,
+        record.pinned ? tag("Pinned", "pinned") : null,
         tag(automatedCheckLabel(record), record.check_failed ? "forgotten" : ""),
         record.source_removed ? tag("Source changed", "forgotten") : null)));
     row.addEventListener("click", toggle);
     body.append(row);
-    if (isOpen) {
-      const close = () => {
-        toggle();
-        document.getElementById("record-toggle-" + record.id)?.focus();
-      };
-      const detail = recordDetail(record, reload);
-      const actions = $(".inspector-actions", detail);
-      inspector = h("aside", { class: "inspector", id: "record-detail-" + record.id, "aria-label": "Memory inspector" },
-        resizeHandle("detailWidth", 470, 320, 800, "Inspector width", -1),
-        h("div", { class: "inspector-body" },
-          h("header", { class: "team-heading" }, h("h2", {}, "Memory #" + record.id),
-            tag(recordStatusLabel(record.status), record.status),
-            h("button", { onclick: close }, "Close")),
-          detail,
-          record.status === "candidate" && Boolean(record.revision_of) && revisionComparison(record),
-          memoryConnections(record, records), actions));
-    }
+    body.append(h("tr", { class: "detail", id: "record-detail-" + record.id, hidden: !isOpen },
+      isOpen ? h("td", { colspan: selection ? "4" : "3" }, recordDetail(record, reload, records)) : null));
   }
-  const list = h("div", { class: "table-wrap" }, h("table", { class: "stack memory-table" },
+  return h("table", { class: "stack history-table memory-table" },
     h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
       selectionHeading("Memory", selectable, selection, REVALIDATE_MAX, paint),
-      [...(showStatus ? ["Status"] : []), "Domains", "Check"].map((t) => h("th", { scope: "col" }, t)))), body));
-  return inspector ? h("div", { class: "inspect-layout" }, list, inspector) : list;
+      h("th", { scope: "col" }, "Domains"), h("th", { scope: "col" }, "Status"))), body);
 }
 
 function memoryConnections(record, records) {
@@ -2787,7 +2739,7 @@ async function deleteTasksDialog(ids, reload, trigger) {
   dialog.showModal();
 }
 
-function recordDetail(record, reload) {
+function recordDetail(record, reload, records = []) {
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const button = (label, cls, work) => h("button", {
@@ -2796,7 +2748,7 @@ function recordDetail(record, reload) {
   const active = record.status === "active";
   const flagged = Boolean(record.check_failed || record.source_removed);
   const notes = h("div", { class: "review-notes card-body" }, recordReviewHistory(record));
-  const actions = h("div", { class: "actions inspector-actions" });
+  const actions = h("div", { class: "actions memory-actions" });
   if (record.status === "candidate") {
     // The review card is the only place that approves a candidate.
     actions.append(button("Review", "primary", async () => {
@@ -2828,7 +2780,8 @@ function recordDetail(record, reload) {
     }));
   }
 
-  return h("div", { class: "detail-content" },
+  return h("div", { class: "detail-content memory-detail" },
+    h("header", { class: "task-toolbar" }, h("h2", {}, "Memory #" + record.id), actions),
     facts([
       ["Claim", claimText(record.text)],
       ["Evidence", inlineCode(record.evidence)],
@@ -2847,9 +2800,10 @@ function recordDetail(record, reload) {
     record.status === "candidate" ? null : verificationEvidence(record),
     active && !record.saved_check && !record.proposed_check
       ? h("p", { class: "muted" }, "No saved check. Get a second opinion under More to find a suitable test.") : null,
+    record.status === "candidate" && Boolean(record.revision_of) && revisionComparison(record),
     active ? relatedClaims(record) : comparisons(record),
+    memoryConnections(record, records),
     notes,
-    actions,
     h("details", { class: "section-disclosure" }, h("summary", {}, "More"),
       h("div", { class: "disclosure-body" },
         h("div", { class: "actions" }, active ? button(`Get a second opinion from ${state.judge}`, "", () => recordAssistanceDialog(record,
@@ -3303,7 +3257,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
       isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload, taskMemories)) : null));
   }
-  return h("div", { class: "task-table" }, h("table", { class: "stack" },
+  return h("div", { class: "task-table" }, h("table", { class: "stack history-table" },
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
@@ -4635,7 +4589,7 @@ async function healthView() {
     group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
       r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),
     group("Outdated domains", records.filter(r => recordDomainIssue(r) || hasDomainSuggestion(r)),
-      "Open Domains in the inspector to update the classification.", r => link(r, "Review domains")),
+      "Select Edit to update the domains.", r => r.status === "candidate" ? review(r) : link(r, "Review domains")),
     group("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.", r => link(r, "Review relevance")),
     group("No automated check", active.filter(r => !r.saved_check), "Run the command in this repository with your test arguments. A passing test saves the check.",
       r => [link(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),

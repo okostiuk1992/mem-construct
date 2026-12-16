@@ -1226,7 +1226,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertIsNone(rows["new"]["agent"])
         self.assertTrue(rows["old"]["started"])
 
-    def test_named_memory_filters_and_sort_order(self) -> None:
+    def test_legacy_memory_filters_and_sort_order(self) -> None:
         entry = dict(
             name="Billing",
             q="credit",
@@ -1237,16 +1237,17 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             memorySort="last_verified",
             memoryTab="active",
         )
-        changes = {"savedFilters": [entry]}
-        self.assertEqual(self.api("POST", "preferences", changes).json(), changes)
-        for bad in [{"q": "x" * 201}, {"memorySort": "invalid"}, {"domain": False}]:
-            self.assertEqual(
-                self.api(
-                    "POST", "preferences", {"savedFilters": [{**entry, **bad}]}
-                ).status,
-                400,
-            )
-        self.assertEqual(self.api("GET", "preferences").json(), changes)
+        path = self.s.folder / "ui-preferences.json"
+        legacy = {"savedFilters": [entry]}
+        path.write_text(json.dumps({**legacy, "domain": "b"}), encoding="utf-8")
+        self.assertEqual(self.api("GET", "preferences").json(), {"domain": "b"})
+        self.assertEqual(self.api("POST", "preferences", legacy).status, 400)
+        changes = {"memorySort": "last_verified"}
+        expected = {"domain": "b", **changes}
+        self.assertEqual(self.api("POST", "preferences", changes).json(), expected)
+        self.assertEqual(self.api("GET", "preferences").json(), expected)
+        self.assertEqual(json.loads(path.read_text()), {**legacy, **expected})
+
         first = self.record("Billing rules.", "b")
         self.record("Refunds expire.", "r")
         self.s.edit(first, "scope", scopes=["s"])
@@ -1908,7 +1909,8 @@ const table = context.recordTable([record], () => {});
 const button = walk(table).find(node => node.tag === "button");
 assert.equal(button.attrs.type, "button");
 assert.equal(button.attrs["aria-expanded"], "false");
-assert.equal(button.attrs["aria-controls"], null, "A collapsed row has no inspector to control.");
+assert.equal(button.attrs["aria-controls"], "record-detail-1");
+assert.ok(walk(table).find(node => node.attrs.id === "record-detail-1").attrs.hidden);
 assert.equal(walk(table).some(node=>node.tag==="aside"),false);
 assert.match(button.attrs["aria-label"], /memory 1/);
 assert.equal(walk(table).some(node => node.attrs.class === "record-claim"), true);

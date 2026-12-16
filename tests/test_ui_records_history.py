@@ -84,20 +84,23 @@ page = await context.domainHealthView();
 assert.doesNotMatch(text(page), /Last review by/);
 """)
 
-    def test_inspector_keeps_the_list_and_links_related_memories(self) -> None:
+    def test_inline_details_link_related_memories(self) -> None:
         self.run_frontend(r"""
 const page=vm.runInContext(`
 state.openRecord=2;state.catalog={domains:[]};
 globalThis.calls=0;projectApi=async()=>{calls++;return {};};
-resizeHandle=()=>h("span");recordDetail=()=>h("div",{},"Evidence");
+
 const sample={status:"active",scopes:'["r"]',text:"Refund"};
 const rows=[{...sample,id:2},{...sample,id:3,text:"Related"},{...sample,id:4,scopes:'["s"]',text:"Unrelated"}];
 const draw=()=>recordTable(rows,()=>{});
 draw();draw()`,context);
 await new Promise(resolve=>setImmediate(resolve));
-// The inspector reads no task outcome.
+// Memory details do not request the task outcome.
 assert.equal(context.calls,0);
-const panel=nodes(page).find(n=>n.tag==="aside");
+const rowsInTable=nodes(page).find(n=>n.tag==="tbody").children;
+const panel=rowsInTable[1];
+assert.equal(panel.tag,"tr");
+assert.equal(panel.children[0].attrs.colspan,"3");
 assert.equal(panel.attrs.id,"record-detail-2");
 const toggle=nodes(page).find(n=>n.attrs.id==="record-toggle-2");
 assert.equal(toggle.attrs["aria-expanded"],"true");
@@ -105,7 +108,7 @@ assert.equal(toggle.attrs["aria-controls"],panel.attrs.id);
 assert.match(text(panel),/Related/);
 assert.doesNotMatch(text(panel),/passed|verdict/);
 assert.doesNotMatch(text(panel),/Unrelated/);
-assert.equal(nodes(page).filter(n=>n.tag==="tr").length,4);
+assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
 """)
 
     def run_frontend(self, assertions: str) -> None:
@@ -155,6 +158,18 @@ assert.equal(nodes(picker.node).find(n=>n.tag==="input"&&n.value==="other-tab"),
 assert.match(text(picker.node),/Other tab/);
 assert.match(text(picker.node),/New option/);
 assert.deepEqual(Array.from(picker.values()),["other-tab"]);
+""")
+
+    def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
+        self.run_frontend(r"""
+context.projectApi=async()=>[
+  {id:1,status:"active",missing_domains:["gone"]},
+  {id:2,status:"candidate",scopes_catalog_changed:true},
+];
+const page=await context.healthView();
+const group=nodes(page).find(n=>n.tag==="details"&&text(n).includes("Outdated domains"));
+assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),
+  ["#/project/records?record=1","#/project/review?record=2"]);
 """)
 
     def test_records_page_shows_domain_issues_and_filters_them(self) -> None:
@@ -590,7 +605,7 @@ const current={path:"app/manifest.json",line:'"run_at": "document_idle"',state:"
 const removed={...current,state:"removed",commit:"abcdef0123456789"};
 const record={id:7,record_version:"v1",kind:"fact",status:"candidate",scopes:"[]",text:"Claim.",evidence:"Seen.",
   source_lines:[removed],source_removed:true};
-for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail({...record,status:"active"},()=>{},()=>{})]){
+for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail({...record,status:"active"},()=>{})]){
   assert.match(text(view),/Source changed/);
   assert.match(text(view),/Removed in abcdef0123/);
 }
@@ -607,7 +622,7 @@ const manual="Run the resolver test with `mode=mixed`.";
 const record={id:7,kind:"fact",status:"candidate",scopes:"[]",proposed_check:[manual],
   manual_check:manual,proposed_example:"Use `test@example.com`."};
 assert.equal(context.automatedCheckLabel(record),"Manual verification");
-for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail(record,()=>{},()=>{})]){
+for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDetail(record,()=>{})]){
   assert.match(text(view),/Manual verification/);
   assert.doesNotMatch(text(view),/memc check|Copy command/);
   const code=nodes(view).filter(n=>n.tag==="code").map(n=>text(n).trim());
@@ -727,14 +742,14 @@ const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag=
 assert.ok(!stale.attrs.open);
 """)
 
-    def test_the_inspector_shows_only_the_actions_of_the_status(self) -> None:
+    def test_memory_details_show_only_the_actions_of_the_status(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};act=(_,work)=>work();',context);
 const copied=[];
 context.navigator={clipboard:{writeText:async value=>copied.push(value)}};
 const base={id:7,kind:"fact",scopes:"[]",text:"The claim.",evidence:"Seen.",task:"t",source_lines:[]};
-const detail=change=>context.recordDetail({...base,...change},()=>{},()=>{});
-const bar=view=>nodes(nodes(view).find(n=>n.attrs?.class==="actions inspector-actions"))
+const detail=change=>context.recordDetail({...base,...change},()=>{});
+const bar=view=>nodes(nodes(view).find(n=>n.attrs?.class==="actions memory-actions"))
   .filter(n=>n.tag==="button"&&!n.attrs.hidden).map(n=>text(n).trim());
 const more=view=>nodes(view).find(n=>n.tag==="details"&&text(n.children[0]).trim()==="More");
 const verify=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Verify again");
@@ -805,7 +820,7 @@ const bare=context.candidateCard({...record,proposed_example:null},()=>{},()=>{}
 await assert.rejects(button(bare,"Approve").attrs.onclick({}),/This rule needs an example/);
 assert.equal(context.edited.id,7);
 
-const active=context.recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{},()=>{});
+const active=context.recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{});
 assert.match(text(active),/memc check 7 -- make test/);
 assert.match(text(active),/memc recheck 7/);
 """)
@@ -838,8 +853,8 @@ const [path,body]=context.calls.pop();
 assert.equal(path,"records/7/verify");
 assert.deepEqual({...body},{proof:"Accepted the judge recommendation: 12 tests passed.",
   example:"1 gives 2.",expect:"candidate",record_version:"v1"});
-// The inspector sends a candidate to the review card.
-assert.equal(button(context.recordDetail(record,()=>{},()=>{})),undefined);
+// Memory details link to the review card for a candidate.
+assert.equal(button(context.recordDetail(record,()=>{})),undefined);
 for(const change of [{accept:false},{stale:true},{record_version:null}]){
   for(const view of views({...record,proposed_review:{...review,...change}})){assert.equal(button(view),undefined);}
 }

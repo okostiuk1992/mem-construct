@@ -239,12 +239,16 @@ projectApi=async path=>{
 const review=context.producedMemories("task");
 await review.start();
 const section=review.section;
+const reviewed=section.children[0];
+assert.match(text(reviewed),/Reviewed memories \(2\)/);
+assert.ok(!reviewed.open);
 assert.match(text(section),/Memory #2/);
 const reject=nodes(section).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
 await reject.attrs.onclick({currentTarget:reject});
 assert.match(text(review.section),/Proposed\s+memories \(1\)/);
 assert.match(text(section),/Memory #4/);
 assert.match(text(section),/Memory #2\s+Archived/);
+assert.ok(!reviewed.open);
 """)
 
     def test_task_shows_recalled_memories_without_proposals(self) -> None:
@@ -291,7 +295,11 @@ await new Promise(resolve=>setImmediate(resolve));
 const select=name=>nodes(detail).find(n=>n.tag==="button"&&text(n).trim()===name).attrs.onclick();
 await select("Created (1)");
 const created=nodes(detail).find(n=>n.attrs.class==="task-review");
-assert.match(text(created),/Reviewed memories \(1\)/);
+const reviewed=created.children[0];
+assert.equal(reviewed.open,true);
+assert.match(text(reviewed),/Reviewed memories \(1\)/);
+assert.equal(nodes(reviewed).find(n=>n.tag==="a").attrs.href,"#/project/records?record=1");
+assert.doesNotMatch(text(created),/No memories need review/);
 assert.doesNotMatch(text(detail),/Unavailable/);
 await select("Recalled (2)");
 assert.equal(created.hidden,true);
@@ -971,6 +979,36 @@ await new Promise(resolve=>setImmediate(resolve));
 assert.match(text(task),/Proposed\s+memories \(1\)/);
 """)
 
+    def test_reloading_a_reviewed_candidate_preserves_focus_outside_the_queue(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+let finish;
+context.response=new Promise(resolve=>{finish=resolve;});
+const review=vm.runInContext(`
+const makeNode=h;
+h=(...args)=>{const node=makeNode(...args);node.focus=()=>{document.activeElement=node;};return node;};
+const candidate={id:7,status:"candidate",preview:"Claim."};
+let first=true;
+projectApi=async path=>{
+  if(path.startsWith("tasks/produced"))return [candidate];
+  if(first){first=false;return candidate;}
+  return response;
+};
+candidateCard=(_record,skip)=>h("button",{onclick:skip},"Later");
+producedMemories("task")
+`,context);
+await review.start();
+const click=label=>nodes(review.section).find(n=>n.tag==="button"&&text(n).trim()===label).attrs.onclick();
+await click("Later");
+const request=click("Show them now");
+const outside={};context.document.activeElement=outside;
+finish({id:7,status:"active",preview:"Claim."});
+await request;
+assert.match(text(review.section),/Memory #7\s+Verified/);
+assert.equal(context.document.activeElement,outside);
+""")
+
     def test_completed_task_reviews_preserve_focus_outside_the_queue(self) -> None:
         self.run_frontend(r"""
 let complete;
@@ -997,6 +1035,8 @@ const verified={id:7,status:"active"};
 complete(verified);
 await request;
 assert.equal(context.document.activeElement,verdict);
+assert.equal(row.section.children[0].open,true);
+assert.doesNotMatch(text(row.section),/No memories need review/);
 assert.match(text(row.section),/Memory #7\s+Verified/);
 """)
 

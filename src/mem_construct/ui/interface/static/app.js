@@ -3835,7 +3835,9 @@ function producedMemories(task) {
   const list = h("div", { class: "candidate-list", role: "group", "aria-label": "Choose a memory" });
   const pane = h("div", { class: "candidate-pane" });
   const progress = h("div", { class: "queue-progress actions", role: "status" });
-  const resolvedList = h("details", { class: "section-disclosure" });
+  const reviewedSummary = h("summary", {});
+  const reviewedItems = h("ul", { class: "plain-list" });
+  const resolvedList = h("details", {}, reviewedSummary, reviewedItems);
   const layout = h("div", { class: "task-queue" }, list, pane);
   const skipped = new Set();
   let records = [];
@@ -3849,13 +3851,15 @@ function producedMemories(task) {
     heading.textContent = `Proposed memories (${waiting.length})`;
     const done = records.filter(item => item.status !== "candidate");
     resolvedList.hidden = !done.length;
-    resolvedList.replaceChildren(h("summary", {}, `Reviewed memories (${done.length})`),
-      h("ul", { class: "plain-list" }, done.map(item => h("li", {}, producedMemoryLink(item)))));
-    if (!waiting.length) resolvedList.open = true;
+    reviewedSummary.textContent = `Reviewed memories (${done.length})`;
+    reviewedItems.replaceChildren(...done.map(item => h("li", {}, producedMemoryLink(item))));
+    layout.hidden = !waiting.length && done.length > 0;
+    if (layout.hidden) { resolvedList.open = true; }
   }
   function navigation() {
     const waiting = pending();
     const position = waiting.indexOf(selected);
+    progress.hidden = position < 0;
     progress.replaceChildren(...(position < 0 ? [] : reviewProgress(position, waiting.length, skipped.size)));
     list.replaceChildren(...waiting.map(item => h("button", {
       type: "button", "aria-pressed": String(item === selected), title: item.preview,
@@ -3880,10 +3884,15 @@ function producedMemories(task) {
     selected = item;
     if (item) skipped.delete(item.id);
     navigation();
+    if (layout.hidden) {
+      pane.replaceChildren();
+      if (focus && !section.hidden) { reviewedSummary.focus(); }
+      return;
+    }
     if (!item) {
       const end = skipped.size ? empty("You left the remaining candidates for later.",
         h("button", { onclick: () => { skipped.clear(); return advance(null, true); } }, "Show them now"))
-        : empty(records.length ? "No memories need review." : "The agent did not create any memories during this task.");
+        : empty("The agent did not create any memories during this task.");
       pane.replaceChildren(end);
       if (focus && !section.hidden) { pane.tabIndex = -1; pane.focus(); }
       return;
@@ -3910,7 +3919,7 @@ function producedMemories(task) {
       item.preview = record.preview;
       if (record.status !== "candidate") {
         resolve(record);
-        return advance(item, focus);
+        return advance(item, focus && moveFocus());
       }
       if (changed) navigation();
       const skip = () => {
@@ -3931,7 +3940,7 @@ function producedMemories(task) {
       records = await projectApi(`tasks/produced?${new URLSearchParams({ task })}`, undefined, digest);
       label.textContent = `Created (${records.length})`;
       counts();
-      section.replaceChildren(heading, progress, layout, resolvedList);
+      section.replaceChildren(resolvedList, heading, progress, layout);
       if (started) await advance(null, false);
     } catch (error) {
       section.replaceChildren(h("p", { role: "alert" }, error.message), h("button", { onclick: read }, "Retry created memories"));

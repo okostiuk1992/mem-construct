@@ -717,6 +717,81 @@ assert.equal(failed.length,1);
 assert.match(failed[0].attrs.href,/record=1&/);
 """)
 
+    def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.view="aliases";
+globalThis.pending=[{id:1,alias:"production logs",domain:"observability"},{id:2,alias:"ship prod",domain:"deployment"},
+  {id:3,alias:"dark mode",domain:"ui"}];
+loadCatalog=async()=>({catalog:"domains.json",domains:[]});
+parseHash=()=>({view:"aliases",digest:"project"});
+projectApi=async(path,options)=>{
+  if(path==="aliases"){return [...pending];}
+  return options.body.ids.map(id=>{
+    if(id===3){return {id,error:"The alias names another domain."};}
+    pending=pending.filter(p=>p.id!==id);
+    return {id,status:"accepted"};
+  });
+};
+`,context);
+const project={digest:"project",name:"P",root:"/p",records:{active:1}};
+const other={...project,digest:"other"};
+const feeds=new Map([["project",{aliases:context.pending,tasks:[],reviews:[]}],
+  ["other",{aliases:[context.pending[1]],tasks:[],reviews:[]}]]);
+const overview=nodes(context.overviewPanels([project,other],feeds,false,null));
+const links=overview.filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
+assert.equal(links.length,4);
+context.location.hash=links[0];
+const page=await context.aliasesView();
+page.isConnected=true;
+const rows=nodes(page).find(n=>n.tag==="tbody").children;
+assert.deepEqual(rows.map(row=>text(row).trim().split(/\s{2,}/)[0]),["production logs","ship prod","dark mode"]);
+assert.deepEqual(rows.map(row=>row.attrs["aria-current"]),["true",undefined,undefined]);
+const decide=async (ids,page)=>{
+  const accept=nodes(page).find(n=>n.tag==="button"&&/Accept selected/.test(text(n)));
+  for(const id of [1,2,3]){
+    const box=nodes(page).find(n=>n.attrs.id==="alias-"+id);
+    box.checked=ids.includes(id);
+    box.attrs.onchange();
+  }
+  await accept.attrs.onclick({currentTarget:accept});
+};
+// The failed alias and the same ID in another project stay in the queue.
+await decide([2,3],page);
+assert.equal(context.location.hash,links[0]);
+// A new order of the loaded rows keeps the decisions.
+overview.find(n=>n.attrs["aria-label"]==="Group pending items by").attrs.onchange();
+assert.equal(context.advanceInbox(links[0]),true);
+assert.equal(context.location.hash,links[2]);
+assert.equal(context.advanceInbox(links[2]),true);
+assert.equal(context.location.hash,links[3]);
+// The page of a decided alias keeps its place after the browser goes back.
+context.location.hash=links[1];
+assert.equal(context.advanceInbox(links[1]),true);
+assert.equal(context.location.hash,links[2]);
+context.location.hash=links[0];
+await decide([1],page);
+assert.equal(context.location.hash,links[2]);
+context.location.hash=links[0];
+assert.match(text(await context.aliasesView()),/no longer needs a decision[^]*dark mode/);
+// The user goes back to alias 1 while the page of alias 2 saves its decision. Fresh data clears old decisions.
+vm.runInContext('state.view="projects";state.projects=[];',context);
+await context.dashboardView();
+assert.equal(vm.runInContext("decidedRoutes.size",context),0);
+context.pending=feeds.get("project").aliases;
+context.location.hash=links[1];
+const second=await context.aliasesView();
+const save=context.projectApi;
+context.projectApi=(path,options)=>{
+  if(options){context.location.hash=links[0];}
+  return save(path,options);
+};
+await decide([2],second);
+assert.equal(context.location.hash,links[0]);
+assert.equal(context.advanceInbox(links[0]),true);
+assert.equal(context.location.hash,links[2]);
+""")
+
     def test_a_removed_source_line_is_flagged_in_both_views(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};',context);

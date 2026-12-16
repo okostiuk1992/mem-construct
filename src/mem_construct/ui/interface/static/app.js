@@ -897,6 +897,8 @@ function repairProject(p) {
 const VISIBLE_REVIEWS = 6;
 let inboxGroup = "Priority";
 let inboxRoutes = [];
+// The queue keeps the decided routes, so their pages keep "Next item". The queue skips them.
+const decidedRoutes = new Set();
 let overviewReturn = "#/overview";
 const overviewCards = [
   projectQueues[0],
@@ -910,12 +912,20 @@ const overviewCards = [
 function advanceInbox(hash) {
   const index = inboxRoutes.indexOf(hash);
   if (index < 0 || hash !== location.hash) { return false; }
-  location.hash = inboxRoutes[index + 1] || overviewReturn;
+  location.hash = inboxRoutes.slice(index + 1).find(route => !decidedRoutes.has(route)) || overviewReturn;
   return true;
 }
 
 function verificationPath(record) {
   return "records?record=" + record.id + "&tab=verification";
+}
+
+function inboxRoute(digest, path) {
+  return "#/" + digest + "/" + path + "&from=inbox";
+}
+
+function aliasPath(id) {
+  return "aliases?alias=" + id;
 }
 
 function overviewPanels(projects, feeds, scoped, filter) {
@@ -932,13 +942,13 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const root = "#/" + project.digest + "/";
     const add = (kind, path, title, created) => {
       if (filter && filter.id !== kind) { return; }
-      items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: root + path + "&from=inbox" });
+      items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: inboxRoute(project.digest, path) });
     };
     for (const r of data.reviews) {
       if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
       else { add(r.check_failed ? "failed" : "source", verificationPath(r), r.text, r.created); }
     }
-    for (const a of data.aliases) { add("aliases", "aliases?alias=" + a.id, a.alias + " → " + a.domain); }
+    for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { failed: "Failed check", source: "Source changed", review: "Memory review", aliases: "Alias" };
@@ -988,6 +998,8 @@ function visibleProjects(projects) {
 }
 
 async function dashboardView() {
+  // The data that loads next omits every decision made before now.
+  decidedRoutes.clear();
   const scoped = !globalPage();
   if (!scoped && projectList.group && !state.projects.some(p => p.available && displayFor(p).group === projectList.group)) {
     projectList.group = "";
@@ -2969,16 +2981,18 @@ function verifyAgain(record, post, changed) {
 async function aliasesView() {
   const hash = location.hash;
   const linked = new URLSearchParams(hash.split("?")[1]).get("alias");
-  const [allProposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
-  const proposals = linked ? allProposals.filter(p => String(p.id) === linked) : allProposals;
+  const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
   section.append(helpSection(`Project domains (${catalog.domains.length})`,
     h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
       domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
     h("div", { class: "alias-outcome" }));
+  if (linked && !proposals.some(p => String(p.id) === linked)) {
+    section.append(h("p", { class: "muted" }, "This alias no longer needs a decision."));
+  }
   if (!proposals.length) {
-    section.append(empty(linked ? "This alias no longer needs a decision." : "No aliases need review."));
+    section.append(empty("No aliases need review."));
     return section;
   }
   const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
@@ -3007,6 +3021,7 @@ async function aliasesView() {
       const results = await projectApi("aliases/decide", { body: { ids, accept } });
       const failed = results.filter((r) => r.error);
       const completed = results.length - failed.length;
+      for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
       if (state.digest === digest) { state.catalog = null; }
       if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
       if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) return;
@@ -3032,7 +3047,7 @@ async function aliasesView() {
     h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
       h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
         ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, proposals.map((p, i) => h("tr", {},
+      h("tbody", {}, proposals.map((p, i) => h("tr", String(p.id) === linked ? { class: "open", "aria-current": "true" } : {},
         h("td", {}, boxes[i]),
         h("td", {}, h("label", { for: `alias-${p.id}` }, h("code", {}, p.alias))),
         h("td", {}, domainName(p.domain))))))),

@@ -64,8 +64,17 @@ q { font-size: 1.22rem; font-weight: 600; line-height: 1.4; display: block; }
 .handoff b, #team-onboarding code { color: var(--ink); }
 details { border-top: 1px solid var(--rule); padding: 17px 0; }
 details[open] { padding-bottom: 22px; }
-summary { font: 700 1.2rem/1.5 var(--display); cursor: pointer; }
-summary::marker, summary:hover { color: var(--ours); }
+summary {
+  display: flex; align-items: center; gap: 12px; min-height: 44px;
+  font: 700 1.2rem/1.5 var(--display); cursor: pointer; color: var(--ours);
+}
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: ""; flex: none; width: 9px; height: 9px; margin-inline: 2px;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+details[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
+summary:hover { text-decoration: underline; text-underline-offset: .2em; }
 details p { margin: 10px 0; }
 @media (prefers-reduced-motion: no-preference) {
   article:target .example { animation: reveal .32s cubic-bezier(.16,1,.3,1); }

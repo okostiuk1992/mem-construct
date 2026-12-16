@@ -31,6 +31,15 @@ for (const width of [320, 390, 1280]) {
 
     assert.match(await page.innerText('#setup'), /entire state directory.*memc doctor/s);
     assert.match(await page.innerText('#team-onboarding a[href="#upgrade"]'), /entire state directory/);
+    for (const summary of await install.locator('summary').all()) {
+      assert.ok((await summary.boundingBox()).height >= 44);
+      const marker = () => summary.evaluate(node => getComputedStyle(node, '::before').transform);
+      const initial = await marker();
+      await summary.press('Enter');
+      assert.notEqual(await marker(), initial);
+      await summary.press('Space');
+      assert.equal(await marker(), initial);
+    }
     const copy = page.locator('.command button');
     assert.doesNotMatch(await page.locator('.command code').ariaSnapshot(), /\$/);
     const status = page.locator('.command [role="status"]');

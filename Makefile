@@ -64,4 +64,4 @@ agensi-skills:
 # This optional check needs Chrome and playwright-core (npm install --no-save --package-lock=false playwright-core@1.58.1).
 .PHONY: test-landing
 test-landing:
-	node --test tests/landing.cjs
+	node --test tests/landing.cjs tests/ui-help.cjs

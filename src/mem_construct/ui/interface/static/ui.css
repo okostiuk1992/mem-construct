@@ -217,7 +217,16 @@ label.check-option input { accent-color: var(--ours); margin: 0.2em 0 0; flex: n
 .domain-picker code { color: var(--muted); font-size: 0.78em; font-weight: 400; }
 .domain-picker label:has(:checked) { font-weight: 600; }
 .card-body { display: grid; gap: 4px; }
-details > summary { cursor: pointer; font-weight: 500; }
+details > summary {
+  display: block; align-content: center; cursor: pointer; font-weight: 500; color: var(--ours);
+}
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: ""; display: inline-block; vertical-align: middle; width: 7px; height: 7px; margin-inline: 2px 10px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-1px) rotate(-45deg);
+}
+details[open] > summary::before { transform: translateY(-3px) rotate(45deg); }
+summary:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 .metric-details h3 { margin-block-end: 6px; }
 .metric-details th { white-space: normal; text-transform: none; letter-spacing: normal; font: 500 0.88rem/1.4 var(--body); }
@@ -478,6 +487,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .sessions-launch { display: inline-flex; gap: 9px; align-items: center; }
 .sessions-launch:hover, .sessions-help summary:hover { border-color: var(--ours); }
 .sessions-help { max-width: min(100%, 380px); }
+.projects-title .sessions-help { width: 100%; margin-inline-start: auto; align-self: flex-start; }
 .sessions-help summary { width: fit-content; margin-inline-start: auto; }
 .sessions-help p { color: var(--muted); font-size: .83rem; }
 .project-queues { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
@@ -605,7 +615,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .team-task svg { width: 24px; fill: none; stroke: var(--ours); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .team-task h2, .team-activity h2 { font-size: 1rem; }
 .team-task p { margin-top: 5px; }
-.team-help summary { color: var(--ours); width: fit-content; }
+.team-help > summary { width: fit-content; }
 .team-help p { margin-top: 8px; }
 .team-activity { gap: 8px; margin-top: 8px; }
 .team-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; }
@@ -632,7 +642,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   .team-pair { grid-template-columns: minmax(0, 1fr); }
   .team-help dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .team-help dt { margin-top: 8px; }
-  .team-task button, .team-heading button, .team-help summary { min-height: 44px; }
+  .team-task button, .team-heading button, details > summary { min-height: 44px; }
   .team-options { padding-inline: 16px; }
   .team-task { align-items: start; grid-template-columns: 20px minmax(0, 1fr); gap: 12px; padding-block: 16px; }
   .team-task svg { width: 20px; }
@@ -670,6 +680,8 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 }
 .privacy-value [role="tooltip"].below { top: 100%; bottom: auto; }
 @media (max-width: 900px) {
+  .privacy-filter { grid-template-columns: auto 44px minmax(0, 1fr); align-items: center; }
+  .privacy-info { min-height: 44px; margin-block: 0; }
   .privacy-guide { grid-template-columns: minmax(0, 1fr); }
 }
 .export-table { table-layout: fixed; }
@@ -770,12 +782,15 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   .export-bar { position: static; }
 }
 
-.compact-intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
-.compact-intro details[open] { flex-basis: 100%; }
+.compact-intro { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; }
+.compact-intro details { justify-self: end; max-width: 72ch; }
+.compact-intro details > summary { margin-inline-start: auto; }
 .compact-intro summary { font-size: .875rem; }
 .memory-count:empty { display: none; }
 @media (max-width: 760px) {
-  .compact-intro .team-help summary { min-height: 0; }
+  .compact-intro { grid-template-columns: 1fr; gap: 0; }
+  .compact-intro details { justify-self: start; }
+  .compact-intro details > summary { margin-inline-start: 0; }
   .compact-intro h1 { font-size: 1.2rem; }
 }
 

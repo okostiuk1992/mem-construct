@@ -227,15 +227,24 @@ You can still select a background domain manually.
 Select **Removed domain** or **Catalog changed** beside the memory count to filter the list.
 You can also use the **Domain status** filter.
 Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.
-Select **Revalidate** in the toolbar to check up to 20 memories with domain issues.
+Select **Revalidate** to check up to 20 memories with domain issues.
+This action skips memories with pending suggestions or failed domain checks.
 To choose memories yourself, select up to 20 rows. Then select **Revalidate selected**.
 If a filter hides a memory, the app removes it from the selection.
-The judge agent reads the claim, the evidence, and the example of each record, one record at a time. It works as the task revalidation does.
+The judge reads the claim, evidence, and example of one memory at a time.
+Select **Stop** to finish the current check and skip the remaining memories.
 After you fix a judge error, select **Retry failed** to retry up to 20 visible failures.
 Select **Check again** to retry one row.
-Compare the suggested domains with the current domains on the row. Select **Review** to see the reasons.
-Select **Apply suggested** to change the domains that lookups use for the record.
-**Keep current** confirms the existing domains for the current catalog. After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
+
+Select **Suggestions** to show only memories with pending domain changes.
+Each **Review changes** button shows how many domains the judge proposes to add (+) or remove (−).
+Select **Review changes** to see which domains the judge proposes to add, remove, or keep.
+The dialog shows the reasons for the suggested domains.
+Select **Apply changes** to use the suggested domains for recall.
+If the judge suggests no domains, this action makes the memory **Unclassified**.
+Select **Keep current** to retain the existing domains for the current catalog.
+After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
+
 In the table, the counts of **Active**, **Archived**, and **All** follow the search, kind, and domain filters. **To review** counts all candidates.
 Select **Archive** to move a record to **Archived** without deleting it. The API operation remains `forget`.
 **Restore** returns an archived record to **Active**. **Restore as candidate** returns an archived candidate or a superseded record to **To review**.
@@ -551,22 +560,6 @@ Use **Create domain** to add the entry to the project catalog.
 Select **Save domains** to store the confirmed selection for this task.
 The dialog shows the original lookup domains.
 
-To revalidate domains, select up to 20 tasks in **Current**.
-Select **Revalidate domains**. The judge suggests the domains of each task in the background, one task at a time.
-The toolbar shows the progress. Select **Stop** to skip the tasks that wait.
-Each task row shows the result. When the judge agrees with confirmed domains from an older catalog, the store confirms them for the current catalog.
-The store keeps each difference and each judge failure until you decide, so a reload keeps them.
-The row shows any differences. Select **Apply suggested** or **Keep current** on the row.
-Select **Review** to read the reasons. **Keep current** confirms existing task domains for the current catalog and preserves lookup labels.
-Saving domains in **Edit domains** also removes the suggestion. A suggestion for an older catalog no longer shows.
-**Select all** includes tasks where the judge failed. Domain revalidation skips these tasks.
-Its row shows the error. Select **Check again** on the row to run the judge for that task again.
-
-Confirmed domains keep the version of the catalog at their confirmation.
-After a catalog edit, the **Current** view tells you how many tasks have confirmed domains from an older catalog.
-Domains confirmed before this version have no catalog version, so they also count.
-Select **Revalidate** in that notice to revalidate up to 20 of those tasks at once.
-
 Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
@@ -647,8 +640,6 @@ You can clear individual checkboxes in the review dialog before you confirm.
 
 - **Dismiss selected** moves the tasks to **Dismissed**. You can restore them later.
 - **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains unchanged.
-- **Accept domains** groups tasks with the same set of suggested domains after domain revalidation.
-  Select a group. Review the current domains, suggested domains, and reasons for each task before you confirm.
 
 The app reports failures by task. It keeps failed tasks selected for another attempt.
 

@@ -556,117 +556,26 @@ assert.match(text(context.dialog),/Training\s+Workout evidence\./);
 assert.match(text(context.dialog),/suggested these domains with the summary draft/);
 """)
 
-    def test_catalog_change_prompt_revalidates_the_changed_tasks(self) -> None:
+    def test_task_history_omits_old_domain_reviews_and_catalog_prompts(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
-loadCatalog=async()=>({});
+loadCatalog=async()=>({domains:[]});
 projectApi=async()=>[
-  {id:"changed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[]},
-  {id:"kept",dismissed:false,confirmed_domains:null,domains_catalog_changed:false,scopes:[]},
-  {id:"failed",dismissed:false,confirmed_domains:["food"],domains_catalog_changed:true,scopes:[],
-   domain_review:{status:"failed",suggestions:[],error:"No transcript."}},
+  {id:"changed",confirmed_domains:["food"],domains_catalog_changed:true,scopes:[],
+   domain_review:{status:"differs",suggestions:[{id:"training",reason:"Workout."}]}},
+  {id:"failed",scopes:[],domain_review:{status:"failed",suggestions:[],error:"No transcript."}},
 ];
 document.getElementById=()=>null;
-taskTable=(rows,reload,paint,selection,limit)=>{globalThis.selection=selection;globalThis.limit=limit;return h("div");};
 `,context);
 const view=await vm.runInContext("tasksView()",context);
-nodes(view).find(n=>n.tag==="button"&&n.textContent.startsWith("Current")).attrs.onclick();
-assert.match(text(view),/The domain catalog changed after you confirmed the domains of 1 task\./);
-assert.equal(context.limit,20);
-const now=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 1 task");
-assert.equal(Boolean(now.attrs.disabled),false);
-vm.runInContext(`state.revalidations.task={digest:state.digest,total:3,done:1,finished:false,steps:new Map(),agrees:new Set()};
-state.repaintDomains.task();`,context);
-assert.match(text(view),/Codex is reading task 2 of 3/);
-const busy=nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Revalidate domains"));
-assert.equal(Boolean(busy.attrs.disabled),true);
-assert.equal(Boolean(nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 1 task").attrs.disabled),true);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Stop").attrs.onclick();
-assert.equal(vm.runInContext("state.revalidations.task.stopped",context),true);
-""")
-
-    def test_revalidation_runs_in_the_background_and_marks_each_row(self) -> None:
-        self.run_frontend(r"""
-const calls=[];context.calls=calls;
-vm.runInContext(`
-state.digest="d";
-state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
-globalThis.tasks=[
-  {id:"differs",scopes:[],confirmed_domains:["food"],summary:{title:"Differs"}},
-  {id:"matches",scopes:[],confirmed_domains:["training"]},
-  {id:"broken",scopes:[],confirmed_domains:null},
-  {id:"refused",scopes:[],confirmed_domains:null},
-  {id:"skipped",scopes:[],confirmed_domains:null,domain_review:{status:"failed",suggestions:[],error:"Old."}},
-];
-globalThis.repaints=0;state.repaintDomains.task=()=>{repaints++;};
-globalThis.reloads=0;
-api=async(path,options)=>{
-  calls.push([path.split("/").slice(2).join("/"),options.body]);
-  const task=options.body.task;
-  if(path.endsWith("/revalidate")){
-    if(task==="refused")throw Error("Task refused does not exist.");
-    if(task==="broken")return {review:{status:"failed",suggestions:[],error:"Codex failed."}};
-    if(task==="matches")return {review:{status:"agrees",suggestions:[{id:"training",reason:"Workouts."}]}};
-    return {review:{status:"differs",suggestions:[{id:"training",reason:"Training plan."}]}};
-  }
-  return {};
+const check=()=>{
+  assert.match(text(view),/food\s+Edit domains/);
+  assert.doesNotMatch(text(view),/Revalidate|catalog changed|training|No transcript|Check again|Accept domains|Retry failed/);
 };
-`,context);
-await vm.runInContext("startRevalidation(TASK_DOMAINS,tasks,async()=>{reloads++;})",context);
-assert.deepEqual(calls.map(([p,b])=>b.task),["differs","matches","broken","refused"]);
-assert.equal(vm.runInContext("state.revalidations.task.skipped",context),1);
-assert.equal(vm.runInContext("state.revalidations.task.finished",context),true);
-assert.ok(context.repaints>=9);
-assert.equal(context.reloads,1);
-
-const row=(id)=>vm.runInContext(`revalidationResult(TASK_DOMAINS,tasks.find(t=>t.id==="${id}"),async()=>{reloads++;})`,context);
-assert.match(text(row("matches")),/Codex agrees/);
-assert.match(text(row("broken")),/Codex failed\s+Codex failed\.\s*Check again/);
-assert.match(text(row("refused")),/Codex failed\s+Task refused does not exist\./);
-const differs=row("differs");
-assert.match(text(differs),/Codex suggests other domains/);
-nodes(differs).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-const dialog=context.dialog;
-assert.match(text(dialog),/Differs[\s\S]*Current:\s+Food\s+Suggested:\s+Training[\s\S]*Training plan\./);
-await nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains").onclick();
-assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
-assert.equal(dialog.closed,true);
-assert.equal(context.reloads,2);
-assert.match(text(differs),/Suggested:\s+Training/);
-const apply=nodes(differs).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested");
-let stopped=false;
-await apply.attrs.onclick({currentTarget:apply,stopPropagation(){stopped=true;}});
-assert.equal(stopped,true);
-assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1))),["tasks/domains",{task:"differs",scopes:["training"]}]);
-assert.equal(context.reloads,3);
-
-calls.length=0;
-await nodes(row("broken")).find(n=>n.tag==="button"&&text(n).trim()==="Check again").attrs.onclick({stopPropagation(){}});
-await vm.runInContext("new Promise(r=>setTimeout(r,0))",context);
-assert.deepEqual(calls.map(([p,b])=>[p,b.task]),[["tasks/domains/revalidate","broken"]]);
-""")
-
-    def test_keep_confirms_domains_or_dismisses_the_review(self) -> None:
-        self.run_frontend(r"""
-const calls=[];context.calls=calls;
-vm.runInContext(`
-state.digest="d";
-state.catalog={domains:[{id:"food",name:"Food"}]};
-globalThis.review={status:"differs",suggestions:[]};
-globalThis.lookup={id:"lookup",scopes:["food"],confirmed_domains:null,domain_review:review};
-globalThis.confirmed={id:"confirmed",scopes:[],confirmed_domains:["food"],domain_review:review};
-api=async(path,options)=>{calls.push([path.split("/").slice(2).join("/"),options.body]);return {};};
-`,context);
-for(const id of ["lookup","confirmed"]){
-  const result=vm.runInContext(`revalidationResult(TASK_DOMAINS,${id},async()=>{})`,context);
-  nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-  assert.match(text(context.dialog),/Codex found no catalog domain for this task\./);
-  await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
-}
-assert.deepEqual(JSON.parse(JSON.stringify(calls)),[
-  ["tasks/domains/review/dismiss",{task:"lookup"}],
-  ["tasks/domains",{task:"confirmed",scopes:["food"]}],
-]);
+check();
+nodes(view).find(n=>n.attrs.id==="select-all").attrs.onclick();
+check();
+assert.match(text(view),/Dismiss selected \(2\)/);
 """)
 
     def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:
@@ -1167,13 +1076,7 @@ assert.doesNotMatch(text(context.dialog),/After third/);
 nodes(context.dialog).find(n=>text(n).trim()==="Cancel"&&n.tag==="button").onclick();
 assert.equal(requests.length,0);
 assert.doesNotMatch(text(view),/Request assessments/);
-confirm=await open("Accept domains");
-assert.match(text(context.dialog),/Reason a/);
-assert.doesNotMatch(text(context.dialog),/Reason c/);
-await confirm.onclick();
-assert.deepEqual(requests.splice(0),[["tasks/domains",{task:"first",checked:1,current:[],scopes:["a","b"]}],
-  ["tasks/domains",{task:"second",checked:2,current:[],scopes:["b","a"]}]]);
-select("first");select("second");
+assert.doesNotMatch(text(view),/Accept domains/);
 confirm=await open("Apply drafts");
 const box=nodes(context.dialog).find(n=>n.attrs.type==="checkbox");
 box.checked=false;box.attrs.onchange();

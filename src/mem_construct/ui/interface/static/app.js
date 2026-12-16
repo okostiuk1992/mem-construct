@@ -24,13 +24,11 @@ const state = {
   openTask: null,
   taskFilter: "all",
   preferences: null,
-  // issue: show only the records with this domain issue, "missing" or "changed".
   filters: { status: "", kind: "", domain: "", q: "", issue: null },
   renderCount: 0,
-  // The domain revalidation of each subject, "task" or "record". It keeps running when the page repaints.
-  revalidations: {},
-  // Repaint the page of each subject, when it shows.
-  repaintDomains: {},
+  // The memory check continues when the page repaints.
+  revalidation: null,
+  repaintDomains: null,
   // Repaint the counts of the memory tabs after the project counts change.
   repaintMemoryTabs: null,
   // Live updates wait while an action runs or while the page holds input or toggles of the user.
@@ -743,7 +741,7 @@ function canRepaint() {
 
 // The renderer of a page sets these hooks. A live render that does not paint gives the shown page its hooks back.
 function pageHooks() {
-  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: { ...state.repaintDomains } };
+  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains };
 }
 
 function restorePageHooks(hooks) {
@@ -1188,7 +1186,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || record.domain_review?.status === "differs");
+  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || hasDomainSuggestion(record));
 }
 
 const memoryHealth = [
@@ -2257,7 +2255,7 @@ async function recordsView(linkedRecord) {
     rememberView({ status: statusSelect.value });
     paintRows();
   });
-  const issueSelect = h("select", {});
+  const issueSelect = h("select", { id: "domain-status" });
   const issueFilter = h("label", { hidden: true }, h("span", {}, "Domain status"), issueSelect);
   function filterIssue(issue) {
     state.filters.issue = issue || null;
@@ -2267,7 +2265,7 @@ async function recordsView(linkedRecord) {
   issueSelect.addEventListener("change", () => filterIssue(issueSelect.value));
   // The options count the shown rows of each issue. An option stays while it is selected.
   const updateIssueOptions = (current) => {
-    const options = DOMAIN_ISSUES.map(([issue, label]) => [issue, label, current.filter((record) => recordDomainIssue(record) === issue).length])
+    const options = DOMAIN_ISSUES.map(([issue, label]) => [issue, label, current.filter((record) => matchesDomainIssue(record, issue)).length])
       .filter(([issue, , n]) => n || issue === state.filters.issue);
     issueFilter.hidden = !options.length;
     issueSelect.replaceChildren(h("option", { value: "" }, "All"), ...options.map(([issue, label, n]) => h("option", { value: issue }, `${label} (${n})`)));
@@ -2404,14 +2402,14 @@ async function recordsView(linkedRecord) {
       return;
     }
     const current = visible.filter(isCurrentRecord);
-    const shown = state.filters.issue ? current.filter((record) => recordDomainIssue(record) === state.filters.issue) : visible;
+    const shown = state.filters.issue ? current.filter((record) => matchesDomainIssue(record, state.filters.issue)) : visible;
     const eligible = shown.filter(isCurrentRecord);
     const selectable = eligible.filter(record => !codexFailed(record));
     const present = new Set(selectable.map(record => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
     updateIssueOptions(current);
     const issues = domainIssues(eligible, shown.length);
-    const toolbar = revalidationToolbar(RECORD_DOMAINS, eligible, revalidate, loadTable, issues);
+    const toolbar = revalidationToolbar(eligible, revalidate, loadTable, issues);
     if (revalidate.size) {
       const ids = eligible.filter(r => r.status === "active" && revalidate.has(r.id)).map(r => r.id);
       toolbar.append(h("button", { disabled: ids.length !== revalidate.size, onclick: () => {
@@ -2425,23 +2423,26 @@ async function recordsView(linkedRecord) {
   }
 
   function domainIssues(current, count) {
+    const suggestions = current.filter(hasDomainSuggestion);
     const missing = current.filter(record => recordDomainIssue(record) === "missing");
-    const changed = current.filter(record => recordDomainIssue(record) === "changed" && !codexFailed(record));
+    const changed = current.filter(record => recordDomainIssue(record) === "changed");
     const filter = (issue, label) => h("button", { type: "button", class: "memory-link",
       onclick: () => filterIssue(issue) }, label);
     const summary = h("div", { class: "actions memory-count" },
       state.filters.issue ? [
         h("span", { role: "status" }, counted(count, "memory", "memories"),
-          count === 1 ? " uses " : " use ", state.filters.issue === "missing" ? "a removed domain." : "an older catalog."),
+          state.filters.issue === "suggestions" ? (count === 1 ? " has suggested changes." : " have suggested changes.")
+            : [count === 1 ? " uses " : " use ", state.filters.issue === "missing" ? "a removed domain." : "an older catalog."]),
         filter(null, "Clear filter"),
       ] : [
         state.filters.status && h("strong", { role: "status" }, counted(count, "memory", "memories")),
+        suggestions.length ? filter("suggestions", `Suggestions (${suggestions.length})`) : null,
         missing.length ? filter("missing", `Removed domain (${missing.length})`) : null,
         changed.length ? filter("changed", `Catalog changed (${changed.length})`) : null,
       ]);
-    return { summary, targets: [...missing, ...changed], missing: missing.length };
+    return { summary, targets: [...missing, ...changed].filter(record => !record.domain_review), missing: missing.length };
   }
-  state.repaintDomains.record = paintRows;
+  state.repaintDomains = paintRows;
   await loadTable();
   if (linkedRecord && records && !records.some(record => record.id === linkedRecord)) {
     section.append(empty("This memory is no longer available."));
@@ -2477,7 +2478,16 @@ function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
 }
 
 // The domain issues that the Memories filter offers, with their option labels.
-const DOMAIN_ISSUES = [["missing", "Removed domain"], ["changed", "Catalog changed"]];
+const DOMAIN_ISSUES = [["missing", "Removed domain"], ["changed", "Catalog changed"], ["suggestions", "Suggestions"]];
+const REVALIDATE_MAX = 20;
+
+function hasDomainSuggestion(record) {
+  return record.domain_review?.status === "differs";
+}
+
+function matchesDomainIssue(record, issue) {
+  return issue === "suggestions" ? hasDomainSuggestion(record) : recordDomainIssue(record) === issue;
+}
 
 // The domain issue of a record: "missing" when it names a removed domain,
 // "changed" when the catalog changed after its domains were set, or null.
@@ -2521,11 +2531,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       showStatus && h("td", { "data-label": "Status" }, h("span", { class: "tags" }, tag(recordStatusLabel(record.status), record.status), record.pinned ? tag("pinned", "pinned") : null)),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
-        revalidationResult(RECORD_DOMAINS, record, reload)),
+        isCurrentRecord(record) && revalidationResult(record, reload)),
       h("td", { "data-label": "Check" }, h("span", { class: "tags" },
         tag(automatedCheckLabel(record), record.check_failed ? "forgotten" : ""),
-        record.source_removed ? tag("Source changed", "forgotten") : null,
-        record.status === "active" && reviewSuggested(record) && !record.check_failed && !record.source_removed ? tag("Review suggested", "candidate") : null)));
+        record.source_removed ? tag("Source changed", "forgotten") : null)));
     row.addEventListener("click", toggle);
     body.append(row);
     if (isOpen) {
@@ -2973,8 +2982,7 @@ async function aliasesView() {
 
 // One bulk deletion holds at most this many tasks. TASKS_MAX in requests.py is the same limit.
 const BULK_DELETE_MAX = 500;
-// One domain revalidation runs the judge once for each task, so it holds fewer tasks.
-const REVALIDATE_MAX = 20;
+const CURRENT_TASK_MAX = 20;
 
 // Repaint, then move focus back to the control that the repaint replaced.
 function paintKeepingFocus(paint, id) {
@@ -3096,28 +3104,15 @@ async function tasksView(linkedTask) {
         return;
       }
       if (key !== "dismissed") {
-        const toolbar = revalidationToolbar(TASK_DOMAINS, shown, chosen, load);
         const checked = shown.filter(task => chosen.has(task.id));
-        const job = revalidationJob(TASK_DOMAINS);
-        if (checked.length && (!job || job.finished)) {
-          toolbar.append(...taskBulkActions(checked, chosen, load, outcome));
-        }
-        list.replaceChildren(...[catalogChangePrompt(shown), toolbar,
-          taskTable(shown, load, paint, chosen, REVALIDATE_MAX, taskMemories)].filter(Boolean));
+        const toolbar = h("div", { class: "actions task-bulk-actions" },
+          checked.length ? taskBulkActions(checked, chosen, load, outcome) : null);
+        list.replaceChildren(toolbar, taskTable(shown, load, paint, chosen, CURRENT_TASK_MAX, taskMemories));
         return;
       }
       list.replaceChildren(dismissedToolbar(), taskTable(shown, load, paint, selected, BULK_DELETE_MAX, taskMemories));
     });
     if (focused && list.contains(focused)) { focused.focus({ preventScroll: true }); }
-  }
-
-  // Confirmed domains name the catalog of their confirmation. A catalog edit can make them wrong.
-  function catalogChangePrompt(shown) {
-    const changed = shown.filter((task) => task.domains_catalog_changed && !codexFailed(task));
-    if (!changed.length) { return null; }
-    return h("div", { class: "actions catalog-change" },
-      h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
-      revalidateNowButton(TASK_DOMAINS, changed, chosen, load));
   }
 
   function dismissedToolbar() {
@@ -3151,7 +3146,6 @@ async function tasksView(linkedTask) {
     }
     paint();
   }
-  state.repaintDomains.task = paint;
   await load(linkedTask);
   section.append(views, filterBar, outcome, list);
   return section;
@@ -3193,7 +3187,7 @@ function taskBulkActions(tasks, selection, reload, outcome) {
     const failures = [];
     for (const task of items) {
       if (errors.has(task.id)) {
-        failures.push(h("li", {}, TASK_DOMAINS.title(task), " — ", errors.get(task.id)));
+        failures.push(h("li", {}, taskTitle(task), " — ", errors.get(task.id)));
       } else {
         selection.delete(task.id);
       }
@@ -3213,21 +3207,8 @@ function taskBulkActions(tasks, selection, reload, outcome) {
   }, `${label} (${items.length})…`);
   return [
     button("Apply drafts", tasks.filter(hasReadyDraft), "draft"),
-    button("Accept domains", tasks.filter(task => task.domain_review?.status === "differs"), "domains"),
     button("Dismiss selected", tasks, "dismiss"),
   ];
-}
-
-// Only tasks with the same suggested IDs can share a domain decision.
-function domainGroups(tasks) {
-  const groups = new Map();
-  for (const task of tasks) {
-    const ids = task.domain_review.suggestions.map(item => item.id).sort();
-    const key = JSON.stringify(ids);
-    if (!groups.has(key)) { groups.set(key, { ids, tasks: [] }); }
-    groups.get(key).tasks.push(task);
-  }
-  return [...groups.values()].sort((a, b) => b.tasks.length - a.tasks.length);
 }
 
 function taskBulkDialog(digest, label, tasks, action, run) {
@@ -3239,52 +3220,30 @@ function taskBulkDialog(digest, label, tasks, action, run) {
   const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const confirm = h("button", { type: "button", class: "primary" });
-  const groups = action === "domains" ? domainGroups(tasks) : [];
-  const group = groups.length > 1 ? h("select", { "aria-label": "Matching suggestions" },
-    groups.map(({ ids, tasks }, index) => h("option", { value: String(index) },
-      `${ids.map(domainName).join(", ") || "Unclassified"} (${tasks.length})`))) : null;
   const intro = {
     dismiss: "You can restore these tasks from Dismissed. Their memories and summaries stay unchanged.",
     draft: "Review the summary changes. Applying these drafts keeps the current domains.",
-    domains: "Review the differences. Each selected task will use the same suggested domains.",
   };
   const dialog = h("dialog", { class: "delete-task-dialog summary-dialog", "aria-labelledby": "bulk-title" },
     h("div", { class: "dialog-body" }, title, h("p", {}, intro[action]),
-      group, review),
+      review),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, confirm)));
 
-  let entries;
   const selected = () => entries.filter(entry => entry.box.checked).map(entry => entry.task);
   const update = () => {
     const count = selected().length;
     confirm.disabled = !count;
     confirm.textContent = `${label} (${count})`;
   };
-  const show = () => {
-    const shown = groups.length ? groups[Number(group?.value || 0)].tasks : tasks;
-    entries = shown.map(task => {
-      const box = h("input", { type: "checkbox", checked: true, onchange: update });
-      const heading = h("label", { class: "check-option" }, box,
-        h("span", {}, h("strong", {}, TASK_DOMAINS.title(task)), " ", h("code", {}, task.id)));
-      let detail = null;
-      if (action === "draft") {
-        detail = proposalComparison(task.summary, task.summary_draft.proposal, SUMMARY_FIELDS).node;
-      } else if (action === "domains") {
-        const suggestions = task.domain_review.suggestions;
-        detail = [
-          h("div", { class: "row-meta" }, "Current: ", taskDomainTags(TASK_DOMAINS.current(task))),
-          h("div", { class: "row-meta" }, "Suggested: ", taskDomainTags(suggestions.map(item => item.id))),
-          suggestions.length ? h("ul", {}, suggestions.map(item => h("li", {}, domainName(item.id), " — ", item.reason)))
-            : h("p", {}, "This removes all current domains."),
-        ];
-      }
-      return { task, box, node: h("section", { class: "card inset" }, heading, detail) };
-    });
-    review.replaceChildren(...entries.map(entry => entry.node));
-    update();
-  };
-  if (group) { group.onchange = show; }
-  show();
+  const entries = tasks.map(task => {
+    const box = h("input", { type: "checkbox", checked: true, onchange: update });
+    const heading = h("label", { class: "check-option" }, box,
+      h("span", {}, h("strong", {}, taskTitle(task)), " ", h("code", {}, task.id)));
+    const detail = action === "draft" ? proposalComparison(task.summary, task.summary_draft.proposal, SUMMARY_FIELDS).node : null;
+    review.append(h("section", { class: "card inset" }, heading, detail));
+    return { task, box };
+  });
+  update();
   cancel.onclick = () => dialog.close();
   dialog.addEventListener("close", () => dialog.remove());
   confirm.onclick = () => {
@@ -3306,9 +3265,6 @@ async function executeTaskSelection(digest, action, items) {
     try {
       if (action === "draft") {
         await projectApi("tasks/summary/draft", { body: { task: task.id, action: "apply", started: task.summary_draft.started } }, digest);
-      } else if (action === "domains") {
-        await projectApi("tasks/domains", { body: { task: task.id, checked: task.domain_review.checked,
-          current: task.confirmed_domains ?? task.scopes, scopes: task.domain_review.suggestions.map(item => item.id) } }, digest);
       } else {
         await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: true } }, digest);
       }
@@ -3360,8 +3316,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
             domainTags.replaceChildren(...taskDomainTags(confirmed));
           });
         },
-      }, "Edit domains")),
-      revalidationResult(TASK_DOMAINS, task, reload)),
+      }, "Edit domains"))),
     h("td", { "data-label": "Status" }, h("span", { class: "tags" },
       readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
@@ -3458,106 +3413,46 @@ function selectAllButton(shown, selection, limit, paint) {
   } }, all ? "Clear selection" : count < shown.length ? `Select first ${count}` : `Select all (${count})`);
 }
 
-// Select items and start a domain revalidation. The toolbar shows its progress and its results.
-function revalidationToolbar(subject, shown, selection, reload, issues = null) {
-  const job = revalidationJob(subject);
-  const running = job && !job.finished;
-  const many = (n) => counted(n, subject.noun, subject.plural);
-  const parts = [];
-  if (issues) { parts.push(issues.summary); }
-  if ((!issues && (selection.size || running)) || (selection.size && !running)) {
-    parts.push(h("button", { type: "button", class: issues ? "primary" : null,
-      disabled: !selection.size || running, onclick: () => {
-        const chosen = shown.filter(item => selection.has(item.id) && (!issues || !codexFailed(item)));
-        selection.clear();
-        startRevalidation(subject, chosen, reload);
-      } }, issues ? `Revalidate selected (${selection.size})` : `Revalidate domains (${selection.size})`));
-  } else if (issues && !running) {
-    parts.push(revalidateNowButton(subject, issues.targets, selection, reload));
+function revalidationToolbar(shown, selection, reload, issues) {
+  const job = revalidationJob();
+  const toolbar = h("div", { class: "actions catalog-change memory-toolbar" }, issues.summary);
+  if (job && !job.finished) {
+    toolbar.append(h("span", { class: "row-meta", role: "status" }, spinner(),
+      ` ${state.judge} is reading memory ${Math.min(job.done + 1, job.total)} of ${job.total}`),
+      h("button", { type: "button", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
+    return toolbar;
   }
-  const toolbar = () => h("div", { class: issues ? "actions catalog-change memory-toolbar" : "actions task-bulk-actions" }, ...parts);
-  if (running) {
-    parts.push(h("span", { class: "row-meta", role: "status" }, spinner(),
-      ` ${state.judge} is reading ${subject.noun} ${Math.min(job.done + 1, job.total)} of ${job.total}`),
-    h("button", { type: "button", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
-    return toolbar();
+  const targets = selection.size ? shown.filter(record => selection.has(record.id)) : issues.targets;
+  if (targets.length) {
+    const label = selection.size ? `Revalidate selected (${selection.size})`
+      : targets.length > REVALIDATE_MAX ? `Revalidate first ${REVALIDATE_MAX} memories`
+      : `Revalidate ${counted(targets.length, "memory", "memories")}`;
+    toolbar.append(h("button", { type: "button", class: "primary", onclick: () => {
+      selection.clear();
+      return startRevalidation(targets.slice(0, REVALIDATE_MAX), reload);
+    } }, label));
   }
-  const differ = shown.filter((item) => item.domain_review?.status === "differs").length;
   const failures = shown.filter(codexFailed);
-  const failed = failures.length;
-  if (failed) {
+  if (failures.length) {
     const retry = failures.slice(0, REVALIDATE_MAX);
-    parts.push(h("button", { type: "button", onclick: () =>
-      startRevalidation(subject, retry, reload, true),
-    }, failed > retry.length ? `Retry first ${retry.length} failed` : `Retry failed (${failed})`));
+    toolbar.append(h("button", { type: "button", onclick: () => startRevalidation(retry, reload, true) },
+      failures.length > retry.length ? `Retry first ${retry.length} failed` : `Retry failed (${failures.length})`));
   }
   const notes = [
-    issues?.missing ? "Lookups for new domains cannot recall memories that use a removed domain." : "",
-    differ ? `${state.judge} suggests other domains for ${many(differ)}. Select Review on a row.` : "",
-    failures.some(nodeMissing)
-      ? `${state.judge} could not find Node.js. After you fix the search path, select Retry failed.`
-      : failed ? `${state.judge} failed for ${many(failed)}. A revalidation skips them.` : "",
-    job?.skipped ? `The last run skipped ${many(job.skipped)}.` : "",
+    issues.missing ? "Lookups for new domains cannot recall memories that use a removed domain." : "",
+    failures.some(nodeMissing) ? "The judge could not find Node.js. After you fix the search path, select Retry failed." : "",
+    job?.skipped ? `The last run skipped ${counted(job.skipped, "memory", "memories")}.` : "",
   ].filter(Boolean);
-  if (notes.length) { parts.push(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
-  return toolbar();
+  if (notes.length) { toolbar.append(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
+  return toolbar;
 }
 
-// Start a domain revalidation of the items now, up to REVALIDATE_MAX. It skips each item where the judge failed.
-function revalidateNowButton(subject, items, selection, reload) {
-  const checkable = items.filter((item) => !codexFailed(item));
-  if (!checkable.length) { return null; }
-  const job = revalidationJob(subject);
-  const chosen = checkable.slice(0, REVALIDATE_MAX);
-  return h("button", { type: "button", class: "primary", disabled: Boolean(job && !job.finished), onclick: () => {
-    selection.clear();
-    startRevalidation(subject, chosen, reload);
-  } }, checkable.length > REVALIDATE_MAX ? `Revalidate first ${REVALIDATE_MAX} ${subject.plural}`
-    : `Revalidate ${counted(chosen.length, subject.noun, subject.plural)}`);
-}
-
-// A task or record where a judge domain check failed. A revalidation skips it until you select Check again.
 function codexFailed(item) {
   return item.domain_review?.status === "failed";
 }
 
-// What a domain revalidation needs to know about its subject.
-const TASK_DOMAINS = {
-  kind: "task",
-  noun: "task",
-  plural: "tasks",
-  title: taskTitle,
-  label: (task) => task.id.slice(0, 8),
-  // The lookup label "unknown" means that the task has no domain.
-  current: (task) => (task.confirmed_domains ?? task.scopes).filter((id) => id !== "unknown"),
-  revalidate: (digest, task) => api(`projects/${digest}/tasks/domains/revalidate`, { body: { task: task.id } }),
-  // Saving domains drops the review in the store.
-  apply: (digest, task, scopes) => api(`projects/${digest}/tasks/domains`, { body: { task: task.id, scopes } }),
-  // Keep confirms confirmed domains for the current catalog. Lookup labels stay as they are.
-  keep: (digest, task) => task.confirmed_domains
-    ? api(`projects/${digest}/tasks/domains`, { body: { task: task.id, scopes: task.confirmed_domains } })
-    : api(`projects/${digest}/tasks/domains/review/dismiss`, { body: { task: task.id } }),
-};
-
-const RECORD_DOMAINS = {
-  kind: "record",
-  noun: "memory",
-  plural: "memories",
-  title: (record) => record.text,
-  label: (record) => `#${record.id}`,
-  current: (record) => domains(record).filter((id) => id !== "unknown"),
-  revalidate: (digest, record) => api(`projects/${digest}/records/${record.id}/domains/revalidate`, { body: {} }),
-  // The scope operation drops the review in the store. A record without a domain takes "unknown".
-  apply: (digest, record, scopes) => api(`projects/${digest}/records/${record.id}/scope`, { body: {
-    scopes: scopes.length ? scopes : ["unknown"], expect: record.status, record_version: record.record_version,
-  } }),
-  // Keep counts the scopes as set for the current catalog.
-  keep: (digest, record) => api(`projects/${digest}/records/${record.id}/domains/keep`, { body: {} }),
-};
-
-// The revalidation of the subject in the current project, or null.
-function revalidationJob(subject) {
-  const job = state.revalidations[subject.kind];
+function revalidationJob() {
+  const job = state.revalidation;
   return job?.digest === state.digest ? job : null;
 }
 
@@ -3567,26 +3462,26 @@ function nodeMissing(item) {
 
 // The domain revalidation runs the judge for one item at a time in the background.
 // The store keeps each failure and each difference, so they stay after a reload.
-async function startRevalidation(subject, chosen, reload, retry = false) {
+async function startRevalidation(chosen, reload, retry = false) {
   const digest = state.digest;
   const items = chosen.filter(item => codexFailed(item) === retry);
   const job = {
-    digest, total: items.length, done: 0, stopped: false, skipped: chosen.length - items.length,
+    digest, judge: state.judge, total: items.length, done: 0, stopped: false, skipped: chosen.length - items.length,
     // The items that wait or run, and the items where the judge agrees in this run.
-    steps: new Map(items.map((item) => [item.id, "waiting"])), agrees: new Set(),
+    steps: new Map(items.map((item) => [item.id, "waiting"])), agrees: new Map(),
   };
-  state.revalidations[subject.kind] = job;
-  const current = () => state.revalidations[subject.kind] === job && state.digest === digest;
-  const repaint = () => { if (current()) { state.repaintDomains[subject.kind]?.(); } };
+  state.revalidation = job;
+  const current = () => state.revalidation === job && state.digest === digest;
+  const repaint = () => { if (current()) { state.repaintDomains?.(); } };
   repaint();
   for (const item of items) {
     if (job.stopped) { break; }
     job.steps.set(item.id, "running");
     repaint();
     try {
-      const { review } = await subject.revalidate(digest, item);
+      const { review } = await api(`projects/${digest}/records/${item.id}/domains/revalidate`, { body: {} });
       item.domain_review = review.status === "agrees" ? null : review;
-      if (review.status === "agrees") { job.agrees.add(item.id); }
+      if (review.status === "agrees") { job.agrees.set(item.id, item.record_version); }
     } catch (error) {
       // The server refused the request, so the store keeps no result. The row shows the error until a reload.
       item.domain_review = { status: "failed", suggestions: [], error: error.message };
@@ -3610,74 +3505,64 @@ function spinner() {
 }
 
 // The domain check result of a row, or null.
-function revalidationResult(subject, item, reload) {
-  const job = revalidationJob(subject);
+function revalidationResult(item, reload) {
+  const job = revalidationJob();
   const step = job?.steps.get(item.id);
   if (step === "waiting") { return h("div", { class: "row-meta muted" }, `Waiting for ${state.judge}`); }
-  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this ${subject.noun}`); }
+  if (step === "running") { return h("div", { class: "row-meta muted" }, spinner(), ` ${state.judge} is reading this memory`); }
   const review = item.domain_review;
   if (review?.status === "failed") {
-    return h("div", { class: "row-meta" }, tag(`${state.judge} failed`, "forgotten"), " ", nodeMissing(item) ? "Node.js unavailable" : review.error,
+    return h("div", { class: "row-meta" }, tag("Domain check failed", "forgotten"), " ", nodeMissing(item) ? "Node.js unavailable" : review.error,
       h("button", { type: "button", disabled: Boolean(job && !job.finished), onclick: (event) => {
         event.stopPropagation();
-        return startRevalidation(subject, [item], reload, true);
+        return startRevalidation([item], reload, true);
       } }, "Check again"));
   }
-  if (review?.status === "differs") {
-    const digest = state.digest;
+  if (hasDomainSuggestion(item)) {
+    const current = domains(item).filter(id => id !== "unknown");
     const suggested = review.suggestions.map(({ id }) => id);
-    const decide = (save, message) => event => {
-      event.stopPropagation();
-      return act(event.currentTarget, async () => {
-        for (const button of buttons) { button.disabled = true; }
-        try {
-          await save();
-          if (state.digest === digest) {
-            say(message);
-            await reload();
-          }
-        } finally {
-          for (const button of buttons) { button.disabled = false; }
-        }
-      });
-    };
-    const buttons = [
-      h("button", { type: "button", class: "primary",
-        onclick: decide(() => subject.apply(digest, item, suggested), "The suggested domains were saved.") }, "Apply suggested"),
-      h("button", { type: "button",
-        onclick: decide(() => subject.keep(digest, item), "The current domains were kept.") }, "Keep current"),
-      h("button", { type: "button", class: "quiet", onclick: (event) => {
+    const added = review.suggestions.filter(({ id }) => !current.includes(id));
+    const removed = current.filter(id => !suggested.includes(id));
+    const kept = review.suggestions.filter(({ id }) => current.includes(id));
+    return h("button", { type: "button", class: "domain-result", id: `review-domains-${item.id}`,
+      "aria-label": `Review changes for memory ${item.id}. Add ${added.length}, remove ${removed.length}.`,
+      onclick: event => {
         event.stopPropagation();
-        domainSuggestionDialog(subject, item, reload, event.currentTarget);
-      } }, "Review"),
-    ];
-    return h("div", { class: "domain-result" },
-      h("div", { class: "row-meta" }, tag(`${state.judge} suggests other domains`, "candidate")),
-      h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
-      h("div", { class: "row-meta" }, buttons));
+        domainSuggestionDialog(item, { added, removed, kept, suggested }, reload, event.currentTarget);
+      } }, "Review changes",
+      added.length > 0 && h("span", { class: "domain-add" }, `+${added.length}`),
+      removed.length > 0 && h("span", { class: "domain-remove" }, `−${removed.length}`));
   }
-  return job?.agrees.has(item.id) ? h("div", { class: "row-meta muted" }, `${state.judge} agrees`) : null;
+  const issue = recordDomainIssue(item);
+  if (issue === "changed") { return h("div", { class: "row-meta" }, tag("Catalog changed", "candidate")); }
+  if (!issue && job?.agrees.has(item.id) && job.agrees.get(item.id) === item.record_version) {
+    return h("div", { class: "row-meta muted" }, `${job.judge} agrees`);
+  }
+  return null;
 }
 
-// Show the current and the suggested domains of one item. Apply or keep, then the review goes.
-function domainSuggestionDialog(subject, item, reload, trigger) {
+function domainSuggestionDialog(record, { added, removed, kept, suggested }, reload, trigger) {
   const digest = state.digest;
-  const review = item.domain_review;
-  const suggested = review.suggestions.map(({ id }) => id);
-  const status = h("p", { role: "status" });
+  const path = `projects/${digest}/records/${record.id}`;
+  const page = state.renderCount;
+  const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const keep = h("button", { type: "button" }, "Keep current domains");
-  const apply = h("button", { type: "button", class: "primary" }, "Apply suggested domains");
-  const dialog = h("dialog", { "aria-labelledby": "domain-suggestion-title" },
+  const keep = h("button", { type: "button" }, "Keep current");
+  const apply = h("button", { type: "button", class: "primary" }, "Apply changes");
+  const change = (label, id, reason) => h("li", {},
+    h("span", { class: `domain-${label.toLowerCase()}` }, label),
+    h("div", {}, h("strong", {}, domainName(id)), reason && h("p", { class: "muted" }, reason)));
+  const dialog = h("dialog", { class: "domain-dialog", "aria-labelledby": "domain-suggestion-title" },
     h("div", { class: "dialog-body" },
-      h("h2", { id: "domain-suggestion-title" }, "Review the suggested domains"),
-      h("p", {}, h("strong", {}, subject.title(item)), " ", h("code", { class: "muted" }, subject.label(item))),
-      h("div", { class: "row-meta" }, "Current: ", h("span", { class: "tags" }, taskDomainTags(subject.current(item)))),
-      h("div", { class: "row-meta" }, "Suggested: ", h("span", { class: "tags" }, taskDomainTags(suggested))),
-      review.suggestions.length
-        ? h("ul", { class: "plain-list" }, review.suggestions.map(({ id, reason }) => h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
-        : h("p", { class: "muted" }, `${state.judge} found no catalog domain for this ${subject.noun}.`),
-      status, h("div", { class: "actions" }, cancel, keep, apply)));
+      h("h2", { id: "domain-suggestion-title" }, `Memory #${record.id} · Domain changes`),
+      h("p", {}, record.text),
+      h("section", {}, h("h3", {}, "Suggested changes"),
+        h("ul", { class: "domain-changes" },
+          added.map(({ id, reason }) => change("Add", id, reason)),
+          removed.map(id => change("Remove", id)),
+          kept.map(({ id, reason }) => change("Keep", id, reason))),
+        !suggested.length && h("p", {}, "If you apply these changes, the memory becomes Unclassified."))),
+    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, keep, apply)));
   const decide = (save, message) => async () => {
     for (const button of [cancel, keep, apply]) { button.disabled = true; }
     try {
@@ -3688,16 +3573,23 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
       return;
     }
     dialog.close();
+    if (state.digest !== digest || state.renderCount !== page) { return; }
     say(message);
-    if (state.digest === digest) { await reload(); }
+    await reload();
+    if (state.renderCount === page && document.activeElement === document.body) {
+      const row = document.getElementById(`record-toggle-${record.id}`);
+      (row || $(".memory-table .domain-result") || $("#domain-status"))?.focus();
+    }
   };
-  apply.onclick = decide(() => subject.apply(digest, item, suggested), "The suggested domains were saved.");
-  keep.onclick = decide(() => subject.keep(digest, item), "The current domains were kept.");
+  apply.onclick = decide(() => api(`${path}/scope`, { body: {
+    scopes: suggested.length ? suggested : ["unknown"], expect: record.status, record_version: record.record_version,
+  } }), "MemConstruct saved the suggested domains.");
+  keep.onclick = decide(() => api(`${path}/domains/keep`, { body: {} }), "MemConstruct kept the current domains.");
   cancel.onclick = () => dialog.close();
   dialog.addEventListener("cancel", (event) => { if (apply.disabled) { event.preventDefault(); } });
   dialog.addEventListener("close", () => {
     dialog.remove();
-    trigger?.focus();
+    if (!apply.disabled) { trigger?.focus(); }
   });
   document.body.append(dialog);
   dialog.showModal();
@@ -4896,7 +4788,7 @@ async function healthView() {
     group("Similar memories", proposals.filter(r => r.possible_duplicate), "Compare each candidate with the similar active memory.", review),
     group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
       r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),
-    group("Outdated domains", records.filter(r => recordDomainIssue(r) || r.domain_review?.status === "differs"),
+    group("Outdated domains", records.filter(r => recordDomainIssue(r) || hasDomainSuggestion(r)),
       "Open Domains in the inspector to update the classification.", r => link(r, "Review domains")),
     group("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.", r => link(r, "Review relevance")),
     group("No automated check", active.filter(r => !r.saved_check), "Run the command in this repository with your test arguments. A passing test saves the check.",

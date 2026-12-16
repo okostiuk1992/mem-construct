@@ -42,7 +42,7 @@ VIEW_OPTIONS = {
     "taskFilter": ("needs", "all", "dismissed"),
     "status": ("", *STATUSES),
     "kind": ("", *KINDS),
-    "issue": ("", "missing", "changed"),
+    "issue": ("", "missing", "changed", "suggestions"),
 }
 
 

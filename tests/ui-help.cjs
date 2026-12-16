@@ -68,11 +68,7 @@ test('Task controls stay accessible when the table stacks', async t => {
     assert.ok(label.y >= heading.y + heading.height + 4);
     assert.ok(await select.isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-    if (width === 1280) {
-      const message = await page.locator('.catalog-change p').boundingBox();
-      const action = await page.locator('.catalog-change button').boundingBox();
-      assert.ok(message.y >= action.y && message.y < action.y + action.height);
-    }
+    assert.equal(await page.locator('.catalog-change').count(), 0);
   }
   await select.click();
   assert.equal(await page.locator('.task-select input:checked').count(), 20);
@@ -176,4 +172,49 @@ test('Memories keep the claim compact and show evidence in the inspector', async
   await page.getByText('Save current filter').click();
   await page.getByText('Saved filters').click();
   assert.ok(await page.getByText('Review billing', { exact: true }).isVisible());
+});
+
+test('Domain changes stay readable and keyboard accessible on narrow screens', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    const records = [{
+      id: 7, status: 'active', kind: 'rule', scopes: '["Billing","Shipping"]',
+      text: 'Keep the original reference when you retry a refund.',
+      domain_review: { status: 'differs', suggestions: [
+        { id: 'Refunds', reason: 'The rule describes refund retries.' },
+        { id: 'Billing', reason: 'The rule applies to billing references.' }
+      ] }
+    }];
+    records.push({ ...records[0], id: 8 });
+    projectApi = async () => records;
+    api = async path => {
+      const record = records.find(item => path.endsWith(`/records/${item.id}/domains/keep`));
+      record.domain_review = null;
+    };
+    document.body.append(h('main', {}, await recordsView()), h('div', { id: 'status' }));
+  });
+  const review = page.getByRole('button', { name: /Review changes for memory 7/ });
+  const dialog = page.getByRole('dialog');
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.ok(await review.isVisible());
+    await review.press('Enter');
+    assert.ok(await dialog.isVisible());
+    assert.equal(await page.locator('.inspector').count(), 0);
+    assert.deepEqual(await dialog.locator('li strong').allTextContents(), ['Refunds', 'Shipping', 'Billing']);
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isHidden());
+    assert.ok(await review.evaluate(el => el === document.activeElement));
+  }
+  await page.getByRole('button', { name: 'Suggestions (2)' }).click();
+  for (const id of [7, 8]) {
+    await page.locator('#review-domains-' + id).press('Enter');
+    await dialog.getByText('Keep current').press('Enter');
+    const target = id === 7 ? '#review-domains-8' : '#domain-status';
+    assert.ok(await page.locator(target).evaluate(el => el === document.activeElement));
+  }
 });

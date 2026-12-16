@@ -1244,7 +1244,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             domain="b",
             kind="fact",
             status="",
-            issue="",
+            issue="suggestions",
             memorySort="last_verified",
             memoryTab="active",
         )

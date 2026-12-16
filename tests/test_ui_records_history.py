@@ -199,7 +199,7 @@ projectApi=async()=>Array.from({length:24},(_,id)=>({
   id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==23,
   domain_review:id===0?{status:"failed",error:"Timeout"}:null
 }));
-startRevalidation=(subject,chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
+startRevalidation=(chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
 const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
@@ -218,7 +218,7 @@ assert.ok(!button("Revalidate first 20 memories"));
 button("Clear selection").attrs.onclick();
 button("Clear filter").attrs.onclick();
 select(23);select(1);
-button("Catalog changed (22)").attrs.onclick();
+button("Catalog changed (23)").attrs.onclick();
 assert.ok(!box(23));
 button("Revalidate selected (1)").attrs.onclick();
 assert.deepEqual(Array.from(context.ids),[1]);
@@ -237,8 +237,8 @@ const rows=Array.from({length:24},(_,id)=>({
 }));
 projectApi=async()=>rows;
 globalThis.missing=true;
-RECORD_DOMAINS.revalidate=async(digest,item)=>{
-  calls.push(item.id);
+api=async path=>{
+  calls.push(Number(path.split("/")[3]));
   return {review:missing?failure:{status:"agrees"}};
 };
 `,context);
@@ -282,37 +282,99 @@ api=async(path,options)=>{
   return {};
 };
 projectApi=(path,options)=>api("projects/d/"+path,options);
-recordTable=(rows,reload,paint,selection)=>{globalThis.selection=selection;globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext('state.recordTab="all";recordsView()',context);
-assert.doesNotMatch(text(view),/Revalidate domains \(0\)/);
-assert.match(text(view),/Codex failed for 1 memory\. A revalidation skips them\./);
+const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
+const review=id=>nodes(view).find(n=>n.attrs.id==="review-domains-"+id);
+assert.match(text(view),/Domain check failed\s+Codex timed out\./);
 calls.length=0;
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Revalidate 2 memories").attrs.onclick();
-await new Promise(resolve=>setTimeout(resolve,0));
+await button(view,"Revalidate 2 memories").attrs.onclick();
 assert.deepEqual(calls.map(([p])=>p).filter(p=>p.includes("revalidate")),["records/1/domains/revalidate","records/2/domains/revalidate"]);
-
+assert.ok(!button(view,"Revalidate 2 memories"));
+assert.ok(!button(view,"Keep current")&&!button(view,"Apply suggested"));
+assert.match(text(review(2)),/Review changes\s+\+1\s+−1/);
+button(view,"Suggestions (2)").attrs.onclick();
+assert.ok(review(1)&&review(2));
+assert.doesNotMatch(text(view),/Fine|Archived\s+Removed|timed out/);
+assert.ok(!nodes(view).some(n=>n.attrs.id==="record-select-3"));
 calls.length=0;
-const record=vm.runInContext("served[1]",context);
-const result=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[1],async()=>{})",context);
-nodes(result).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-assert.match(text(context.dialog),/Older\s+#2[\s\S]*Current:\s+Food\s+Suggested:\s+Training/);
-await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply suggested domains").onclick();
+let stopped=false;
+review(2).attrs.onclick({stopPropagation(){stopped=true;},currentTarget:review(2)});
+assert.ok(stopped);
+assert.match(text(context.dialog),/Memory #2[\s\S]*Older[\s\S]*Add\s+Training\s+Workouts\.[\s\S]*Remove\s+Food/);
+await button(context.dialog,"Apply changes").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),
   ["records/2/scope",{scopes:["training"],expect:"candidate",record_version:"v2"}]);
 
 calls.length=0;
-const failed=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[3],async()=>{})",context);
-assert.match(text(failed),/Codex failed\s+Codex timed out\./);
+const record=context.served[1];
 record.domain_review={status:"differs",suggestions:[]};
-const keepRow=vm.runInContext("revalidationResult(RECORD_DOMAINS,served[1],async()=>{})",context);
-nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Review").attrs.onclick({stopPropagation(){},currentTarget:null});
-assert.match(text(context.dialog),/Codex found no catalog domain for this memory\./);
-await nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Keep current domains").onclick();
+button(view,"Clear filter").attrs.onclick();
+review(2).attrs.onclick({stopPropagation(){},currentTarget:review(2)});
+assert.match(text(context.dialog),/Unclassified/);
+await button(context.dialog,"Keep current").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["records/2/domains/keep",{}]);
-const keep=nodes(keepRow).find(n=>n.tag==="button"&&text(n).trim()==="Keep current");
-await keep.attrs.onclick({currentTarget:keep,stopPropagation(){}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls[1])),["records/2/domains/keep",{}]);
+""")
+
+    def test_domain_review_shows_unchanged_domains_and_retries_a_failed_save(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+globalThis.record={id:7,status:"active",scopes:'["a","b"]',text:"Sample",
+  domain_review:{status:"differs",suggestions:[{id:"b",reason:"Still valid."}]}};
+api=async()=>{throw new Error("The record changed.");};
+`,context);
+const open=()=>{
+  const button=context.revalidationResult(context.record,async()=>{});
+  button.attrs.onclick({stopPropagation(){},currentTarget:button});
+  return context.dialog;
+};
+vm.runInContext('state.judge="Claude"',context);
+const dialog=open();
+assert.doesNotMatch(text(dialog),/Claude/);
+assert.match(text(dialog),/Remove\s+a\s+Keep\s+b\s+Still valid\./);
+const apply=nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()==="Apply changes");
+await apply.onclick();
+assert.match(text(dialog),/The record changed/);
+assert.ok(!apply.disabled&&!dialog.closed);
+context.record.domain_review.suggestions=[];
+const empty=open();
+context.api=async(path,{body})=>assert.deepEqual(Array.from(body.scopes),["unknown"]);
+await nodes(empty).find(n=>n.tag==="button"&&text(n).trim()==="Apply changes").onclick();
+assert.ok(empty.closed);
+context.record.scopes='["unknown"]';
+context.record.domain_review.suggestions=[{id:"a",reason:"New."}];
+assert.doesNotMatch(text(open()),/Remove/);
+""")
+
+    def test_stopping_revalidation_finishes_only_the_current_memory(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+loadCatalog=async()=>({domains:[],kinds:[]});
+globalThis.rows=[1,2].map(id=>({id,status:"active",scopes:'["a"]',record_version:"v1",scopes_catalog_changed:true}));
+projectApi=async()=>rows;
+globalThis.requests=[];
+api=path=>new Promise(resolve=>{requests.push(path);globalThis.finish=resolve;});
+`,context);
+const view=await context.recordsView();
+const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+const run=button("Revalidate 2 memories").attrs.onclick();
+assert.match(text(view),/reading memory 1 of 2/);
+assert.match(text(view),/Waiting for Codex/);
+button("Stop").attrs.onclick();
+context.rows[0].scopes_catalog_changed=false;
+context.finish({review:{status:"agrees"}});
+await run;
+assert.equal(context.requests.length,1);
+assert.ok(!button("Stop"));
+assert.match(text(view),/Codex agrees/);
+context.rows[0].scopes_catalog_changed=true;
+const updated=await context.recordsView();
+assert.doesNotMatch(text(updated),/Codex agrees/);
+assert.match(text(updated),/Catalog changed \(2\)/);
+context.rows[0].scopes_catalog_changed=false;
+context.rows[0].record_version="v2";
+assert.doesNotMatch(text(await context.recordsView()),/Codex agrees/);
 """)
 
     def test_verification_drafts_belong_to_one_project_and_version(self) -> None:

@@ -677,6 +677,29 @@ assert.equal(command("a\u001b[201~\u0003\u202eb\nc"),"memc check '--example=a [2
 assert.equal(command("--verbose"),"memc check --example=--verbose 7 -- make");
 """)
 
+    def test_claims_remain_readable_without_sentence_segmentation(self) -> None:
+        self.run_frontend(r"""
+const browser=vm.createContext({Intl:{},document:{addEventListener(){}}});
+vm.runInContext(fs.readFileSync(process.argv[1],"utf8"),browser);
+browser.h=context.h;
+const claim="Keep this claim. Include this detail.";
+const record={id:1,text:claim,status:"active",scopes:"[]"};
+assert.match(text(browser.recordTable([record],()=>{})),/Keep this claim. Include this detail./);
+""")
+
+    def test_memory_titles_keep_the_rule_and_surface_warnings(self) -> None:
+        self.run_frontend(r"""
+const sample={id:1,kind:"rule",scopes:"[]",status:"active",deliveries:1,check_failed:true,pinned:true};
+const row=value=>context.recordTable([{...sample,text:value}],()=>{});
+const title=value=>text(nodes(row(value)).find(n=>n.attrs.class==="record-claim")).trim();
+assert.equal(title("Save the file. Then close it."),"Save the file.");
+assert.equal(title("Applies when the cache expires. Refresh the cache."),"Refresh the cache.");
+assert.equal(title("Applies when the cache expires."),"Applies when the cache expires.");
+assert.match(text(row("Save the file.")),/1 recall\s+Show details/);
+assert.doesNotMatch(text(row("Save the file.")),/Active/);
+assert.match(text(row("Save the file.")),/Pinned\s+Check failed/);
+""")
+
     def test_the_claim_shows_the_rule_before_its_condition_and_exceptions(self) -> None:
         self.run_frontend(r"""
 const parts=value=>{const {lead,details}=context.claimParts(value);return [lead,...details.map(n=>text(n).trim().replace(/\s+/g," "))];};

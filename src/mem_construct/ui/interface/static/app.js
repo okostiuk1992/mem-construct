@@ -1441,13 +1441,20 @@ function inlineCode(value) {
     i % 2 ? h("code", { class: "inline-code" }, part.slice(1, -1)) : part);
 }
 
-// Show the rule first. Put its details, its condition and its exceptions after it.
-function claimParts(text) {
+const claimSentences = Intl.Segmenter && new Intl.Segmenter("en", { granularity: "sentence" });
+
+function splitClaim(text) {
   const [, main, exceptions] = /^(.*?)(?:\nExceptions: (.*))?$/s.exec(String(text || ""));
-  const sentences = Array.from(new Intl.Segmenter("en", { granularity: "sentence" }).segment(main.trim()), part => part.segment);
+  if (!claimSentences) { return { lead: main.trim(), exceptions }; }
+  const sentences = Array.from(claimSentences.segment(main.trim()), part => part.segment);
   const condition = sentences.length > 1 && sentences[0].startsWith("Applies when ") ? sentences.shift().trim() : "";
   const lead = (sentences.shift() || "").trim();
-  const rest = sentences.join("").trim();
+  return { lead, condition, rest: sentences.join("").trim(), exceptions };
+}
+
+// Show the rule first. Put its details, its condition and its exceptions after it.
+function claimParts(text) {
+  const { lead, condition, rest, exceptions } = splitClaim(text);
   return { lead, details: [
     condition ? h("p", { class: "candidate-text" }, inlineCode(condition)) : null,
     rest ? h("p", { class: "candidate-text" }, inlineCode(rest)) : null,
@@ -2454,10 +2461,10 @@ function recordDomainIssue(record) {
 // With a selection, each current record has a checkbox that adds it, up to REVALIDATE_MAX.
 function recordTable(records, reload, paint = reload, selection = null, selectable = []) {
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
-  const showStatus = state.recordTab !== "active";
   const body = h("tbody", {});
   for (const record of records) {
     const isOpen = state.openRecord === record.id;
+    const { lead, condition } = splitClaim(record.text);
     const toggle = () => {
       state.openRecord = isOpen ? null : record.id;
       paint();
@@ -2476,18 +2483,19 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
       selection ? h("td", { class: "task-select" }, box) : null,
-      h("td", {}, h("div", { class: "memory-line" },
-        h("code", { class: "muted" }, "#" + record.id), h("p", { class: "record-claim" }, record.text)),
+      h("td", {}, h("p", { class: "record-claim" }, inlineCode(lead)),
+        !isOpen && condition && h("div", { class: "evidence-preview muted" }, inlineCode(condition)),
         h("div", { class: "row-meta" },
-          h("span", { class: "muted" }, record.kind && record.kind + " · ", lastRecalled(record)),
+          h("span", { class: "muted" }, h("code", {}, "#" + record.id), " · ",
+            record.kind && record.kind + " · ", counted(record.deliveries ?? 0, "recall", "recalls")),
           detailButton("record", record.id, isOpen, toggle))),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta" }, tag("Removed from the catalog", "forgotten"), " ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
       h("td", { "data-label": "Status" }, h("span", { class: "tags" },
-        showStatus ? tag(recordStatusLabel(record.status), record.status) : null,
+        state.recordTab === "active" ? null : tag(recordStatusLabel(record.status), record.status),
         record.pinned ? tag("Pinned", "pinned") : null,
-        tag(automatedCheckLabel(record), record.check_failed ? "forgotten" : ""),
+        record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
         record.source_removed ? tag("Source changed", "forgotten") : null)));
     row.addEventListener("click", toggle);
     body.append(row);
@@ -2814,6 +2822,7 @@ function recordDetail(record, reload, records = []) {
         facts([
           ["Domain IDs", h("code", {}, domains(record).join(", "))],
           ["Submission revision", h("code", {}, record.revision)],
+          ["Check", automatedCheckLabel(record)],
           ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
           ["Recall", lastRecalled(record)],
         ]))),

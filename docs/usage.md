@@ -256,9 +256,10 @@ Review the claim and deletion effects. Type the displayed confirmation phrase be
 Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
 Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
-Select the arrow in a memory row to read its verification evidence.
-Domain names appear in the table. Expanded details retain the technical domain IDs.
-The **Check** column shows **Suggested check**, **Previously passed**, **Verified with proof**, **Check failed**, or **No check**.
+Each row shows the main claim first. If the claim has a condition, the row shows it below the title.
+The **Status** column flags failed checks and changed source lines.
+Select **Show details** to read the full claim, exceptions, and verification evidence.
+Expand **More** to see the domain IDs, check status, and last recall time.
 A previous success does not establish that the check passes now.
 Details show the actual verification proof and the recorded successful command and revision.
 

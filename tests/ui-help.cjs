@@ -137,10 +137,11 @@ test('Memories show evidence below the selected row without narrowing the list',
     state.preferences = {};
     const records = Array.from({ length: 22 }, (_, i) => ({
       id: 1000 + i, status: 'active', kind: 'rule', scopes: i === 21 ? '["unknown"]' : '["billing"]', scopes_catalog_changed: true,
-      source_removed: true, source_lines: [{ path: 'README.md', line: 'Retry once.', state: 'removed', commit: 'abc123' }],
+      source_removed: i === 21, source_lines: [{ path: 'README.md', line: 'Retry once.', state: 'removed', commit: 'abc123' }],
       deliveries: i, last_recalled: '2026-12-15 18:30:00', evidence: 'The refund export test passed.',
       proof: 'Verified in the billing test suite.', review_history: [],
-      text: 'The refund export lists each transaction once. ' + 'A retry must preserve its original reference. '.repeat(6)
+      text: i === 0 ? 'Keep the original payment reference and transaction date when a refund request times out during a retry on a device with an intermittent network connection and the server has already processed the first request.'
+        : 'Applies when the export runs. List each transaction once. Keep the original reference.\nExceptions: Reversals.'
     }));
     projectApi = async path => path === 'preferences' ? {} : records;
     document.body.append(h('main', {}, await recordsView()));
@@ -152,7 +153,7 @@ test('Memories show evidence below the selected row without narrowing the list',
     await page.setViewportSize({ width, height: 900 });
     assert.ok(await select.isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-    assert.equal(await first.locator('.memory-line code').evaluate(el => {
+    assert.equal(await first.locator('.row-meta code').evaluate(el => {
       const range = document.createRange();
       range.selectNodeContents(el);
       return range.getClientRects().length;
@@ -162,7 +163,9 @@ test('Memories show evidence below the selected row without narrowing the list',
     assert.ok(!(await first.innerText()).includes(evidence));
   }
   await page.getByLabel('Sort by').selectOption('deliveries');
-  assert.equal(await first.locator('code').innerText(), '#1021');
+  assert.equal(await first.locator('.row-meta code').innerText(), '#1021');
+  assert.match(await first.innerText(), /21 recalls/);
+  assert.ok(await first.getByText('Source changed').isVisible());
   await select.click();
   assert.equal(await page.locator('.memory-table input:checked').count(), 20);
   assert.ok(await first.locator('input').isChecked());
@@ -173,11 +176,17 @@ test('Memories show evidence below the selected row without narrowing the list',
   const detail = page.locator('#record-detail-1021');
   for (const width of [1440, 980, 720, 390, 320]) {
     await page.setViewportSize({ width, height: 900 });
+    assert.equal(await first.locator('.record-claim').innerText(), 'List each transaction once.');
+    assert.equal(await first.locator('.evidence-preview').innerText(), 'Applies when the export runs.');
+    assert.doesNotMatch(await first.innerText(), /Keep the original|Reversals|Verified with proof|Last recalled/);
     const before = await first.boundingBox();
     await toggle.press('Enter');
     assert.equal((await first.boundingBox()).width, before.width);
     assert.ok(await detail.evaluate(row => row.previousElementSibling.matches('tr.open')));
     assert.ok((await detail.innerText()).includes(evidence));
+    assert.match(await detail.innerText(), /Keep the original reference/);
+    assert.match(await detail.innerText(), /Exceptions: Reversals/);
+    assert.ok(await first.locator('.evidence-preview').isHidden());
     assert.ok(await detail.getByText('Verify again').isVisible());
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     for (const label of ['Active', 'Unclassified']) {
@@ -201,6 +210,9 @@ test('Memories show evidence below the selected row without narrowing the list',
   assert.equal((await sort.boundingBox()).width, (await search.boundingBox()).width);
   await page.getByRole('button', { name: 'Active (22)' }).click();
   assert.equal((await sort.boundingBox()).y, (await page.locator('#domain-status').boundingBox()).y);
+  assert.ok(await first.getByText('Source changed').isVisible());
+  assert.ok(await first.getByText('Active', { exact: true }).isHidden());
+  assert.ok(await page.locator('.memory-table tr.selectable').nth(1).locator('[data-label="Status"]').isHidden());
 });
 
 test('Domain changes stay readable and keyboard accessible on narrow screens', async t => {

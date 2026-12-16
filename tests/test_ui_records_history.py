@@ -87,7 +87,7 @@ assert.doesNotMatch(text(page), /Last review by/);
     def test_inline_details_link_related_memories(self) -> None:
         self.run_frontend(r"""
 const page=vm.runInContext(`
-state.openRecord=2;state.catalog={domains:[]};
+state.openRecord={id:2,tab:0};state.catalog={domains:[]};
 globalThis.calls=0;projectApi=async()=>{calls++;return {};};
 
 const sample={status:"active",scopes:'["r"]',text:"Refund"};
@@ -105,7 +105,7 @@ assert.equal(panel.attrs.id,"record-detail-2");
 const toggle=nodes(page).find(n=>n.attrs.id==="record-toggle-2");
 assert.equal(toggle.attrs["aria-expanded"],"true");
 assert.equal(toggle.attrs["aria-controls"],panel.attrs.id);
-assert.match(text(panel),/Related/);
+assert.ok(nodes(panel).some(n=>n.attrs.href==="#/project/records?record=3"));
 assert.doesNotMatch(text(panel),/passed|verdict/);
 assert.doesNotMatch(text(panel),/Unrelated/);
 assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
@@ -158,6 +158,23 @@ assert.equal(nodes(picker.node).find(n=>n.tag==="input"&&n.value==="other-tab"),
 assert.match(text(picker.node),/Other tab/);
 assert.match(text(picker.node),/New option/);
 assert.deepEqual(Array.from(picker.values()),["other-tab"]);
+""")
+
+    def test_health_links_open_verification_for_checks_and_changed_sources(self) -> None:
+        self.run_frontend(r"""
+const record={id:1,status:"active",check_failed:true,source_removed:true};
+context.projectApi=async()=>[record];
+const links=nodes(await context.healthView()).filter(n=>n.tag==="a");
+for (const label of ["Review proof","Review claim"]) {
+  const link=links.find(n=>text(n).trim()===label);
+  assert.equal(link.attrs.href,"#/project/records?record=1&tab=verification");
+}
+context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
+context.loadCatalog=async()=>({domains:[],kinds:[]});
+const view=await context.recordsView(1);
+const panel=nodes(view).find(n=>n.attrs["aria-label"]==="Verification");
+assert.equal(panel.hidden,false);
+assert.match(text(panel),/Verify again/);
 """)
 
     def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
@@ -590,9 +607,14 @@ const project={digest:"p",name:"P",root:"/p",records:{active:1}};
 const review={id:1,status:"active",text:"Claim.",created:null};
 const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
   {...review,check_failed:true,source_removed:true},{...review,id:2,check_failed:false,source_removed:true}]}]]);
-const all=text(context.overviewPanels([project],feeds,true,null));
-assert.match(all,/Failed check/);
-assert.match(all,/Source changed/);
+const all=context.overviewPanels([project],feeds,true,null);
+assert.match(text(all),/Failed check/);
+assert.match(text(all),/Source changed/);
+const links=nodes(all).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
+assert.deepEqual(links,["#/p/records?record=1&tab=verification&from=inbox","#/p/records?record=2&tab=verification&from=inbox"]);
+context.location.hash=links[0];
+assert.equal(context.advanceInbox(links[0]),true);
+assert.equal(context.location.hash,links[1]);
 const failed=nodes(context.overviewPanels([project],feeds,true,{id:"failed"})).filter(n=>n.attrs?.class==="inbox-row");
 assert.equal(failed.length,1);
 assert.match(failed[0].attrs.href,/record=1&/);
@@ -765,6 +787,37 @@ const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag=
 assert.ok(!stale.attrs.open);
 """)
 
+    def test_memory_tabs_load_comparisons_only_on_demand(self) -> None:
+        self.run_frontend(r"""
+const calls=[];
+context.projectApi=async path=>{
+  calls.push(path);
+  if(calls.length===1){throw Error("Unavailable");}
+  return {text:"Claim.",record_version:"v1",related:[{id:2,relation:"conflict",text:"Other."}]};
+};
+const record={id:1,text:"Claim.",evidence:"File.",proof:"Verified.",status:"active",scopes:"[]",
+  record_version:"v1",review_history:[{event:"accepted",evidence:"Tested."}]};
+const detail=context.recordDetail(record,()=>{});
+const select=label=>nodes(detail).find(n=>n.tag==="button"&&text(n).trim()===label).attrs.onclick();
+const panel=label=>nodes(detail).find(n=>n.tag==="section"&&n.attrs["aria-label"]===label);
+assert.equal(panel("Summary").hidden,false);
+assert.match(text(panel("Summary")),/Claim.*File/);
+assert.doesNotMatch(text(panel("Summary")),/Verified|Tested/);
+await select("Verification");
+assert.equal(panel("Summary").hidden,true);
+assert.match(text(panel("Verification")),/Verified/);
+await select("History");
+assert.match(text(panel("History")),/Memory accepted.*Tested/);
+assert.deepEqual(calls,[]);
+await select("Related");
+assert.match(text(panel("Related")),/Unavailable/);
+await select("Retry");
+assert.match(text(panel("Related")),/Possible conflict with #2/);
+await select("Summary");
+await select("Related");
+assert.deepEqual(calls,["records/1/review","records/1/review"]);
+""")
+
     def test_memory_details_show_only_the_actions_of_the_status(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[]};act=(_,work)=>work();',context);
@@ -774,7 +827,7 @@ const base={id:7,kind:"fact",scopes:"[]",text:"The claim.",evidence:"Seen.",task
 const detail=change=>context.recordDetail({...base,...change},()=>{});
 const bar=view=>nodes(nodes(view).find(n=>n.attrs?.class==="actions memory-actions"))
   .filter(n=>n.tag==="button"&&!n.attrs.hidden).map(n=>text(n).trim());
-const more=view=>nodes(view).find(n=>n.tag==="details"&&text(n.children[0]).trim()==="More");
+const section=(view,label)=>nodes(view).find(n=>n.tag==="section"&&n.attrs["aria-label"]===label);
 const verify=view=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Verify again");
 assert.deepEqual(bar(detail({status:"active"})),["Edit","Archive"]);
 assert.deepEqual(bar(detail({status:"candidate"})),["Review"]);
@@ -783,8 +836,11 @@ for(const status of ["candidate","forgotten"]){assert.equal(verify(detail({statu
 assert.equal(verify(detail({status:"active"})),undefined);
 assert.ok(verify(detail({status:"active",source_removed:true})));
 assert.ok(verify(detail({status:"active",check_failed:true})));
-assert.match(text(more(detail({status:"active"}))),/Get a second opinion from Codex\s+Copy as Markdown/);
-assert.doesNotMatch(text(more(detail({status:"candidate"}))),/second opinion/);
+assert.match(text(section(detail({status:"active"}),"Verification")),/Get a second opinion from Codex/);
+assert.doesNotMatch(text(section(detail({status:"candidate"}),"Verification")),/second opinion/);
+assert.match(text(section(detail({status:"active"}),"Summary")),/Copy as Markdown/);
+assert.match(text(section(detail({status:"forgotten"}),"History")),/Permanent removal/);
+assert.doesNotMatch(text(detail({status:"active"})),/Permanent removal/);
 for(const view of [detail({status:"active",missing_domains:["old"]}),context.candidateCard({...base,status:"candidate",missing_domains:["old"]},()=>{},()=>{})]){
   assert.match(text(view),/Check the domains\.\s+Removed from the catalog: old/);
 }
@@ -988,7 +1044,7 @@ recordTable=(records)=>{globalThis.shown=records;return h("div");};
 `,context);
 await vm.runInContext("recordsView(parseHash().record)",context);
 assert.equal(context.request,"records?visibility=all");
-assert.equal(vm.runInContext("state.openRecord",context),7);
+assert.deepEqual({...vm.runInContext("state.openRecord",context)},{id:7,tab:0});
 assert.deepEqual(Array.from(context.shown,r=>r.id),[7]);
 """)
 

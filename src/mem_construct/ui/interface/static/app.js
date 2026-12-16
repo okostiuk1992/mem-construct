@@ -931,6 +931,10 @@ function advanceInbox(hash) {
   return true;
 }
 
+function verificationPath(record) {
+  return "records?record=" + record.id + "&tab=verification";
+}
+
 function overviewPanels(projects, feeds, scoped, filter) {
   const items = [];
   const tasks = [];
@@ -949,7 +953,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     };
     for (const r of data.reviews) {
       if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else { add(r.check_failed ? "failed" : "source", "records?record=" + r.id, r.text, r.created); }
+      else { add(r.check_failed ? "failed" : "source", verificationPath(r), r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", "aliases?alias=" + a.id, a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
@@ -1900,7 +1904,7 @@ function memoryEditDialog(record, reload) {
   const dialog = h("dialog", { class: "record-assistance-dialog", "aria-labelledby": "edit-title", onclose: closed },
     h("div", { class: "dialog-body" }, h("h2", { id: "edit-title" }, `Edit memory #${record.id}`),
       candidate ? [text.label, evidence.label, example.label]
-        : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. To propose a new version, select Get a second opinion under More."),
+        : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. To propose a new version, select Get a second opinion under Verification."),
       h("div", {}, h("strong", {}, "Domains"),
         suggested.length ? h("button", { type: "button", class: "quiet", onclick: () => {
           for (const domain of state.catalog.domains) { if (suggested.includes(domain.id)) { picker.addDomain(domain); } }
@@ -2004,26 +2008,39 @@ function parsedSourceLines(text) {
   });
 }
 
-function relatedClaims(record) {
+function relatedMemories(record, records) {
   const digest = state.digest;
-  const body = h("div", { class: "disclosure-body" });
-  const panel = h("details", { class: "section-disclosure" }, h("summary", {}, "Compare similar claims"), body);
-  panel.ontoggle = async () => {
-    if (!panel.open || body.childElementCount) { return; }
-    body.textContent = "Checking active memories…";
+  const matches = h("section", { "aria-label": "Similar claims" });
+  const links = memoryConnections(record, records);
+  const section = h("section", { "aria-label": "Related" }, matches, links);
+  let started = false;
+  async function start() {
+    if (started) { return; }
+    started = true;
+    if (record.status !== "active") {
+      const items = comparisons(record).filter(Boolean);
+      if (record.status === "candidate" && record.revision_of) { items.unshift(revisionComparison(record)); }
+      if (!items.length && !links) { items.push(h("p", { class: "muted" }, "No related memories.")); }
+      matches.replaceChildren(...items);
+      return;
+    }
+
+    matches.replaceChildren(h("p", { role: "status" }, "Checking active memories…"));
     try {
       const current = await projectApi("records/" + record.id + "/review", {}, digest);
       if (current.record_version !== record.record_version) {
-        body.textContent = "The memory changed. Reload the page.";
+        matches.textContent = "The memory changed. Reload the page.";
         return;
       }
-      const matches = comparisons(current).filter(Boolean);
-      body.replaceChildren(...(matches.length ? matches : ["No similar active claims found."]));
+      const items = comparisons(current).filter(Boolean);
+      matches.replaceChildren(...(items.length ? items : [h("p", { class: "muted" }, "No similar active claims found.")]));
     } catch (error) {
-      body.textContent = error.message;
+      started = false;
+      matches.replaceChildren(h("p", { role: "alert" }, error.message),
+        h("div", { class: "actions" }, h("button", { type: "button", onclick: start }, "Retry")));
     }
-  };
-  return panel;
+  }
+  return { label: "Related", section, start };
 }
 
 function comparisons(record, claimVisible = false) {
@@ -2223,7 +2240,8 @@ async function recordsView(linkedRecord) {
   if (linkedRecord) {
     state.recordTab = "all";
     state.filters = { status: "", kind: "", domain: "", q: "", issue: null };
-    state.openRecord = linkedRecord;
+    const tab = new URLSearchParams(location.hash.split("?")[1]).get("tab");
+    state.openRecord = { id: linkedRecord, tab: tab === "verification" ? 1 : 0 };
   }
   const health = linkedHealth();
   const catalog = await loadCatalog();
@@ -2463,10 +2481,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
   if (!records.length) { return empty("No memory matches the filters. Try another view or clear the search."); }
   const body = h("tbody", {});
   for (const record of records) {
-    const isOpen = state.openRecord === record.id;
+    const isOpen = state.openRecord?.id === record.id;
     const { lead, condition } = splitClaim(record.text);
     const toggle = () => {
-      state.openRecord = isOpen ? null : record.id;
+      state.openRecord = isOpen ? null : { id: record.id, tab: 0 };
       paint();
       if (!isOpen) {
         document.getElementById("record-toggle-" + record.id)?.closest("tr")?.scrollIntoView({ block: "nearest" });
@@ -2500,7 +2518,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: "record-detail-" + record.id, hidden: !isOpen },
-      isOpen ? h("td", { colspan: selection ? "4" : "3" }, recordDetail(record, reload, records)) : null));
+      isOpen ? h("td", { colspan: selection ? "4" : "3" }, recordDetail(record, reload, records, state.openRecord)) : null));
   }
   return h("table", { class: "stack history-table memory-table" },
     h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
@@ -2515,20 +2533,24 @@ function memoryConnections(record, records) {
   const related = records.filter(other => other.id !== record.id && other.status === "active" &&
     domains(other).some(id => ids.has(id))).slice(0, 5);
   return related.length ? h("section", {}, h("h3", {}, "Related memories in this list"),
-    h("ul", {}, related.map(other => h("li", {}, recordReference(other.id, other.text))))) : null;
+    h("ul", { class: "plain-list" }, related.map(other => h("li", {}, recordReference(other.id, other.text))))) : null;
 }
 
 function verificationEvidence(record) {
-  return h("section", { class: "card-body" }, h("h3", {}, "Verification evidence"), facts([
-    record.status === "active" ? ["Health", healthTags(record)] : null,
-    ["Proof", record.proof || "No verification proof is recorded."],
+  const active = record.status === "active";
+  return facts([
+    ["Check", automatedCheckLabel(record)],
+    active ? ["Health", healthTags(record)] : null,
+    record.status === "candidate" ? null : ["Proof", record.proof || "No verification proof is recorded."],
+    record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
+    hasSuggestedCommand(record) ? ["Suggested check", active ? terminalCommand(checkCommand(record, record.proposed_check)) : commandList(record.proposed_check)] : null,
     record.example ? ["Verified example", record.example] : null,
     record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
       h("p", { class: "muted" }, record.saved_check_revision
         ? `The successful check was recorded at revision ${record.saved_check_revision}.` : "The successful check has no recorded revision."),
-      record.status === "active" ? terminalCommand(`memc recheck ${record.id}`) : null,
+      active ? terminalCommand(`memc recheck ${record.id}`) : null,
       h("p", { class: "muted" }, "This records an earlier success. Run the command in a terminal in this project for a current result."))] : null,
-  ]));
+  ]);
 }
 
 async function deleteRecordDialog(record, reload) {
@@ -2747,7 +2769,23 @@ async function deleteTasksDialog(ids, reload, trigger) {
   dialog.showModal();
 }
 
-function recordDetail(record, reload, records = []) {
+function detailToolbar(label, tabs, selection, actions) {
+  const buttons = tabs.map(({ label }, index) =>
+    h("button", { type: "button", onclick: () => select(index) }, label));
+  function select(index) {
+    selection.tab = index;
+    tabs.forEach(({ section }, i) => {
+      section.hidden = i !== index;
+      buttons[i].setAttribute("aria-pressed", String(i === index));
+    });
+    return tabs[index].start?.();
+  }
+  select(selection.tab);
+  return h("div", { class: "task-toolbar" },
+    h("div", { class: "task-tabs", role: "group", "aria-label": label }, buttons), actions);
+}
+
+function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
   const changed = (message) => { say(message); refreshChrome(); reload(); };
   const post = (operation, body = {}) => projectApi(`records/${record.id}/${operation}`, { body: { record_version: record.record_version, ...body } });
   const button = (label, cls, work) => h("button", {
@@ -2755,7 +2793,6 @@ function recordDetail(record, reload, records = []) {
   }, label);
   const active = record.status === "active";
   const flagged = Boolean(record.check_failed || record.source_removed);
-  const notes = h("div", { class: "review-notes card-body" }, recordReviewHistory(record));
   const actions = h("div", { class: "actions memory-actions" });
   if (record.status === "candidate") {
     // The review card is the only place that approves a candidate.
@@ -2783,13 +2820,12 @@ function recordDetail(record, reload, records = []) {
       }
       state.recordTab = "active";
       state.filters.status = "";
-      state.openRecord = restored.id;
+      state.openRecord = { id: restored.id, tab: 0 };
       changed(message);
     }));
   }
 
-  return h("div", { class: "detail-content memory-detail" },
-    h("header", { class: "task-toolbar" }, h("h2", {}, "Memory #" + record.id), actions),
+  const summary = h("section", { "aria-label": "Summary" },
     facts([
       ["Claim", claimText(record.text)],
       ["Evidence", inlineCode(record.evidence)],
@@ -2798,39 +2834,43 @@ function recordDetail(record, reload, records = []) {
       record.revision_of ? ["Revision of", h("span", {}, recordReference(record.revision_of), ". Verification replaces that source only if its captured version is still active.")] : null,
       record.previous ? ["Status before archive", recordStatusLabel(record.previous)] : null,
       record.replaced_by ? ["Replaced by", recordReference(record.replaced_by)] : null,
-      record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
-      hasSuggestedCommand(record) ? ["Suggested check", active ? terminalCommand(checkCommand(record, record.proposed_check)) : commandList(record.proposed_check)] : null,
       record.user_note ? ["Note for agents", record.user_note] : null,
     ]),
     domainNotice(record),
+    h("div", { class: "actions" }, button("Copy as Markdown", "", async () => {
+      await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
+      say("Memory copied.");
+    })));
+
+  const verification = h("section", { "aria-label": "Verification" },
+    verificationEvidence(record),
     sourceLines(record),
     active && flagged ? verifyAgain(record, post, changed) : null,
-    record.status === "candidate" ? null : verificationEvidence(record),
-    active && !record.saved_check && !record.proposed_check
-      ? h("p", { class: "muted" }, "No saved check. Get a second opinion under More to find a suitable test.") : null,
-    record.status === "candidate" && Boolean(record.revision_of) && revisionComparison(record),
-    active ? relatedClaims(record) : comparisons(record),
-    memoryConnections(record, records),
-    notes,
-    h("details", { class: "section-disclosure" }, h("summary", {}, "More"),
-      h("div", { class: "disclosure-body" },
-        h("div", { class: "actions" }, active ? button(`Get a second opinion from ${state.judge}`, "", () => recordAssistanceDialog(record,
-          updated => refreshReviewedCandidate(record, updated, notes, reload), { reload })) : null, button("Copy as Markdown", "", async () => {
-          await navigator.clipboard.writeText(`**${record.text}**\n\n${record.evidence}\n\nDomains · ${domains(record).map(domainName).join(", ")}`);
-          say("Memory copied.");
-        })),
-        facts([
-          ["Domain IDs", h("code", {}, domains(record).join(", "))],
-          ["Submission revision", h("code", {}, record.revision)],
-          ["Check", automatedCheckLabel(record)],
-          ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
-          ["Recall", lastRecalled(record)],
-        ]))),
+    active ? h("div", { class: "actions" }, button(`Get a second opinion from ${state.judge}`, "",
+      () => recordAssistanceDialog(record, null, { reload }))) : null);
+
+  const history = h("section", { "aria-label": "History" },
+    facts([
+      ["Domain IDs", h("code", {}, domains(record).join(", "))],
+      ["Submission revision", h("code", {}, record.revision)],
+      ["Deliveries", counted(record.deliveries, "lookup", "lookups")],
+      ["Recall", lastRecalled(record)],
+    ]),
+    h("h3", {}, "Review history"),
+    record.review_history?.length ? reviewHistoryList(record.review_history) : h("p", { class: "muted" }, "No reviews yet."),
     ["forgotten", "superseded"].includes(record.status) ? h("details", { class: "permanent-removal" },
       h("summary", {}, "Permanent removal"),
       h("p", {}, "Permanent deletion cannot be undone. Review the memory and its deletion effects before confirming."),
       button("Delete permanently…", "danger", () => deleteRecordDialog(record, reload))) : null,
   );
+  const tabs = [
+    { label: "Summary", section: summary },
+    { label: "Verification", section: verification },
+    relatedMemories(record, records),
+    { label: "History", section: history },
+  ];
+  return h("div", { class: "detail-content memory-detail" },
+    detailToolbar("Memory details", tabs, selection, actions), tabs.map(tab => tab.section));
 }
 
 function verifyAgain(record, post, changed) {
@@ -3489,21 +3529,8 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
     review,
     { label: "History", ...taskHistory(task) },
   ];
-  const buttons = tabs.map(({ label }, index) =>
-    h("button", { type: "button", onclick: () => select(index) }, label));
-  function select(index) {
-    review.tab = index;
-    tabs.forEach(({ section }, i) => {
-      section.hidden = i !== index;
-      buttons[i].setAttribute("aria-pressed", String(i === index));
-    });
-    return tabs[index].start?.();
-  }
-  select(review.tab);
   return h("div", { class: "detail-content task-workspace" },
-    h("div", { class: "task-toolbar" },
-      h("div", { class: "task-tabs", role: "group", "aria-label": "Task details" }, buttons),
-      taskActions(task, reload)),
+    detailToolbar("Task details", tabs, review, taskActions(task, reload)),
     sessionSlot(task.id, true), tabs.map(tab => tab.section),
     task.dismissed ? h("details", { class: "permanent-removal" }, h("summary", {}, "Permanent removal"),
       h("p", {}, "Check whether you can permanently delete this task and its stored history."),
@@ -4578,6 +4605,7 @@ async function healthView() {
   const section = h("section", { class: "reading-column" }, h("h1", {}, "Health center"),
     h("p", { class: "muted" }, "Review these signals before changing a memory. A failed check leaves the memory active."));
   const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
+  const verification = (r, label) => h("a", { href: "#/" + digest + "/" + verificationPath(r) }, label);
   const review = r => h("a", { href: "#/" + digest + "/review?record=" + r.id }, "Compare and review");
   function group(title, items, hint, action) {
     return h("details", { class: "section-disclosure", open: items.length > 0 && ["Failed checks", "Changed sources"].includes(title) },
@@ -4591,9 +4619,9 @@ async function healthView() {
   const evidence = h("div", { role: "status" });
   section.append(
     group("Failed checks", active.filter(r => r.check_failed), "Run each command in a terminal in this project.",
-      r => [link(r, "Review proof"), r.saved_check ? recheckCommand(r) : null]),
+      r => [verification(r, "Review proof"), r.saved_check ? recheckCommand(r) : null]),
     group("Changed sources", records.filter(r => r.source_removed), "A commit removed a source line of each claim. Verify the claim again.",
-      r => r.status === "candidate" ? review(r) : [link(r, "Review claim"), r.saved_check ? recheckCommand(r) : null]),
+      r => r.status === "candidate" ? review(r) : [verification(r, "Review claim"), r.saved_check ? recheckCommand(r) : null]),
     group("Similar memories", proposals.filter(r => r.possible_duplicate), "Compare each candidate with the similar active memory.", review),
     group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
       r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),
@@ -4601,14 +4629,14 @@ async function healthView() {
       "Select Edit to update the domains.", r => r.status === "candidate" ? review(r) : link(r, "Review domains")),
     group("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.", r => link(r, "Review relevance")),
     group("No automated check", active.filter(r => !r.saved_check), "Run the command in this repository with your test arguments. A passing test saves the check.",
-      r => [link(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),
+      r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),
     h("h2", {}, "Evidence files"),
     h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit. A change suggests a review."),
     h("button", { onclick: event => act(event.currentTarget, async () => {
       const data = await projectApi("evidence", undefined, digest);
       if (!section.isConnected) return;
       evidence.replaceChildren(group("Changed evidence", active.filter(r => data.changed[r.id]),
-        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), link(r, "Verify again")]),
+        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")]),
         data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
     }) }, "Check evidence files"), evidence,
     h("h2", {}, "Team conflicts"), h("p", {}, "Preview a Git or JSONL import to compare incoming and local revisions."),

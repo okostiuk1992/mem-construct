@@ -129,7 +129,7 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - Use **Review queue** to verify or reject a candidate, or to leave it for later. **To review** opens the same queue.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
-  **Edit** changes its domains, source lines, and note. **More** contains the second opinion and the technical details.
+  **Edit** changes its domains, source lines, and note. Select **Verification** to check the proof or request a second opinion.
   **Verify again** appears only after a failed check or a removed source line. Use `memc verify ID` at other times.
   Use `memc pin ID` to pin a memory.
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
@@ -167,7 +167,7 @@ You can also restore the candidate from **Archived**.
 
 ### Ask Codex or Claude to review a memory
 
-Select **Get a second opinion** on a candidate. On an active memory, the button is under **More**. The judge setting selects Codex or Claude.
+Select **Get a second opinion** on a candidate. For an active memory, select **Verification** to find this button. The judge setting selects Codex or Claude.
 
 One request reviews the claim, compares related memories, suggests verification steps and proposes edits.
 Add context if necessary. Select **Include my note** only if you want to send the local note with this request.
@@ -251,17 +251,19 @@ Select **Archive** to move a record to **Archived** without deleting it. The API
 **Restore** returns an archived record to **Active**. **Restore as candidate** returns an archived candidate or a superseded record to **To review**.
 Follow **Revision of** or **Replaced by** to open the related record.
 
-Permanent deletion is available only for archived and superseded records under **Permanent removal**.
+Only archived and superseded records have a **Permanent removal** section. Open **History** to find it.
 Review the claim and deletion effects. Type the displayed confirmation phrase before selecting **Delete permanently**.
 Linked candidates can block deletion. The dialog lists these records and does not offer confirmation.
 Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
 Each row shows the main claim first. If the claim has a condition, the row shows it below the title.
 The **Status** column flags failed checks and changed source lines.
-Select **Show details** to read the full claim, exceptions, and verification evidence.
-Expand **More** to see the domain IDs, check status, and last recall time.
-A previous success does not establish that the check passes now.
-Details show the actual verification proof and the recorded successful command and revision.
+Select **Show details** to open the memory tabs.
+
+- **Summary** shows the full claim, exceptions, evidence, and source task.
+- **Verification** shows the proof, source lines, and checks. A previous success does not establish that the check passes now.
+- **Related** compares similar claims and lists other active memories that share a domain.
+- **History** shows past reviews, domain IDs, the submission revision, and the last recall time.
 
 The UI does not run checks. Your terminal has the tools and the settings that a check needs.
 An active record with a suggested check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command.
@@ -658,7 +660,7 @@ Type the displayed confirmation phrase before selecting **Delete permanently**.
 Deletion removes the task, its stored history, and the links from its memory records.
 The records keep their IDs, content, and verification status. Permanent deletion cannot be undone.
 
-Open a memory on **Memories** to read its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
+Open a memory on **Memories**. Select **History** to see its **Review history**. It shows recorded acceptances and rejections, and their proof when available.
 **Later** hides a candidate until you reload the page or select **Show them now**. **Archive** moves it to **Archived** and records a rejection, like **Reject**.
 
 ## Review a chat with Agent Sessions

@@ -143,7 +143,7 @@ test('Memories show evidence below the selected row without narrowing the list',
       text: i === 0 ? 'Keep the original payment reference and transaction date when a refund request times out during a retry on a device with an intermittent network connection and the server has already processed the first request.'
         : 'Applies when the export runs. List each transaction once. Keep the original reference.\nExceptions: Reversals.'
     }));
-    projectApi = async path => path === 'preferences' ? {} : records;
+    projectApi = async path => path.endsWith('/review') ? {} : path === 'preferences' ? {} : records;
     document.body.append(h('main', {}, await recordsView()));
   });
   const select = page.locator('.memory-table thead #select-all');
@@ -187,8 +187,27 @@ test('Memories show evidence below the selected row without narrowing the list',
     assert.match(await detail.innerText(), /Keep the original reference/);
     assert.match(await detail.innerText(), /Exceptions: Reversals/);
     assert.ok(await first.locator('.evidence-preview').isHidden());
+    const tabs = detail.getByRole('group', { name: 'Memory details' }).getByRole('button');
+    assert.deepEqual(await tabs.allTextContents(), ['Summary', 'Verification', 'Related', 'History']);
+    assert.ok(await detail.getByText('Verify again').isHidden());
+    const rows = await tabs.evaluateAll(items => items.map(item => item.offsetTop));
+    assert.equal(new Set(rows).size, width === 320 ? 2 : 1);
+    for (const [index, label] of ['Summary', 'Verification', 'Related', 'History'].entries()) {
+      await tabs.nth(index).press('Enter');
+      assert.equal(await tabs.nth(index).getAttribute('aria-pressed'), 'true');
+      assert.equal(await detail.locator(':scope > td > div > section:visible').getAttribute('aria-label'), label);
+      assert.ok(await detail.getByText('Edit', { exact: true }).isVisible());
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (label === 'Verification') {
+        assert.ok(await detail.getByText('Verify again').isVisible());
+        await detail.getByLabel('What did you verify?').fill('I checked the export.');
+      }
+    }
+    await tabs.nth(1).click();
+    await first.locator('input').check();
+    assert.equal(await detail.getByLabel('What did you verify?').inputValue(), 'I checked the export.');
     assert.ok(await detail.getByText('Verify again').isVisible());
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await first.locator('input').uncheck();
     for (const label of ['Active', 'Unclassified']) {
       const badge = first.getByText(label, { exact: true });
       assert.ok(await badge.evaluate(el => el.clientHeight < 2 * parseFloat(getComputedStyle(el).lineHeight)));

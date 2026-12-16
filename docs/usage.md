@@ -445,6 +445,16 @@ Open **Domain Health** in the project sidebar or select **Review domain health**
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
 
+To add a domain, select **+ New domain** under **All domains**.
+Enter the domain ID, name, and optional description.
+Select **Create domain** to add the domain to the project catalog immediately.
+
+In **Edit memory**, select **+ New domain** beside **Domains** to open the same dialog.
+Here, **Propose new domain** asks the judge to draft an entry from the saved evidence for this memory.
+You can edit the draft before you create the domain.
+The memory editor selects the new domain. Select **Save changes** to assign it to the memory.
+If you cancel the memory edit, the domain stays in the catalog.
+
 Select **Analyze with Codex** or **Analyze with Claude** for recommendations.
 The judge receives catalog details and aggregate counts for all foreground and background domains.
 Prompts and memory claims stay local.
@@ -557,9 +567,6 @@ Otherwise, the next prompt can include the reminder. With `MEMORY_TASK_SUMMARIES
 A commit alone starts no draft. The Tasks page shows the latest summary and the milestone assessments.
 
 Task history shows read-only domain labels. You can filter tasks by domain.
-Use **Propose new domain** in the memory editor to draft a catalog entry from its evidence.
-You can edit the domain name, ID, and description.
-Use **Create domain** to add the entry to the project catalog.
 
 Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog.

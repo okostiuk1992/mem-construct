@@ -288,9 +288,8 @@ function domainPicker(selected) {
   };
 }
 
-function newDomainEditor(item, picker, actions) {
-  const digest = state.digest;
-  const request = (suffix, body) => api(`projects/${digest}/catalog/domains${suffix}`, { body });
+function newDomainDialog(digest, onCreated, memory = null) {
+  const request = (suffix, body) => projectApi(`catalog/domains${suffix}`, { body }, digest);
   const id = textField("Domain ID", "");
   const name = textField("Domain name", "");
   const description = textField("Domain description", "", { multiline: true });
@@ -300,44 +299,43 @@ function newDomainEditor(item, picker, actions) {
   const reason = h("p", { class: "muted", hidden: true });
   const status = h("p", { role: "status" });
   const propose = h("button", { type: "button" }, "Propose new domain");
-  const create = h("button", { type: "button" }, "Create domain");
-  const clear = h("button", { type: "button", class: "quiet" }, "Clear draft");
+  const create = h("button", { type: "button", class: "primary" }, "Create domain");
+  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
   const fields = [id.input, name.input, description.input];
-  function clearDraft() {
-    for (const input of fields) { input.value = ""; }
-    reason.hidden = true;
-  }
-  clear.onclick = () => {
-    clearDraft();
-    status.textContent = "Draft cleared.";
-  };
-  const buttons = [...actions, propose, create, clear];
-  async function lock(work) {
+  const buttons = [create, propose, cancel];
+  const dialog = h("dialog", { class: "domain-dialog", "aria-labelledby": "new-domain-title", onclose: () => dialog.remove() },
+    h("div", { class: "dialog-body" },
+      h("h2", { id: "new-domain-title" }, "New domain"),
+      h("p", { class: "muted" }, "The project catalog changes as soon as you create the domain.",
+        memory && " Select Save changes in the memory editor to assign it."),
+      memory && h("div", { class: "actions" }, propose,
+        h("small", { class: "muted" }, `${memory.judge} receives the saved evidence for this memory.`)),
+      id.label, name.label, description.label, reason),
+    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, create)));
+  dialog.oncancel = event => { if (create.disabled) { event.preventDefault(); } };
+
+  async function run(message, work) {
     if (create.disabled) { return; }
     for (const button of buttons) { button.disabled = true; }
     for (const input of fields) { input.readOnly = true; }
     state.actions += 1;
+    status.textContent = message;
     try {
       await work();
+    } catch (error) {
+      status.textContent = error.message;
     } finally {
       state.actions -= 1;
       for (const button of buttons) { button.disabled = false; }
       for (const input of fields) { input.readOnly = false; }
     }
   }
-  const run = (status, message, work) => lock(async () => {
-    status.textContent = message;
-    try {
-      await work();
-    } catch (error) {
-      status.textContent = error.message;
-    }
-  });
-  propose.onclick = () => run(status, `${state.judge} is reading the evidence…`, async () => {
-    const { draft } = await request("/propose", item);
+
+  propose.onclick = () => run(`${memory.judge} is reading the evidence…`, async () => {
+    const { draft } = await request("/propose", { record: memory.id });
     if (!draft) {
       reason.hidden = true;
-      status.textContent = `${state.judge} found no need for a new domain.`;
+      status.textContent = `${memory.judge} found no need for a new domain.`;
       return;
     }
     id.input.value = draft.id;
@@ -347,7 +345,7 @@ function newDomainEditor(item, picker, actions) {
     reason.hidden = false;
     status.textContent = "Review and edit the draft before creating the domain.";
   });
-  create.onclick = () => run(status, "Creating the catalog domain…", async () => {
+  create.onclick = () => run("Creating the domain…", async () => {
     const entry = await request("", {
       id: id.input.value.trim(),
       name: name.input.value.trim(),
@@ -356,27 +354,12 @@ function newDomainEditor(item, picker, actions) {
     if (state.digest === digest && state.catalog && !state.catalog.domains.some(({ id }) => id === entry.id)) {
       state.catalog = { ...state.catalog, domains: [...state.catalog.domains, entry] };
     }
-    picker.addDomain(entry);
-    clearDraft();
-    status.textContent = "Domain created. Save to assign it.";
+    dialog.close();
+    await onCreated(entry);
   });
-  const node = h("details", { class: "section-disclosure" },
-    h("summary", {}, "Add to the project catalog"),
-    h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, `${state.judge} receives the available evidence for this item.`),
-      h("div", { class: "actions" }, propose),
-      id.label, name.label, description.label, reason, status,
-      h("div", { class: "actions" }, create, clear)));
-  return {
-    lock,
-    node,
-    showUncreatedDraft() {
-      if (!fields.some(input => input.value.trim())) { return false; }
-      node.open = true;
-      status.textContent = "Select Create domain first. Then use Save to assign it. Select Clear draft to discard it.";
-      return true;
-    },
-  };
+  document.body.append(dialog);
+  dialog.showModal();
+  id.input.focus();
 }
 
 // Show the exact command and request, and send the request only when the user confirms it.
@@ -1837,6 +1820,7 @@ function editButton(record, reload) {
 // One form edits a memory. The content of an active memory is verified, so only a candidate shows it here.
 function memoryEditDialog(record, reload) {
   const digest = state.digest;
+  const judge = state.judge;
   const candidate = record.status === "candidate";
   // A restored candidate keeps its verified example and its saved check. They are newer than the proposed ones.
   const savedCheck = record.saved_check || record.proposed_check;
@@ -1854,7 +1838,11 @@ function memoryEditDialog(record, reload) {
   const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
   const save = h("button", { type: "button", class: "primary" }, "Save changes");
-  const newDomain = newDomainEditor({ record: record.id }, picker, [save, cancel]);
+  const newDomain = h("button", { type: "button", class: "quiet", onclick: () => newDomainDialog(digest, entry => {
+    picker.addDomain(entry);
+    outdated = true;
+    status.textContent = "Domain created. Select Save changes to assign it to this memory.";
+  }, { id: record.id, judge }) }, "+ New domain");
   const inputs = [text, evidence, example, check, lines, note].map(field => field.input);
 
   let version = record.record_version;
@@ -1895,7 +1883,6 @@ function memoryEditDialog(record, reload) {
     candidate ? [check.label, h("small", { class: "muted" }, CHECK_FORMAT_HINT)] : null,
     lines.label, h("small", { class: "muted" }, "Enter up to 5 whole lines that the claim depends on, as PATH: TEXT. MemConstruct flags the memory when a commit removes one."),
     note.label, h("small", { class: "muted" }, "Agents read this note with the memory. It stays out of verification and team exports. Omit secrets."),
-    newDomain.node,
   ];
   const closed = () => {
     dialog.remove();
@@ -1905,7 +1892,7 @@ function memoryEditDialog(record, reload) {
     h("div", { class: "dialog-body" }, h("h2", { id: "edit-title" }, `Edit memory #${record.id}`),
       candidate ? [text.label, evidence.label, example.label]
         : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. To propose a new version, select Get a second opinion under Verification."),
-      h("div", {}, h("strong", {}, "Domains"),
+      h("section", {}, h("div", { class: "card-head" }, h("strong", {}, "Domains"), newDomain),
         suggested.length ? h("button", { type: "button", class: "quiet", onclick: () => {
           for (const domain of state.catalog.domains) { if (suggested.includes(domain.id)) { picker.addDomain(domain); } }
         } }, `Use suggested: ${suggested.map(domainName).join(", ")}`) : null,
@@ -1915,8 +1902,8 @@ function memoryEditDialog(record, reload) {
       status, h("div", { class: "actions" }, cancel, save)));
   dialog.oncancel = event => { if (save.disabled) { event.preventDefault(); } };
 
-  save.onclick = () => newDomain.lock(async () => {
-    if (newDomain.showUncreatedDraft()) { return; }
+  save.onclick = () => act(save, async () => {
+    cancel.disabled = newDomain.disabled = true;
     for (const input of inputs) { input.disabled = true; }
     const done = [];
     let current = null;
@@ -1943,6 +1930,7 @@ function memoryEditDialog(record, reload) {
       const failed = done.length && !done.includes(current.name);
       status.textContent = failed ? `Saved: ${done.join(", ")}. Not saved: ${current.name}. ${error.message}` : error.message;
     } finally {
+      cancel.disabled = newDomain.disabled = false;
       for (const input of inputs) { input.disabled = false; }
     }
   });
@@ -4184,10 +4172,10 @@ function domainSummary(digest, catalog, background) {
     h("a", { href: "#/" + digest + "/domain-health" }, "Review domain health →"));
 }
 
-function domainHistory(usage, catalog, digest) {
+function domainHistory(usage, catalog, digest, newDomain) {
   const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
   return h("section", { class: "card" },
-    h("h2", {}, "Domain activity"),
+    h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), newDomain),
     h("p", { class: "muted" }, "Each first lookup counts for every domain it included. A delivery means the lookup returned at least one memory."),
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
       h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col" }, label)))),
@@ -4438,6 +4426,13 @@ async function domainHealthView() {
     return parts;
   }
 
+  const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
+    if (!isCurrent()) { return; }
+    domainViews.set(digest, "All domains");
+    await render("#new-domain");
+    if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
+  }) }, "+ New domain");
+
   function show(view) {
     const views = [["Recommendations", report?.suggestions.length], ["All domains", catalog.domains.length], ["Alias overlaps", overlaps.length]];
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
@@ -4446,7 +4441,7 @@ async function domainHealthView() {
         show(label);
         tabs.querySelector('[aria-pressed="true"]')?.focus();
       } }, label, count !== undefined && tag(String(count)))));
-    if (view === "All domains") { content.replaceChildren(domainHistory(local.usage, catalog, digest)); }
+    if (view === "All domains") { content.replaceChildren(domainHistory(local.usage, catalog, digest, newDomain)); }
     else if (view === "Alias overlaps") { content.replaceChildren(overlapTable(overlaps, digest)); }
     else { content.replaceChildren(recommendations()); }
   }

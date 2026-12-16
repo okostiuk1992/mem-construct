@@ -533,42 +533,6 @@ check();
 assert.match(text(view),/Dismiss selected \(2\)/);
 """)
 
-    def test_catalog_creation_and_domain_assignment_exclude_each_other(self) -> None:
-        self.run_frontend(r"""
-let releaseCreate;
-const pendingCreate=new Promise(resolve=>{releaseCreate=resolve;});
-let creates=0;
-context.request=async()=>{creates++;return pendingCreate;};
-const editor=vm.runInContext(`
-state.catalog={domains:[]};
-globalThis.save=h("button");
-globalThis.cancel=h("button");
-api=(...args)=>request(...args);
-newDomainEditor({record:7},domainPicker([]),[save,cancel])
-`,context);
-const create=nodes(editor.node).find(n=>n.tag==="button"&&text(n).trim()==="Create domain");
-const propose=nodes(editor.node).find(n=>n.tag==="button"&&text(n).trim()==="Propose new domain");
-const creating=create.onclick();
-assert.equal(context.save.disabled,true);
-assert.equal(context.cancel.disabled,true);
-await editor.lock(()=>{throw Error("Assignment ran while creation was pending");});
-releaseCreate({id:"audit",name:"Audit"});
-await creating;
-assert.equal(context.save.disabled,false);
-assert.equal(context.cancel.disabled,false);
-
-let releaseSave;
-const saving=editor.lock(()=>new Promise(resolve=>{releaseSave=resolve;}));
-assert.equal(create.disabled,true);
-assert.equal(propose.disabled,true);
-await create.onclick();
-assert.equal(creates,1);
-releaseSave();
-await saving;
-assert.equal(create.disabled,false);
-assert.equal(propose.disabled,false);
-""")
-
     def test_task_delete_binds_full_id_and_preview_effects(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

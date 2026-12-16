@@ -160,7 +160,9 @@ assert.match(text(picker.node),/New option/);
 assert.deepEqual(Array.from(picker.values()),["other-tab"]);
 """)
 
-    def test_health_links_open_verification_for_checks_and_changed_sources(self) -> None:
+    def test_health_links_open_verification_for_checks_and_changed_sources(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 const record={id:1,status:"active",check_failed:true,source_removed:true};
 context.projectApi=async()=>[record];
@@ -348,7 +350,9 @@ await button(context.dialog,"Keep current").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),["records/2/domains/keep",{}]);
 """)
 
-    def test_domain_review_shows_unchanged_domains_and_retries_a_failed_save(self) -> None:
+    def test_domain_review_shows_unchanged_domains_and_retries_a_failed_save(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 state.catalog={domains:[]};
@@ -590,15 +594,108 @@ assert.match(context.said,/Enter your proof again/);
 open({status:"active",suggested_domains:["training"]});
 for(const title of ["Claim","Evidence","Example (optional)","Check (optional)"]){assert.equal(input(title),undefined);}
 button("Use suggested: Training").attrs.onclick();
-const draft=nodes(context.dialog).find(n=>n.tag==="details"&&text(n).includes("Add to the project catalog"));
-nodes(draft).find(n=>n.tag==="input").value="new-domain";
-await save();
-assert.equal(draft.open,true);
-assert.match(text(draft),/Select Create domain first/);
-assert.deepEqual(plain(context.calls),[]);
-button("Clear draft").onclick();
+assert.doesNotMatch(text(context.dialog),/Domain ID|Add to the project catalog/);
+const editor=context.dialog;
+button("+ New domain").attrs.onclick();
+input("Domain ID").value="discarded";
+button("Cancel").attrs.onclick();
+assert.ok(context.dialog.closed);
+context.dialog=editor;
+assert.ok(!editor.closed);
 await save();
 assert.deepEqual(plain(context.calls),[["scope",{scopes:["food","training"],expect:"active",record_version:"v1"},"project"]]);
+""")
+
+    def test_new_domain_uses_saved_evidence_and_waits_for_memory_save(self) -> None:
+        self.edit_form(r"""
+const editor=open({scopes:'["unknown"]'});
+input("Claim").value="Unsaved claim.";
+const shortcut=button("+ New domain");
+assert.ok(!nodes(editor).find(n=>n.tag==="details"&&n.contains(shortcut)));
+shortcut.attrs.onclick();
+const draft=context.dialog;
+const create=button("Create domain");
+const propose=button("Propose new domain");
+const requests=[];
+let release;
+const send=context.projectApi;
+context.projectApi=async(path,{body},digest)=>{
+  requests.push([path,body,digest]);
+  if(path.endsWith("/propose")){
+    return {draft:{id:"audit",name:"Audit",description:"Logs",reason:"The evidence mentions logs."}};
+  }
+  return new Promise(resolve=>{release=resolve;});
+};
+await propose.onclick();
+assert.equal(input("Domain name").value,"Audit");
+assert.match(text(draft),/evidence mentions logs/);
+input("Domain name").value="Audit logs";
+const creating=create.onclick();
+assert.ok(create.disabled && propose.disabled && button("Cancel").disabled);
+assert.ok(input("Domain ID").readOnly);
+let prevented=false;
+draft.oncancel({preventDefault(){prevented=true;}});
+assert.ok(prevented);
+await create.onclick();
+const entry={id:"audit",name:"Audit logs",description:"Logs"};
+release(entry);
+await creating;
+assert.deepEqual(plain(requests),[
+  ["catalog/domains/propose",{record:7},"project"],["catalog/domains",entry,"project"]]);
+assert.ok(draft.closed && !editor.closed);
+context.dialog=editor;
+assert.equal(input("Claim").value,"Unsaved claim.");
+assert.ok(domain("audit").checked && !domain("unknown").checked);
+assert.deepEqual(plain(context.calls),[]);
+context.projectApi=send;
+const saving=save();
+assert.ok(shortcut.disabled);
+await saving;
+assert.deepEqual(plain(context.calls.map(([part,body])=>[part,body.scopes||body.text])),
+  [["scope",["audit"]],["edit","Unsaved claim."]]);
+assert.ok(editor.closed);
+""")
+
+    def test_domain_health_creates_a_domain_without_a_memory_and_refreshes(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.view="domain-health";
+globalThis.entries=[];
+globalThis.writes=[];
+globalThis.refreshes=0;
+render=async()=>{refreshes++;globalThis.page=await domainHealthView();};
+projectApi=async(path,options,digest)=>{
+  if(path==="catalog"){return {version:String(entries.length),domains:[...entries]};}
+  if(path==="catalog/domains/health"){
+    return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}}};
+  }
+  writes.push([path,options.body,digest]);
+  if(writes.length===1){throw new Error("Invalid domain ID.");}
+  entries.push(options.body);
+  return options.body;
+};
+`,context);
+const page=await context.domainHealthView();
+const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
+button(page,"+ New domain").attrs.onclick();
+const dialog=context.dialog;
+assert.doesNotMatch(text(dialog),/Propose new domain|Codex/);
+const [id,name,description]=nodes(dialog).filter(n=>n.tag==="input");
+id.value="bad id";name.value="Audit";description.value="Logs";
+const create=button(dialog,"Create domain");
+await create.onclick();
+assert.match(text(dialog),/Invalid domain ID/);
+assert.ok(!dialog.closed && !create.disabled);
+assert.equal(context.refreshes,0);
+id.value=" audit ";
+await create.onclick();
+assert.ok(dialog.closed);
+assert.equal(context.refreshes,1);
+assert.deepEqual(JSON.parse(JSON.stringify(context.writes[1])),
+  ["catalog/domains",{id:"audit",name:"Audit",description:"Logs"},"project"]);
+assert.match(text(context.page),/Audit/);
 """)
 
     def test_a_failed_check_keeps_its_place_beside_a_changed_source(self) -> None:

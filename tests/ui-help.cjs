@@ -302,3 +302,41 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
     assert.ok(await page.locator(target).evaluate(el => el === document.activeElement));
   }
 });
+
+test('The new domain dialog keeps unsaved memory edits and restores focus', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => {
+    state.catalog = { domains: [] };
+    state.judge = 'Codex';
+    window.writes = [];
+    projectApi = async (path, options) => {
+      if (path === 'catalog') { return state.catalog; }
+      window.writes.push(path);
+      return options.body;
+    };
+    memoryEditDialog({ id: 7, status: 'candidate', kind: 'fact', scopes: '["unknown"]' }, () => {});
+  });
+  const editor = page.getByRole('dialog', { name: 'Edit memory #7' });
+  const shortcut = editor.getByText('+ New domain');
+  const dialog = page.getByRole('dialog', { name: 'New domain' });
+  await editor.getByLabel('Claim').fill('Unsaved claim.');
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 600 });
+    await shortcut.press('Enter');
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+    await editor.getByText('Save changes').focus();
+    assert.ok(await dialog.evaluate(el => el.contains(document.activeElement)));
+    await page.keyboard.press('Escape');
+    assert.ok(await dialog.isHidden());
+    assert.ok(await shortcut.evaluate(el => el === document.activeElement));
+  }
+  await shortcut.click();
+  await dialog.getByLabel('Domain ID').fill('audit');
+  await dialog.getByLabel('Domain name').fill('Audit');
+  await dialog.getByText('Create domain', { exact: true }).click();
+  assert.equal(await editor.getByLabel('Claim').inputValue(), 'Unsaved claim.');
+  assert.ok(await editor.getByRole('checkbox', { name: /Audit/ }).isChecked());
+  await editor.getByText('Cancel').click();
+  assert.deepEqual(await page.evaluate(() => window.writes), ['catalog/domains']);
+  assert.equal(await page.evaluate(() => state.catalog.domains[0].id), 'audit');
+});

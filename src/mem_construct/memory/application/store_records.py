@@ -747,13 +747,16 @@ class RecordStore(SourceLineStore):
         ).fetchone()
         return row["id"] if row else None
 
-    def _insert_shared_candidate(self, record: SharedRecord, revision: str) -> int:
+    def _insert_shared_candidate(
+        self, record: SharedRecord, revision: str, task: str | None = None
+    ) -> int:
         memory = self._allocate_record_id()
         self.db.execute(
-            """INSERT INTO memories(id,text,evidence,revision,scopes,kind)
-            VALUES(?,?,?,?,?,?)""",
+            """INSERT INTO memories(id,task,text,evidence,revision,scopes,kind)
+            VALUES(?,?,?,?,?,?,?)""",
             (
                 memory,
+                task,
                 record["text"],
                 record["evidence"],
                 revision,
@@ -787,6 +790,39 @@ class RecordStore(SourceLineStore):
                 "Inspect it with memc ui."
             )
         return int(record["id"])
+
+    def _confirm_push_candidate(
+        self,
+        memory: int,
+        kind: str,
+        evidence: str,
+        example: str | None,
+        scopes: list[str] | None,
+    ) -> None:
+        """Count a matching submission without changing the original proposal."""
+        automatic = self.db.execute(
+            """SELECT m.kind,m.evidence,m.scopes,x.proposed FROM push_candidates p
+            JOIN memories m ON m.id=p.memory LEFT JOIN examples x ON x.memory=m.id
+            WHERE p.memory=? AND NOT EXISTS
+            (SELECT 1 FROM confirmed_submissions WHERE memory=p.memory)""",
+            (memory,),
+        ).fetchone()
+        if not automatic:
+            return
+
+        conflicts = (
+            automatic["kind"] != kind
+            or automatic["evidence"] != evidence
+            or automatic["proposed"] != (example.strip() if example else None)
+            or (scopes is not None and json.loads(automatic["scopes"]) != scopes)
+        )
+        if conflicts:
+            raise ValueError(
+                f"Your submission differs from automatic memory {memory}. Review the existing memory first."
+            )
+        self.db.execute(
+            "INSERT INTO confirmed_submissions(memory) VALUES(?)", (memory,)
+        )
 
     def submit(
         self,
@@ -863,6 +899,14 @@ class RecordStore(SourceLineStore):
                 "SELECT id,status FROM memories WHERE task=? AND text=? AND is_revision=0",
                 (task, text.strip()),
             )
+            if not cur.rowcount:
+                self._confirm_push_candidate(
+                    row["id"],
+                    kind,
+                    evidence,
+                    example,
+                    ids if scopes is not None else None,
+                )
             if duplicate is not None and row["status"] == "candidate":
                 # A retry after a worker outage adds the match. It keeps a stored match.
                 # The matched record can stop being active after the lookup.

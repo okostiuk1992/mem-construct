@@ -36,7 +36,9 @@ class ProjectCatalogTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / ".memory/domains.json"
         nodes = checked_catalog(json.loads(path.read_text()))
         self.assertEqual(rule_labels("Update the README", nodes)[1], ["unknown"])
-        self.assertEqual(rule_labels("Update the retrieval tests", nodes)[1], ["memory"])
+        self.assertEqual(
+            rule_labels("Update the retrieval tests", nodes)[1], ["memory"]
+        )
 
 
 class ProjectFixture(unittest.TestCase):
@@ -368,9 +370,7 @@ class MemoryTests(ProjectFixture):
         first = self.s.recall("new", "refund", "old-turn")
         del first["records"][0]["example"]
         self.s.db.execute("UPDATE events SET result=?", (json.dumps(first),))
-        self.s.db.executescript(
-            "DROP TABLE examples; DROP TABLE host_turns;"
-        )
+        self.s.db.executescript("DROP TABLE examples; DROP TABLE host_turns;")
         reopened = Store(self.root)
         self.assertIsNone(reopened.inspect(mid)["example"])
         self.assertEqual(reopened.recall("new", "refund", "old-turn"), first)

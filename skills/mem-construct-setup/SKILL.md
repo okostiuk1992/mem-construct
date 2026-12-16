@@ -99,9 +99,11 @@ For automatic memory, select only the requested agent.
 Use `codex` for Codex, `claude` for Claude Code, or `antigravity` for Antigravity.
 Confirm that the request covers local hooks, MCP configuration, and changes to the shared Git exclude file.
 Before connecting Codex or Claude Code, explain how the hooks use task data.
-The Stop hook silently records activity. It never requests a summary.
+The Stop hook records activity and can request a memory decision after validation. It never requests a summary.
 By default, an agent push starts a summary draft without confirmation.
-The judge provider receives task evidence and transcript excerpts. A manual terminal push starts no draft.
+The judge provider receives task evidence and transcript excerpts.
+For memory proposals, the provider also receives change counts, Python declaration names and related claims.
+A manual terminal push starts no draft.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
 
 For an authorized refresh, run `memc init --agent codex` or `memc init --agent claude` in the affected worktree.

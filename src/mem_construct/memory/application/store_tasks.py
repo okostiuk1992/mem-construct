@@ -21,6 +21,7 @@ from mem_construct.memory.infrastructure.database import (
 )
 from mem_construct.workspace.infrastructure.project import (
     changed_files,
+    code_snapshot,
     git,
     is_ancestor,
     record_project,
@@ -52,6 +53,7 @@ TASK_OWNED_TABLES = (
     "lookup_coverage",
     "host_turns",
     "alias_proposals",
+    "capture_skips",
     "submit_reminders",
     "dismissed_tasks",
     "restored_tasks",
@@ -67,6 +69,16 @@ TASK_OWNED_TABLES = (
     "summary_pushes",
     "summary_push_events",
 )
+
+
+SUBMISSIONS = """SELECT m.task FROM memories m
+    LEFT JOIN push_candidates p ON p.memory=m.id
+    LEFT JOIN confirmed_submissions a ON a.memory=m.id
+    WHERE m.is_revision=0 AND (p.memory IS NULL OR a.memory IS NOT NULL)"""
+
+
+PENDING_DECISION = f"""NOT EXISTS(SELECT 1 FROM capture_skips WHERE task=?1)
+    AND NOT EXISTS({SUBMISSIONS} AND m.task=?1)"""
 
 
 class TaskChat(TypedDict):
@@ -285,14 +297,71 @@ class TaskStore(CatalogStore):
                     "UPDATE tasks SET labels=? WHERE id=?", (json.dumps(updated), task)
                 )
 
-    def claim_submit_reminder(self, task: str) -> bool:
-        """Send one reminder on a later prompt after work without a submission."""
+    def skip_memory(self, task: str, reason: str) -> None:
+        """Save the reason for an explicit decision after validation."""
+        reason = reason.strip()
+        if not reason or len(reason) > 500:
+            raise ValueError("Give a reason with 1 to 500 characters.")
+        with self.db:
+            if not self.has_task(task):
+                raise ValueError("Unknown task.")
+            self.db.execute(
+                """INSERT INTO capture_skips(task,reason) VALUES(?,?)
+                ON CONFLICT(task) DO UPDATE SET reason=excluded.reason""",
+                (task, reason),
+            )
+
+    def capture_counts(self) -> dict[str, int]:
+        """Count agent decisions separately from proposals by the push judge."""
+        row = self.db.execute(
+            f"""WITH decisions AS (
+                SELECT s.task, k.task IS NOT NULL AS skipped,
+                    EXISTS({SUBMISSIONS} AND m.task=s.task) AS submitted,
+                    EXISTS(SELECT 1 FROM memories m JOIN push_candidates p ON p.memory=m.id
+                        WHERE m.task=s.task) AS extracted
+                FROM task_stops s LEFT JOIN capture_skips k USING(task)
+                WHERE s.worked=1)
+            SELECT count(*) FILTER (WHERE submitted) AS submitted,
+                count(*) FILTER (WHERE NOT submitted AND skipped) AS skipped,
+                count(*) FILTER (WHERE NOT submitted AND NOT skipped) AS missing,
+                count(*) FILTER (WHERE extracted) AS extracted FROM decisions"""
+        ).fetchone()
+        return dict(row)
+
+    def claim_submit_reminder(
+        self, task: str, *, after_validation: bool = False
+    ) -> bool:
+        """Send one reminder after a passing assessment or on a later prompt."""
+        milestone = None
+        if after_validation:
+            row = self.db.execute(
+                f"""SELECT id,status,code_snapshot FROM milestone_assessments
+                WHERE task=?1 AND NOT EXISTS(SELECT 1 FROM submit_reminders WHERE task=?1)
+                AND {PENDING_DECISION}
+                ORDER BY id DESC LIMIT 1""",
+                (task,),
+            ).fetchone()
+            if not row or row["status"] != "passed":
+                return False
+            snapshot = row["code_snapshot"]
+            current = (
+                f"tree:{self.read_worktree().tree}"
+                if snapshot.startswith("tree:")
+                else code_snapshot(self.root)
+            )
+            if snapshot != current:
+                return False
+            milestone = row["id"]
+
         with self.db:
             added = self.db.execute(
-                """INSERT OR IGNORE INTO submit_reminders(task)
-                SELECT task FROM task_stops WHERE task=? AND worked=1
-                AND NOT EXISTS (SELECT 1 FROM memories WHERE task=?)""",
-                (task, task),
+                f"""INSERT OR IGNORE INTO submit_reminders(task)
+                SELECT task FROM task_stops WHERE task=?1 AND worked=1
+                AND (?2 IS NULL OR ?2=(SELECT id FROM milestone_assessments
+                    WHERE task=?1 AND id=(SELECT max(id) FROM milestone_assessments WHERE task=?1)
+                    AND turn_revision=(SELECT coalesce(max(rowid),0) FROM host_turns WHERE task=?1)))
+                AND {PENDING_DECISION}""",
+                (task, milestone),
             )
             return added.rowcount == 1
 

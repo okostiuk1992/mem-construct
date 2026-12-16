@@ -20,7 +20,9 @@ class TaskLifecycleTests(ProjectFixture):
         items = self.s.task_list()
         self.s.db.set_trace_callback(None)
         self.assertLess(len(statements), 20)
-        self.assertEqual(self.s.task_item("old"), next(item for item in items if item["id"] == "old"))
+        self.assertEqual(
+            self.s.task_item("old"), next(item for item in items if item["id"] == "old")
+        )
 
     def test_records_name_the_latest_chat_of_their_task(self) -> None:
         self.s.start("chat", "Refunds")

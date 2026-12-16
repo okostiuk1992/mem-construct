@@ -5,6 +5,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from mem_construct.agents.application.capture_memory import propose_memory
 from mem_construct.agents.application.task_prompt import judge_prompt
 from mem_construct.agents.application.suggest_task_domains import task_domain_prompt
 from mem_construct.agents.infrastructure.domain_suggestions import (
@@ -18,7 +19,10 @@ from mem_construct.agents.infrastructure.summary import (
     start_summary_draft,
 )
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.application.store_summaries import SUMMARY_DRAFT_ATTEMPTS
+from mem_construct.memory.application.store_summaries import (
+    CAPTURE_WARNING,
+    SUMMARY_DRAFT_ATTEMPTS,
+)
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 SUMMARY_CONTEXT_MAX_CHARS = 8000
@@ -55,7 +59,7 @@ def repository_worktrees(store: Store) -> str:
 
 
 def prepare_summary(
-    store: Store, task: str, additional_context: str = ""
+    store: Store, task: str, additional_context: str = "", *, end: str = "HEAD"
 ) -> PreparedSummary:
     """Capture the summary revision and the domain prompt before generation runs.
 
@@ -75,7 +79,7 @@ def prepare_summary(
     if start and start != "unborn":
         try:
             commits = store.commits_since(
-                start, worktree_root=evidence["worktree_root"]
+                start, worktree_root=evidence["worktree_root"], end=end
             )
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             commits = f"Commit evidence is unavailable for this task worktree: {exc}"
@@ -106,12 +110,14 @@ def suggest_summary_domains(
     return suggest_domains(judge, prepared.domain_prompt, prepared.domain_catalog)
 
 
-def start_pushed_summary_draft(store: Store, project: str, task: str) -> float | None:
+def start_pushed_summary_draft(
+    store: Store, project: str, task: str, head: str | None
+) -> float | None:
     """Start a new run for the review of the turn that pushed."""
     review = store.pushed_review(task)
     if review is None:
         return None
-    run = store.claim_summary_draft(review, push_from=task)
+    run = store.claim_summary_draft(review, push_from=task, push_head=head)
     if run is None:
         return None
     try:
@@ -132,7 +138,10 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
         for attempt in range(SUMMARY_DRAFT_ATTEMPTS):
             if not store.summary_draft_running(task, run):
                 return
-            prepared = prepare_summary(store, task)
+            commits = store.push_range(task, run)
+            prepared = prepare_summary(
+                store, task, end=commits[1] if commits else "HEAD"
+            )
             proposal = run_summary_generation(judge, prepared.prompt)
             if not store.summary_draft_running(task, run):
                 return
@@ -144,6 +153,27 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         store.fail_summary_draft(task, run, str(exc))
         raise
+    candidate = None
+    warning = None
+    if (
+        commits
+        and commits[0] != commits[1]
+        and store.summary_draft_running(task, run)
+        and not store.summary_draft_stale(
+            task, prepared.base_revision, prepared.covered_turn
+        )
+    ):
+        try:
+            candidate = propose_memory(store, task, commits, judge, proposal)
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+            warning = CAPTURE_WARNING
     store.save_summary_draft(
-        task, run, proposal, prepared.base_revision, prepared.covered_turn, domains
+        task,
+        run,
+        proposal,
+        prepared.base_revision,
+        prepared.covered_turn,
+        domains,
+        candidate,
+        warning,
     )

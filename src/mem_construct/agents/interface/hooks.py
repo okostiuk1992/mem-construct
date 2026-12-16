@@ -15,7 +15,11 @@ from typing import TypedDict, TypeGuard
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
-from mem_construct.workspace.infrastructure.project import git_common_dir, store_exists
+from mem_construct.workspace.infrastructure.project import (
+    git,
+    git_common_dir,
+    store_exists,
+)
 from mem_construct.workspace.infrastructure.settings import (
     change_reviews_setting,
     apply_settings,
@@ -71,7 +75,10 @@ def memory_data(result: RecallResult) -> str:
 
 def note_guidance(result: RecallResult) -> str:
     if result.get("omitted_note_ids"):
-        return NOTE_GUIDANCE + " Use inspect for omitted_note_ids if you need that context."
+        return (
+            NOTE_GUIDANCE
+            + " Use inspect for omitted_note_ids if you need that context."
+        )
     if any(r.get("user_note") for r in result["records"]):
         return NOTE_GUIDANCE
     return ""
@@ -130,6 +137,7 @@ class HookRequest(TypedDict):
 
 
 class StopRequest(TypedDict):
+    active: bool
     cwd: str
     session_id: str
     turn_id: str | None
@@ -191,7 +199,7 @@ def parse_stop_request(value: object) -> StopRequest:
     turn_id = value.get("turn_id")
     if turn_id is not None and not nonblank(turn_id):
         raise ValueError("Supply a nonempty stop turn ID.")
-    return StopRequest(cwd=cwd, session_id=session_id, turn_id=turn_id)
+    return StopRequest(cwd=cwd, session_id=session_id, turn_id=turn_id, active=active)
 
 
 def tool_failed(response: object) -> bool:
@@ -346,6 +354,40 @@ def runs_git_push(command: str, cwd: str, project: str) -> bool:
     return False
 
 
+def confirmed_push_head(command: str, project: str) -> str | None:
+    """Require a simple current-branch push and a matching remote tracking ref."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return None
+    if len(words) < 2 or Path(words[0]).name != "git" or words[1] != "push":
+        return None
+    flags = ("-u", "--set-upstream", "-q", "--quiet", "--force-with-lease")
+    args = [arg for arg in words[2:] if arg not in flags]
+    if len(args) > 2 or any(arg.startswith("-") for arg in args):
+        return None
+    try:
+        branch = git(project, "symbolic-ref", "--short", "HEAD")
+        head = git(project, "rev-parse", "--verify", "HEAD")
+        ref = "@{push}"
+        if len(args) == 2:
+            remote, spec = args
+            source, _, destination = spec.partition(":")
+            if source not in ("HEAD", branch, "refs/heads/" + branch):
+                return None
+            name = destination.removeprefix("refs/heads/") or branch
+            ref = f"refs/remotes/{remote}/{name}"
+            git(project, "check-ref-format", ref)
+        elif (
+            args
+            and git(project, "config", "--get", f"branch.{branch}.remote") != args[0]
+        ):
+            return None
+        return head if git(project, "rev-parse", "--verify", ref) == head else None
+    except subprocess.CalledProcessError:
+        return None
+
+
 def push_hook(request: object, *, host: str = "codex") -> str | None:
     """Start a draft for the pushed task without waiting for Stop."""
     payload = parse_tool_request(request)
@@ -370,7 +412,8 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
                 )
             event = payload["event"]
             if store.record_summary_push(task, session=session, event=event):
-                if start_pushed_summary_draft(store, project, task) is not None:
+                head = confirmed_push_head(command, payload["cwd"])
+                if start_pushed_summary_draft(store, project, task, head) is not None:
                     lines.append(
                         "MemConstruct started a summary draft. Review it on the Tasks page."
                     )
@@ -416,6 +459,12 @@ def hook(request: object, *, host: str = "codex") -> str:
         store.record_review_turn(task, payload["session_id"], payload["turn_id"])
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
+    if remind:
+        text = (
+            "After validation of file changes, record a memory decision for this task. "
+            "Submit new reusable knowledge with evidence or call skip_memory with a specific reason. "
+            "If skip_memory is unavailable, use memc skip-memory TASK REASON. " + text
+        )
     if remind and store.claim_submit_reminder(task):
         text += "\n" + submit_reminder(task)
 
@@ -434,18 +483,18 @@ def hook(request: object, *, host: str = "codex") -> str:
     return text
 
 
-def stop_hook(request: object, *, host: str = "codex") -> None:
-    """Record task activity and changed domains without extending the turn."""
+def stop_hook(request: object, *, host: str = "codex") -> str | None:
+    """Request a decision after a passing assessment of changed files."""
     payload = parse_stop_request(request)
     session = payload["session_id"]
     task = hook_task(session)
     project = hook_project(host, payload["cwd"])
     if not store_exists(project):
-        return
+        return None
     apply_settings(project)
     store = Store(project, vectors=False)
     if not store.has_task(task):
-        return
+        return None
     content = store.read_worktree() if change_reviews_setting() else None
     worked = store.has_task_commits(task) or store.has_task_changes(
         task, session, content
@@ -455,6 +504,19 @@ def stop_hook(request: object, *, host: str = "codex") -> None:
         store.label_from_changes(task)
         if content is not None:
             store.claim_change_review(task, session, payload["turn_id"], content)
+        can_continue = host != "antigravity" and not payload["active"]
+        if (
+            can_continue
+            and submit_reminder_setting()
+            and store.claim_submit_reminder(task, after_validation=True)
+        ):
+            return (
+                f"Finish the memory decision for task {task}. "
+                "Submit a new reusable claim with evidence using mem_construct.submit. "
+                "If nothing qualifies, call mem_construct.skip_memory with a specific reason. "
+                "If the tool is unavailable, use memc skip-memory TASK REASON."
+            )
+    return None
 
 
 def is_stop_request(request: object) -> bool:
@@ -525,7 +587,9 @@ def answer_hook(request: object, *, host: str) -> dict[str, object] | None:
         # The agent shows systemMessage to the user, not to the model.
         return {"systemMessage": line} if line else None
     if is_stop_request(request):
-        stop_hook(request, host=host)
+        reason = stop_hook(request, host=host)
+        if reason:
+            return {"decision": "block", "reason": reason}
         return None
     extra = hook(request, host=host)
     if not extra:

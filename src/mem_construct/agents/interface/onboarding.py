@@ -36,13 +36,14 @@ def detect_agent(agent: str) -> bool:
 
 
 def explain_push_drafts() -> None:
-    print(
-        "Codex and Claude Code record task activity silently at the end of each turn."
-    )
+    print("Codex and Claude Code can request a memory decision after validation.")
     print(
         "By default, an agent push starts a summary draft without asking for confirmation."
     )
     print("The judge provider receives task evidence and transcript excerpts.")
+    print(
+        "For memory proposals, the provider also receives change counts, Python declaration names and recent claims."
+    )
     print("Set MEMORY_SUMMARY_ON_PUSH=off to disable automatic drafts.")
 
 

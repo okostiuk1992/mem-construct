@@ -229,9 +229,11 @@ The files that a task changed give its final label. The stop hook labels a task 
 
 ### Submit reminders
 
-The `Stop` hook records task activity and labels the task from changed files. It returns silently and never extends the turn.
-With `MEMORY_SUBMIT_REMINDER=on`, the next prompt can remind the agent to submit a rule that a test or command proved.
-The prompt hook sends this reminder once per task, after file changes or commits, if the task has no submission.
+The `Stop` hook records task activity and labels the task from changed files.
+With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit reusable knowledge or explain the skip after validation.
+Codex and Claude Code can request a missing decision after a passing milestone or on a later prompt.
+The [daily workflow](docs/usage.md#daily-work) explains skip reasons and project counts.
+Automatic push drafts can also propose a memory from validation results, change counts, Python declaration names and related claims.
 Each submission remains a candidate until you or a check verifies it.
 
 ### Task summaries and memory reviews
@@ -318,7 +320,7 @@ mem-construct report
 | `tasks` | Tasks, tasks and prompts from the hook, tasks without a domain, and tasks for each domain. `no_domain_with_issue_key` counts tasks without a domain whose first prompt names an issue key. `domains_from_recall` counts tasks that took their domains from an agent recall, with words or a tag. `by_scope_source` counts the tasks for each source of their domains. A task from an older store without a source counts as `none`. `issue_requests_sent` counts the tasks whose first query names an issue key and whose first prompt named no domain. `issue_requests_followed` counts those tasks that then made an agent search. `worked_with_issue_key` counts the tasks that changed or committed files and whose first query names an issue key. Dismissed tasks do not count. `worked_with_issue_key_no_domain` counts those tasks without a domain. `provisional_confirmed` and `provisional_replaced` count the provisional labels that the changed files confirmed or replaced, for each provisional source. A changed-files label confirms a provisional label when they share a domain family. `prompt_label_disagreed` counts the tasks whose changed files name no domain family of the first prompt. |
 | `retrieval` | Hook lookups, hook lookups that delivered a record, agent searches, tasks with more than one agent search, and active records that no lookup delivered. `hook_lookups_counted` counts hook lookups with a stored in-scope count. Lookups of an older store have no count. `hook_lookups_with_in_scope_records` counts the lookups that had an active record in scope. A lookup with domains has the records of their domain families in scope. A lookup without a domain has each active record in scope. `hook_misses` counts those lookups that delivered no record. |
 | `records` | Records for each status, accepted and rejected candidates, the acceptance rate, and active records with a stored check. `without_domain` counts the candidate and active records with the scope `unknown`. |
-| `reminders` | Submit reminders that the prompt hook sent, and the reminded tasks that then submitted a record. |
+| `reminders` | The prompt and stop hooks count reminders once per task. Only explicit submissions count as responses. |
 | `aliases` | Alias proposals for each status. |
 
 An accepted record has a proof. A rejected record is a candidate that you forgot, for example with `r` in `review`. The store keeps no time of each event, so the counts are totals. Save each report and compare it with the previous report.

@@ -63,6 +63,7 @@ class TaskListItem(TypedDict):
     dismissed: bool
     # The stop hook saw the task end turns, and it never changed or committed files.
     chat_only: bool
+    skip_reason: str | None
 
 
 RECENT_TASK_LIMIT = 5
@@ -251,7 +252,7 @@ class EvidenceStore(SummaryStore):
         items = []
         for row in self.db.execute(
             """SELECT t.id,t.labels,origin.started,coalesce(origin.agent,source.agent) AS agent,d.domains AS confirmed_domains,
-            d.catalog_version,
+            d.catalog_version, (SELECT reason FROM capture_skips WHERE task=t.id) AS skip_reason,
             dr.status AS review_status,dr.suggestions AS review_suggestions,
             dr.error AS review_error,dr.checked AS review_checked,
             dr.catalog_version AS review_catalog,
@@ -283,6 +284,7 @@ class EvidenceStore(SummaryStore):
             items.append(
                 TaskListItem(
                     started=row["started"],
+                    skip_reason=row["skip_reason"],
                     agent=row["agent"],
                     id=row["id"],
                     kind=labels["kind"],

@@ -1228,6 +1228,14 @@ async function projectDetails(project) {
   const active = records.filter(record => record.status === "active");
   return h("section", { class: "overview" },
     h("section", { "data-sessions": "", hidden: true }),
+    data.capture ? h("section", {},
+      smallTable("Memory decisions for tasks with file changes", [
+        ["Agent submitted", data.capture.submitted],
+        ["Agent skipped with a reason", data.capture.skipped],
+        ["No recorded decision", data.capture.missing],
+        ["Tasks with automatic candidates", data.capture.extracted],
+      ]),
+      h("p", { class: "muted" }, "Automatic candidates can appear in any group. Older tasks can lack a recorded decision.")) : null,
     data.changes ? h("a", { href: "#/" + project.digest + "/sharing" },
       counted(data.changes, "local change to share", "local changes to share")) : null,
     h("div", { class: "overview-grid" },
@@ -3698,7 +3706,9 @@ function domainSuggestionDialog(subject, item, reload, trigger) {
 function taskDetail(task, reload, taskMemories = producedMemories) {
   const review = taskMemories(task.id);
   const summary = h("section", { class: "task-overview", "aria-label": "Summary" },
-    summaryDraft(task, reload), taskSummary(task));
+    summaryDraft(task, reload),
+    task.skip_reason ? h("p", {}, h("strong", {}, "Reason for skipping memory submission"), " — ", task.skip_reason) : null,
+    taskSummary(task));
   const tabs = [
     { label: "Summary", section: summary },
     recalledMemories(task.id, task.delivered),
@@ -3992,7 +4002,7 @@ function selectAllDomains(choices) {
   return h("label", { class: "check-option" }, all, "Select all");
 }
 
-// A push can start a judge summary draft. It changes nothing until you apply it.
+// A push can start a draft. Only Apply changes the saved summary.
 function summaryDraft(task, reload, choices = draftChoices(task)) {
   const draft = task.summary_draft;
   if (!draft) { return null; }
@@ -4047,6 +4057,7 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
   return h("div", { class: "card inset current", id: `draft-${encodeURIComponent(task.id)}` },
     h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
     h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
+    draft.error ? h("p", { role: "alert" }, draft.error) : null,
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
     suggestions,
     h("div", { class: "actions" },

@@ -70,7 +70,7 @@ def pack(vector: list[float]) -> bytes:
 
 
 # Increment this generation when the cached migration steps change.
-MIGRATION_GENERATION = 2
+MIGRATION_GENERATION = 3
 
 
 class StoreConnection:

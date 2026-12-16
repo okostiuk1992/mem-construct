@@ -407,6 +407,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["overview"] and get:
             with self.server.open_store(digest, vectors=False) as store:
                 overview = {
+                    "capture": store.capture_counts(),
                     "activity": store.project_activity(),
                     "changes": sum(
                         entry["status"] != "unchanged" for entry in store.team_exports()

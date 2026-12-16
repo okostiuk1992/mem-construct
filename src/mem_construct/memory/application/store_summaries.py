@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import cast
 
 from mem_construct.classification.infrastructure.catalog_files import catalog_write_lock
+from mem_construct.memory.domain.records import SharedRecord, check_shared_record
+from mem_construct.memory.domain.sharing import privacy_findings
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
     DomainSuggestion,
@@ -31,9 +33,10 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.memory.application.store_reports import ReportStore
 
 
-# Each attempt can make two judge calls of up to 600 seconds each.
+# A push can request one more assessment after the summary and domains.
 SUMMARY_DRAFT_ATTEMPTS = 2
-SUMMARY_DRAFT_TIMEOUT_SECONDS = SUMMARY_DRAFT_ATTEMPTS * 1200 + 300
+CAPTURE_WARNING = "Automatic memory extraction failed. Review the evidence before submitting a memory."
+SUMMARY_DRAFT_TIMEOUT_SECONDS = SUMMARY_DRAFT_ATTEMPTS * 1200 + 900
 SUMMARY_DRAFT_STOPPED = (
     "The draft run stopped without a result. Push again or use Update summary."
 )
@@ -196,7 +199,10 @@ class SummaryStore(ReportStore):
         root = self._task_worktree(task)
         self._validate_worktree(root)
         review = self.db.execute(
-            "SELECT turn_revision,commit_hash FROM change_reviews WHERE task=?", (task,)
+            # Only separate legacy reviews assess a pinned turn. Live tasks assess current edits.
+            """SELECT turn_revision,commit_hash FROM change_reviews
+            WHERE task=? AND source_task IS NOT task""",
+            (task,),
         ).fetchone()
         if review:
             turn = review["turn_revision"]
@@ -235,7 +241,7 @@ class SummaryStore(ReportStore):
         )
 
     def claim_summary_draft(
-        self, task: str, *, push_from: str | None = None
+        self, task: str, *, push_from: str | None = None, push_head: str | None = None
     ) -> float | None:
         """Consume a push and replace any older run. Manual runs wait for active runs."""
         with self.db:
@@ -258,11 +264,44 @@ class SummaryStore(ReportStore):
             if previous and now <= previous["started"]:
                 now = math.nextafter(previous["started"], math.inf)
             self.db.execute(
-                """INSERT OR REPLACE INTO summary_drafts(task,status,started)
-                VALUES(?,'running',?)""",
-                (task, now),
+                """INSERT OR REPLACE INTO summary_drafts(task,status,started,push_head)
+                VALUES(?,'running',?,?)""",
+                (task, now, push_head if push_from else None),
             )
         return now
+
+    def push_range(self, task: str, run: float) -> tuple[str, str] | None:
+        row = self.db.execute(
+            """SELECT h.head,d.push_head FROM summary_drafts d
+            JOIN task_heads h USING(task) WHERE d.task=? AND d.started=?
+            AND d.status='running' AND d.push_head IS NOT NULL""",
+            (task, run),
+        ).fetchone()
+        return (row[0], row[1]) if row else None
+
+    def _save_push_candidate(
+        self, task: str, head: str, candidate: SharedRecord
+    ) -> None:
+        check_shared_record(candidate)
+        if privacy_findings(candidate):
+            raise ValueError("The proposed memory contains private information.")
+
+        def normalized(text: str) -> str:
+            return " ".join(text.casefold().split()).rstrip(".")
+
+        claim = normalized(candidate["text"])
+        if any(
+            normalized(row[0]) == claim
+            for row in self.db.execute("SELECT text FROM memories")
+        ):
+            return
+        if candidate["scopes"] == ["unknown"]:
+            candidate = {
+                **candidate,
+                "scopes": self._claim_domains(candidate["text"], candidate["example"]),
+            }
+        memory = self._insert_shared_candidate(candidate, head, task)
+        self.db.execute("INSERT INTO push_candidates(memory) VALUES(?)", (memory,))
 
     def summary_draft_running(self, task: str, run: float) -> bool:
         return (
@@ -281,17 +320,20 @@ class SummaryStore(ReportStore):
         base_revision: int,
         covered_turn: str | None,
         domain_suggestions: list[DomainSuggestion],
+        candidate: SharedRecord | None = None,
+        capture_error: str | None = None,
     ) -> None:
         """Keep the result of a run until the user applies or discards it.
 
         A later run replaces the row, so the result of an older run is dropped.
         """
         with self.db:
-            self.db.execute(
-                """UPDATE summary_drafts SET status='ready',proposal=?,base_revision=?,
+            saved = self.db.execute(
+                """UPDATE summary_drafts SET status='ready',error=?,proposal=?,base_revision=?,
                 covered_turn=?,domain_suggestions=?
-                WHERE task=? AND started=? AND status='running'""",
+                WHERE task=? AND started=? AND status='running' RETURNING push_head""",
                 (
+                    capture_error,
                     json.dumps(proposal, ensure_ascii=False),
                     base_revision,
                     covered_turn,
@@ -299,7 +341,25 @@ class SummaryStore(ReportStore):
                     task,
                     run,
                 ),
-            )
+            ).fetchone()
+            if (
+                candidate
+                and saved
+                and saved[0]
+                and not self.summary_draft_stale(task, base_revision, covered_turn)
+            ):
+                self.db.execute("SAVEPOINT candidate")
+                try:
+                    self._save_push_candidate(task, saved[0], candidate)
+                except (ValueError, sqlite3.Error):
+                    if not self.db.in_transaction:
+                        raise
+                    self.db.execute("ROLLBACK TO candidate")
+                    self.db.execute(
+                        "UPDATE summary_drafts SET error=? WHERE task=?",
+                        (CAPTURE_WARNING, task),
+                    )
+                self.db.execute("RELEASE candidate")
 
     def fail_summary_draft(self, task: str, run: float, error: str) -> None:
         with self.db:

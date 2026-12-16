@@ -136,6 +136,48 @@ class TaskToolTests(ProjectFixture):
         self.assertEqual(summary["goal"], SUMMARY["goal"])
         self.assertEqual(self.s.one("SELECT count(*) AS n FROM memories")["n"], 0)
 
+    def test_invalid_skip_reports_a_cli_error(self) -> None:
+        for task, reason in (
+            ("new", " "),
+            ("new", "x" * 501),
+            ("absent", "No changes."),
+        ):
+            run = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mem_construct.cli",
+                    "--project",
+                    str(self.root),
+                    "skip-memory",
+                    task,
+                    reason,
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(run.returncode, 0)
+            self.assertTrue(run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+
+    def test_skip_requires_a_reason_and_does_not_create_memory(self):
+        replies = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [
+                ("skip_memory", {"task": "new", "reason": " "}),
+                ("skip_memory", {"task": "new", "reason": "Existing rule."}),
+            ],
+        )
+        self.assertEqual([error for error, _ in replies], [True, False])
+        self.s.record_stop("new", True)
+        self.assertEqual(self.s.capture_counts()["skipped"], 1)
+        self.cli("skip-memory", "new", "Only formatting changed.")
+        self.assertEqual(
+            self.s.task_list("new")[0]["skip_reason"], "Only formatting changed."
+        )
+        self.assertFalse(self.s.record_summaries())
+
     def test_cli_summary_and_milestone(self):
         summary = json.loads(
             self.cli(
@@ -191,7 +233,9 @@ class JudgeContextBudgetTests(ProjectFixture):
             "mem_construct.agents.application.task_prompt.transcript_excerpt",
             return_value="BEGIN" + "x" * 200_000 + "END",
         ):
-            prompt = judge_prompt(evidence, "commit" * 10_000, instructions="Summarize.")
+            prompt = judge_prompt(
+                evidence, "commit" * 10_000, instructions="Summarize."
+            )
         self.assertLessEqual(len(prompt), JUDGE_PROMPT_MAX_CHARS)
         summary = json.loads(
             prompt.split("Current task summary (agent-reported):\n")[1].split("\n\n")[0]

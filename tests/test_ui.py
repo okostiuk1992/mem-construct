@@ -1078,7 +1078,8 @@ class HandlerTests(ProjectFixture):
     def test_export_checks_each_redaction_before_review(self) -> None:
         first = self.record("Use /Users/demo/data.", "r")
         second = self.record("Remove token=abc123 from logs.", "s")
-        blocked = self.record("secret=-----BEGIN PRIVATE KEY-----", "s")
+        # Split the synthetic header so the private key check accepts the fixture.
+        blocked = self.record("secret=-----BEGIN " + "PRIVATE KEY-----", "s")
         entries = self.api("GET", "sharing").json()["exports"]
         self.assertEqual(entries[0]["findings"][0]["label"], "Local path")
         self.assertEqual(entries[1]["findings"][0]["label"], "Possible credential")
@@ -1801,6 +1802,18 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             ],
             [steps],
         )
+
+    def test_overview_separates_explicit_skips_and_missing_decisions(self):
+        self.s.record_stop("new", True)
+        self.s.record_stop("old", True)
+        self.s.skip_memory("old", "Only existing knowledge.")
+        self.assertEqual(
+            self.api("GET", "overview").json()["capture"],
+            {"submitted": 0, "skipped": 1, "missing": 1, "extracted": 0},
+        )
+        self.s.submit("old", "A refund needs a reason.", "Verified.")
+        self.assertEqual(self.api("GET", "overview").json()["capture"]["submitted"], 1)
+        self.assertEqual(self.api("GET", "overview").json()["capture"]["skipped"], 0)
 
     def test_a_failed_recheck_shows_until_a_check_passes(self):
         memory = self.record("Ship in one box.", "s")

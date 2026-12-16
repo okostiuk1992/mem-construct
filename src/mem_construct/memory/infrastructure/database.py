@@ -77,6 +77,10 @@ CREATE TABLE IF NOT EXISTS proposed_checks(memory INTEGER PRIMARY KEY REFERENCES
  command TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS alias_proposals(id INTEGER PRIMARY KEY, task TEXT REFERENCES tasks(id),
  domain TEXT NOT NULL, alias TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', UNIQUE(domain,alias));
+CREATE TABLE IF NOT EXISTS capture_skips(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500));
+CREATE TABLE IF NOT EXISTS push_candidates(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS confirmed_submissions(memory INTEGER PRIMARY KEY REFERENCES push_candidates(memory) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS submit_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS summary_reminders(task TEXT PRIMARY KEY REFERENCES tasks(id));
 CREATE TABLE IF NOT EXISTS dismissed_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id));
@@ -111,7 +115,7 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
  UNIQUE(task,title,evidence,status,summary_revision,code_snapshot,turn_revision));
 CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
- base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT);
+ base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT, push_head TEXT);
 CREATE TABLE IF NOT EXISTS summary_push_events(task TEXT REFERENCES tasks(id),
  session TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(task,session,event));
 CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id),
@@ -328,6 +332,8 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
         columns = {row[1] for row in db.execute("PRAGMA table_info(summary_drafts)")}
         if "domain_suggestions" not in columns:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
+        if "push_head" not in columns:
+            db.execute("ALTER TABLE summary_drafts ADD COLUMN push_head TEXT")
 
 
 def migrate_judge_reasons(db: sqlite3.Connection) -> None:

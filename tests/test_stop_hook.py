@@ -7,6 +7,7 @@ import stat
 import sys
 import time
 from contextlib import closing
+from unittest.mock import patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -15,6 +16,7 @@ from test_judge import FAKE_CODEX
 from test_repository_install import RepositoryFixture, git, mcp_calls
 from test_task_tools import SUMMARY
 
+from mem_construct.agents.interface.hooks import confirmed_push_head, push_hook
 from mem_construct.agents.infrastructure.install_common import (
     HOOK_MARKER,
     PUSH_MARKER,
@@ -80,6 +82,81 @@ class StopHookFixture(RepositoryFixture):
 
 
 class StopHookTests(StopHookFixture):
+    def test_stop_ignores_validation_before_an_edit(self) -> None:
+        self.prompt()
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            store.record_milestone("s1", "Baseline", "Tests passed.", "passed")
+            self.change()
+            self.assertEqual(self.stop().stdout, "")
+            store.record_milestone("s1", "Validation", "Tests passed.", "passed")
+            self.assertEqual(json.loads(self.stop().stdout)["decision"], "block")
+
+    def test_validation_covers_the_current_turn_after_a_review(self) -> None:
+        env = {**self.on, "MEMORY_TASK_SUMMARIES": "on"}
+        self.prompt(env=env)
+        self.change()
+        self.commit()
+        self.assertEqual(self.stop(env=env).stdout, "")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            store.record_milestone("s1", "First", "Tests passed.", "passed")
+            store.record_host_turn("s1", "s1", "next", None)
+            self.assertEqual(self.stop(env=env, turn_id="next").stdout, "")
+            (self.main / "billing.py").write_text("ROUND = 3\n")
+            store.record_milestone("s1", "Second", "Tests passed.", "passed")
+            self.assertEqual(
+                json.loads(self.stop(env=env, turn_id="next").stdout)["decision"],
+                "block",
+            )
+
+    def test_claude_push_uses_the_linked_worktree_head(self) -> None:
+        self.prompt()
+        remote = str(self.base / "origin.git")
+        git("init", "--bare", "-q", remote)
+        git("-C", str(self.main), "remote", "add", "origin", remote)
+        for root in (self.main, self.linked):
+            git("-C", str(root), "commit", "--allow-empty", "-qm", root.name)
+            git("-C", str(root), "push", "-q", "-u", "origin", "HEAD")
+        event = dict(
+            cwd=str(self.linked),
+            session_id="s1",
+            tool_name="Bash",
+            tool_input={"command": "git push origin HEAD"},
+        )
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    **self.on,
+                    "CLAUDE_PROJECT_DIR": str(self.main),
+                    "MEMORY_SUMMARY_ON_PUSH": "on",
+                },
+            ),
+            patch(
+                "mem_construct.agents.application.summarize_task.start_summary_draft"
+            ) as start,
+            closing(Store(self.linked, self.base / "state", vectors=False)) as store,
+        ):
+            push_hook(event, host="claude")
+            self.assertEqual(
+                store.push_range("s1", start.call_args.args[2])[1], store.head()
+            )
+
+    def test_extraction_requires_a_matching_pushed_branch(self):
+        project = str(self.main)
+        remote = str(self.base / "remote.git")
+        git("init", "--bare", "-q", remote)
+        git("-C", project, "remote", "add", "origin", remote)
+        git("-C", project, "push", "-q", "-u", "origin", "HEAD")
+        head = confirmed_push_head("git push origin HEAD", project)
+        self.assertIsNotNone(head)
+        self.assertEqual(confirmed_push_head("git push", project), head)
+        self.assertIsNone(confirmed_push_head("git push origin linked", project))
+        self.assertIsNone(
+            confirmed_push_head("git push origin --delete linked", project)
+        )
+        git("-C", project, "commit", "-q", "--allow-empty", "-m", "Unpublished")
+        self.assertIsNone(confirmed_push_head("git push origin HEAD", project))
+
     def test_stop_is_silent_and_a_later_prompt_can_remind_once(self):
         self.assertNotIn("mem-construct submit tool", self.prompt())
         self.change()
@@ -88,6 +165,21 @@ class StopHookTests(StopHookFixture):
             self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
         self.assertIn("mem-construct submit tool", self.prompt(turn="next"))
         self.assertNotIn("mem-construct submit tool", self.prompt(turn="later"))
+
+    def test_passed_validation_requests_one_decision_without_a_stop_loop(self):
+        self.assertIn("skip_memory", self.prompt())
+        self.change()
+        store = Store(self.main, self.base / "state", vectors=False)
+        self.addCleanup(store.db.close)
+        store.record_milestone("s1", "Validation", "Tests passed.", "passed")
+        reply = json.loads(self.stop().stdout)
+        self.assertEqual(reply["decision"], "block")
+        self.assertIn("skip_memory", reply["reason"])
+        self.assertEqual(self.stop(active=True).stdout, "")
+        self.assertEqual(self.stop().stdout, "")
+        store.skip_memory("s1", "The tests cover an existing rule.")
+        self.assertEqual(self.stop().stdout, "")
+        self.assertNotIn("mem-construct submit tool", self.prompt(turn="next"))
 
     def test_no_reminder_without_changes_or_after_a_submission(self):
         self.prompt()

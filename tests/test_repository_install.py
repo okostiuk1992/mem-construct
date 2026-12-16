@@ -985,7 +985,9 @@ class RepositoryInstallTests(RepositoryFixture):
 
     def test_catalog_draft_includes_flat_modules(self):
         self.track({"sessions.py": "", "src/alerts.py": "", "setup.py": ""})
-        self.assertEqual({d["id"] for d in self.draft()["domains"]}, {"sessions", "alerts"})
+        self.assertEqual(
+            {d["id"] for d in self.draft()["domains"]}, {"sessions", "alerts"}
+        )
 
     def test_catalog_draft(self):
         for name in (
@@ -1638,6 +1640,7 @@ class AliasProposalTests(RepositoryFixture):
                 "inspect",
                 "update_task_summary",
                 "get_task_summary",
+                "skip_memory",
                 "record_milestone",
                 "memory_health",
                 "analyze_domains",
@@ -2313,7 +2316,12 @@ class ApplySettingsTests(unittest.TestCase):
                     os.environ.pop(old, None)
                     os.environ.pop(new, None)
                     os.environ.update(env)
-                    atomic(path, json.dumps({"version": 1, "profile": "default", "settings": file}))
+                    atomic(
+                        path,
+                        json.dumps(
+                            {"version": 1, "profile": "default", "settings": file}
+                        ),
+                    )
                     apply_settings(root, state)
                     self.assertEqual(change_reviews_setting(), expected)
 

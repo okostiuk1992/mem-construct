@@ -32,11 +32,15 @@ class CompanionTests(ProjectFixture):
                 self.link.exchange(dict(self.request, project_version=version))
 
     def test_current_project_format_omits_verdict_data(self) -> None:
-        project = self.link.exchange(dict(self.request, project_version=3))["projects"][self.digest]
+        project = self.link.exchange(dict(self.request, project_version=3))["projects"][
+            self.digest
+        ]
         self.assertNotIn("verdicts", project)
         self.assertNotIn("pass_rate", project["usage"][0])
         for stats in (project["usage"][0]["stats"], project["indicators"]["codex:sid"]):
-            self.assertEqual(set(stats), {"created", "delivered", "verified", "candidates"})
+            self.assertEqual(
+                set(stats), {"created", "delivered", "verified", "candidates"}
+            )
 
     def test_isolation(self) -> None:
         self.link.exchange(

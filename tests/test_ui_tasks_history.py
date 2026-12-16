@@ -68,6 +68,18 @@ context.skip();
 assert.equal(context.location.hash,"#/overview");
 """)
 
+    def test_project_overview_distinguishes_skips_from_missing_decisions(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`projectApi=async path=>path==="overview"
+  ? {changes:0,activity:[],capture:{submitted:3,skipped:2,missing:4,extracted:1}} : [];`,context);
+const page=await context.projectDetails({digest:"example"});
+const rows=nodes(page).filter(n=>n.tag==="tr");
+const count=label=>rows.find(row=>text(row.children[0]).trim()===label).children[1].children[0];
+assert.equal(count("Agent skipped with a reason"),2);
+assert.equal(count("No recorded decision"),4);
+assert.equal(count("Tasks with automatic candidates"),1);
+""")
+
     def test_one_overview_respects_project_scope_and_filters(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`

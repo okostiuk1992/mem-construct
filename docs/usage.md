@@ -62,8 +62,14 @@ Only active records go into recall. A forgotten record keeps its audit history. 
 
 1. Give the agent a task in the usual way. You do not need to start memory yourself. The prompt hook does it.
 2. To set the scope yourself, add a label to the prompt, for example `@domain(refunds)`.
-3. With `MEMORY_SUBMIT_REMINDER=on`, the next prompt can remind the agent once per task to submit what a test proved.
+3. With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit new knowledge or explain the skip after validation.
 4. Review the candidates when the reminder line tells you to.
+
+The agent can call `skip_memory` or run `memc skip-memory TASK "The tests cover an existing rule."`
+Use a specific reason of up to 500 characters. Exclude sensitive data.
+The task summary shows the reason. A later submission takes precedence in the counts.
+Project **Overview** separates submissions, deliberate skips and missing decisions for tasks with file changes.
+The automatic candidate count can overlap any group. Older tasks can lack a decision.
 
 The reminder line comes after `git pull` or a branch change, and before `git push`:
 
@@ -531,7 +537,10 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 ```
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
-The stop hook silently records task activity. With `MEMORY_TASK_SUMMARIES=on`, it also tracks committed changes for review.
+The stop hook records task activity.
+Codex or Claude Code can request a missing decision once per task.
+The latest milestone must have passed for the current turn and code snapshot.
+Otherwise, the next prompt can include the reminder. With `MEMORY_TASK_SUMMARIES=on`, it also tracks committed changes for review.
 A commit alone starts no draft. The Tasks page shows the latest summary and the milestone assessments.
 
 Use **Edit domains** on a task to select project domains.
@@ -576,7 +585,15 @@ The complete summary must fit within 24,000 serialized characters. The covered t
 When Codex or Claude Code runs `git push`, the push hook starts a background draft immediately for the latest review.
 The hook skips dry runs and failures that the agent reports. It ignores repeated notifications with the same tool use ID.
 The judge agent receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
-It receives no additional context. A session without a task starts no draft.
+A session without a task starts no draft.
+The judge can propose one memory when a simple current-branch push matches the remote tracking reference and the draft includes validation results.
+It receives the draft summary, change counts, changed Python declaration names and recent claims from the task or matching domains.
+An unknown domain does not match claims from other tasks.
+MemConstruct checks for duplicate claims before saving a candidate. Only verified memories enter recall.
+A matching submission counts as an agent decision. The candidate still needs verification.
+If the kind, evidence, example or explicit domains differ, MemConstruct rejects the conflicting submission.
+The candidate stays in the review queue even if you discard the summary.
+An extraction failure shows a warning on the draft. You can still apply the summary.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It does not change the saved summary.
 A new push replaces an earlier run for the same review. The store ignores late results from older runs.
@@ -587,7 +604,7 @@ The same run asks the judge for the catalog domains of the task, as **Suggest wi
 The draft lists the suggested domains and their reasons. Select the domains that apply to the task. Use **Select all** to select all suggestions.
 **Apply draft** replaces the task domains with your selection. If you select none, it keeps the current domains.
 **Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
-If one of the two judge calls fails, the draft fails.
+If the summary or domain request fails, the draft fails.
 If the summary or the covered turn changes after generation, the app marks the draft as stale and blocks application.
 Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.

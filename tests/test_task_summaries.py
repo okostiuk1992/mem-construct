@@ -279,7 +279,10 @@ class TaskSummaryTests(ProjectFixture):
         self.assertEqual(self.s.task_milestones("old"), [first, second])
         self.assertEqual(self.s.task_milestones("new"), [])
         self.assertEqual(
-            self.s.db.execute("SELECT count(*) FROM sqlite_master WHERE name='policy'").fetchone()[0], 0
+            self.s.db.execute(
+                "SELECT count(*) FROM sqlite_master WHERE name='policy'"
+            ).fetchone()[0],
+            0,
         )
         with self.assertRaises(ValueError):
             self.s.record_milestone("old", "UI", "Evidence.", "unknown")
@@ -361,8 +364,10 @@ class TaskSummaryTests(ProjectFixture):
             pass
         self.s.db.execute("UPDATE schema_checks SET id=0")
         self.s.db.commit()
-        with patch("mem_construct.memory.application.store_connection.remove_task_verdicts",
-                   wraps=remove_task_verdicts) as migrate:
+        with patch(
+            "mem_construct.memory.application.store_connection.remove_task_verdicts",
+            wraps=remove_task_verdicts,
+        ) as migrate:
             with closing(Store(self.root, vectors=False)):
                 migrate.assert_called_once()
 
@@ -379,14 +384,20 @@ class TaskSummaryTests(ProjectFixture):
         items = self.s.task_list()
         self.s.db.set_trace_callback(None)
         self.assertLess(len(statements), 12)
-        stale = {item["id"] for item in items if item["summary_draft"] and item["summary_draft"]["stale"]}
+        stale = {
+            item["id"]
+            for item in items
+            if item["summary_draft"] and item["summary_draft"]["stale"]
+        }
         self.assertEqual(stale, {"draft-1", "draft-2"})
 
     def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
         with closing(Store(self.root, vectors=False)):
             pass
-        with patch("mem_construct.memory.application.store_connection.remove_task_verdicts",
-                   wraps=remove_task_verdicts) as migrate:
+        with patch(
+            "mem_construct.memory.application.store_connection.remove_task_verdicts",
+            wraps=remove_task_verdicts,
+        ) as migrate:
             with closing(Store(self.root, vectors=False)):
                 migrate.assert_not_called()
             self.s.db.execute("CREATE TABLE outcomes(task TEXT)")

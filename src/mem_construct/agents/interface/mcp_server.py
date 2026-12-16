@@ -136,6 +136,13 @@ def serve(project: str) -> None:
         return compact_json(Store(project).task_summary(task))
 
     @server.tool(structured_output=False)
+    def skip_memory(task: str, reason: str) -> str:
+        """After validation, explain why the task proved no new reusable knowledge. Exclude sensitive data."""
+        with closing(Store(project, vectors=False)) as store:
+            store.skip_memory(task, reason)
+        return compact_json({"task": task, "skipped": True})
+
+    @server.tool(structured_output=False)
     def record_milestone(task: str, title: str, evidence: str, status: str) -> str:
         """Record one milestone as passed, partial, or blocked. Give concrete evidence. Milestones describe intermediate progress."""
         return compact_json(

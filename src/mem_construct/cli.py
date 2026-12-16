@@ -418,6 +418,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     push.add_argument("--redact", action="store_true")
 
+    p = sub.add_parser("skip-memory", help="Record why a task needs no new memory.")
+    p.add_argument("task")
+    p.add_argument("reason")
+
     p = sub.add_parser("submit")
     for name in ("task", "text", "evidence"):
         p.add_argument(name)
@@ -857,22 +861,33 @@ def source_line_values(pairs: list[list[str]] | None) -> list[dict[str, str]]:
     return [{"path": path, "line": line} for path, line in pairs or []]
 
 
+def run_skip_memory(c: StoreCommand) -> object:
+    try:
+        c.store.skip_memory(c.args.task, c.args.reason)
+    except ValueError as exc:
+        c.parser.error(str(exc))
+    return {"task": c.args.task, "skipped": True}
+
+
 def run_submit(c: StoreCommand) -> object:
     a = c.args
-    check = shlex.split(a.check_command) if a.check_command else None
-    return c.store.submit(
-        a.task,
-        a.text,
-        a.evidence,
-        a.scope,
-        a.kind,
-        a.example,
-        check,
-        applies_when=a.applies_when,
-        exceptions=a.exceptions,
-        rationale=a.rationale,
-        source_lines=source_line_values(a.line),
-    )
+    try:
+        check = shlex.split(a.check_command) if a.check_command else None
+        return c.store.submit(
+            a.task,
+            a.text,
+            a.evidence,
+            a.scope,
+            a.kind,
+            a.example,
+            check,
+            applies_when=a.applies_when,
+            exceptions=a.exceptions,
+            rationale=a.rationale,
+            source_lines=source_line_values(a.line),
+        )
+    except ValueError as exc:
+        c.parser.error(str(exc))
 
 
 def run_source_lines(c: StoreCommand) -> object:
@@ -1235,6 +1250,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "export-jsonl": run_export_jsonl,
     "sync": run_sync,
     "import-jsonl": run_import_jsonl,
+    "skip-memory": run_skip_memory,
     "submit": run_submit,
     "source-lines": run_source_lines,
     "recall": run_recall,
@@ -1276,7 +1292,7 @@ def open_store_command(
             parser.exit(
                 1, "mem-construct domain-health: This project has no memory store.\n"
             )
-        store = Store(a.project, vectors=a.op != "domain-health")
+        store = Store(a.project, vectors=a.op not in ("domain-health", "skip-memory"))
     except ValueError as exc:
         # A bad catalog or setting stops the store. Name it instead of a traceback.
         if a.op == "doctor":

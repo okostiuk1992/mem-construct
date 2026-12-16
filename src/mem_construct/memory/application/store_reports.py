@@ -15,6 +15,7 @@ from mem_construct.memory.domain.records import (
     STATUSES,
 )
 from mem_construct.memory.application.store_sharing import SharingStore
+from mem_construct.memory.application.store_tasks import SUBMISSIONS
 
 
 # The trace command prints these tables.
@@ -75,8 +76,12 @@ class ReportStore(SharingStore):
             for table in TRACE_TABLES
         }
         trace["policy"] = []
-        if self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy'").fetchone():
-            trace["policy"] = [dict(row) for row in self.db.execute("SELECT * FROM policy")]
+        if self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy'"
+        ).fetchone():
+            trace["policy"] = [
+                dict(row) for row in self.db.execute("SELECT * FROM policy")
+            ]
         return trace
 
     def report(self) -> dict[str, dict[str, object]]:
@@ -253,11 +258,9 @@ class ReportStore(SharingStore):
             },
             "reminders": {
                 "sent": count("SELECT count(*) FROM submit_reminders"),
-                # The hook sends a reminder only to a task without a record, so each
-                # record of such a task came after its reminder.
                 "with_submission": count(
-                    """SELECT count(*) FROM submit_reminders r
-                    WHERE EXISTS(SELECT 1 FROM memories m WHERE m.task=r.task)"""
+                    f"""SELECT count(*) FROM submit_reminders r
+                    WHERE EXISTS({SUBMISSIONS} AND m.task=r.task)"""
                 ),
             },
             "aliases": {

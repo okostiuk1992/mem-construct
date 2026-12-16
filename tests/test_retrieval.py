@@ -488,6 +488,7 @@ class IntegrationTests(ProjectFixture):
                         "inspect",
                         "update_task_summary",
                         "get_task_summary",
+                        "skip_memory",
                         "record_milestone",
                         "memory_health",
                         "analyze_domains",

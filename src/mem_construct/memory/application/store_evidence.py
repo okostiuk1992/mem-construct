@@ -16,7 +16,7 @@ from mem_construct.memory.domain.tasks import (
 )
 from mem_construct.memory.infrastructure.database import DISMISSED_TASKS
 from mem_construct.memory.application.store_source_lines import removed_source
-from mem_construct.memory.application.store_tasks import query_preview
+from mem_construct.memory.application.store_tasks import query_preview, query_title
 from mem_construct.memory.application.store_records import (
     PRODUCED_MEMORY_PREVIEW,
     _record_snapshot,
@@ -52,6 +52,8 @@ class TaskListItem(TypedDict):
     domain_review: DomainReview | None
     original_lookup_domains: list[str] | None
     first_query: str | None
+    query_title: str | None
+    query_shortened: bool
     lookups: int
     delivered: list[int]
     summary: TaskSummary | None
@@ -82,14 +84,28 @@ class OverviewReview(TypedDict):
     source_removed: bool
 
 
+FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
+             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
+             ORDER BY seq LIMIT 1)"""
+
+
 class EvidenceStore(SummaryStore):
+    def first_task_query(self, task: str) -> str | None:
+        """Read the original query for the task or its source turn."""
+        row = self.db.execute(
+            f"""SELECT {FIRST_TASK_QUERY} FROM tasks t
+            LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
+            LEFT JOIN host_turns h ON h.rowid=r.turn_revision AND h.task=r.source_task
+            WHERE t.id=?""",
+            (task,),
+        ).fetchone()
+        return row[0] if row else None
+
     def overview_tasks(self) -> list[OverviewTask]:
         """Read only the titles and dates needed for the workspace overview."""
         rows = self.db.execute(
             f"""SELECT t.id, o.started, json_extract(s.content,'$.title') AS title,
-            (SELECT json_extract(result,'$.query') FROM events
-             WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
-             ORDER BY seq LIMIT 1) AS prompt
+            {FIRST_TASK_QUERY} AS prompt
             FROM tasks t LEFT JOIN task_origin o ON o.task=t.id
             LEFT JOIN task_summaries s ON s.task=t.id
             LEFT JOIN change_reviews r ON r.task=t.id AND r.source_task!=t.id
@@ -102,7 +118,7 @@ class EvidenceStore(SummaryStore):
             OverviewTask(
                 id=row["id"],
                 started=row["started"],
-                title=row["title"] or query_preview(row["prompt"] or "") or row["id"],
+                title=row["title"] or query_title(row["prompt"] or "") or row["id"],
             )
             for row in rows
         ]
@@ -252,7 +268,8 @@ class EvidenceStore(SummaryStore):
             first_lookup = (
                 json.loads(row["first_lookup"]) if row["first_lookup"] else {}
             )
-            first_query = first_lookup.get("query")
+            first_query = first_lookup.get("query") or ""
+            preview = query_preview(first_query)
             items.append(
                 TaskListItem(
                     started=row["started"],
@@ -275,7 +292,9 @@ class EvidenceStore(SummaryStore):
                     if row["review_catalog"] == current_catalog
                     else None,
                     original_lookup_domains=first_lookup.get("scopes"),
-                    first_query=query_preview(first_query) if first_query else None,
+                    first_query=preview or None,
+                    query_title=query_title(first_query) or None,
+                    query_shortened=preview != first_query,
                     lookups=row["lookups"],
                     delivered=sorted(delivered.get(row["id"], ())),
                     summary=summaries.get(row["id"]),

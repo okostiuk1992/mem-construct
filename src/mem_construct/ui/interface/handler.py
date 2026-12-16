@@ -420,11 +420,18 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["tasks"] and get:
             return self.send_json(HTTPStatus.OK, self.tasks(digest, query))
-        if parts in (["tasks", "produced"], ["tasks", "commits"]) and get:
+        if (
+            get
+            and len(parts) == 2
+            and parts[0] == "tasks"
+            and parts[1] in ("produced", "commits", "query")
+        ):
             task = text_value(query, "task", SEARCH_MAX_CHARS)
             if task is None:
                 raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a task ID.")
             with self.server.open_store(digest, vectors=False) as store:
+                if parts[1] == "query":
+                    return self.send_json(HTTPStatus.OK, store.first_task_query(task))
                 items = (
                     store.review_commits(task)
                     if parts[1] == "commits"

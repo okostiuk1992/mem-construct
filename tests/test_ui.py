@@ -2179,6 +2179,37 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                     self.api("GET", f"records/{memory}/review").status, 404
                 )
 
+    def test_task_title_uses_the_request_after_a_long_attachment_list(self) -> None:
+        prompt = (
+            "# Files mentioned by the user:\n"
+            + "file.png\n" * 50
+            + "## My request:\nfix&#x20; # Show A &amp; B **Description:** Details"
+        )
+        self.s.recall("new", prompt)
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual(task["query_title"], "Show A & B")
+        self.assertTrue(task["query_shortened"])
+        self.assertEqual(task["first_query"], prompt[:300])
+        self.assertEqual(self.api("GET", "tasks/query?task=new").json(), prompt)
+        self.assertEqual(self.api("GET", "tasks/query").status, 400)
+        self.assertEqual(self.s.task_title("new"), "Show A & B")
+
+    def test_task_query_uses_only_the_reviewed_turn(self) -> None:
+        self.s.recall("old", "Unrelated first request", "first")
+        self.s.recall("old", "fix&#x20;\n# **Refund export**", "reviewed")
+        self.s.record_host_turn("old", "source", "reviewed", None)
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO change_reviews SELECT 'new','old','tree',rowid,NULL "
+                "FROM host_turns WHERE task='old' AND turn='reviewed'"
+            )
+        task = next(t for t in self.api("GET", "tasks").json() if t["id"] == "new")
+        self.assertEqual(task["query_title"], "Refund export")
+        self.assertEqual(
+            self.api("GET", "tasks/query?task=new").json(),
+            "fix&#x20;\n# **Refund export**",
+        )
+
     def test_task_list_hides_pasted_content_tags(self):
         self.s.recall(
             "new", '<pasted_content id="c303">Fix the refund\nexport.</pasted_content>'

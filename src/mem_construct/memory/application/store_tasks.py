@@ -1,6 +1,7 @@
 """Start, label, dismiss, and delete tasks, and record their host turns and reminders."""
 
 import hashlib
+import html
 import json
 import re
 import sqlite3
@@ -109,6 +110,25 @@ def query_preview(query: str) -> str:
     return PASTED_CONTENT_TAG.sub("", query).strip()[:FIRST_QUERY_PREVIEW]
 
 
+def query_title(query: str) -> str:
+    """Extract a task label before attachment metadata can fill the preview."""
+    text = html.unescape(PASTED_CONTENT_TAG.sub("", query)).strip()
+    if text.startswith("# Files mentioned by the user:"):
+        _, _, text = text.partition("## My request:")
+    text = text.strip().removeprefix("## My request:").strip()
+    if not text:
+        return ""
+    text = re.sub(r"^(?:fix\s+)?#{1,6}\s+", "", text, flags=re.IGNORECASE)
+    line = text.splitlines()[0]
+    line = re.split(
+        r"\s+\*\*(?:Description|What happened|Expected):?\*\*", line, maxsplit=1
+    )[0]
+    line = line.strip()
+    if line.startswith("**") and line.endswith("**"):
+        line = line[2:-2].strip()
+    return line[:FIRST_QUERY_PREVIEW]
+
+
 class TaskStore(CatalogStore):
     def record_host_turn(
         self,
@@ -207,7 +227,7 @@ class TaskStore(CatalogStore):
             (SELECT json_extract(result,'$.query') FROM events WHERE task=?1 ORDER BY seq LIMIT 1) AS query""",
             (task,),
         ).fetchone()
-        return row["title"] or query_preview(row["query"] or "") or None
+        return row["title"] or query_title(row["query"] or "") or None
 
     def has_task_commits(self, task: str) -> bool:
         """Return whether HEAD has new commits on top of the HEAD where the task started.
@@ -544,7 +564,7 @@ class TaskStore(CatalogStore):
         title = task
         if owned["events"]:
             first = min(owned["events"], key=lambda item: item["seq"])
-            title = query_preview(json.loads(first["result"]).get("query", "")) or task
+            title = query_title(json.loads(first["result"]).get("query", "")) or task
         if owned["task_summaries"]:
             title = (
                 json.loads(owned["task_summaries"][0]["content"]).get("title") or title

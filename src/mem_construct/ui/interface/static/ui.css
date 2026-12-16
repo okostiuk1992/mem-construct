@@ -218,7 +218,7 @@ label.check-option input { accent-color: var(--ours); margin: 0.2em 0 0; flex: n
 .domain-picker label:has(:checked) { font-weight: 600; }
 .card-body { display: grid; gap: 4px; }
 details > summary {
-  display: block; align-content: center; cursor: pointer; font-weight: 500; color: var(--ours);
+  display: block; align-content: center; cursor: pointer; border-radius: 5px; font-weight: 500; color: var(--ours);
 }
 summary::-webkit-details-marker { display: none; }
 summary::before {
@@ -284,7 +284,17 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .empty { padding: 28px; text-align: center; color: var(--muted); display: grid; gap: 10px; justify-items: center; }
 
 /* Task details share one reading column and a separate review queue. */
+.catalog-change {
+  justify-content: space-between; padding: 10px 14px; margin-bottom: 8px;
+  background: var(--sheet); border: 1px solid var(--rule); border-radius: 8px;
+}
+.catalog-change p { flex: 1 1 26rem; max-width: none; }
+.task-query { white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-table { min-width: 0; }
+.task-table th { vertical-align: middle; }
+.task-heading button { margin-inline-start: 12px; padding: 4px 8px; font-size: .82rem; }
+.task-table td[data-label="Status"] .row-expand { margin-top: 6px; }
+.task-bulk-actions:empty { display: none; }
 .task-table table { table-layout: fixed; }
 .task-table th:first-child:nth-last-child(4) { width: 2.5rem; }
 .task-table th:nth-last-child(2) { width: 23%; }
@@ -293,6 +303,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .task-table .tag { white-space: normal; }
 .task-table input[type="checkbox"] { accent-color: var(--ours); }
 @media (max-width: 700px) {
+  .task-table table.stack thead:has(#select-all), .task-table th.task-heading { display: block; }
+  .task-table th:not(.task-heading) { display: none; }
+  .task-table table.stack thead tr { padding: 0; }
   .task-table tr.selectable:has(.task-select) { position: relative; padding-inline-start: 26px; }
   .task-table table.stack td.task-select { position: absolute; left: 0; width: auto; padding-inline: 5px; }
   .task-table table.stack td[data-label="Status"]:has(> .tags:empty:only-child) { display: none; }
@@ -487,8 +500,9 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .sessions-launch { display: inline-flex; gap: 9px; align-items: center; }
 .sessions-launch:hover, .sessions-help summary:hover { border-color: var(--ours); }
 .sessions-help { max-width: min(100%, 380px); }
-.projects-title .sessions-help { width: 100%; margin-inline-start: auto; align-self: flex-start; }
-.sessions-help summary { width: fit-content; margin-inline-start: auto; }
+.projects-title .sessions-help { max-width: min(100%, 74ch); }
+.projects-title:has(.sessions-help) { flex-direction: column; align-items: flex-start; gap: 6px; }
+.sessions-help summary { width: fit-content; }
 .sessions-help p { color: var(--muted); font-size: .83rem; }
 .project-queues { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .queue-card {
@@ -616,7 +630,16 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .team-task h2, .team-activity h2 { font-size: 1rem; }
 .team-task p { margin-top: 5px; }
 .team-help > summary { width: fit-content; }
-.team-help p { margin-top: 8px; }
+.help-content, .sessions-help > p {
+  margin-block-start: 8px; padding: 12px 16px; border-radius: 8px;
+  background: color-mix(in srgb, var(--ours) 7%, var(--paper)); overflow-wrap: anywhere;
+}
+.help-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.help-content :is(ul, dl, pre) { margin: 0; }
+.help-content ul { padding-inline-start: 20px; }
+.help-content li + li { margin-top: 4px; }
+.page-intro .help-content { max-width: 74ch; }
+
 .team-activity { gap: 8px; margin-top: 8px; }
 .team-help dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 20px; }
 .team-help dt { font-weight: 600; }
@@ -782,15 +805,8 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   .export-bar { position: static; }
 }
 
-.compact-intro { grid-template-columns: auto minmax(0, 1fr); align-items: baseline; gap: 8px; }
-.compact-intro details { justify-self: end; max-width: 72ch; }
-.compact-intro details > summary { margin-inline-start: auto; }
-.compact-intro summary { font-size: .875rem; }
 .memory-count:empty { display: none; }
 @media (max-width: 760px) {
-  .compact-intro { grid-template-columns: 1fr; gap: 0; }
-  .compact-intro details { justify-self: start; }
-  .compact-intro details > summary { margin-inline-start: 0; }
   .compact-intro h1 { font-size: 1.2rem; }
 }
 

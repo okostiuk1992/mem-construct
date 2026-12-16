@@ -63,9 +63,11 @@ q { font-size: 1.22rem; font-weight: 600; line-height: 1.4; display: block; }
 .handoff dd { margin: 0; padding: 16px 0 16px 7rem; border-top: 1px solid var(--rule); color: var(--muted); }
 .handoff b, #team-onboarding code { color: var(--ink); }
 details { border-top: 1px solid var(--rule); padding: 17px 0; }
-details[open] { padding-bottom: 22px; }
+details[open]::details-content {
+  margin-top: 8px; padding: 4px 16px 14px; background: var(--sheet); border-radius: 8px;
+}
 summary {
-  display: flex; align-items: center; gap: 12px; min-height: 44px;
+  display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: 5px;
   font: 700 1.2rem/1.5 var(--display); cursor: pointer; color: var(--ours);
 }
 summary::-webkit-details-marker { display: none; }

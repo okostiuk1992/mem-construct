@@ -1234,7 +1234,7 @@ async function projectDetails(project) {
       h("section", {}, h("h2", {}, "Memory health"),
         h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
           h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
-        h("details", { class: "team-help" }, h("summary", {}, "How to read these counts"),
+        helpSection("How to read these counts",
           h("p", {}, "An active memory can appear in several groups. A failed check, a changed source, or a domain issue suggests a review."),
           h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active."))),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
@@ -1247,10 +1247,14 @@ function memoriesHeading() {
   return h("h1", { tabindex: "-1" }, "Memories");
 }
 
+function helpSection(title, ...content) {
+  return h("details", { class: "team-help" }, h("summary", {}, title),
+    h("div", { class: "help-content" }, content));
+}
+
 function pageIntro(heading, title, explanation) {
   return h("header", { class: "page-intro compact-intro" }, heading,
-    h("details", { class: "team-help" }, h("summary", {}, title),
-      typeof explanation === "string" ? h("p", {}, explanation) : explanation));
+    helpSection(title, typeof explanation === "string" ? h("p", {}, explanation) : explanation));
 }
 
 function memoriesIntro(heading) {
@@ -2624,7 +2628,7 @@ async function deleteTaskDialog(task, reload, trigger) {
   });
   const body = h("div", { class: "dialog-body" },
     h("h2", { id: "delete-task-title" }, preview.allowed ? "Delete task permanently?" : "Task deletion blocked"),
-    h("p", { class: "muted" }, preview.title || task.summary?.title || task.first_query || "Untitled task"));
+    h("p", { class: "muted" }, preview.title || taskTitle(task)));
   const close = () => dialog.close();
   dialog.addEventListener("close", () => {
     dialog.remove();
@@ -2883,7 +2887,7 @@ async function aliasesView() {
   const proposals = linked ? allProposals.filter(p => String(p.id) === linked) : allProposals;
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
-  section.append(h("details", { class: "team-help" }, h("summary", {}, `Project domains (${catalog.domains.length})`),
+  section.append(helpSection(`Project domains (${catalog.domains.length})`,
     h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
       domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
     h("div", { class: "alias-outcome" }));
@@ -2984,10 +2988,14 @@ function inRange(date, days) {
   return Boolean(date) && Date.parse(date.replace(" ", "T") + "Z") >= Date.now() - Number(days) * 86400000;
 }
 
+function taskTitle(task, fallback = "Untitled task") {
+  return task.summary?.title || task.query_title || fallback;
+}
+
 function taskHelp() {
   const list = (...items) => h("ul", {}, items.map(item => h("li", {}, item)));
   return [
-    h("p", {}, "A task is one chat. You can review its summary, domains, milestones, and memories here."),
+    h("p", {}, "Open a task to review its summary, domains, milestones, and memories."),
     h("p", {}, h("strong", {}, "Dismissed tasks")),
     list("Dismiss a task that was only a question. You can restore it from Dismissed.",
       "Delete permanently removes a dismissed task."),
@@ -2996,7 +3004,7 @@ function taskHelp() {
 
 async function tasksView(linkedTask) {
   const run = state.renderCount;
-  const section = h("section", {}, pageIntro(h("h1", {}, "Tasks"), "How to review tasks", taskHelp()));
+  const section = h("section", {}, pageIntro(h("h1", {}, "Task history"), "How to review tasks", taskHelp()));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
   const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
@@ -3013,7 +3021,7 @@ async function tasksView(linkedTask) {
   function matchesFilters(task) {
     return (!filter.agent || agentName(task) === filter.agent) && inRange(task.started, filter.days)
       && (!filter.domain || (task.confirmed_domains ?? task.scopes ?? []).includes(filter.domain))
-      && (!filter.q || [task.id, task.summary?.title, task.summary?.goal, task.first_query]
+      && (!filter.q || [task.id, taskTitle(task), task.summary?.goal, task.first_query]
         .some(value => value?.toLowerCase().includes(filter.q.toLowerCase())));
   }
   function changeFilter(key, value) {
@@ -3084,7 +3092,7 @@ async function tasksView(linkedTask) {
           taskTable(shown, load, paint, chosen, REVALIDATE_MAX, taskMemories)].filter(Boolean));
         return;
       }
-      list.replaceChildren(dismissedToolbar(shown), taskTable(shown, load, paint, selected, BULK_DELETE_MAX, taskMemories));
+      list.replaceChildren(dismissedToolbar(), taskTable(shown, load, paint, selected, BULK_DELETE_MAX, taskMemories));
     });
     if (focused && list.contains(focused)) { focused.focus({ preventScroll: true }); }
   }
@@ -3093,18 +3101,18 @@ async function tasksView(linkedTask) {
   function catalogChangePrompt(shown) {
     const changed = shown.filter((task) => task.domains_catalog_changed && !codexFailed(task));
     if (!changed.length) { return null; }
-    return h("div", { class: "card inset" },
+    return h("div", { class: "actions catalog-change" },
       h("p", {}, `The domain catalog changed after you confirmed the domains of ${counted(changed.length, "task", "tasks")}.`),
-      h("div", { class: "actions" }, revalidateNowButton(TASK_DOMAINS, changed, chosen, load)));
+      revalidateNowButton(TASK_DOMAINS, changed, chosen, load));
   }
 
-  function dismissedToolbar(shown) {
-    const toggleAll = selectAllButton(shown, selected, BULK_DELETE_MAX, paint);
-    const remove = h("button", { type: "button", class: "danger", disabled: !selected.size, onclick: (event) => {
+  function dismissedToolbar() {
+    if (!selected.size) { return h("div", { class: "task-bulk-actions" }); }
+    const remove = h("button", { type: "button", class: "danger", onclick: (event) => {
       const trigger = event.currentTarget;
       return act(trigger, () => deleteTasksDialog([...selected], async () => { selected.clear(); await load(); }, trigger));
     } }, `Delete selected (${selected.size})…`);
-    return h("div", { class: "actions task-bulk-actions" }, toggleAll, selected.size > 0 && remove);
+    return h("div", { class: "actions task-bulk-actions" }, remove);
   }
 
   async function load(taskId) {
@@ -3135,8 +3143,8 @@ async function tasksView(linkedTask) {
   return section;
 }
 
-function taskQuickActions(task, reload, readyDraft) {
-  if (task.dismissed || readyDraft) { return null; }
+function taskQuickActions(task, reload) {
+  if (task.dismissed) { return null; }
   const actions = { class: "row-meta task-quick", onclick: event => event.stopPropagation() };
   return h("div", actions, dismissButton(task, reload));
 }
@@ -3309,6 +3317,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
         document.getElementById(`draft-${encodeURIComponent(task.id)}`)?.scrollIntoView({ block: "start" });
       }
     };
+    const details = detailButton("task", task.id, isOpen, toggle, label);
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const boxId = `task-select-${task.id}`;
     const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select task ${task.id.slice(0, 8)}`,
@@ -3321,12 +3330,12 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     box ? h("td", { class: "task-select" }, box) : null,
-    h("td", {}, h("p", { class: "record-claim" }, task.summary?.title || task.first_query || "Untitled task"),
+    h("td", {}, h("p", { class: "record-claim" }, taskTitle(task)),
       !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" },
         h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
           " · ", counted(task.delivered?.length || 0, "memory delivered", "memories delivered")),
-        detailButton("task", task.id, isOpen, toggle, label))),
+        readyDraft ? null : details)),
     h("td", { "data-label": "Domains" },
       domainTags,
       h("div", { class: "row-meta" }, h("button", { type: "button", class: "quiet",
@@ -3342,7 +3351,7 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("td", { "data-label": "Status" }, h("span", { class: "tags" },
       readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
-      isOpen ? null : taskQuickActions(task, reload, readyDraft)));
+      readyDraft ? details : !isOpen && taskQuickActions(task, reload)));
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
@@ -3352,7 +3361,9 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
       selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
-      ["Task", "Domains", "Status"].map((t) => h("th", { scope: "col" }, t)))),
+      h("th", { scope: "col", class: "task-heading" }, "Task",
+        selection && selectAllButton(tasks, selection, limit, paint)),
+      h("th", { scope: "col" }, "Domains"), h("th", { scope: "col" }, "Status"))),
     body));
 }
 
@@ -3378,7 +3389,7 @@ function editTaskDomains(task, onSave) {
   const dialog = h("dialog", { "aria-labelledby": "task-domains-title" },
     h("div", { class: "dialog-body" },
       h("h2", { id: "task-domains-title" }, "Edit task domains"),
-      h("p", {}, task.summary?.title || task.first_query || "Untitled task"),
+      h("p", {}, taskTitle(task)),
       h("div", { class: "row-meta" }, "Original lookup ", original ? taskDomainTags(original) : "None recorded"),
       h("div", { class: "actions" }, suggest),
       h("p", { class: "muted" }, `${state.judge} receives task evidence, including available transcript excerpts.`),
@@ -3438,7 +3449,7 @@ function revalidationToolbar(subject, shown, selection, reload, paint, issues = 
   const selectable = issues ? checkable : shown;
   const parts = [];
   if (issues) { parts.push(issues.summary); }
-  if (selectable.length) { parts.push(selectAllButton(selectable, selection, REVALIDATE_MAX, paint)); }
+  if (subject === RECORD_DOMAINS && selectable.length) { parts.push(selectAllButton(selectable, selection, REVALIDATE_MAX, paint)); }
   if ((!issues && (selection.size || running)) || (selection.size && !running)) {
     parts.push(h("button", { type: "button", class: issues ? "primary" : null,
       disabled: !selection.size || running, onclick: () => {
@@ -3500,7 +3511,7 @@ const TASK_DOMAINS = {
   kind: "task",
   noun: "task",
   plural: "tasks",
-  title: (task) => task.summary?.title || task.first_query || "Untitled task",
+  title: taskTitle,
   label: (task) => task.id.slice(0, 8),
   // The lookup label "unknown" means that the task has no domain.
   current: (task) => (task.confirmed_domains ?? task.scopes).filter((id) => id !== "unknown"),
@@ -3708,6 +3719,19 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
       } }, "Review deletion…")) : null);
 }
 
+function firstQuery(task) {
+  const text = h("div", { class: "task-query" }, task.first_query);
+  if (!task.query_shortened) { return text; }
+  const digest = state.digest;
+  const button = h("button", { type: "button", class: "quiet", onclick: () => act(button, async () => {
+    const query = await projectApi(`tasks/query?${new URLSearchParams({ task: task.id })}`, {}, digest);
+    if (query === null) { throw new Error("The saved prompt is no longer available."); }
+    text.textContent = query;
+    button.remove();
+  }) }, "Show saved prompt");
+  return [text, button];
+}
+
 function taskHistory(task) {
   const commits = h("div", { class: "task-commits" });
   let loaded = false;
@@ -3739,7 +3763,7 @@ function taskHistory(task) {
         ["Covered turn", task.summary?.covered_turn ? h("code", {}, task.summary.covered_turn) : "Not recorded."],
         ["Kind", task.kind],
         task.scope_source === "recall" ? ["Domain source", "An agent recall named the domains."] : null,
-        task.first_query ? ["First query", task.first_query] : null,
+        task.first_query || task.query_shortened ? ["First query", firstQuery(task)] : null,
         ["Lookups", task.lookups],
         ["Delivered memories", task.delivered.length ? task.delivered.map((id) => `#${id}`).join(", ") : "None"],
         task.chat_only ? ["Chat only", "MemConstruct dismisses this session by default because it changed and committed no files."] : null,
@@ -4207,7 +4231,7 @@ function activityMatches(event, params) {
     matches("task", event.source_task) && (!params.get("domain") || event.scopes.includes(params.get("domain"))) &&
     (!params.get("memory") || event.ids.map(String).includes(params.get("memory"))) &&
     (!query || [event.action, event.agent, event.source_task, event.session, event.memoryRecord?.text,
-      event.taskRecord?.summary?.title, event.taskRecord?.first_query, ...event.scopes, ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
+      event.taskRecord?.summary?.title, event.taskRecord?.query_title, event.taskRecord?.first_query, ...event.scopes, ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
 }
 
 function activityChange(event, records) {
@@ -4277,7 +4301,7 @@ async function activityView() {
           event.ids.map(id => h("p", {}, recordReference(id, "#" + id + " · " + (memories.get(id)?.text || "Memory")))),
           event.source_task && h("div", { class: "actions" },
             h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(event.source_task) },
-              event.taskRecord?.summary?.title || event.taskRecord?.first_query || event.source_task), sessionSlot(event.source_task)),
+              event.taskRecord ? taskTitle(event.taskRecord, event.source_task) : event.source_task), sessionSlot(event.source_task)),
           activityChange(event, memories)))));
     }
     if (limit < entries.length) list.append(h("button", { onclick: () => { limit += 50; paint(); } }, "Show more"));
@@ -4402,7 +4426,7 @@ function affectedTasks(examples, tasks, digest) {
     h("summary", {}, "Affected tasks (" + examples.length + ")"),
     examples.map(row => {
       const task = tasks.get(row.task);
-      const title = task?.summary?.title || task?.first_query?.slice(0, 140) || row.task;
+      const title = task ? taskTitle(task, row.task) : row.task;
       return h("section", { class: "domain-example" },
         h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(row.task) }, title),
         h("p", {}, names(row.current) + " → " + names(row.proposed)),
@@ -4440,10 +4464,10 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
         h("p", {}, reason),
         item.overlap_confidence && h("strong", { class: "muted" },
           level ? level + " confidence in fewer overlapping matches" : "Insufficient replay evidence"),
-        h("details", {}, h("summary", {}, "Why this recommendation?"),
+        helpSection("Why this recommendation?",
           h("p", {}, "This domain matched " + matched + " of " + report.labeled + " matching texts. Other domains also matched " + shared + " of them."),
           evidence && h("p", {}, evidence), h("code", {}, id)),
-        h("details", {}, h("summary", {}, "What changes?"),
+        helpSection("What changes?",
           h("p", {}, explanation[action], impact ? " Existing memories keep their saved domains." : "")),
         !impact && action !== "keep" && h("p", { class: "muted" }, "This change requires a manual catalog edit. ",
           h("a", { href: "#/" + digest + "/aliases" }, "Domains & aliases →"))),
@@ -4978,8 +5002,8 @@ async function openSearch() {
       choices.push(["Memory", "#" + item.id + " · " + item.text, `#/${digest}/records?record=${item.id}`, item.evidence]);
     }
     for (const task of tasks) {
-      choices.push(["Task", task.summary?.title || task.first_query || task.id,
-        `#/${digest}/tasks?task=${encodeURIComponent(task.id)}`, task.id]);
+      choices.push(["Task", taskTitle(task, task.id),
+        `#/${digest}/tasks?task=${encodeURIComponent(task.id)}`, [task.id, task.first_query].join(" ")]);
     }
     for (const alias of aliases) { choices.push(["Alias", alias.alias, `#/${digest}/aliases`, alias.domain]); }
     show();
@@ -5257,7 +5281,7 @@ async function sharingView() {
         remaining > 0 && note(remaining === 1 ? "1 decision needed" : remaining + " decisions needed"),
         action("Resume preview", () => go("Import preview"))),
       tasks,
-      h("details", { class: "team-help" }, h("summary", {}, "What gets shared?"),
+      helpSection("What gets shared?",
         note("Exports include the claim, evidence, kind, domains and verified example. Retractions contain only revision metadata."),
         note("Tasks, proofs, commands, local IDs and review history stay on this device.")),
       recent
@@ -5289,7 +5313,6 @@ async function sharingView() {
   const unresolved = item => item.blocked || (item.private && !redactions.has(item.memory));
   const chosen = () => model.exports.filter(item => selection.has(item.memory));
   const statusTag = status => h("span", { class: "export-status " + status }, labels[status]);
-  const help = (title, ...content) => h("details", { class: "team-help" }, h("summary", {}, title), ...content);
 
   const privacyValues = {
     "Clear": "The check found no sensitive patterns. Review the content before sharing.",
@@ -5570,7 +5593,7 @@ async function sharingView() {
       !before && ["retracted", "revised"].includes(item.status) &&
         note("Previous content is unavailable. The last shared revision was " + item.change.parent?.slice(0, 10) + "."),
       !after && note("Only the retraction metadata will be shared."),
-      lines, after && before && help("Full export copy", details(after)));
+      lines, after && before && helpSection("Full export copy", details(after)));
   }
 
   function reviewExport() {
@@ -5592,8 +5615,8 @@ async function sharingView() {
     }
     return [note("Check the selected content for private information. Automatic checks can miss sensitive data."),
       h("div", { class: "team-sheet export-patches" }, result.items.map(reviewChange)),
-      help("Raw JSONL", h("pre", {}, result.data)),
-      target !== "stage" && help("Equivalent CLI command", h("pre", {},
+      helpSection("Raw JSONL", h("pre", {}, result.data)),
+      target !== "stage" && helpSection("Equivalent CLI command", h("pre", {},
         command + (options.redact_ids.length ? " --redact" : "") + " " + options.ids.join(" "))),
       h("div", { class: "export-bar publish" },
         h("strong", {}, options.ids.length + (options.ids.length === 1 ? " memory" : " memories")),
@@ -5635,7 +5658,7 @@ async function sharingView() {
     return [
       row(h("h2", {}, "Conflicts"), note(done + " of " + items.length + " resolved"),
         done > 0 && check("Show resolved", resolved, value => { resolved = value; })),
-      h("details", { class: "team-help" }, h("summary", {}, "How do these decisions work?"),
+      helpSection("How do these decisions work?",
         h("dl", {},
           h("dt", {}, choices.keep), h("dd", {}, "Skip the incoming revision and keep the local memory."),
           items.some(x => x.change.record) && [
@@ -5681,7 +5704,7 @@ async function sharingView() {
       }),
       applicable && row(action("Apply import", apply, "primary", remaining > 0),
         remaining > 0 && note("Resolve all conflicts before you apply the import.")),
-      plan.commit && h("details", { class: "team-help" }, h("summary", {}, "Preview from the CLI"),
+      plan.commit && helpSection("Preview from the CLI",
         h("pre", {}, "memc sync pull --dry-run"))
     ];
   }

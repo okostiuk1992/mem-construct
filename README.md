@@ -258,7 +258,7 @@ Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Version 1 settings
 Both profiles enable change tracking and submission reminders by default.
 
 When Codex or Claude Code pushes, the push hook immediately starts a background draft for the latest task review.
-The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary and suggests catalog domains.
+The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary without changing task domains.
 You can apply or discard the draft. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
 See [task context](docs/usage.md#maintain-context-for-a-long-task).
 

@@ -12,7 +12,6 @@ from mem_construct.agents.application.judge_record import (
     PreparedRecordReview,
 )
 from mem_construct.memory.domain.tasks import (
-    DomainSuggestion,
     TaskSummary,
     TaskSummaryContent,
 )
@@ -69,7 +68,6 @@ class PendingSummary(PendingProposal):
     current_summary: TaskSummary | None
     judge: JudgeAgent
     proposal: TaskSummaryContent | None
-    domain_suggestions: list[DomainSuggestion] | None
     result: dict[str, object] | None
 
 

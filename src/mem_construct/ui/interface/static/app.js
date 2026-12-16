@@ -249,9 +249,9 @@ function textField(label, value, attrs = {}) {
 }
 
 // Domain IDs come from the catalog. "project" and "unknown" stand alone.
-function domainPicker(selected, catalog = state.catalog.domains, includeFallbacks = true) {
-  const names = new Map(catalog.map((d) => [d.id, d.name]));
-  const ids = includeFallbacks ? new Set([...names.keys(), ...selected, "project", "unknown"]) : names.keys();
+function domainPicker(selected) {
+  const names = new Map(state.catalog.domains.map((d) => [d.id, d.name]));
+  const ids = new Set([...names.keys(), ...selected, "project", "unknown"]);
   function caption(id) {
     const name = names.get(id);
     return name && name !== id ? h("span", {}, name, " ", h("code", {}, id)) : h("span", {}, id);
@@ -285,22 +285,10 @@ function domainPicker(selected, catalog = state.catalog.domains, includeFallback
       }
     },
     values: () => boxes.filter((b) => b.box.checked).map((b) => b.id),
-    check: (ids) => {
-      const suggested = new Set(ids);
-      for (const { id, box } of boxes) {
-        if (suggested.has(id)) { box.checked = true; }
-      }
-    },
-    filter: (query) => {
-      const search = query.trim().toLocaleLowerCase();
-      for (const { id, label } of boxes) {
-        label.hidden = !`${names.get(id) || ""} ${id}`.toLocaleLowerCase().includes(search);
-      }
-    },
   };
 }
 
-function newDomainEditor(item, picker, actions, onCreate) {
+function newDomainEditor(item, picker, actions) {
   const digest = state.digest;
   const request = (suffix, body) => api(`projects/${digest}/catalog/domains${suffix}`, { body });
   const id = textField("Domain ID", "");
@@ -369,7 +357,6 @@ function newDomainEditor(item, picker, actions, onCreate) {
       state.catalog = { ...state.catalog, domains: [...state.catalog.domains, entry] };
     }
     picker.addDomain(entry);
-    onCreate?.();
     clearDraft();
     status.textContent = "Domain created. Save to assign it.";
   });
@@ -382,7 +369,6 @@ function newDomainEditor(item, picker, actions, onCreate) {
       h("div", { class: "actions" }, create, clear)));
   return {
     lock,
-    run,
     node,
     showUncreatedDraft() {
       if (!fields.some(input => input.value.trim())) { return false; }
@@ -3304,19 +3290,10 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
       !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" },
         h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
-          " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled")),
+          " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled"),
+          " · ", `${task.created_count ?? 0} created`),
         readyDraft ? null : details)),
-    h("td", { "data-label": "Domains" },
-      domainTags,
-      h("div", { class: "row-meta" }, h("button", { type: "button", class: "quiet",
-        onclick: (event) => {
-          event.stopPropagation();
-          editTaskDomains(task, (confirmed) => {
-            task.confirmed_domains = confirmed;
-            domainTags.replaceChildren(...taskDomainTags(confirmed));
-          });
-        },
-      }, "Edit domains"))),
+    h("td", { "data-label": "Domains" }, domainTags),
     h("td", { "data-label": "Status" }, h("span", { class: "tags" },
       readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
@@ -3337,64 +3314,6 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
 
 function taskDomainTags(ids) {
   return ids.length ? ids.map((id) => tag(domainName(id))) : [tag("Unclassified")];
-}
-
-function editTaskDomains(task, onSave) {
-  const digest = state.digest;
-  const request = (path, body) => api(`projects/${digest}/${path}`, { body });
-  const original = task.original_lookup_domains;
-  const picker = domainPicker(task.confirmed_domains ?? task.scopes, state.catalog.domains, false);
-  const search = textField("Search domains", "", { type: "search" });
-  const suggestions = h("ul", { class: "plain-list" });
-  const status = h("p", { role: "status" });
-  const suggest = h("button", { type: "button" }, `Suggest with ${state.judge}`);
-  const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
-  const save = h("button", { type: "button", class: "primary" }, "Save domains");
-  const newDomain = newDomainEditor({ task: task.id }, picker, [save, suggest, cancel], () => {
-    search.input.value = "";
-    picker.filter("");
-  });
-  const dialog = h("dialog", { "aria-labelledby": "task-domains-title" },
-    h("div", { class: "dialog-body" },
-      h("h2", { id: "task-domains-title" }, "Edit task domains"),
-      h("p", {}, taskTitle(task)),
-      h("div", { class: "row-meta" }, "Original lookup ", original ? taskDomainTags(original) : "None recorded"),
-      h("div", { class: "actions" }, suggest),
-      h("p", { class: "muted" }, `${state.judge} receives task evidence, including available transcript excerpts.`),
-      suggestions, search.label, picker.node, newDomain.node,
-      status, h("div", { class: "actions" }, cancel, save)));
-
-  search.input.addEventListener("input", () => picker.filter(search.input.value));
-  const showSuggestions = (found) => {
-    suggestions.replaceChildren(...found.map(({ id, reason }) =>
-      h("li", {}, h("strong", {}, domainName(id)), " ", reason)));
-    picker.check(found.map(({ id }) => id));
-  };
-  const drafted = task.summary_draft?.domain_suggestions;
-  if (drafted?.length) {
-    showSuggestions(drafted);
-    status.textContent = `${state.judge} suggested these domains with the summary draft. Review them before saving.`;
-  }
-  suggest.onclick = () => newDomain.run(status, `${state.judge} is reading the task evidence…`, async () => {
-    const result = await request("tasks/domains/suggest", { task: task.id });
-    showSuggestions(result.suggestions);
-    status.textContent = result.suggestions.length
-      ? "Review the selected domains before saving."
-      : `${state.judge} found no supported domains.`;
-  });
-  save.onclick = () => newDomain.run(status, "Saving task domains…", async () => {
-    const { confirmed_domains: confirmed } = await request("tasks/domains", { task: task.id, scopes: picker.values() });
-    onSave(confirmed);
-    dialog.close();
-    if (state.digest === digest && state.view === "tasks") {
-      say("Task domains saved.");
-    }
-  });
-  cancel.onclick = () => { if (!save.disabled) { dialog.close(); } };
-  dialog.addEventListener("cancel", (event) => { if (save.disabled) { event.preventDefault(); } });
-  dialog.addEventListener("close", () => dialog.remove());
-  document.body.append(dialog);
-  dialog.showModal();
 }
 
 function selectionHeading(label, items, selection, limit, paint) {
@@ -3877,40 +3796,12 @@ function taskSummary(task) {
 const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
   ["decisions", "Decisions"], ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"]];
 
-function draftChoices(task) {
-  const draft = task.summary_draft;
-  if (draft?.status !== "ready" || draft.stale) { return []; }
-  return (draft.domain_suggestions || []).map(({ id, reason }) => ({
-    id, reason, box: h("input", { type: "checkbox", value: id }),
-  }));
-}
-
-function selectedDomains(choices) {
-  return choices.filter(({ box }) => box.checked).map(({ id }) => id);
-}
-
-function selectAllDomains(choices) {
-  const all = h("input", { type: "checkbox", onchange: () => {
-    for (const { box } of choices) { box.checked = all.checked; }
-  } });
-  for (const { box } of choices) {
-    box.addEventListener("change", () => {
-      const count = selectedDomains(choices).length;
-      all.checked = count === choices.length;
-      all.indeterminate = count > 0 && !all.checked;
-    });
-  }
-  return h("label", { class: "check-option" }, all, "Select all");
-}
-
 // A push can start a draft. Only Apply changes the saved summary.
-function summaryDraft(task, reload, choices = draftChoices(task)) {
+function summaryDraft(task, reload) {
   const draft = task.summary_draft;
   if (!draft) { return null; }
   const decide = (action) => (event) => act(event.currentTarget, async () => {
     const body = { task: task.id, action, started: draft.started };
-    const selected = selectedDomains(choices);
-    if (action === "apply" && selected.length) { body.scopes = selected; }
     try {
       await projectApi("tasks/summary/draft", { body });
     } catch (error) {
@@ -3936,23 +3827,10 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
       h("p", {}, draft.error),
       h("div", { class: "actions" }, discard));
   }
-  const suggestions = draft.domain_suggestions?.length ? h("div", {},
-      h("div", { class: "card-head" }, h("h4", {}, "Suggested domains"),
-        choices.length > 1 ? selectAllDomains(choices) : null),
-      draft.stale
-        ? h("ul", { class: "plain-list" }, draft.domain_suggestions.map(({ id, reason }) =>
-          h("li", {}, h("strong", {}, domainName(id)), " ", reason)))
-        : [
-          h("p", { class: "muted" }, "Apply draft replaces the task domains with your selection. Leave all boxes clear to keep the current domains."),
-          choices.map(({ id, reason, box }) => h("label", { class: "check-option" }, box,
-            h("span", {}, h("strong", {}, domainName(id)), " ", reason))),
-        ]) : null;
   if (draft.stale) {
     return h("div", { class: "card inset" },
       h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("stale", "forgotten")),
-      h("p", {}, `The task changed after ${state.judge} drafted this summary at ${started}. `
-        + (suggestions ? "To keep the suggested domains, save them in Edit domains first. " : "") + "Discard the draft."),
-      suggestions,
+      h("p", {}, `The task changed after ${state.judge} drafted this summary at ${started}. Discard the draft.`),
       h("div", { class: "actions" }, discard));
   }
   return h("div", { class: "card inset current", id: `draft-${encodeURIComponent(task.id)}` },
@@ -3960,7 +3838,6 @@ function summaryDraft(task, reload, choices = draftChoices(task)) {
     h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
     draft.error ? h("p", { role: "alert" }, draft.error) : null,
     proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
-    suggestions,
     h("div", { class: "actions" },
       h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
 }
@@ -3998,16 +3875,13 @@ function updateSummaryDialog(task, reload) {
   context.input.maxLength = 8000;
   const status = h("p", { role: "status", "aria-live": "polite" });
   const comparison = h("div", { class: "proposal-comparison" });
-  const domains = h("div", {});
-  const saveDomains = h("input", { type: "checkbox", id: "summary-save-domains", checked: true });
-  let suggested = [];
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const submit = h("button", { type: "button", class: "primary" }, "Generate proposal");
   const dialog = h("dialog", { class: "summary-dialog", "aria-labelledby": "summary-dialog-title" },
     h("div", { class: "dialog-body" }, h("h2", { id: "summary-dialog-title" }, "Update task summary"),
-      h("p", {}, `${state.judge} proposes a summary and its catalog domains from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
+      h("p", {}, `${state.judge} proposes a summary from the available task evidence and your context. Nothing is saved until you apply the proposal.`),
       context.label,
-      comparison, domains, status, h("div", { class: "actions" }, cancel, submit)));
+      comparison, status, h("div", { class: "actions" }, cancel, submit)));
   let busy = false;
   let token = null;
   let generated = false;
@@ -4048,8 +3922,6 @@ function updateSummaryDialog(task, reload) {
         const difference = proposalComparison(result.current_summary, { ...result.proposal, covered_turn: result.covered_turn },
           [...SUMMARY_FIELDS, ["covered_turn", "Covered turn"]]);
         comparison.replaceChildren(difference.node);
-        domains.replaceChildren(summaryDomains(result.domain_suggestions, difference.changed ? saveDomains : null));
-        suggested = result.domain_suggestions.map(({ id }) => id);
         if (difference.changed) {
           generated = true;
           submit.textContent = "Apply summary";
@@ -4060,21 +3932,10 @@ function updateSummaryDialog(task, reload) {
         }
       } else {
         await projectApi("tasks/summary/apply", { body: { task: task.id, token } });
-        // The summary is saved first, so a domain failure leaves it applied.
-        let domainError = null;
-        if (saveDomains.checked && suggested.length) {
-          try {
-            await projectApi("tasks/domains", { body: { task: task.id, scopes: suggested } });
-          } catch (error) {
-            domainError = error.message;
-          }
-        }
         applied = true;
         cancel.hidden = true;
         submit.textContent = "Close";
-        status.textContent = domainError
-          ? `The summary was saved, but the domains were not: ${domainError} Use Edit domains to save them.`
-          : "The summary was saved.";
+        status.textContent = "The summary was saved.";
         reload();
         refreshChrome();
       }
@@ -4082,7 +3943,6 @@ function updateSummaryDialog(task, reload) {
       if (error.recover === "regenerate") {
         resetProposal();
         comparison.replaceChildren();
-        domains.replaceChildren();
         status.textContent = `${error.message} Select Generate again. Your context is preserved.`;
       } else {
         status.textContent = error.message;
@@ -4096,20 +3956,6 @@ function updateSummaryDialog(task, reload) {
   document.body.append(dialog);
   dialog.showModal();
   context.input.focus();
-}
-
-// The domains that the judge suggests with a summary proposal. The box saves them on Apply.
-// Without a box, the summary has no change to apply, so Edit domains saves them.
-function summaryDomains(found, box) {
-  if (!found.length) {
-    return h("p", { class: "muted" }, `${state.judge} found no supported domains.`);
-  }
-  return h("div", {},
-    h("h3", {}, "Suggested domains"),
-    h("ul", { class: "plain-list" }, found.map(({ id, reason }) =>
-      h("li", {}, h("strong", {}, domainName(id)), " ", reason))),
-    box ? h("label", { class: "check-option", for: box.id }, box, "Save these domains when I apply the summary")
-      : h("p", { class: "muted" }, "Use Edit domains to save them."));
 }
 
 function taskMilestones(task) {

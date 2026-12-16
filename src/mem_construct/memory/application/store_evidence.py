@@ -56,6 +56,7 @@ class TaskListItem(TypedDict):
     query_shortened: bool
     lookups: int
     delivered: list[int]
+    created_count: int
     summary: TaskSummary | None
     # A judge summary that a push started. It waits for the user to apply it.
     summary_draft: SummaryDraft | None
@@ -261,6 +262,7 @@ class EvidenceStore(SummaryStore):
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)
              ORDER BY seq LIMIT 1) AS first_lookup,
             (SELECT count(*) FROM events WHERE task=t.id) AS lookups,
+            (SELECT count(*) FROM memories WHERE task=t.id) AS created_count,
             (SELECT max(seq) FROM events
              WHERE task=coalesce(h.task,t.id) AND (h.turn IS NULL OR event=h.turn)) AS last_seq
             FROM tasks t
@@ -308,6 +310,7 @@ class EvidenceStore(SummaryStore):
                     query_title=query_title(first_query) or None,
                     query_shortened=preview != first_query,
                     lookups=row["lookups"],
+                    created_count=row["created_count"],
                     delivered=sorted(delivered.get(row["id"], ())),
                     summary=summaries.get(row["id"]),
                     summary_draft=drafts.get(row["id"]),

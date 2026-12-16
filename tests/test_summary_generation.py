@@ -98,10 +98,6 @@ class SummaryGenerationTests(ProjectFixture):
                 "mem_construct.agents.application.summarize_task.run_summary_generation",
                 return_value=SUMMARY,
             ) as generate,
-            patch(
-                "mem_construct.agents.application.summarize_task.suggest_summary_domains",
-                return_value=[],
-            ),
             patch("mem_construct.agents.application.capture_memory.run_agent") as agent,
         ):
             draft_summary(self.s, "push", self.judge, run)
@@ -158,10 +154,6 @@ class SummaryGenerationTests(ProjectFixture):
             patch(
                 "mem_construct.agents.application.summarize_task.run_summary_generation",
                 return_value=SUMMARY,
-            ),
-            patch(
-                "mem_construct.agents.application.summarize_task.suggest_summary_domains",
-                return_value=[],
             ),
             patch(
                 "mem_construct.agents.application.capture_memory.run_agent",
@@ -259,10 +251,6 @@ class SummaryGenerationTests(ProjectFixture):
                 return_value=SUMMARY,
             ),
             patch(
-                "mem_construct.agents.application.summarize_task.suggest_summary_domains",
-                return_value=[],
-            ),
-            patch(
                 "mem_construct.agents.application.capture_memory.run_agent",
                 return_value=json.dumps(
                     {
@@ -318,33 +306,12 @@ class SummaryGenerationTests(ProjectFixture):
 
     def test_draft_saves_a_proposal_or_the_failure(self):
         run = self.s.claim_summary_draft("new")
-        domains = {
-            "suggestions": [
-                {"id": "r", "reason": "The task fixes the refund export."},
-                {"id": "unknown", "reason": "Not in the catalog."},
-            ]
-        }
-        answers = {
-            "FAKE_CODEX_ANSWER": json.dumps(SUMMARY),
-            "FAKE_CODEX_DOMAINS": json.dumps(domains),
-        }
-        with patch.dict(os.environ, answers):
+        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
             draft_summary(self.s, "new", self.judge, run)
         draft = self.s.summary_draft("new")
         self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
-        self.assertEqual(
-            draft["domain_suggestions"],
-            [{"id": "r", "reason": "The task fixes the refund export."}],
-        )
-        self.assertIn("Project catalog", json.loads(self.log.read_text())["prompt"])
+        self.assertEqual(draft["domain_suggestions"], [])
         self.assertIsNone(self.s.task_summary("new"))
-
-        with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
-            with self.assertRaisesRegex(RuntimeError, "list of domain suggestions"):
-                draft_summary(
-                    self.s, "new", self.judge, self.s.claim_summary_draft("new")
-                )
-        self.assertEqual(self.s.summary_draft("new")["status"], "failed")
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaises(RuntimeError):
@@ -365,10 +332,7 @@ class SummaryGenerationTests(ProjectFixture):
             return {**SUMMARY, "title": f"Attempt {len(prompts)}"}
 
         module = "mem_construct.agents.application.summarize_task"
-        with (
-            patch(f"{module}.run_summary_generation", side_effect=generate),
-            patch(f"{module}.suggest_summary_domains", return_value=[]),
-        ):
+        with patch(f"{module}.run_summary_generation", side_effect=generate):
             draft_summary(self.s, "new", self.judge, run)
         self.assertEqual(len(prompts), 2)
         self.assertIn("Updated goal.", prompts[1])
@@ -378,7 +342,7 @@ class SummaryGenerationTests(ProjectFixture):
             (saved["title"], saved["covered_turn"]), ("Attempt 2", "latest")
         )
 
-    def test_a_replaced_run_skips_the_domain_call(self):
+    def test_a_replaced_run_leaves_the_new_draft_running(self):
         run = self.s.claim_summary_draft("new")
 
         def replace(judge: JudgeAgent, prompt: str) -> dict:
@@ -387,12 +351,8 @@ class SummaryGenerationTests(ProjectFixture):
             return SUMMARY
 
         module = "mem_construct.agents.application.summarize_task"
-        with (
-            patch(f"{module}.run_summary_generation", side_effect=replace),
-            patch(f"{module}.suggest_summary_domains") as domains,
-        ):
+        with patch(f"{module}.run_summary_generation", side_effect=replace):
             draft_summary(self.s, "new", self.judge, run)
-        domains.assert_not_called()
         self.assertEqual(self.s.summary_draft("new")["status"], "running")
 
     def test_preparation_captures_revision_and_latest_turn(self):

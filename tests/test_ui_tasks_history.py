@@ -490,6 +490,9 @@ const click=async(view,label)=>{
 };
 assert.doesNotMatch(text(table({})),/Assessment|Assess with|Reassess/);
 assert.match(text(table({})),/Show details/);
+assert.match(text(table({delivered:[1],created_count:2})),/1 memory recalled\s+·\s+2 created/);
+assert.match(text(table({delivered:[],created_count:1})),/0 memories recalled\s+·\s+1 created/);
+assert.equal(calls.length,0);
 assert.doesNotMatch(text(table({dismissed:true})),/Assess with|Dismiss task/);
 const missing=table({});
 await click(missing,"Dismiss task");
@@ -507,55 +510,6 @@ assert.equal(paints,1);
 assert.equal(vm.runInContext("state.openTask",context),"task");
 """)
 
-    def test_task_domains_preserve_inputs_and_render_the_save_response(self) -> None:
-        self.run_frontend(r"""
-const calls=[];context.calls=calls;
-vm.runInContext(`
-state.view="tasks";
-state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
-globalThis.task={id:"example",scopes:[],confirmed_domains:null};
-api=async(path,options)=>{
-  calls.push({path,body:options.body});
-  if(path.endsWith("/suggest"))return {suggestions:[{id:"training",reason:"Workout evidence."}]};
-  return {confirmed_domains:["training","food"]};
-};
-`,context);
-const view=vm.runInContext('taskTable([task],async()=>{throw Error("Unexpected refresh");},()=>{})',context);
-const edit=nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Edit domains");
-edit.attrs.onclick({stopPropagation(){}});
-const food=nodes(context.dialog).find(n=>n.tag==="input"&&n.value==="food");
-food.checked=true;
-const suggest=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Suggest with Codex");
-await suggest.onclick();
-assert.equal(nodes(context.dialog).find(n=>n.tag==="input"&&n.value==="food"),food);
-assert.equal(food.checked,true);
-const save=nodes(context.dialog).find(n=>n.tag==="button"&&text(n).trim()==="Save domains");
-await save.onclick();
-assert.deepEqual(Array.from(calls[1].body.scopes),["food","training"]);
-assert.equal(calls.length,2);
-assert.match(text(view),/Training\s+Food/);
-assert.deepEqual(Array.from(context.task.confirmed_domains),["training","food"]);
-assert.equal(context.dialog.closed,true);
-""")
-
-    def test_task_domains_select_the_suggestions_of_a_summary_draft(self) -> None:
-        self.run_frontend(r"""
-vm.runInContext(`
-state.view="tasks";
-state.catalog={domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}]};
-globalThis.task={id:"example",scopes:[],confirmed_domains:null,
-  summary_draft:{status:"ready",started:1,error:null,proposal:null,
-    domain_suggestions:[{id:"training",reason:"Workout evidence."}]}};
-api=async()=>{throw Error("Unexpected request");};
-`,context);
-vm.runInContext("editTaskDomains(task,()=>{})",context);
-const box=(id)=>nodes(context.dialog).find(n=>n.tag==="input"&&n.value===id);
-assert.equal(box("training").checked,true);
-assert.equal(Boolean(box("food").checked),false);
-assert.match(text(context.dialog),/Training\s+Workout evidence\./);
-assert.match(text(context.dialog),/suggested these domains with the summary draft/);
-""")
-
     def test_task_history_omits_old_domain_reviews_and_catalog_prompts(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
@@ -569,7 +523,8 @@ document.getElementById=()=>null;
 `,context);
 const view=await vm.runInContext("tasksView()",context);
 const check=()=>{
-  assert.match(text(view),/food\s+Edit domains/);
+  assert.match(text(view),/food/);
+  assert.doesNotMatch(text(view),/Edit domains/);
   assert.doesNotMatch(text(view),/Revalidate|catalog changed|training|No transcript|Check again|Accept domains|Retry failed/);
 };
 check();
@@ -589,7 +544,7 @@ state.catalog={domains:[]};
 globalThis.save=h("button");
 globalThis.cancel=h("button");
 api=(...args)=>request(...args);
-newDomainEditor({task:"example"},domainPicker([]),[save,cancel])
+newDomainEditor({record:7},domainPicker([]),[save,cancel])
 `,context);
 const create=nodes(editor.node).find(n=>n.tag==="button"&&text(n).trim()==="Create domain");
 const propose=nodes(editor.node).find(n=>n.tag==="button"&&text(n).trim()==="Propose new domain");
@@ -1090,7 +1045,7 @@ assert.match(text(view),/Cannot dismiss/);
 assert.deepEqual(nodes(view).filter(n=>n.attrs.id?.startsWith("task-select-")&&n.checked).map(n=>n.attrs.id),["task-select-second"]);
 """)
 
-    def test_apply_draft_saves_the_domains_and_records_no_verdict(self) -> None:
+    def test_apply_draft_preserves_domains_and_records_no_verdict(self) -> None:
         self.run_frontend(r"""
 const requests=[];context.requests=requests;
 vm.runInContext(`
@@ -1113,14 +1068,11 @@ const click=async label=>{
   const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
   await button.attrs.onclick({currentTarget:button});
 };
-// The only checkboxes are the domain choices. No control records a verdict.
-const boxes=nodes(view).filter(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-"));
-assert.equal(boxes.length,3);
-boxes[0].checked=true;boxes[0].attrs.onchange();
+assert.ok(!nodes(view).some(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-")));
 await click("Apply draft");
 assert.equal(vm.runInContext("state.openTask",context),"first");
 await click("Apply draft");
-assert.deepEqual(requests[1],{task:"first",action:"apply",started:42,scopes:["r","s"]});
+assert.deepEqual(requests[1],{task:"first",action:"apply",started:42});
 assert.equal(vm.runInContext("state.openTask",context),"first");
 assert.doesNotMatch(text(view),/Apply draft &|UI checked/);
 assert.ok(!nodes(view).some(n=>n.tag==="button"&&/^(Pass|Fail|Confirm|Change to)/.test(text(n).trim())));
@@ -1148,20 +1100,10 @@ assert.doesNotMatch(text(draft),/Suggested domains/);
 context.task.summary_draft.domain_suggestions=[
   {id:"refunds",reason:"The task fixes refunds."},{id:"shipping",reason:"Shipping changed."}];
 const suggested=vm.runInContext("summaryDraft(task,reload)",context);
-assert.match(text(suggested),/Suggested domains[\s\S]*The task fixes refunds\./);
-const [all,...boxes]=nodes(suggested).filter(n=>n.attrs.type==="checkbox");
-assert.equal(boxes.length,2);
-assert.ok(boxes.every(box=>!box.checked&&!box.attrs.checked));
-all.checked=true;all.attrs.onchange();
-assert.ok(boxes.every(box=>box.checked));
-boxes[0].checked=false;boxes[0].listeners.change();
-assert.ok(all.indeterminate&&!all.checked);
-const save=nodes(suggested).find(n=>n.tag==="button"&&text(n).trim()==="Apply draft");
-await save.attrs.onclick({currentTarget:save});
-assert.deepEqual(requests.at(-1),["tasks/summary/draft",{task:"task",action:"apply",started:1,scopes:["shipping"]}]);
+assert.doesNotMatch(text(suggested),/Suggested domains|The task fixes refunds/);
 context.task.summary_draft.stale=true;
 const stale=vm.runInContext("summaryDraft(task,reload)",context);
-assert.match(text(stale),/The task fixes refunds/);
+assert.doesNotMatch(text(stale),/Edit domains|The task fixes refunds/);
 assert.ok(!nodes(stale).some(n=>n.attrs.type==="checkbox"));
 
 context.task.summary_draft={status:"failed",started:1,error:"Codex failed.",proposal:null};

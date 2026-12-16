@@ -3,15 +3,9 @@
 import json
 import subprocess
 from dataclasses import dataclass
-from typing import Any
 
 from mem_construct.agents.application.capture_memory import propose_memory
 from mem_construct.agents.application.task_prompt import judge_prompt
-from mem_construct.agents.application.suggest_task_domains import task_domain_prompt
-from mem_construct.agents.infrastructure.domain_suggestions import (
-    DomainSuggestion,
-    suggest_domains,
-)
 from mem_construct.agents.infrastructure.install import worktrees
 from mem_construct.agents.infrastructure.summary import (
     SUMMARY_INSTRUCTIONS,
@@ -34,9 +28,6 @@ class PreparedSummary:
     prompt: str
     base_revision: int
     covered_turn: str | None
-    # None when the catalog has no domains. The judge then suggests none.
-    domain_prompt: str | None
-    domain_catalog: dict[str, dict[str, Any]]
 
 
 def repository_worktrees(store: Store) -> str:
@@ -61,10 +52,7 @@ def repository_worktrees(store: Store) -> str:
 def prepare_summary(
     store: Store, task: str, additional_context: str = "", *, end: str = "HEAD"
 ) -> PreparedSummary:
-    """Capture the summary revision and the domain prompt before generation runs.
-
-    Generation runs outside the store lock.
-    """
+    """Capture the task evidence and revision before summary generation."""
     if not isinstance(additional_context, str):
         raise ValueError("Supply text for the additional summary context.")
     if len(additional_context) > SUMMARY_CONTEXT_MAX_CHARS:
@@ -72,7 +60,6 @@ def prepare_summary(
             f"Limit additional summary context to {SUMMARY_CONTEXT_MAX_CHARS} characters."
         )
     evidence = store.summary_evidence(task)
-    nodes = store.nodes
     summary = evidence["summary"]
     start = evidence["start_head"]
     commits = ""
@@ -96,18 +83,7 @@ def prepare_summary(
         prompt=judge_prompt(evidence, commits, instructions=instructions),
         base_revision=summary["revision"] if summary else 0,
         covered_turn=evidence.get("covered_turn"),
-        domain_prompt=task_domain_prompt(evidence, nodes) if nodes else None,
-        domain_catalog={key: node.copy() for key, node in nodes.items()},
     )
-
-
-def suggest_summary_domains(
-    judge: JudgeAgent, prepared: PreparedSummary
-) -> list[DomainSuggestion]:
-    """Ask the judge for the catalog domains of a prepared task summary."""
-    if prepared.domain_prompt is None:
-        return []
-    return suggest_domains(judge, prepared.domain_prompt, prepared.domain_catalog)
 
 
 def start_pushed_summary_draft(
@@ -129,11 +105,7 @@ def start_pushed_summary_draft(
 
 
 def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> None:
-    """Generate the summary draft and domain suggestions of a claimed run.
-
-    The user applies the summary and confirms the domains later. The judge runs
-    outside the store lock. A failure is saved with the draft and raised again.
-    """
+    """Generate the summary draft outside the store lock."""
     try:
         for attempt in range(SUMMARY_DRAFT_ATTEMPTS):
             if not store.summary_draft_running(task, run):
@@ -145,7 +117,6 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
             proposal = run_summary_generation(judge, prepared.prompt)
             if not store.summary_draft_running(task, run):
                 return
-            domains = suggest_summary_domains(judge, prepared)
             if attempt + 1 == SUMMARY_DRAFT_ATTEMPTS or not store.summary_draft_stale(
                 task, prepared.base_revision, prepared.covered_turn
             ):
@@ -173,7 +144,7 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
         proposal,
         prepared.base_revision,
         prepared.covered_turn,
-        domains,
+        [],
         candidate,
         warning,
     )

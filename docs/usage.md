@@ -222,8 +222,8 @@ On **Memories**, **Active** shows the records that agents can recall. **Archived
 **Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
-For memories, tasks, and summary drafts, the judge suggests background domains only when no specific domain fits.
-You can still select a background domain manually.
+For memories, the judge suggests background domains only when no specific domain fits.
+You can select a background domain in the memory editor.
 Select **Removed domain** or **Catalog changed** beside the memory count to filter the list.
 You can also use the **Domain status** filter.
 Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.
@@ -552,22 +552,15 @@ The latest milestone must have passed for the current turn and code snapshot.
 Otherwise, the next prompt can include the reminder. With `MEMORY_TASK_SUMMARIES=on`, it also tracks committed changes for review.
 A commit alone starts no draft. The Tasks page shows the latest summary and the milestone assessments.
 
-Use **Edit domains** on a task to select project domains.
-Select **Suggest with Codex** or **Suggest with Claude** to review suggestions and their reasons from the available task evidence.
-Use **Propose new domain** in a task or record editor to draft a catalog entry from its evidence.
+Task history shows read-only domain labels. You can filter tasks by domain.
+Use **Propose new domain** in the memory editor to draft a catalog entry from its evidence.
 You can edit the domain name, ID, and description.
 Use **Create domain** to add the entry to the project catalog.
-Select **Save domains** to store the confirmed selection for this task.
-The dialog shows the original lookup domains.
 
 Select **Update summary** to ask the judge agent for a proposed replacement.
 Enter corrections or additional evidence in the dialog.
 Review the current and proposed summaries before you apply the replacement. Cancel leaves the saved summary unchanged.
-The same request asks the judge for the catalog domains of the task, as the push draft does.
-The dialog lists the suggested domains and their reasons.
-Select **Save these domains when I apply the summary** to confirm them with the summary.
-Clear it to keep the current domains. If the summary does not change, use **Edit domains** to save them.
-If the domain run fails, **Generate again** keeps the summary proposal and retries only the domains.
+Applying a summary leaves task domains unchanged.
 The proposal distinguishes user-reported validation from tool results.
 If another update changes the saved revision or the proposal expires, select **Generate again**.
 The dialog preserves your context. Comparisons highlight changed fields and collapse unchanged fields.
@@ -591,13 +584,8 @@ An extraction failure shows a warning on the draft. You can still apply the summ
 The draft runs in the background for some minutes. It does not change the saved summary.
 A new push replaces an earlier run for the same review. The store ignores late results from older runs.
 If the summary or the covered turn changes during generation, the judge retries once with the latest evidence.
-An open task can receive the draft automatically. The page waits while you edit fields or select domains.
+An open task can receive the draft automatically. The page waits while you edit fields.
 The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
-The same run asks the judge for the catalog domains of the task, as **Suggest with Codex** or **Suggest with Claude** does.
-The draft lists the suggested domains and their reasons. Select the domains that apply to the task. Use **Select all** to select all suggestions.
-**Apply draft** replaces the task domains with your selection. If you select none, it keeps the current domains.
-**Edit domains** selects the suggested domains while the draft exists. Select **Save domains** to confirm them.
-If the summary or domain request fails, the draft fails.
 If the summary or the covered turn changes after generation, the app marks the draft as stale and blocks application.
 Discard the draft, and push again or use **Update summary**.
 A push that you run yourself, outside the agent, starts no draft.
@@ -645,7 +633,7 @@ The app reports failures by task. It keeps failed tasks selected for another att
 
 Select **Review draft** on a task row to go directly to its ready draft.
 Select **Show details** to review a task without a ready draft.
-For a ready draft, select **Apply draft**. The app saves the summary and the selected domains together.
+For a ready draft, select **Apply draft**. The app saves the summary and keeps the current domains.
 **Summary** shows the goal, current state, and remaining work. Expand decisions, changes, or validation for details.
 **History** shows validation, milestones, task metadata, and up to 50 recent commits between the task start and the last recorded review.
 This range can include changes from other work in the same branch.

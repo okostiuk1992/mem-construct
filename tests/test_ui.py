@@ -597,17 +597,6 @@ class HandlerTests(ProjectFixture):
             ).json()["review"]
             self.assertEqual(review["suggestions"], [feature])
             self.assertIn('"background":true', agent.call_args.args[1])
-            preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
-            with patch(
-                "mem_construct.ui.interface.handler.run_summary_generation",
-                return_value=self.summary_proposal(),
-            ):
-                generated = self.api(
-                    "POST",
-                    "tasks/summary/generate",
-                    {"task": "new", "token": preview["token"]},
-                ).json()
-            self.assertEqual(generated["domain_suggestions"], [feature])
         with self.summary_domains(
             [background, {"id": "missing", "reason": "Invalid ID."}]
         ):
@@ -2156,6 +2145,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         tasks = {task["id"]: task for task in self.api("GET", "tasks").json()}
         self.assertEqual(tasks["new"]["delivered"], [verified])
         self.assertNotIn("produced", tasks["old"])
+        self.assertEqual(tasks["old"]["created_count"], 2)
+        self.assertEqual(tasks["new"]["created_count"], 0)
         self.assertEqual(self.api("GET", "tasks/produced?task=new").json(), [])
         self.assertEqual(
             self.api("GET", "tasks/produced?task=old").json(),
@@ -2492,7 +2483,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         }
 
     def summary_domains(self, suggestions=()):
-        """Answer the domain run of a summary proposal without a judge CLI."""
+        """Return domain suggestions without a judge CLI."""
         return patch(
             "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
             return_value=json.dumps({"suggestions": list(suggestions)}),
@@ -2509,49 +2500,32 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         )
         self.assertEqual(preview.status, 200, preview.body)
         body = {"task": "new", "token": preview.json()["token"]}
-        with (
-            patch(
-                "mem_construct.ui.interface.handler.run_summary_generation",
-                return_value=self.summary_proposal(),
-            ) as generate,
-            self.summary_domains(),
-        ):
+        with patch(
+            "mem_construct.ui.interface.handler.run_summary_generation",
+            return_value=self.summary_proposal(),
+        ) as generate:
             generated = self.api("POST", "tasks/summary/generate", body)
         self.assertEqual(generated.status, 200, generated.body)
         self.assertIn("Keep the accepted constraints.", generate.call_args.args[1])
         return body
 
-    def test_summary_proposal_suggests_catalog_domains_once(self):
+    def test_summary_generation_skips_domain_suggestions(self):
         preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
         prepared = self.server.pending_summaries[preview["token"]]["prepared"]
-        self.assertIsNotNone(prepared.domain_prompt)
-        # The disclosed size counts the summary run and the domain run.
-        self.assertEqual(
-            preview["prompt_chars"],
-            len(prepared.prompt) + len(prepared.domain_prompt),
-        )
+        self.assertEqual(preview["prompt_chars"], len(prepared.prompt))
         body = {"task": "new", "token": preview["token"]}
-        suggestion = {"id": "r", "reason": "The task concerns refunds."}
-        with patch(
-            "mem_construct.ui.interface.handler.run_summary_generation",
-            return_value=self.summary_proposal(),
-        ) as generate:
-            with patch(
-                "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
-                side_effect=RuntimeError("Domain run failed."),
-            ):
-                failed = self.api("POST", "tasks/summary/generate", body)
-            self.assertEqual(failed.status, 500, failed.body)
-            with self.summary_domains([suggestion]) as domains:
-                generated = self.api("POST", "tasks/summary/generate", body)
-            # The retry keeps the summary proposal and runs only the domains again.
+        with (
+            patch(
+                "mem_construct.ui.interface.handler.run_summary_generation",
+                return_value=self.summary_proposal(),
+            ) as generate,
+            self.summary_domains() as domains,
+        ):
+            for _ in range(2):
+                reply = self.api("POST", "tasks/summary/generate", body)
+                self.assertEqual(reply.json()["domain_suggestions"], [])
             generate.assert_called_once()
-        self.assertEqual(generated.status, 200, generated.body)
-        self.assertEqual(generated.json()["domain_suggestions"], [suggestion])
-        self.assertIn("Project catalog:", domains.call_args.args[1])
-        # The suggestions wait for the user. Nothing changes the task domains.
-        task = next(task for task in self.s.task_list() if task["id"] == "new")
-        self.assertIsNone(task["confirmed_domains"])
+            domains.assert_not_called()
 
     def test_summary_generation_waits_for_apply_and_ignores_browser_content(self):
         body = self.generate_summary_proposal()
@@ -2596,12 +2570,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 clock.return_value = 710.0
                 return self.summary_proposal()
 
-            with (
-                patch(
-                    "mem_construct.ui.interface.handler.run_summary_generation",
-                    side_effect=slow_generation,
-                ),
-                self.summary_domains(),
+            with patch(
+                "mem_construct.ui.interface.handler.run_summary_generation",
+                side_effect=slow_generation,
             ):
                 generated = self.api("POST", "tasks/summary/generate", body)
             self.assertEqual(generated.status, 200, generated.body)
@@ -2624,13 +2595,10 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 self.api("POST", "tasks/summary/generate", body).status, 500
             )
         self.assertIsNone(self.s.task_summary("new"))
-        with (
-            patch(
-                "mem_construct.ui.interface.handler.run_summary_generation",
-                return_value=self.summary_proposal(),
-            ) as generate,
-            self.summary_domains(),
-        ):
+        with patch(
+            "mem_construct.ui.interface.handler.run_summary_generation",
+            return_value=self.summary_proposal(),
+        ) as generate:
             self.assertEqual(
                 self.api("POST", "tasks/summary/generate", body).status, 200
             )
@@ -2776,19 +2744,18 @@ const unchanged = {...proposal, text: current.text};
   assert.equal(summarySubmit.textContent, "Generate again");
   assert.match(text(context.dialog), /No changes proposed/);
   assert.equal(find("button", "Apply summary"), undefined);
-  // Without a summary change, Edit domains saves the suggestions.
-  assert.match(text(context.dialog), /Use Edit domains to save them/);
+  assert.doesNotMatch(text(context.dialog), /Edit domains|Suggested domains/);
   assert.equal(find("input"), undefined);
 
   context.updateSummaryDialog({id: "task", summary: saved}, () => {});
   const domainSubmit = find("button", "Generate proposal");
   answers = [{token: "domains", prompt_chars: 10}, {current_summary: saved, proposal: {...saved, title: "New title"}, covered_turn: null, domain_suggestions: [{id: "r", reason: "Refunds."}]}];
   await domainSubmit.onclick();
-  assert.match(text(context.dialog), /Suggested domains/);
-  find("input").checked = true;
-  answers = [{task: {}}, {confirmed_domains: ["r"]}];
+  assert.doesNotMatch(text(context.dialog), /Suggested domains/);
+  assert.equal(find("input"), undefined);
+  answers = [{task: {}}];
   await domainSubmit.onclick();
-  assert.equal(JSON.stringify(requests.at(-1)), JSON.stringify({path: "tasks/domains", body: {task: "task", scopes: ["r"]}}));
+  assert.equal(requests.at(-1).path, "tasks/summary/apply");
   assert.equal(text(context.dialog).includes("The summary was saved."), true);
 
   context.recordAssistanceDialog({id: 42, status: "active", record_version: "old"}, () => false, {revision: true, reload() {}});

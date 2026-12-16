@@ -88,7 +88,7 @@ test('Task history lists the four recalled memories when the task created none',
     state.digest = 'project';
     projectApi = async path => {
       if (path === 'tasks?visibility=all') {
-        return [{ id: 'task', agent: 'codex', scopes: [], query_title: 'Review the dropdown', delivered: [1, 2, 3, 4] }];
+        return [{ id: 'task', agent: 'codex', scopes: [], query_title: 'Review the dropdown', delivered: [1, 2, 3, 4], created_count: 0 }];
       }
       if (path === 'tasks/produced?task=task') { return []; }
       if (path === 'tasks/delivered?task=task') {
@@ -97,9 +97,11 @@ test('Task history lists the four recalled memories when the task created none',
       }
       throw Error(path);
     };
-    document.body.append(await tasksView('task'));
+    document.body.append(await tasksView());
   });
-  assert.match(await page.locator('.task-table .row-meta').first().innerText(), /4 memories recalled/);
+  assert.equal(await page.locator('.task-tabs').count(), 0);
+  assert.match(await page.locator('.task-table .row-meta').first().innerText(), /4 memories recalled · 0 created/);
+  await page.locator('#task-toggle-task').click();
   const tabs = page.locator('.task-tabs button');
   assert.deepEqual(await tabs.allTextContents(), ['Summary', 'Recalled (4)', 'Created (0)', 'History']);
   const recalled = page.getByRole('button', { name: 'Recalled (4)' });

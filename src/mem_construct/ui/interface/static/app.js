@@ -2773,6 +2773,13 @@ function detailToolbar(label, tabs, selection, actions) {
   const buttons = tabs.map(({ label }, index) =>
     h("button", { type: "button", onclick: () => select(index) }, label));
   function select(index) {
+    // Keep the current scroll position reachable when a shorter section replaces a tall one.
+    const detail = tabs[index].section.parentElement;
+    if (detail) {
+      const remaining = document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+      const minimum = detail.getBoundingClientRect().height - remaining;
+      detail.style.minHeight = window.scrollY > 0 && minimum > 0 ? minimum + "px" : "";
+    }
     selection.tab = index;
     tabs.forEach(({ section }, i) => {
       section.hidden = i !== index;

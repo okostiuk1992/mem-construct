@@ -128,6 +128,30 @@ test('Task history lists the four recalled memories when the task created none',
   }
 });
 
+test('Switching detail sections keeps the tabs in place near the bottom of the page', async t => {
+  const page = await appPage(t);
+  await page.addStyleTag({ content: 'main { padding-top: 900px } section[aria-label="Summary"] { min-height: 1200px }' });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    for (const memory of [true, false]) {
+      await page.evaluate(memory => {
+        state.catalog = { domains: [] };
+        const detail = memory
+          ? recordDetail({ id: 1, status: 'active', scopes: '[]', text: 'Claim.', evidence: 'Test.' }, () => {})
+          : taskDetail({ id: 'task', delivered: [], agent: 'codex' }, () => {});
+        document.body.replaceChildren(h('main', {}, detail));
+      }, memory);
+      const tabs = page.locator('.task-tabs');
+      await tabs.evaluate(node => window.scrollBy(0, node.getBoundingClientRect().top - 100));
+      const before = await tabs.boundingBox();
+      await tabs.locator('button').nth(1).click();
+      assert.equal((await tabs.boundingBox()).y, before.y);
+      await tabs.locator('button').first().press('Enter');
+      assert.equal((await tabs.boundingBox()).y, before.y);
+    }
+  }
+});
+
 test('Memories show evidence below the selected row without narrowing the list', async t => {
   const page = await appPage(t);
   await page.evaluate(async () => {

@@ -309,7 +309,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   table.history-table td.task-select { position: absolute; left: 0; width: auto; padding-inline: 5px; }
   table.history-table td[data-label="Status"]:has(> .tags:empty:only-child) { display: none; }
 }
-.task-workspace, .memory-detail { container: task / inline-size; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.task-workspace, .memory-detail { container: task / inline-size; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 18px; }
 .task-toolbar, .task-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
 .task-toolbar { justify-content: space-between; border-bottom: 1px solid var(--rule); }
 .task-tabs button {

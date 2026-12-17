@@ -11,6 +11,9 @@ from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict
 
 
+from mem_construct.memory.domain.source_lines import SourceLine
+
+
 class RecordChangedError(ValueError):
     """The candidate no longer matches the content that the user reviewed."""
 
@@ -52,12 +55,21 @@ class RecordImprovement(TypedDict):
     check: list[str] | None
 
 
+class SourceDecision(TypedDict):
+    memory: int
+    action: str
+    reason: str
+    verification: str
+    lines: list[SourceLine]
+    revision: RecordImprovement | None
+
+
 # A pitfall records a verified failure cause, for example a helper that a fresh checkout leaves unchanged.
 KINDS = ("fact", "procedure", "decision", "fix", "rule", "pitfall")
 # A record starts as a candidate. Only a verification makes it active.
-STATUSES = ("candidate", "active", "superseded", "forgotten")
+STATUSES = ("candidate", "active", "superseded", "forgotten", "contradicted")
 # A verification or an acceptance check applies only to a record with one of these statuses.
-VERIFIABLE_STATUSES = ("candidate", "active")
+VERIFIABLE_STATUSES = ("candidate", "active", "contradicted")
 
 NOTE_MAX_CHARS = 240
 TEXT_MAX_CHARS = 2000

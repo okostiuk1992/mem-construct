@@ -35,6 +35,7 @@ from mem_construct.memory.domain.records import (
     TEXT_MAX_CHARS,
     KINDS,
     STATUSES,
+    VERIFIABLE_STATUSES,
     RecordChangedError,
     RecordImprovement,
     checked_arguments,
@@ -64,6 +65,10 @@ from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
+)
+from mem_construct.agents.application.review_sources import (
+    SOURCE_BATCH_MAX,
+    prepare_source_batch,
 )
 from mem_construct.agents.application.judge_record import (
     build_record_judge_prompt,
@@ -110,6 +115,7 @@ from mem_construct.ui.interface.pending import (
     CONFIRMATION_SECONDS,
     PendingRecordAssistance,
     PendingSummary,
+    PendingSourceBatch,
     PendingTaskDelete,
     PendingTasksDelete,
 )
@@ -126,7 +132,6 @@ STATIC_FILES = {
     "ui.css": "text/css; charset=utf-8",
 }
 # Review sends expect, so a decision never overwrites a decision of another process.
-EXPECTED_STATUSES = ("candidate", "active")
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
 MAX_RECORD_ID = 2**63 - 1
 BODY_MAX_BYTES = 64_000
@@ -158,6 +163,20 @@ def judge_preview(judge: JudgeAgent, prompt: str) -> dict[str, object]:
         "shell": shlex.join(command),
         "prompt_chars": len(prompt),
     }
+
+
+def source_ids(body: dict) -> list[int]:
+    ids = body.get("memories")
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= SOURCE_BATCH_MAX
+        or not all(type(value) is int and 0 < value <= MAX_RECORD_ID for value in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError(
+            f"Select between one and {SOURCE_BATCH_MAX} distinct memories."
+        )
+    return ids
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -315,6 +334,18 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store_lock:
                 project = reconnect_project(self.server.state, digest, root)
             return self.send_json(HTTPStatus.OK, project)
+        if parts == ["health"] and get:
+            return self.send_json(
+                HTTPStatus.OK,
+                {
+                    "records": self.records(digest, {"visibility": "current"}),
+                    "source_batch_max": SOURCE_BATCH_MAX,
+                },
+            )
+        if len(parts) == 2 and parts[0] == "source-reviews" and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.review_sources(digest, parts[1], self.body())
+            )
         if parts == ["recall-preview"] and not get:
             prompt = text_value(self.body(), "prompt", 2000)
             if not prompt:
@@ -865,7 +896,7 @@ class Handler(BaseHTTPRequestHandler):
         visibility = choice_value(query, "visibility", ("current", "history", "all"))
         visibility = visibility or ("all" if status else "current")
         visible_statuses = (
-            ("candidate", "active")
+            VERIFIABLE_STATUSES
             if visibility == "current"
             else ("forgotten", "superseded")
             if visibility == "history"
@@ -1282,6 +1313,70 @@ class Handler(BaseHTTPRequestHandler):
                 expected_effects_version=pending["effects_version"],
             )
 
+    def review_sources(self, digest: str, step: str, body: dict) -> dict:
+        if step == "preview":
+            commit = text_value(body, "commit", 64)
+            if not commit:
+                raise ValueError("Select the commit that removed the source lines.")
+            memories = source_ids(body)
+            with self.server.open_store(digest, vectors=False) as store:
+                batch = prepare_source_batch(store, commit, memories)
+                judge = judge_agent_setting()
+            token = self.server.keep_source_batch(
+                PendingSourceBatch(
+                    digest=digest,
+                    expires=time.monotonic() + CONFIRMATION_SECONDS,
+                    busy=False,
+                    batch=batch,
+                    judge=judge,
+                    decisions=None,
+                    result=None,
+                )
+            )
+            return {
+                **judge_preview(judge, batch.prompt),
+                "token": token,
+                "prompt": batch.prompt,
+                "head": batch.head,
+                "records": batch.records,
+            }
+
+        with self.server.claim_source_batch(body.get("token"), digest) as pending:
+            batch = pending["batch"]
+            if step == "assess":
+                if pending["decisions"] is None:
+                    with self.server.open_store(digest, vectors=False) as store:
+                        batch.validate(store)
+                        if judge_agent_setting() != pending["judge"]:
+                            raise RecordChangedError(
+                                "The judge changed. Prepare another review."
+                            )
+                    decisions = batch.assess(pending["judge"])
+                    with self.server.open_store(digest, vectors=False) as store:
+                        batch.validate(store)
+                    pending["decisions"] = decisions
+                    pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
+                return {"decisions": pending["decisions"]}
+            if step != "apply" or pending["decisions"] is None:
+                raise ValueError("Review the recommendations before applying them.")
+            selected = set(source_ids(body))
+            if pending["result"] is not None:
+                if set(pending["result"]) != {str(memory) for memory in selected}:
+                    raise RecordChangedError(
+                        "This review already applied a different selection."
+                    )
+                return pending["result"]
+            by_id = {item["memory"]: item for item in pending["decisions"]}
+            if not selected <= by_id.keys():
+                raise ValueError("Select only memories from this review.")
+            snapshots = [s for s in batch.snapshots if s.memory in selected]
+            with self.server.open_store(digest, vectors=True) as store:
+                applied = store.apply_source_decisions(
+                    batch.head, snapshots, [by_id[s.memory] for s in snapshots]
+                )
+            pending["result"] = applied
+            return applied
+
     def preview_record_assistance(
         self, digest: str, memory: int, body: dict
     ) -> dict[str, object]:
@@ -1547,7 +1642,7 @@ class Handler(BaseHTTPRequestHandler):
             )
 
     def change(self, digest: str, memory: int, operation: str, body: dict) -> dict:
-        expect = choice_value(body, "expect", EXPECTED_STATUSES)
+        expect = choice_value(body, "expect", VERIFIABLE_STATUSES)
         proof = (
             text_value(body, "proof", PROOF_MAX_CHARS)
             if operation == "verify"

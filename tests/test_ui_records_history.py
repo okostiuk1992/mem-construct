@@ -164,8 +164,8 @@ assert.deepEqual(Array.from(picker.values()),["other-tab"]);
         self,
     ) -> None:
         self.run_frontend(r"""
-const record={id:1,status:"active",check_failed:true,source_removed:true};
-context.projectApi=async()=>[record];
+const record={id:1,status:"active",check_failed:true,source_removed:true,source_lines:[{state:"removed",commit:"abc123"}]};
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
 const links=nodes(await context.healthView()).filter(n=>n.tag==="a");
 for (const label of ["Review proof","Review claim"]) {
   const link=links.find(n=>text(n).trim()===label);
@@ -181,10 +181,10 @@ assert.match(text(panel),/Verify again/);
 
     def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
         self.run_frontend(r"""
-context.projectApi=async()=>[
+context.projectApi=async()=>({records:[
   {id:1,status:"active",missing_domains:["gone"]},
   {id:2,status:"candidate",scopes_catalog_changed:true},
-];
+],source_batch_max:6});
 const page=await context.healthView();
 const group=nodes(page).find(n=>n.tag==="details"&&text(n).includes("Outdated domains"));
 assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),

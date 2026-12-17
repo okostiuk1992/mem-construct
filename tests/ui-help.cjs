@@ -351,3 +351,54 @@ test('The new domain dialog keeps unsaved memory edits and restores focus', asyn
   assert.deepEqual(await page.evaluate(() => window.writes), ['catalog/domains']);
   assert.equal(await page.evaluate(() => state.catalog.domains[0].id), 'audit');
 });
+
+test('A commit review applies only the decisions the user selected', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    const commit = 'a'.repeat(40);
+    const line = { path: 'rules.md', line: 'Round down.', state: 'removed', commit };
+    const records = [1, 2, 3].map(id => ({
+      id, status: 'active', text: 'Refund rule ' + id, source_removed: true, source_lines: [line, line],
+    }));
+    window.requests = [];
+    confirmRequest = async () => true;
+    projectApi = async (path, options) => {
+      if (path === 'health') { return { records, source_batch_max: 6 }; }
+      requests.push([path, options.body]);
+      if (path.endsWith('/preview')) { return { records, token: 'preview', agent: 'Codex' }; }
+      if (path.endsWith('/assess')) {
+        return { decisions: ['keep', 'contradict', 'investigate'].map((action, index) => ({
+          action, memory: index + 1, reason: 'See rules.md.', verification: 'Test rounding.',
+          lines: index ? [] : [{ path: 'rules.md', line: 'Round refunds down.' }],
+        })) };
+      }
+      return { 1: 1 };
+    };
+    document.body.append(h('main', {}, await healthView()));
+  });
+  const button = page.getByRole('button', { name: 'Review by commit (3)' });
+  assert.equal(await button.count(), 1);
+  for (const width of [1280, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await button.click();
+  const dialog = page.getByRole('dialog');
+  assert.equal(await dialog.getByRole('checkbox').count(), 2);
+  assert.ok(await dialog.getByText('Investigate further').isVisible());
+  assert.ok(await dialog.getByText('rules.md: Round refunds down.').isVisible());
+  for (const width of [1280, 720, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  assert.ok(await dialog.getByText('Apply selected (0)').isDisabled());
+  await dialog.getByLabel('Apply to memory #1').check();
+  await dialog.getByText('Apply selected (1)').click();
+  await dialog.getByText('Applied 1 decision.').waitFor();
+  assert.deepEqual(await page.evaluate(() => requests), [
+    ['source-reviews/preview', { commit: 'a'.repeat(40), memories: [1, 2, 3] }],
+    ['source-reviews/assess', { token: 'preview' }],
+    ['source-reviews/apply', { token: 'preview', memories: [1] }],
+  ]);
+});

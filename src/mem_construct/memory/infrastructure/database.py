@@ -32,6 +32,20 @@ SOURCE_LINES_SCHEMA = """CREATE TABLE IF NOT EXISTS record_source_lines(
  path TEXT NOT NULL, line TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(memory,path,line));"""
 
 
+MEMORY_CHANGED_TRIGGER = """CREATE TRIGGER IF NOT EXISTS memory_changed AFTER UPDATE OF scopes,pinned,status ON memories
+ WHEN (new.status!=old.status AND NOT (new.status='active' AND old.status='candidate'))
+ OR new.scopes!=old.scopes OR new.pinned!=old.pinned BEGIN
+ INSERT INTO memory_activity(memory,action) VALUES(new.id,CASE
+ WHEN new.status=old.status THEN 'updated'
+ WHEN new.status='forgotten' THEN 'archived'
+ WHEN new.status='superseded' THEN 'superseded'
+ WHEN old.status IN ('forgotten','superseded') THEN 'restored'
+ WHEN new.status='contradicted' THEN 'contradicted'
+ ELSE 'activated' END);
+END;
+"""
+
+
 SCHEMA = (
     """
 CREATE TABLE IF NOT EXISTS schema_checks(id INTEGER PRIMARY KEY, cookie INTEGER NOT NULL);
@@ -170,17 +184,9 @@ END;
 CREATE TRIGGER IF NOT EXISTS memory_verified AFTER UPDATE OF proof ON memories WHEN new.status='active' BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.id,'verified');
 END;
-CREATE TRIGGER IF NOT EXISTS memory_changed AFTER UPDATE OF scopes,pinned,status ON memories
- WHEN (new.status!=old.status AND NOT (new.status='active' AND old.status='candidate'))
- OR new.scopes!=old.scopes OR new.pinned!=old.pinned BEGIN
- INSERT INTO memory_activity(memory,action) VALUES(new.id,CASE
- WHEN new.status=old.status THEN 'updated'
- WHEN new.status='forgotten' THEN 'archived'
- WHEN new.status='superseded' THEN 'superseded'
- WHEN old.status IN ('forgotten','superseded') THEN 'restored'
- ELSE 'activated' END);
-END;
-CREATE TRIGGER IF NOT EXISTS index_new_example AFTER INSERT ON examples WHEN new.verified IS NOT NULL BEGIN
+"""
+    + MEMORY_CHANGED_TRIGGER
+    + """CREATE TRIGGER IF NOT EXISTS index_new_example AFTER INSERT ON examples WHEN new.verified IS NOT NULL BEGIN
  UPDATE search SET text=(SELECT text FROM memories WHERE id=new.memory)||char(10)||new.verified WHERE rowid=new.memory;
 END;
 CREATE TRIGGER IF NOT EXISTS index_changed_example AFTER UPDATE OF verified ON examples BEGIN
@@ -657,3 +663,15 @@ def related_memories(folder: Path, domains: set[str]) -> list[RelatedMemory]:
                 (json.dumps(sorted(domains)),),
             )
         ]
+
+
+def migrate_memory_activity(db: sqlite3.Connection) -> None:
+    """Earlier stores recorded every unfamiliar status as an activation."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='memory_changed'"
+        ).fetchone()
+        if row and "'contradicted'" not in row[0]:
+            db.execute("DROP TRIGGER memory_changed")
+            db.execute(MEMORY_CHANGED_TRIGGER)

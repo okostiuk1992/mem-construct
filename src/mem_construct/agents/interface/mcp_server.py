@@ -9,10 +9,9 @@ from mcp.types import ToolAnnotations
 
 from mem_construct.agents.interface.hooks import (
     note_guidance,
-    RULE_USE,
+    recall_guidance,
     alias_request,
     compact_json,
-    has_rule,
 )
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.workspace.infrastructure.settings import (
@@ -52,7 +51,7 @@ def serve(project: str) -> None:
         """Recall verified records for the task ID from the prompt hook. Include the latest failure when stuck."""
         store = Store(project)
         result = store.recall(task, query, stuck=stuck)
-        guidance = [RULE_USE] if has_rule(result) else []
+        guidance = [rules] if (rules := recall_guidance(result)) else []
         if notes := note_guidance(result):
             guidance.append(notes)
         # A recall with the issue text can still name no domain. Its words can then

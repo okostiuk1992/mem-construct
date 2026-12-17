@@ -1,5 +1,6 @@
 """Keep the source lines that a claim depends on, and report the lines that a commit removed."""
 
+import json
 from collections.abc import Iterable
 from typing import TypedDict
 
@@ -41,16 +42,22 @@ class SourceLineStore(TaskStore):
     def all_source_lines(
         self, memories: Iterable[int] | None = None
     ) -> dict[int, list[SourceLineStatus]]:
-        """Compare the source lines of candidates and active records with HEAD."""
+        """Compare the source lines of verifiable records with HEAD."""
+        restriction = ""
+        parameters = list(VERIFIABLE_STATUSES)
+        if memories is not None:
+            wanted = list(memories)
+            if not wanted:
+                return {}
+            restriction = "AND s.memory IN (SELECT value FROM json_each(?))"
+            parameters.append(json.dumps(wanted))
         rows = self.db.execute(
             f"""SELECT s.memory,s.path,s.line,s.revision FROM record_source_lines s
             JOIN memories m ON m.id=s.memory
             WHERE m.status IN ({",".join("?" * len(VERIFIABLE_STATUSES))})
-            ORDER BY s.memory,s.rowid""",
-            VERIFIABLE_STATUSES,
+            {restriction} ORDER BY s.memory,s.rowid""",
+            parameters,
         ).fetchall()
-        wanted = None if memories is None else set(memories)
-        rows = [row for row in rows if wanted is None or row["memory"] in wanted]
         if not rows:
             return {}
 

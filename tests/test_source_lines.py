@@ -13,6 +13,7 @@ from test_repository_install import mcp_calls
 from test_store import ProjectFixture
 
 from mem_construct.agents.application.judge_record import source_review
+from mem_construct.agents.interface.hooks import context
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import RecordChangedError
 from mem_construct.memory.interface.review import reminder, show
@@ -93,12 +94,216 @@ class SourceLineTests(ProjectFixture):
         self.assertIn("2 memories depend on a removed source line", reminder(self.s))
         self.assertIn(f"removed in {removed[:12]}", show(self.s.candidates()[0]))
         self.assertTrue(self.s.read_record_review(active)["source_removed"])
-        # Recall does not use the state of the source.
+        # A removed source line changes the warning, while the claim stays eligible.
         delivered = self.s.recall("new", "scripts wait", "e")["records"]
         self.assertEqual([record["id"] for record in delivered], [active])
 
         self.s.edit(active, "forget")
         self.assertEqual(self.s.source_lines(active), [])
+
+    def test_large_candidate_queue_uses_a_bounded_number_of_parameters(self) -> None:
+        ids = [self.submit(f"Refund rule {index}.") for index in range(17)]
+        limit = self.s.db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 16)
+        try:
+            candidates = self.s.candidates()
+        finally:
+            self.s.db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, limit)
+        self.assertEqual([row["id"] for row in candidates], ids)
+        self.assertTrue(all(row["source_freshness"] == "current" for row in candidates))
+
+    def test_delivery_refreshes_warnings_on_replay_and_preserves_history(self) -> None:
+        memory = self.submit(
+            "Refunds wait for the load.",
+            kind="rule",
+            example="An unloaded script waits.",
+        )
+        self.s.edit(memory, "verify", "Checked.", example="An unloaded script waits.")
+        self.s.save_check(memory, ["pytest"])
+        version = self.s.inspect(memory)["record_version"]
+
+        def lookup() -> dict:
+            return self.s.recall("new", "Refunds wait", "retry")
+
+        before = lookup()
+        self.assertNotIn("evidence_warnings", before)
+        self.write("{}")
+        self.commit("Move the load rule")
+        self.s.record_recheck(memory, ["pytest"], version, False)
+        result = lookup()
+        self.assertEqual(result["records"], before["records"])
+        self.assertEqual(
+            result["evidence_warnings"], {str(memory): "Source changed. Check failed."}
+        )
+        self.assertIn("verify the claim", context(result))
+        self.assertIn("evidence_warnings", context(result))
+        self.assertNotIn("Apply it and test.", context(result))
+        self.assertNotIn(
+            "evidence_warnings", self.s.one("SELECT result FROM events")["result"]
+        )
+        self.write(IDLE)
+        self.commit("Restore the line")
+        self.assertEqual(lookup()["evidence_warnings"], {str(memory): "Check failed."})
+        self.s.record_recheck(memory, ["pytest"], version, True)
+        self.assertNotIn("evidence_warnings", lookup())
+
+    def test_mixed_delivery_keeps_guidance_for_current_rules(self) -> None:
+        stale = self.submit("The refund total rounds down.")
+        current = self.submit(
+            "The refund amount rounds down.", kind="rule", source_lines=[]
+        )
+        self.s.edit(stale, "verify", "Seen.")
+        self.s.edit(
+            current, "verify", "Seen.", example="A 1.1 cent refund pays 1 cent."
+        )
+        self.write("{}")
+        self.commit("Remove the old fact")
+        result = self.s.recall("new", "Refund rounds down", "mixed")
+        self.assertEqual({row["id"] for row in result["records"]}, {stale, current})
+        self.assertIn("For rules without warnings", context(result))
+        ((failed, reply),) = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [("recall", {"task": "new", "query": "Refund rounds down"})],
+        )
+        self.assertFalse(failed, reply)
+        self.assertIn("For rules without warnings", json.loads(reply)["guidance"])
+
+    def test_group_does_not_wait_with_an_old_head(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "It applies.")
+        self.write("{}")
+        head = self.commit("Remove the rule")
+        snapshot = self.s.source_snapshot(memory)
+        decision = dict(
+            memory=memory,
+            action="archive",
+            reason="Obsolete.",
+            verification="Inspect the rule.",
+            lines=[],
+            revision=None,
+        )
+        with closing(Store(self.root)) as writer:
+            writer.db.execute("BEGIN IMMEDIATE")
+            self.s.db.execute("PRAGMA busy_timeout=100")
+            timeouts = []
+
+            def change_during_wait(sql: str) -> None:
+                if sql == "BEGIN IMMEDIATE":
+                    self.write(IDLE)
+                    self.commit("Restore the rule")
+                    timeouts.append(
+                        self.s.db.execute("PRAGMA busy_timeout").fetchone()[0]
+                    )
+
+            self.s.db.set_trace_callback(change_during_wait)
+            with self.assertRaises(sqlite3.OperationalError):
+                self.s.apply_source_decisions(head, [snapshot], [decision])
+            self.s.db.set_trace_callback(None)
+            self.assertEqual(timeouts, [0])
+            writer.db.rollback()
+            self.assertEqual(
+                self.s.db.execute("PRAGMA busy_timeout").fetchone()[0], 100
+            )
+        with self.assertRaises(RecordChangedError):
+            self.s.apply_source_decisions(head, [snapshot], [decision])
+
+    def test_a_reused_revision_must_have_the_reviewed_lines(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "It applies.")
+        self.write("{}")
+        head = self.commit("Remove the rule")
+        snapshot = self.s.source_snapshot(memory)
+        revision = dict(
+            text="A new load rule applies.",
+            evidence="See the updated contract.",
+            example=None,
+            check=None,
+        )
+        candidate = self.s.create_record_revision(
+            memory, revision, expected_version=snapshot.version
+        )["id"]
+        self.s.save_source_lines(candidate, [])
+        decision = dict(
+            memory=memory,
+            action="revise",
+            reason="The scope changed.",
+            verification="Read the contract.",
+            lines=[],
+            revision=revision,
+        )
+        with self.assertRaises(RecordChangedError):
+            self.s.apply_source_decisions(head, [snapshot], [decision])
+        self.assertEqual(self.s.source_lines(candidate), [])
+
+    def test_archiving_a_contradicted_revision_preserves_completed_links(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "It applies.")
+        revision = dict(
+            text="A different load rule applies.",
+            evidence="See the latest contract.",
+            example=None,
+            check=None,
+        )
+        candidate = self.s.create_record_revision(
+            memory, revision, expected_version=self.s.inspect(memory)["record_version"]
+        )["id"]
+        self.s.edit(candidate, "verify", "It applies.")
+        self.write("{}")
+        head = self.commit("Remove the rule")
+        decision = dict(
+            memory=candidate,
+            action="contradict",
+            reason="The contract changed.",
+            verification="Read the contract.",
+            lines=[],
+            revision=None,
+        )
+        self.s.apply_source_decisions(
+            head, [self.s.source_snapshot(candidate)], [decision]
+        )
+        self.s.edit(candidate, "forget")
+        self.assertTrue(self.s.deletion_preview(memory)["allowed"])
+
+    def test_older_trigger_and_rollback_of_a_group_decision(self) -> None:
+        ids = [self.submit("Refunds wait."), self.submit("Dispatch waits.")]
+        for memory in ids:
+            self.s.edit(memory, "verify", "Checked.")
+        self.write("{}")
+        self.commit("Remove the load rule")
+        with self.s.db:
+            self.s.db.execute("DROP TRIGGER memory_changed")
+            self.s.db.execute("""CREATE TRIGGER memory_changed AFTER UPDATE OF status ON memories BEGIN
+                INSERT INTO memory_activity(memory,action) VALUES(new.id,'activated'); END""")
+        with closing(Store(self.root)) as store:
+            snapshots = [store.source_snapshot(memory) for memory in ids]
+            decisions = [
+                dict(
+                    memory=memory,
+                    action="contradict",
+                    reason="The current contract forbids it.",
+                    lines=[],
+                    revision=None,
+                    verification="Inspect the contract.",
+                )
+                for memory in ids
+            ]
+            with store.db:
+                store.db.execute(f"""CREATE TEMP TRIGGER fail_second BEFORE UPDATE ON memories WHEN new.id={ids[1]}
+                                BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "interrupted"):
+                store.apply_source_decisions(store.head(), snapshots, decisions)
+            store.require_source_snapshots(snapshots)
+            self.assertTrue(
+                all(store.inspect(memory)["status"] == "active" for memory in ids)
+            )
+            store.db.execute("DROP TRIGGER fail_second")
+            store.apply_source_decisions(store.head(), snapshots, decisions)
+            self.assertEqual(
+                store.one(
+                    "SELECT count(*) AS n FROM memory_activity WHERE action='contradicted'"
+                )["n"],
+                2,
+            )
 
     def test_a_moved_file_and_a_returned_line(self) -> None:
         memory = self.submit()
@@ -425,11 +630,19 @@ class SourceLineTests(ProjectFixture):
 
         self.write('{\n  "run_at": "document_end"\n}\n')
         removed = self.commit("Run earlier")
-        ((_, stale), (_, details)) = mcp_calls(
+        ((_, stale), (_, details), (_, recalled)) = mcp_calls(
             self.root,
             dict(os.environ),
-            [("review_stale", {}), ("inspect", {"memory": memory})],
+            [
+                ("review_stale", {}),
+                ("inspect", {"memory": memory}),
+                ("recall", {"task": "new", "query": "script waits"}),
+            ],
         )
+        self.assertEqual(
+            json.loads(recalled)["evidence_warnings"], {str(memory): "Source changed."}
+        )
+        self.assertIn("verify the claim", json.loads(recalled)["guidance"])
         (flagged,) = json.loads(stale)
         self.assertEqual(flagged["id"], memory)
         self.assertEqual(flagged["source_lines"][0]["commit"], removed)

@@ -29,6 +29,7 @@ from mem_construct.memory.domain.records import (
     compose_claim,
     possible_relation,
     RecordImprovement,
+    SourceDecision,
     SharedRecord,
     RecordSnapshot,
     RecordChangedError,
@@ -50,7 +51,10 @@ from mem_construct.memory.application.store_connection import (
     pack,
     vector_text,
 )
-from mem_construct.workspace.infrastructure.source_lines import SavedLine
+from mem_construct.workspace.infrastructure.source_lines import (
+    SavedLine,
+    source_line_states,
+)
 from mem_construct.memory.application.store_source_lines import (
     LINES_CHANGED,
     SourceLineStatus,
@@ -94,12 +98,34 @@ def _decode_proposed_check(record: dict) -> None:
             record["manual_check"] = " ".join(command)
 
 
+def source_freshness(lines: list[SourceLineStatus]) -> str:
+    if removed_source(lines):
+        return "changed"
+    if not lines:
+        return "untracked"
+    return "current" if all(item["state"] == "current" for item in lines) else "unknown"
+
+
+@dataclass(frozen=True)
+class SourceSnapshot:
+    memory: int
+    version: str
+    lines: list[SavedLine]
+    activity: int | None
+
+
 def _with_source_lines(
     record: dict[str, Any], lines: list[SourceLineStatus]
 ) -> dict[str, Any]:
     """Add the source lines, and whether a commit removed one of them."""
     record["source_lines"] = lines
-    record["source_removed"] = removed_source(lines)
+    record["source_freshness"] = source_freshness(lines)
+    record["source_removed"] = record["source_freshness"] == "changed"
+    record["validity"] = {
+        "active": "verified",
+        "candidate": "unverified",
+        "contradicted": "contradicted",
+    }.get(record["status"], "archived")
     return record
 
 
@@ -210,12 +236,13 @@ class RecordStore(SourceLineStore):
         source = self.db.execute(
             "SELECT source,part FROM record_sources WHERE memory=?", (memory,)
         ).fetchone()
+        lines = self.source_lines(memory)
+        _with_source_lines(record, lines)
         return {
             **record,
             "saved_check": json.loads(check["command"]) if check else None,
             "saved_check_revision": check["revision"] if check else None,
             "source": dict(source) if source else None,
-            "source_lines": self.source_lines(memory),
             "related": self.related_memories(memory, record["text"]),
             "review_history": self.record_review_history(memory),
         }
@@ -238,6 +265,201 @@ class RecordStore(SourceLineStore):
                 matches.append(RelatedMemory(id=other, text=claim, relation=relation))
         matches.sort(key=lambda item: item["relation"] == "complement")
         return matches[:RELATED_LIMIT]
+
+    def evidence_warnings(self, memories: list[int]) -> dict[str, str]:
+        """Return warnings only for the records in this delivery."""
+        if not memories:
+            return {}
+        return self._warnings(memories, self.all_source_lines(memories))
+
+    def _warnings(
+        self, memories: list[int], sources: dict[int, list[SourceLineStatus]]
+    ) -> dict[str, str]:
+        failed = {
+            row[0]
+            for row in self.db.execute(
+                """SELECT value FROM json_each(?) WHERE (
+                SELECT action FROM memory_activity WHERE memory=value
+                AND action IN ('check failed','check saved','check passed')
+                ORDER BY seq DESC LIMIT 1)='check failed'""",
+                (json.dumps(memories),),
+            )
+        }
+        warnings = {}
+        for memory in memories:
+            reasons = []
+            if removed_source(sources.get(memory, [])):
+                reasons.append("Source changed")
+            if memory in failed:
+                reasons.append("Check failed")
+            if reasons:
+                warnings[str(memory)] = ". ".join(reasons) + "."
+        return warnings
+
+    def source_claims(self, memories: list[int]) -> list[dict[str, Any]]:
+        """Read only the fields needed for a source review."""
+        sources = self.all_source_lines(memories)
+        warnings = self._warnings(memories, sources)
+        checks = {
+            row["memory"]: row
+            for row in self.db.execute(
+                "SELECT memory,command,revision FROM checks WHERE memory IN (SELECT value FROM json_each(?))",
+                (json.dumps(memories),),
+            )
+        }
+        claims = []
+        for memory in memories:
+            record = self.inspect(memory)
+            if record["status"] != "active":
+                raise RecordChangedError("Select active memories for a group review.")
+            check = checks.get(memory)
+            claims.append(
+                {
+                    "id": memory,
+                    **_record_snapshot(record),
+                    "saved_check": json.loads(check["command"]) if check else None,
+                    "saved_check_revision": check["revision"] if check else None,
+                    "source_lines": sources.get(memory, []),
+                    "warning": warnings.get(str(memory)),
+                }
+            )
+        return claims
+
+    def source_snapshot(self, memory: int) -> SourceSnapshot:
+        """Bind the claim, source revisions and latest check to a review."""
+        record = self.inspect(memory)
+        activity = self.one(
+            "SELECT max(seq) AS latest FROM memory_activity WHERE memory=?", (memory,)
+        )
+        return SourceSnapshot(
+            memory,
+            record["record_version"],
+            self._saved_lines(memory),
+            activity["latest"],
+        )
+
+    def require_source_snapshots(self, snapshots: list[SourceSnapshot]) -> None:
+        for snapshot in snapshots:
+            if self.source_snapshot(snapshot.memory) != snapshot:
+                raise RecordChangedError(
+                    "A reviewed memory changed. Prepare another review."
+                )
+
+    def apply_source_decisions(
+        self,
+        head: str,
+        snapshots: list[SourceSnapshot],
+        decisions: list[SourceDecision],
+    ) -> dict[str, int]:
+        """Apply the selected decisions together. Never verify a claim from a recommendation."""
+        selected = [item["memory"] for item in decisions]
+        if (
+            not selected
+            or len(set(selected)) != len(selected)
+            or selected != [s.memory for s in snapshots]
+        ):
+            raise ValueError("Select each reviewed memory once.")
+        replacements = {}
+        for item in decisions:
+            if item["action"] not in ("keep", "revise", "archive", "contradict"):
+                raise ValueError("Select an actionable recommendation.")
+            if item["action"] == "keep" and not item["lines"]:
+                raise ValueError("Supply the replacement source lines.")
+            if item["lines"]:
+                lines = self.existing_source_lines(item["lines"])
+                saved = [SavedLine(line["path"], line["line"], head) for line in lines]
+                if any(
+                    state != "current"
+                    for state, _ in source_line_states(self.root, head, saved)
+                ):
+                    raise RecordChangedError(
+                        "A replacement line is missing from the reviewed commit."
+                    )
+                replacements[item["memory"]] = saved
+
+        result = {}
+        with self.db:
+            # Do not wait behind another writer after checking HEAD. A retry checks Git again.
+            timeout = self.db.execute("PRAGMA busy_timeout").fetchone()[0]
+            self.db.execute("PRAGMA busy_timeout=0")
+            try:
+                if head != self.head():
+                    raise RecordChangedError(
+                        "The repository changed. Prepare another review."
+                    )
+                self.db.execute("BEGIN IMMEDIATE")
+            finally:
+                self.db.execute(f"PRAGMA busy_timeout={timeout}")
+            self.require_source_snapshots(snapshots)
+            for snapshot, item in zip(snapshots, decisions, strict=True):
+                memory = item["memory"]
+                record = self.inspect(memory)
+                if record["status"] != "active":
+                    raise RecordChangedError(
+                        "Only active memories qualify for a group decision."
+                    )
+                result[str(memory)] = self._apply_source_decision(
+                    record, item, head, snapshot.lines, replacements.get(memory)
+                )
+        return result
+
+    def _apply_source_decision(
+        self,
+        record: dict,
+        item: SourceDecision,
+        head: str,
+        previous: list[SavedLine],
+        lines: list[SavedLine] | None,
+    ) -> int:
+        memory, action = item["memory"], item["action"]
+        target = memory
+        if action == "keep":
+            assert lines
+            self._replace_source_lines(memory, lines)
+        elif action == "revise":
+            draft = item["revision"]
+            if draft is None:
+                raise ValueError("Supply a revision candidate.")
+            command = (
+                checked_command(draft["check"]) if draft["check"] is not None else None
+            )
+            target = self._create_revision(
+                memory,
+                record["record_version"],
+                head,
+                draft["text"],
+                draft["evidence"],
+                draft["example"],
+                command,
+                lines if lines is not None else previous,
+            )["id"]
+        else:
+            self._retire_record(memory, action == "contradict")
+        evidence = [item["verification"], "Previous source lines"]
+        evidence.extend(f"{line.path}: {line.line}" for line in previous)
+        if lines:
+            evidence.append("Replacement source lines")
+            evidence.extend(f"{line.path}: {line.line}" for line in lines)
+        if action == "revise":
+            evidence.append(f"Revision candidate #{target}")
+        self.db.execute(
+            """INSERT INTO record_review_history(memory,event,reason,evidence,record_version,record_snapshot,review_head)
+            VALUES(?,?,?,?,?,?,?)""",
+            (
+                memory,
+                action,
+                item["reason"],
+                "\n".join(evidence),
+                record["record_version"],
+                json.dumps(_record_snapshot(record)),
+                head,
+            ),
+        )
+        return target
+
+    def _replace_source_lines(self, memory: int, lines: list[SavedLine]) -> None:
+        self.db.execute("DELETE FROM record_source_lines WHERE memory=?", (memory,))
+        self._insert_source_lines(memory, lines)
 
     def save_source_lines(
         self,
@@ -270,8 +492,7 @@ class RecordStore(SourceLineStore):
                 )
             if self._saved_lines(memory) != stored:
                 raise RecordChangedError(LINES_CHANGED)
-            self.db.execute("DELETE FROM record_source_lines WHERE memory=?", (memory,))
-            self._insert_source_lines(memory, replacements)
+            self._replace_source_lines(memory, replacements)
         return self.source_lines(memory)
 
     def save_recall_note(
@@ -1017,68 +1238,90 @@ class RecordStore(SourceLineStore):
         revision = self.head()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            original = self.inspect(memory)
-            if original["status"] != "active":
-                raise ValueError(f"Record {memory} is not active.")
-            if original["record_version"] != expected_version:
-                raise RecordChangedError(
-                    "The original record changed. Generate a new revision proposal."
-                )
-            check_submission(text, evidence, original["kind"], example)
-            for row in self.db.execute(
-                """SELECT id FROM memories WHERE revision_of=? AND revision_source_version=?
-                AND status='candidate' AND text=? AND evidence=? AND kind=? AND scopes=?""",
-                (
-                    memory,
-                    expected_version,
-                    text.strip(),
-                    evidence,
-                    original["kind"],
-                    original["scopes"],
-                ),
+            return self._create_revision(
+                memory, expected_version, revision, text, evidence, example, command
+            )
+
+    def _create_revision(
+        self,
+        memory: int,
+        expected_version: str,
+        revision: str,
+        text: str,
+        evidence: str,
+        example: str | None,
+        command: list[str] | None,
+        sources: list[SavedLine] | None = None,
+    ) -> dict[str, Any]:
+        original = self.inspect(memory)
+        if original["status"] != "active":
+            raise ValueError(f"Record {memory} is not active.")
+        if original["record_version"] != expected_version:
+            raise RecordChangedError(
+                "The original record changed. Generate a new revision proposal."
+            )
+        check_submission(text, evidence, original["kind"], example)
+        for row in self.db.execute(
+            """SELECT id FROM memories WHERE revision_of=? AND revision_source_version=?
+            AND status='candidate' AND text=? AND evidence=? AND kind=? AND scopes=?""",
+            (
+                memory,
+                expected_version,
+                text.strip(),
+                evidence,
+                original["kind"],
+                original["scopes"],
+            ),
+        ):
+            draft = self.inspect(row["id"])
+            if (
+                draft["proposed_example"]
+                == (example.strip() if example is not None else None)
+                and draft["proposed_check"] == command
             ):
-                draft = self.inspect(row["id"])
-                if (
-                    draft["proposed_example"]
-                    == (example.strip() if example is not None else None)
-                    and draft["proposed_check"] == command
-                ):
-                    return draft
-            inserted = self.db.execute(
-                """INSERT INTO memories(id,task,text,evidence,revision,scopes,kind,pinned,revision_of,revision_source_version,is_revision)
-                VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
-                (
-                    self._allocate_record_id(),
-                    original["task"],
-                    text.strip(),
-                    evidence,
-                    revision,
-                    original["scopes"],
-                    original["kind"],
-                    original["pinned"],
-                    memory,
-                    expected_version,
-                ),
-            )
-            candidate = inserted.lastrowid
-            assert candidate is not None
-            self._index_candidate(candidate, text.strip(), example)
-            if command is not None:
-                self.db.execute(
-                    "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
-                    (candidate, json.dumps(command)),
-                )
+                if sources is not None and self._saved_lines(draft["id"]) != sources:
+                    raise RecordChangedError(
+                        "A matching revision has different source lines. Review that candidate first."
+                    )
+                return draft
+        inserted = self.db.execute(
+            """INSERT INTO memories(id,task,text,evidence,revision,scopes,kind,pinned,revision_of,revision_source_version,is_revision)
+            VALUES(?,?,?,?,?,?,?,?,?,?,1)""",
+            (
+                self._allocate_record_id(),
+                original["task"],
+                text.strip(),
+                evidence,
+                revision,
+                original["scopes"],
+                original["kind"],
+                original["pinned"],
+                memory,
+                expected_version,
+            ),
+        )
+        candidate = inserted.lastrowid
+        assert candidate is not None
+        self._index_candidate(candidate, text.strip(), example)
+        if command is not None:
             self.db.execute(
-                "INSERT INTO record_sources(memory,source,part) SELECT ?,source,part FROM record_sources WHERE memory=?",
-                (candidate, memory),
+                "INSERT INTO proposed_checks(memory,command) VALUES(?,?)",
+                (candidate, json.dumps(command)),
             )
-            self.db.execute(
-                """INSERT INTO record_source_lines(memory,path,line,revision)
-                SELECT ?,path,line,revision FROM record_source_lines WHERE memory=?
-                ORDER BY rowid""",
-                (candidate, memory),
-            )
+        self.db.execute(
+            "INSERT INTO record_sources(memory,source,part) SELECT ?,source,part FROM record_sources WHERE memory=?",
+            (candidate, memory),
+        )
+        if sources is not None:
+            self._insert_source_lines(candidate, sources)
             return self.inspect(candidate)
+        self.db.execute(
+            """INSERT INTO record_source_lines(memory,path,line,revision)
+            SELECT ?,path,line,revision FROM record_source_lines WHERE memory=?
+            ORDER BY rowid""",
+            (candidate, memory),
+        )
+        return self.inspect(candidate)
 
     def apply_record_improvement(
         self, memory: int, improvement: RecordImprovement, *, expected_version: str
@@ -1193,6 +1436,18 @@ class RecordStore(SourceLineStore):
                 (memory, replaces, memory),
             )
 
+    def _retire_record(self, memory: int, contradicted: bool) -> None:
+        if contradicted:
+            self.db.execute(
+                "UPDATE memories SET status='contradicted' WHERE id=?", (memory,)
+            )
+        else:
+            self.db.execute(
+                "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
+                (memory,),
+            )
+        self._drop_vector(memory)
+
     def edit(
         self,
         memory: int,
@@ -1297,11 +1552,8 @@ class RecordStore(SourceLineStore):
                     "UPDATE memories SET pinned=? WHERE id=?",
                     (operation == "pin", memory),
                 )
-            elif operation == "forget" and row["status"] in ("active", "candidate"):
-                self.db.execute(
-                    "UPDATE memories SET previous=status,status='forgotten' WHERE id=?",
-                    (memory,),
-                )
+            elif operation == "forget" and row["status"] in VERIFIABLE_STATUSES:
+                self._retire_record(memory, False)
             elif operation == "restore" and row["status"] in (
                 "forgotten",
                 "superseded",
@@ -1337,14 +1589,14 @@ class RecordStore(SourceLineStore):
                 )
             if replaces is not None and operation == "verify":
                 self._drop_vector(replaces)
-            if operation == "forget":
-                self._drop_vector(memory)
-            elif indexed is not None:
+            if indexed is not None:
                 self._put_vector(memory, *indexed)
 
             return self.inspect(memory)
 
     def _restored_record_status(self, record: dict[str, Any]) -> str:
+        if record["previous"] == "contradicted":
+            return "contradicted"
         if (
             record["status"] == "superseded"
             or record["previous"] != "active"
@@ -1395,7 +1647,7 @@ class RecordStore(SourceLineStore):
             if row["status"] == "candidate"
             or (
                 row["status"] == "forgotten"
-                and row["previous"] not in ("active", "superseded")
+                and row["previous"] not in ("active", "superseded", "contradicted")
             )
         ]
         detached = [row["id"] for row in revisions if row["id"] not in blockers]

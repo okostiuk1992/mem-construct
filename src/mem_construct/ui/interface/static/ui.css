@@ -168,6 +168,8 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .source-diff > small { display: block; color: var(--muted); margin-top: 6px; }
 .source-choices { margin-top: 10px; font-size: 0.9rem; }
 .source-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-select { display: flex; align-items: baseline; gap: 8px; flex: 1 1 32ch; overflow-wrap: anywhere; }
+.source-select input { width: auto; }
 .source-choice code { flex: 1 1 24ch; white-space: pre-wrap; overflow-wrap: anywhere; }
 .similar-memory { border-inline-start: 3px solid var(--rule); padding-inline-start: 12px; }
 .similar-memory > summary { padding-block: 5px; }

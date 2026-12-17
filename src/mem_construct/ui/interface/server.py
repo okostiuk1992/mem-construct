@@ -37,6 +37,7 @@ from mem_construct.ui.interface.pending import (
     PendingJudge,
     PendingRecordAssistance,
     PendingSummary,
+    PendingSourceBatch,
     PendingTaskDelete,
     PendingTasksDelete,
     ProposalState,
@@ -71,6 +72,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_deletions: dict[str, PendingDelete] = {}
         self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
         self.pending_tasks_deletions: dict[str, PendingTasksDelete] = {}
+        self.pending_sources: dict[str, PendingSourceBatch] = {}
         self.pending_summaries: dict[str, PendingSummary] = {}
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
@@ -265,6 +267,26 @@ class UIServer(ThreadingHTTPServer):
             lambda pending: (pending["digest"], pending["task"]) == (digest, task),
             "Generate a new summary proposal for this task.",
             "This summary request is still running.",
+        ) as pending:
+            yield pending
+
+    def keep_source_batch(self, pending: PendingSourceBatch) -> str:
+        return self._keep_proposal(
+            self.pending_sources,
+            pending,
+            "Too many source reviews are open. Try again later.",
+        )
+
+    @contextmanager
+    def claim_source_batch(
+        self, token: object, digest: str
+    ) -> Iterator[PendingSourceBatch]:
+        with self._claim_proposal(
+            self.pending_sources,
+            token,
+            lambda pending: pending["digest"] == digest,
+            "Prepare another source review for this project.",
+            "This source review is still running.",
         ) as pending:
             yield pending
 

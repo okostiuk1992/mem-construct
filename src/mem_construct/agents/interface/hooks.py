@@ -54,7 +54,11 @@ MEMORY_POLICY = (
 
 
 def has_rule(result: RecallResult) -> bool:
-    return any(r["kind"] == "rule" and r.get("example") for r in result["records"])
+    warnings = result.get("evidence_warnings", {})
+    return any(
+        r["kind"] == "rule" and r.get("example") and str(r["id"]) not in warnings
+        for r in result["records"]
+    )
 
 
 def memory_data(result: RecallResult) -> str:
@@ -66,6 +70,8 @@ def memory_data(result: RecallResult) -> str:
     notes = {
         str(r["id"]): r["user_note"] for r in result["records"] if r.get("user_note")
     }
+    if warnings := result.get("evidence_warnings"):
+        packet["evidence_warnings"] = warnings
     if notes:
         packet["user_notes"] = notes
     if "omitted_note_ids" in result:
@@ -84,8 +90,24 @@ def note_guidance(result: RecallResult) -> str:
     return ""
 
 
+def recall_guidance(result: RecallResult, *, include_rule: bool = False) -> str:
+    if result.get("evidence_warnings"):
+        guidance = (
+            "For IDs in evidence_warnings, verify the claim against current evidence before using it. "
+            "A changed source or failed check does not disprove a requirement."
+        )
+        if has_rule(result):
+            guidance += (
+                " For rules without warnings, apply matching rules and test them."
+            )
+        return guidance
+    return RULE_USE if include_rule or has_rule(result) else ""
+
+
 def context(result: RecallResult) -> str:
-    guidance = MEMORY_POLICY + (" " + RULE_USE if has_rule(result) else "")
+    guidance = MEMORY_POLICY
+    if rules := recall_guidance(result):
+        guidance += " " + rules
     if notes := note_guidance(result):
         guidance += " " + notes
     return guidance + "\nProject memory:\n" + memory_data(result)

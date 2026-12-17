@@ -14,7 +14,7 @@ from typing import Any
 
 from mem_construct.agents.interface.hooks import (
     MEMORY_POLICY,
-    RULE_USE,
+    recall_guidance,
     memory_data,
     note_guidance,
 )
@@ -146,7 +146,7 @@ def task(cwd: str | Path, prompt: str, task_id: str, *, trace: Path) -> dict[str
                 "-c",
                 f"mcp_servers.{SERVER}.env.{key}=" + json.dumps(os.environ[key]),
             ]
-    instructions = MEMORY_POLICY + " " + RULE_USE
+    instructions = MEMORY_POLICY + " " + recall_guidance(recalled, include_rule=True)
     if notes := note_guidance(recalled):
         instructions += " " + notes
     prompt += "\n\nProject memory:\n" + memory_data(recalled)

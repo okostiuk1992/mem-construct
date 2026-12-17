@@ -241,7 +241,11 @@ class ReportStore(SharingStore):
                 "active_records_never_delivered": len(active - delivered),
             },
             "records": {
-                "by_status": {status: statuses.get(status, 0) for status in STATUSES},
+                "by_status": {
+                    status: statuses.get(status, 0)
+                    for status in STATUSES
+                    if status != "contradicted" or status in statuses
+                },
                 "accepted": accepted,
                 "rejected": rejected,
                 "acceptance_rate": round(accepted / (accepted + rejected), 3)

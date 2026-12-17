@@ -4,7 +4,9 @@ from typing import TypeVar, TypedDict
 
 from mem_construct.memory.domain.records import (
     RecordImprovement,
+    SourceDecision,
 )
+from mem_construct.agents.application.review_sources import SourceBatch
 from mem_construct.agents.application.summarize_task import (
     PreparedSummary,
 )
@@ -69,6 +71,13 @@ class PendingSummary(PendingProposal):
     judge: JudgeAgent
     proposal: TaskSummaryContent | None
     result: dict[str, object] | None
+
+
+class PendingSourceBatch(PendingProposal):
+    batch: SourceBatch
+    judge: JudgeAgent
+    decisions: list[SourceDecision] | None
+    result: dict[str, int] | None
 
 
 class PendingRecordAssistance(PendingProposal):

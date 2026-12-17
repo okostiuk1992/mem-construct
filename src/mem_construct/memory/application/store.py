@@ -109,6 +109,7 @@ class RecallResult(TypedDict):
     scopes: list[str]
     records: list[dict[str, Any]]
     mode: str
+    evidence_warnings: NotRequired[dict[str, str]]
     guidance: NotRequired[str]
     omitted_note_ids: NotRequired[list[int]]
     # The cosine similarity of each record that the vector fallback delivered.
@@ -159,6 +160,7 @@ class RecallPreview(TypedDict):
     scopes: list[str]
     source: str
     ranking: list[dict[str, Any]]
+    evidence_warnings: dict[str, str]
     delivery: list[dict[str, Any]]
     size: int
     budget: int
@@ -590,6 +592,7 @@ class Store(EvidenceStore):
                 source=str(labels["scope_source"]),
                 ranking=ranking,
                 delivery=delivered,
+                evidence_warnings=result.get("evidence_warnings", {}),
                 size=delivery_bytes(delivered),
                 budget=scratch._delivery_budget(delivered),
                 action=result["action"],
@@ -597,6 +600,17 @@ class Store(EvidenceStore):
 
     def recall(
         self, task: str, query: str, event: str | None = None, stuck: bool = False
+    ) -> RecallResult:
+        result = self._record_lookup(task, query, event, stuck)
+        # Recompute warnings on retries. Git reads must stay outside the write transaction.
+        ids = [r["id"] for r in result["records"]]
+        warnings = self.evidence_warnings(ids)
+        if warnings:
+            result["evidence_warnings"] = warnings
+        return result
+
+    def _record_lookup(
+        self, task: str, query: str, event: str | None, stuck: bool
     ) -> RecallResult:
         if not query.strip():
             raise ValueError("Supply a recall query.")

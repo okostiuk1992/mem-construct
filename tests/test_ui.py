@@ -3380,6 +3380,268 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(self.api("POST", path, body).status, 400)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
 
+    def changed_group(self, count: int) -> tuple[list[int], dict, dict]:
+        old = {"path": "rules.md", "line": "Refunds round down."}
+        new = {"path": "rules.md", "line": "Refunds always round down."}
+        ids = []
+        for source in (old, new):
+            (self.root / "rules.md").write_text(source["line"] + "\n")
+            subprocess.run(["git", "-C", str(self.root), "add", "rules.md"], check=True)
+            commit(self.root)
+            if source == old:
+                for index in range(count):
+                    memory = self.record(f"Refunds round down for item {index}.", "r")
+                    self.s.save_source_lines(memory, [source])
+                    ids.append(memory)
+        return ids, {"commit": self.s.head(), "memories": ids}, new
+
+    def decision(self, memory: int, action: str, **fields: object) -> dict:
+        return {
+            "memory": memory,
+            "action": action,
+            "reason": "See rules.md.",
+            "verification": "Test a fractional refund.",
+            "lines": [],
+            "revision": None,
+            **fields,
+        }
+
+    def test_group_replacements_preserve_current_excluded_lines_locally(self) -> None:
+        local = {"path": ".local.md", "line": "Use whole cents."}
+        (self.root / local["path"]).write_text(local["line"] + "\n")
+        subprocess.run(["git", "-C", str(self.root), "add", local["path"]], check=True)
+        commit(self.root)
+        ids, request, new = self.changed_group(3)
+        keep, revise, overflow = ids
+        for memory in ids:
+            self.s.save_source_lines(
+                memory, [{"path": "rules.md", "line": "Refunds round down."}, local]
+            )
+        decisions = [
+            self.decision(
+                revise,
+                "revise",
+                lines=[new],
+                revision={
+                    "text": "Refunds always round down.",
+                    "evidence": "See rules.md.",
+                    "example": None,
+                    "check": None,
+                },
+            ),
+            self.decision(keep, "keep", lines=[new]),
+            self.decision(
+                overflow,
+                "keep",
+                lines=[
+                    {"path": "rules.md", "line": f"Refund rule {i}."} for i in range(5)
+                ],
+            ),
+        ]
+        route = "source-reviews/"
+        preview = self.api("POST", route + "preview", request).json()
+        token = {"token": preview["token"]}
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": decisions}),
+        ) as judge:
+            response = self.api("POST", route + "assess", token)
+            for value in local.values():
+                self.assertNotIn(value, judge.call_args.args[1])
+            self.assertEqual(response.status, 200, response.body)
+            self.assertEqual(
+                self.api("POST", route + "assess", token).json(), response.json()
+            )
+            judge.assert_called_once()
+        *proposals, blocked = response.json()["decisions"]
+        self.assertEqual(blocked["action"], "investigate")
+        self.assertEqual(blocked["lines"], [])
+        self.assertIn("limit", blocked["reason"])
+        for item in proposals:
+            self.assertEqual(item["lines"], [new, local])
+        selected = {**token, "memories": [keep, revise]}
+        result = self.api("POST", route + "apply", selected).json()
+        self.assertTrue(self.s.inspect_details(overflow)["source_removed"])
+        for target in (keep, result[str(revise)]):
+            self.assertEqual(
+                [item["path"] for item in self.s.source_lines(target)],
+                ["rules.md", local["path"]],
+            )
+
+    def test_one_judge_request_and_explicit_atomic_source_decisions(self) -> None:
+        ids, request, new = self.changed_group(5)
+        suspend, keep, revise, archive, investigate = ids
+        original = self.s.inspect(keep)
+        self.s.save_recall_note(
+            keep, "Never send this note.", "", original["record_version"]
+        )
+        self.s.save_check(keep, self.marking())
+        decisions = [
+            self.decision(keep, "keep", lines=[new]),
+            self.decision(
+                revise,
+                "revise",
+                lines=[new],
+                revision={
+                    "text": "Refunds always round down.",
+                    "evidence": "See rules.md.",
+                    "example": None,
+                    "check": ["pytest"],
+                },
+            ),
+            self.decision(archive, "archive"),
+            self.decision(suspend, "contradict"),
+            self.decision(investigate, "investigate"),
+        ]
+        route = "source-reviews/"
+        history = self.s.record_review_history(keep)
+        before = self.s.recall("new", "Refunds round down for item 0", "retry")
+        self.assertIn(suspend, [r["id"] for r in before["records"]])
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": decisions}),
+        ) as judge:
+            preview = self.api("POST", route + "preview", request).json()
+            self.assertNotIn("Never send this note.", preview["prompt"])
+            self.assertEqual(preview["prompt"].count('"-Refunds round down."'), 1)
+            judge.assert_not_called()
+            token = {"token": preview["token"]}
+            self.assertEqual(
+                self.api("POST", route + "apply", {**token, "memories": ids}).status,
+                400,
+            )
+            for _ in range(2):
+                response = self.api("POST", route + "assess", token)
+                self.assertEqual(response.json(), {"decisions": decisions})
+            judge.assert_called_once()
+            self.assertEqual(judge.call_args.args[1], preview["prompt"])
+        self.assertFalse(self.marker.exists())
+        self.assertTrue(
+            all(
+                r["validity"] == "verified" and r["source_freshness"] == "changed"
+                for r in self.s.records()
+            )
+        )
+        self.assertEqual(
+            self.api("POST", route + "apply", {**token, "memories": ids}).status, 400
+        )
+        self.assertEqual(
+            self.s.record_review_history(keep),
+            history,
+        )
+        selected = {**token, "memories": ids[:-1]}
+        result = self.api("POST", route + "apply", selected).json()
+        self.assertEqual(self.api("POST", route + "apply", selected).json(), result)
+        self.assertEqual(
+            self.api("POST", route + "apply", {**token, "memories": [keep]}).status, 400
+        )
+        self.assertEqual(self.s.inspect(keep)["proof"], original["proof"])
+        self.assertEqual(self.s.inspect_details(keep)["source_freshness"], "current")
+        with closing(Store(self.root)) as reopened:
+            entry = reopened.record_review_history(keep)[-1]
+            self.assertIn("Refunds round down.", entry["evidence"])
+            self.assertIn(new["line"], entry["evidence"])
+            self.assertIn("Test a fractional refund.", entry["evidence"])
+        self.assertEqual(self.s.inspect(archive)["status"], "forgotten")
+        self.assertEqual(self.s.inspect(investigate)["status"], "active")
+        self.assertEqual(self.s.inspect(suspend)["status"], "contradicted")
+        self.assertEqual(self.s.inspect(revise)["status"], "active")
+        draft = result[str(revise)]
+        self.assertEqual(self.s.inspect(draft)["revision_of"], revise)
+        self.assertEqual(self.s.inspect_details(draft)["source_freshness"], "current")
+        self.assertEqual(self.s.candidate_count(), 1)
+        self.assertNotIn(
+            suspend,
+            [r["id"] for r in self.s.recall("new", "refunds", "retry")["records"]],
+        )
+        self.assertNotIn(
+            suspend,
+            [r["id"] for r in self.s.recall("new", "refunds", "fresh")["records"]],
+        )
+        self.s.save_source_lines(suspend, [new])
+        self.s.edit(suspend, "forget")
+        self.assertEqual(self.s.edit(suspend, "restore")["status"], "contradicted")
+        self.assertEqual(
+            self.s.one(
+                "SELECT action FROM memory_activity WHERE memory=? ORDER BY seq DESC LIMIT 1",
+                (suspend,),
+            )["action"],
+            "restored",
+        )
+        verified = self.api(
+            "POST",
+            f"records/{suspend}/verify",
+            {"expect": "contradicted", "proof": "Verified against the updated rule."},
+        )
+        self.assertEqual(verified.json()["status"], "active")
+        self.assertIn(
+            suspend,
+            [r["id"] for r in self.s.recall("new", "refunds", "retry")["records"]],
+        )
+        self.assertFalse(self.marker.exists())
+
+    def test_source_batch_rejects_stale_reviews_and_untrusted_decisions(self) -> None:
+        ids, request, new = self.changed_group(2)
+        first, second = ids
+        route = "source-reviews/"
+        for body in (
+            {"memories": [True]},
+            {"memories": [first, first]},
+            {"commit": "old"},
+        ):
+            self.assertEqual(
+                self.api("POST", route + "preview", {**request, **body}).status, 400
+            )
+        other = Store(self.repo("other"))
+        self.addCleanup(other.close)
+        other.start("old", "refund")
+        token = {"token": self.api("POST", route + "preview", request).json()["token"]}
+        denied = self.request(
+            "POST", f"api/projects/{other.folder.name}/{route}assess", token
+        )
+        self.assertEqual(denied.status, 403)
+        items = [
+            self.decision(first, "archive"),
+            self.decision(second, "keep", lines=[new]),
+        ]
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent"
+        ) as judge:
+            for invalid in (
+                [items[0]] * 2,
+                [items[0]],
+                [items[0], {**items[1], "lines": [{**new, "path": ".env"}]}],
+            ):
+                judge.return_value = json.dumps({"decisions": invalid})
+                self.assertEqual(self.api("POST", route + "assess", token).status, 500)
+            judge.return_value = json.dumps({"decisions": items})
+            self.assertEqual(self.api("POST", route + "assess", token).status, 200)
+            self.s.save_source_lines(second, [new])
+            self.assertEqual(
+                self.api("POST", route + "apply", {**token, "memories": ids}).status,
+                400,
+            )
+            self.assertEqual(self.s.inspect(first)["status"], "active")
+            self.s.edit(first, "verify", "A later proof.")
+            self.assertEqual(
+                self.api(
+                    "POST", route + "apply", {**token, "memories": [first]}
+                ).status,
+                400,
+            )
+            preview = self.api(
+                "POST", route + "preview", {**request, "memories": [first]}
+            ).json()
+            (self.root / "rules.md").write_text("New rule.\n")
+            subprocess.run(["git", "-C", str(self.root), "add", "rules.md"], check=True)
+            commit(self.root)
+            judge.reset_mock()
+            self.assertEqual(
+                self.api("POST", route + "assess", {"token": preview["token"]}).status,
+                400,
+            )
+            judge.assert_not_called()
+
     def test_source_review_binds_the_diff_and_replacement_to_the_preview(self) -> None:
         original = {"path": "rules.md", "line": "Use PageSpinner on Home."}
         replacement = {"path": "rules.md", "line": "Use PageSpinner on empty pages."}

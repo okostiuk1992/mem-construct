@@ -130,7 +130,7 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
   **Edit** changes its domains, source lines, and note. Select **Verification** to check the proof or request a second opinion.
-  **Verify again** appears only after a failed check or a removed source line. Use `memc verify ID` at other times.
+  **Verify again** appears after a failed check, a removed source line, or a contradiction. Use `memc verify ID` at other times.
   Use `memc pin ID` to pin a memory.
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
   On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
@@ -527,7 +527,10 @@ Flagged memories appear under **Needs attention**, in the review queue and in th
 A line that exists only in another branch or in uncommitted work causes no flag.
 A moved file or a reworded line causes a flag, even if the claim is still correct.
 
-The flag changes neither the status nor the recall of the memory.
+**Verification** shows the validity of the claim separately from its source lines and last check.
+A removed line or a failed check leaves the memory active. Agents receive a warning with the memory ID in `evidence_warnings`.
+They must verify the claim against current evidence before using it. A retry evaluates the warnings again.
+A restored line clears its source warning. A successful check clears the check warning.
 Open **Verification** on an active memory or open the review card of a candidate.
 The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.
@@ -543,6 +546,34 @@ Review the source lines before you select **Save changes**. Saving the lines doe
 If the claim changed, review the suggested improvements. For an active memory, select **Create revision candidate** when available.
 Update the source lines on the revision before you approve it. Archive the original memory if the rule no longer applies.
 Team exports do not include source lines. A memory without source lines gets no flag.
+
+### Review changes by commit
+
+Open **Health center**. Expand **Changed sources**. Each group lists active memories that cite lines removed by the same commit.
+A memory can appear under several commits. Candidates still need individual review.
+
+1. Select up to six memories in one group.
+2. Select **Review by commit**.
+3. Inspect the exact request for sensitive information. The request includes claims, proof, checks, Git changes and selected repository excerpts.
+4. Select **Send request** to ask the configured judge for one assessment of the group.
+5. Compare each recommendation with the current requirement, implementation and tests. The judge cannot run tests.
+6. Select the decisions you approve. Select **Apply selected**.
+
+| Recommendation | Effect of approval |
+|---|---|
+| Keep | MemConstruct replaces the source lines. The claim and proof stay unchanged. |
+| Revise | MemConstruct creates a revision candidate. The original stays active until you approve the revision. |
+| Archive | MemConstruct removes the obsolete memory from recall. |
+| Contradict | MemConstruct suspends recall and keeps the previous proof. Review **History** before you supply new proof with **Verify again**. |
+| Investigate | The warning stays open. Check for missing evidence or a regression before changing the memory. |
+
+If a requirement still applies but the implementation violates it, investigate the code before you retire the rule.
+A recommendation alone changes nothing. MemConstruct applies the selected decisions together.
+MemConstruct keeps current lines from excluded paths in the proposed replacements. The judge does not receive those lines.
+If the combined list exceeds five lines, MemConstruct marks only that memory for investigation.
+**History** shows the approved decision, the verification procedure and the previous and replacement source lines.
+If the commit or a selected memory changes, prepare another review.
+The **Contradicted** group in **Health center** lists suspended memories. Editing their sources does not resume recall.
 
 ### Run saved checks
 

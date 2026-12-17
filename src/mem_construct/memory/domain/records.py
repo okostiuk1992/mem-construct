@@ -64,6 +64,13 @@ class SourceDecision(TypedDict):
     revision: RecordImprovement | None
     clarification: NotRequired[str]
     accepted_fingerprint: NotRequired[str]
+    # The decision replaced an investigation that the user did not finish.
+    continues: NotRequired[bool]
+
+
+def unfinished(decision: SourceDecision | None) -> SourceDecision | None:
+    """Return the decision only if it is an open investigation."""
+    return decision if decision and decision["action"] == "investigate" else None
 
 
 # A pitfall records a verified failure cause, for example a helper that a fresh checkout leaves unchanged.

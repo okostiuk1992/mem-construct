@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
@@ -17,6 +18,9 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from mem_construct.agents.application.review_sources import propose_source_review
 from test_store import ProjectFixture
+from mem_construct.memory.domain.records import RecordChangedError
+from mem_construct.memory.infrastructure.database import store_summary
+from mem_construct.memory.interface.review import reminder
 
 from mem_construct.agents.application.suggest_task_domains import (
     CATALOG_PROMPT_MAX_CHARS,
@@ -3471,7 +3475,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         review = self.api("GET", f"records/{memory}/review").json()
         self.assertEqual(review["saved_check"], PASS)
 
-    def test_a_removed_source_line_needs_attention(self) -> None:
+    def test_a_removed_source_line_stays_out_of_the_overview(self) -> None:
         commit(self.root)
         memory = self.record("The project has a title.", "s")
         path = f"records/{memory}/source-lines"
@@ -3493,14 +3497,12 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
 
         (self.root / "README.md").write_text("title = Payments\n")
         subprocess.run(git, check=True)
-        (review,) = self.api("GET", "dashboard").json()["reviews"]
-        self.assertEqual((review["id"], review["source_removed"]), (memory, True))
-        self.assertFalse(review["check_failed"])
+        self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])
         self.s.save_check(memory, PASS)
         version = self.s.inspect(memory)["record_version"]
         self.s.record_recheck(memory, PASS, version, False)
         (review,) = self.api("GET", "dashboard").json()["reviews"]
-        self.assertTrue(review["check_failed"] and review["source_removed"])
+        self.assertEqual((review["id"], review["check_failed"]), (memory, True))
         for previous in (None, "none"):
             body = {"lines": [], "previous": previous}
             self.assertEqual(self.api("POST", path, body).status, 400)
@@ -3612,9 +3614,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         first, second = ids
         attention = self.api("GET", "attention").json()
         self.assertEqual(len(attention["records"]), 2)
-        self.assertTrue(
-            all(r["source_removed"] and "text" not in r for r in attention["records"])
-        )
+        self.assertTrue(all("text" not in row for row in attention["records"]))
         self.assertNotIn(
             "records",
             self.api("GET", "attention?version=" + attention["version"]).json(),
@@ -3746,6 +3746,275 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         for key in ("text", "example", "source_removed", "source_lines"):
             self.assertEqual(after[key], before[key])
         self.assertTrue(after["source_removed"])
+
+    def test_a_changed_source_reaches_the_user_only_with_a_decision(self) -> None:
+        ids, _, new = self.changed_group(2)
+        memory, quiet = ids
+
+        def queued() -> list[int]:
+            with closing(Store(self.root, vectors=False)) as store:
+                return [row["id"] for row in store.overview_reviews()]
+
+        # The warning reaches agents, and the user sees no new work.
+        self.assertTrue(self.s.inspect_details(memory)["source_removed"])
+        self.assertEqual(queued(), [])
+        self.assertNotIn("source reviews", reminder(self.s))
+        rows = self.api("GET", "attention").json()["records"]
+        self.assertFalse(
+            any(row["proposal_ready"] or row["investigation_open"] for row in rows)
+        )
+
+        # An agent meets the warning and suggests a fix.
+        fingerprint = self.s.inspect_details(memory)["source_review"]["fingerprint"]
+        fields = self.decision(memory, "keep", lines=[new])
+        propose_source_review(self.s, memory, fingerprint, fields)
+        self.assertEqual(queued(), [memory])
+        self.assertIn("1 source reviews wait for a decision", reminder(self.s))
+        rows = self.api("GET", "attention").json()["records"]
+        self.assertEqual(sum(row["proposal_ready"] for row in rows), 1)
+
+        # A saved investigation also waits for the user.
+        investigation = self.decision(quiet, "investigate")
+        self.s.save_investigations(
+            self.s.head(),
+            [self.s.source_snapshot(quiet)],
+            {},
+            {quiet: investigation},
+        )
+        self.assertEqual(queued(), ids)
+
+        # A commit makes both outdated. Only the unfinished investigation still waits.
+        (self.root / "other.md").write_text("Other.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "other.md"], check=True)
+        commit(self.root)
+        self.assertEqual(queued(), [quiet])
+        record = self.stored_record(quiet)
+        self.assertFalse(record["investigation_open"])
+        self.assertEqual(
+            record["earlier_investigation"]["reason"], investigation["reason"]
+        )
+        self.assertNotIn("last_check", record)
+
+        # A new proof finishes both reviews, and the warning stays.
+        for reviewed in ids:
+            body = {"proof": "I read the code.", "example": None, "expect": "active"}
+            path = f"records/{reviewed}/verify"
+            self.assertEqual(self.api("POST", path, body).status, 200)
+            self.assertTrue(self.s.inspect_details(reviewed)["source_removed"])
+        self.assertEqual(queued(), [])
+
+    def test_an_outdated_investigation_continues_after_a_commit(self) -> None:
+        ids, request, new = self.changed_group(1)
+        memory = ids[0]
+        route = "source-reviews/"
+        finding = self.decision(
+            memory, "investigate", reason="Rounding is unclear.", clarification="Down."
+        )
+        self.s.save_investigations(
+            self.s.head(), [self.s.source_snapshot(memory)], {}, {memory: finding}
+        )
+
+        def commit_other(name: str) -> None:
+            (self.root / name).write_text("Other.\n")
+            subprocess.run(["git", "-C", str(self.root), "add", name], check=True)
+            commit(self.root)
+
+        def review(answer: dict) -> tuple[str, dict]:
+            with patch(
+                "mem_construct.agents.infrastructure.source_assessment.run_agent",
+                return_value=json.dumps({"decisions": [answer]}),
+            ):
+                preview = self.api("POST", route + "preview", request).json()
+                reply = self.api("POST", route + "assess", {"token": preview["token"]})
+            return preview["prompt"], reply.json()["decisions"][0]
+
+        # The judge continues with the findings, and a tool failure does not replace them.
+        commit_other("one.md")
+        prompt, result = review(
+            self.decision(
+                memory,
+                "investigate",
+                reason="The tools failed.",
+                verification="Try again.",
+            )
+        )
+        self.assertIn(finding["verification"], result["reason"])
+        self.assertIn("Rounding is unclear.", prompt)
+        self.assertIn("Down.", prompt)
+        self.assertIn("The tools failed.", result["reason"])
+        self.assertIn("Rounding is unclear.", result["reason"])
+        self.assertEqual(result["clarification"], "Down.")
+
+        # An agent continues an outdated investigation. The user still decides.
+        commit_other("two.md")
+        details = self.s.inspect_details(memory)["source_review"]
+        self.assertFalse(details["pending"])
+        self.assertIn("Rounding is unclear.", details["investigation"]["reason"])
+        fields = self.decision(memory, "keep", lines=[new], reason="The rule moved.")
+        self.assertEqual(
+            propose_source_review(self.s, memory, details["fingerprint"], fields),
+            "proposed",
+        )
+        self.assertTrue(self.stored_record(memory)["proposal_ready"])
+        commit_other("three.md")
+        record = self.stored_record(memory)
+        self.assertFalse(record["proposal_ready"])
+        earlier = record["earlier_investigation"]
+        self.assertIn("The rule moved.", earlier["reason"])
+        self.assertEqual(earlier["clarification"], "Down.")
+        self.assertEqual(self.s.open_source_reviews(), [memory])
+
+    def test_replaced_source_lines_finish_a_saved_investigation(self) -> None:
+        ids, _, new = self.changed_group(1)
+        memory = ids[0]
+        finding = self.decision(memory, "investigate")
+        self.s.save_investigations(
+            self.s.head(), [self.s.source_snapshot(memory)], {}, {memory: finding}
+        )
+        self.assertEqual(self.s.open_source_reviews(), [memory])
+        self.s.save_source_lines(memory, [new])
+        self.assertEqual(self.s.open_source_reviews(), [])
+        # A later removal only warns agents.
+        (self.root / "rules.md").write_text("Another rule.\n")
+        commit_all = ["git", "-C", str(self.root), "commit", "-qam", "Change a rule."]
+        subprocess.run(commit_all, check=True)
+        self.assertTrue(self.stored_record(memory)["source_removed"])
+        self.assertEqual(self.s.open_source_reviews(), [])
+
+    def test_the_latest_save_wins_and_an_old_review_cannot_replace_it(self) -> None:
+        ids, _, new = self.changed_group(1)
+        memory = ids[0]
+
+        def save(text: str, *, started: dict | None = None) -> dict:
+            latest = started or self.s.latest_source_decision(memory)
+            decision = self.decision(memory, "investigate", clarification=text)
+            self.s.save_investigations(
+                self.s.head(),
+                [self.s.source_snapshot(memory)],
+                {memory: latest} if latest else {},
+                {memory: decision},
+            )
+            return decision
+
+        def checkout(*args: str) -> None:
+            git = ["git", "-C", str(self.root), "checkout", "-q", *args]
+            subprocess.run(git, check=True)
+
+        # The user returns to the first commit and clarifies there last.
+        first = save("First.")
+        checkout("-b", "later")
+        (self.root / "other.md").write_text("Other.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "other.md"], check=True)
+        commit(self.root)
+        save("Second.")
+        checkout("-")
+        latest = save("Latest.")
+        self.assertEqual(self.s.earlier_investigation(memory), latest)
+
+        # A review that started from the first answer cannot replace the latest one.
+        (self.root / "more.md").write_text("More.\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "more.md"], check=True)
+        commit(self.root)
+        with self.assertRaises(RecordChangedError):
+            save("Outdated.", started=first)
+        # The same applies to an approval and to a recommendation without the investigation.
+        snapshot = self.s.source_snapshot(memory)
+        keep = self.decision(memory, "keep", lines=[new])
+        with self.assertRaises(RecordChangedError):
+            self.s.apply_source_decisions(
+                self.s.head(), [snapshot], [keep], {memory: first}
+            )
+        with self.assertRaises(RecordChangedError):
+            self.s.propose_sources(self.s.head(), snapshot, keep)
+        self.assertEqual(self.s.earlier_investigation(memory), latest)
+
+    def test_a_failed_fresh_review_keeps_the_saved_findings(self) -> None:
+        ids, request, _ = self.changed_group(1)
+        memory = ids[0]
+        finding = self.decision(
+            memory, "investigate", reason="Rounding is unclear.", clarification="Down."
+        )
+        self.s.save_investigations(
+            self.s.head(), [self.s.source_snapshot(memory)], {}, {memory: finding}
+        )
+        failed = self.decision(memory, "investigate", reason="The tools failed.")
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": [failed]}),
+        ):
+            route = "source-reviews/"
+            body = {**request, "fresh": True}
+            token = self.api("POST", route + "preview", body).json()["token"]
+            reply = self.api("POST", route + "assess", {"token": token}).json()
+        result = reply["decisions"][0]
+        self.assertIn("The tools failed.", result["reason"])
+        self.assertIn("Rounding is unclear.", result["reason"])
+        self.assertEqual(result["clarification"], "Down.")
+
+    def test_a_busy_store_does_not_lose_the_findings_of_the_judge(self) -> None:
+        memory = self.changed_group(1)[0][0]
+        snapshot = self.s.source_snapshot(memory)
+        finding = self.decision(memory, "investigate")
+        locked = threading.Event()
+
+        def hold() -> None:
+            with closing(Store(self.root, vectors=False)) as other, other.db:
+                other.db.execute("BEGIN IMMEDIATE")
+                locked.set()
+                time.sleep(0.5)
+
+        writer = threading.Thread(target=hold)
+        writer.start()
+        locked.wait(5)
+        self.s.save_investigations(self.s.head(), [snapshot], {}, {memory: finding})
+        writer.join()
+        self.assertEqual(self.s.source_proposal(self.s.head(), snapshot), finding)
+
+    def test_an_unclear_review_keeps_the_reason_of_a_recommendation(self) -> None:
+        ids, request, new = self.changed_group(1)
+        route = "source-reviews/"
+        answers = [
+            self.decision(ids[0], "keep", lines=[new], reason="The rule moved."),
+            self.decision(ids[0], "investigate", reason="The tools failed."),
+        ]
+        fingerprint = self.s.inspect_details(ids[0])["source_review"]["fingerprint"]
+        propose_source_review(self.s, ids[0], fingerprint, answers[0])
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": [answers[1]]}),
+        ):
+            token = self.api(
+                "POST", route + "preview", {**request, "fresh": True}
+            ).json()["token"]
+            reply = self.api("POST", route + "assess", {"token": token}).json()
+        reason = reply["decisions"][0]["reason"]
+        self.assertIn("The tools failed.", reason)
+        self.assertIn("Earlier review (keep): The rule moved.", reason)
+
+    def test_a_proof_after_a_failed_check_closes_that_failure(self) -> None:
+        memory = self.record("Refunds round down.", "r")
+
+        def state() -> tuple[bool, bool, int]:
+            record = self.stored_record(memory)
+            count = store_summary(self.s.folder)["failed_checks"]
+            return bool(record["check_failed"]), record["check_reviewed"], count
+
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO memory_activity(memory,action) VALUES(?,'check failed')",
+                (memory,),
+            )
+        self.assertEqual(state(), (True, False, 1))
+        body = {"proof": "The test was wrong.", "expect": "active"}
+        body["example"] = "1.5 gives 1."
+        self.assertEqual(self.api("POST", f"records/{memory}/verify", body).status, 200)
+        self.assertEqual(state(), (True, True, 0))
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO memory_activity(memory,action) VALUES(?,'check failed')",
+                (memory,),
+            )
+        self.assertEqual(state(), (True, False, 1))
 
     def test_a_review_corrects_a_wrong_example_of_an_unchanged_claim(self) -> None:
         ids, request, new = self.changed_group(1)
@@ -4000,7 +4269,15 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             fresh = preview(fresh=True)
             self.assertEqual(fresh["replaces"], ids)
             self.assertEqual(assess(preview()), result)
-            judge.return_value = json.dumps({"decisions": [self.decision(memory, "keep", lines=[new], reason="New evidence.")]})
+            judge.return_value = json.dumps(
+                {
+                    "decisions": [
+                        self.decision(
+                            memory, "keep", lines=[new], reason="New evidence."
+                        )
+                    ]
+                }
+            )
             replacement = assess(fresh)
             self.assertEqual(replacement["reason"], "New evidence.")
             ready = preview()

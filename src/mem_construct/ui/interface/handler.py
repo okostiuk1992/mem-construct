@@ -347,8 +347,13 @@ class Handler(BaseHTTPRequestHandler):
                     summary["records"] = [
                         {
                             "status": r["status"],
-                            "source_removed": r["source_removed"],
+                            "proposal_ready": r.get("proposal_ready", False),
+                            "investigation_open": r.get("investigation_open", False),
+                            "earlier_investigation": bool(
+                                r.get("earlier_investigation")
+                            ),
                             "check_failed": r["check_failed"],
+                            "check_reviewed": r["check_reviewed"],
                             "missing_domains": r["missing_domains"],
                             "scopes_catalog_changed": r["scopes_catalog_changed"],
                             "domain_review": {
@@ -1363,7 +1368,6 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if not resume:
                         raise ValueError("Reopen the saved investigation.")
-                    prior_batch = prior["batch"]
             with self.server.open_store(digest, vectors=False) as store:
                 batch = prepare_source_batch(
                     store,
@@ -1373,13 +1377,6 @@ class Handler(BaseHTTPRequestHandler):
                     resume=resume,
                     clarification=clarification,
                 )
-                if resume and (
-                    batch.head != prior_batch.head
-                    or batch.snapshots[0] not in prior_batch.snapshots
-                ):
-                    raise RecordChangedError(
-                        "The investigation changed. Reopen the review."
-                    )
                 judge = judge_agent_setting()
             token = self.server.keep_source_batch(
                 PendingSourceBatch(
@@ -1445,7 +1442,7 @@ class Handler(BaseHTTPRequestHandler):
                     batch.head,
                     snapshots,
                     [by_id[s.memory] for s in snapshots],
-                    batch.previous,
+                    batch.latest,
                 )
             pending["result"] = applied
             return applied

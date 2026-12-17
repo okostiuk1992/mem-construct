@@ -257,7 +257,7 @@ document.getElementById=()=>null;
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 projectApi=async()=>Array.from({length:79},(_,id)=>({
-  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==78,source_removed:id===78,
+  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==78,proposal_ready:id===78,
   domain_review:id===0?{status:"failed",error:"Timeout"}:null
 }));
 startRevalidation=(chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
@@ -808,7 +808,7 @@ const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
   {...review,check_failed:true,source_removed:true},{...review,id:2,check_failed:false,source_removed:true}]}]]);
 const all=context.overviewPanels([project],feeds,true,null);
 assert.match(text(all),/Failed check/);
-assert.match(text(all),/Source changed/);
+assert.match(text(all),/Source review/);
 const links=nodes(all).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
 assert.deepEqual(links,["#/p/records?record=1&tab=verification&from=inbox","#/p/records?record=2&tab=verification&from=inbox"]);
 context.location.hash=links[0];
@@ -908,7 +908,8 @@ for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDet
 const card=change=>text(context.candidateCard({...record,source_removed:false,...change},()=>{},()=>{}));
 assert.doesNotMatch(card({source_lines:[current]}),/Source changed|Removed in/);
 assert.doesNotMatch(card({source_lines:[]}),/Source lines/);
-assert.equal(context.reviewSuggested(record),true);
+assert.equal(context.reviewSuggested(record),false);
+assert.equal(context.reviewSuggested({...record,proposal_ready:true}),true);
 """)
 
     def test_source_review_previews_before_sending_and_prefills_without_saving(

@@ -15,7 +15,6 @@ from mem_construct.memory.domain.tasks import (
     TaskSummary,
 )
 from mem_construct.memory.infrastructure.database import DISMISSED_TASKS
-from mem_construct.memory.application.store_source_lines import removed_source
 from mem_construct.memory.application.store_tasks import query_preview, query_title
 from mem_construct.memory.application.store_records import (
     PRODUCED_MEMORY_PREVIEW,
@@ -82,8 +81,6 @@ class OverviewReview(TypedDict):
     text: str
     created: str | None
     check_failed: bool
-    # A commit removed a line that the claim depends on.
-    source_removed: bool
 
 
 FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
@@ -127,23 +124,18 @@ class EvidenceStore(SummaryStore):
 
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories."""
-        removed = [
-            memory
-            for memory, lines in self.all_source_lines().items()
-            if removed_source(lines)
-        ]
         rows = self.db.execute(
             """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created,
             coalesce(a.action='check failed',0) AS check_failed
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR
-                 (m.status='active' AND action IN ('check failed','check saved','check passed')))
+                 (m.status='active' AND action IN ('check failed','check saved','check passed','verified')))
                 ORDER BY seq DESC LIMIT 1)
             WHERE m.status='candidate' OR (m.status='active' AND
                 (a.action='check failed' OR m.id IN (SELECT value FROM json_each(?))))
             ORDER BY a.created,m.id""",
-            (PRODUCED_MEMORY_PREVIEW + 1, json.dumps(removed)),
+            (PRODUCED_MEMORY_PREVIEW + 1, json.dumps(self.open_source_reviews())),
         )
         return [
             OverviewReview(
@@ -152,7 +144,6 @@ class EvidenceStore(SummaryStore):
                 text=record_preview(row["text"]),
                 created=row["created"],
                 check_failed=bool(row["check_failed"]),
-                source_removed=row["id"] in removed,
             )
             for row in rows
         ]

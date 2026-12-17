@@ -91,7 +91,7 @@ class SourceLineTests(ProjectFixture):
             )
             self.assertTrue(records[memory]["source_removed"])
         self.assertEqual(records[active]["status"], "active")
-        self.assertIn("2 memories depend on a removed source line", reminder(self.s))
+        self.assertNotIn("source reviews wait", reminder(self.s))
         self.assertIn(f"removed in {removed[:12]}", show(self.s.candidates()[0]))
         self.assertTrue(self.s.read_record_review(active)["source_removed"])
         # A removed source line changes the warning, while the claim stays eligible.

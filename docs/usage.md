@@ -536,8 +536,10 @@ MemConstruct refuses a line that no worktree of the repository contains, and a f
 
 MemConstruct compares the lines with the current commit when you open a page or run a command. It needs no manual check.
 If a commit removed a line, the memory shows **Source changed** and the commit. Other changes in the file cause no flag.
-Flagged memories appear under **Needs attention**, in the review queue and in the **Health center**. The Git reminder counts them.
-`review_stale()` reports them to agents.
+The memory stays active, and agents receive a warning to check the current code before they use it.
+A changed source alone does not add the memory to **Needs attention**. The **Health center** lists all changed sources.
+The memory appears under **Needs attention** when an agent suggests a fix, or when you save an investigation. The Git reminder counts these decisions.
+`review_stale()` reports removed lines, failed checks, and catalog changes to agents.
 A line that exists only in another branch or in uncommitted work causes no flag.
 A moved file or a reworded line causes a flag, even if the claim is still correct.
 
@@ -550,7 +552,7 @@ The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.
 It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
 
-The **Memories** badge counts each active memory with a changed source, failed check, or domain issue once.
+The **Memories** badge counts each active memory with a source decision, failed check, or domain issue once.
 A failed domain check also counts.
 It also counts contradicted memories. Open **Needs attention** to filter by reason. The view lists the reasons with memories and the selected reason.
 A memory can have several reasons. **To review** lists candidates separately.
@@ -560,6 +562,7 @@ The agent can use `inspect` and `propose_sources` to save a recommendation for y
 A pending recommendation does not change recall, proof, or source lines.
 The saved proposal stays available for the same commit, memory, checks, and linked drafts.
 A successful fresh review replaces the saved proposal and any saved clarification.
+If the fresh review is unclear, the earlier findings and clarification stay with the new result.
 The preview lists the affected memories. You still approve memory changes separately.
 Select **Review recommendation** to compare the changes. Select **Request a fresh review** to get another assessment.
 For a group, the judge receives only the cases without saved recommendations unless you request a fresh review.
@@ -570,7 +573,8 @@ The judge compares the claim, example, and proof with the code. It can search an
 It cannot read uncommitted files, private paths such as dotfiles, or files outside the repository.
 It cannot change files or run tests. You approve its recommendation in the dialog.
 A revision also replaces the claim and the example.
-To save your own proof instead, expand **I checked this myself** and select **Save my proof**. This action does not change the claim, example, or source warning.
+To save your own proof instead, expand **I checked this myself** and select **Save my proof**. The claim and example stay unchanged, and agents still receive a warning. Use **Verify against code** if the claim is wrong.
+A new proof also closes a saved recommendation or investigation. A failed check leaves **Needs attention** after **Verify again**.
 For a candidate, select **Review source change**. The assessment stays in the dialog.
 
 If the result is **Investigate further**, MemConstruct saves the findings locally. The source warning stays open.
@@ -582,6 +586,8 @@ Agents that inspect this memory receive the saved findings and clarification whi
 
 A successful follow-up updates the saved result. Only **Apply selected** changes the memory or closes linked drafts.
 A different commit, memory version, check, or linked draft requires another review.
+The memory then shows **Investigation outdated** with the earlier findings. It stays under **Needs attention** until you finish the review.
+An outdated recommendation leaves the list, because an agent can suggest a new one.
 
 For a linked revision with removed source lines, select **Approve** or **Review with** beside the original memory ID.
 MemConstruct includes pending revisions that share the original version and its saved source lines.

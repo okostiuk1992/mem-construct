@@ -234,7 +234,7 @@ test('Memories show evidence below the selected row without narrowing the list',
         assert.equal(await detail.locator('.source-diff .added').textContent(), '+Retry only once before asking for confirmation.');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
         if (!(await detail.getByText('Save my proof').isVisible())) { await detail.getByText('I checked this myself').click(); }
-        assert.ok(await detail.getByText('Agents still receive the claim and example as they are now.').isVisible());
+        assert.ok(await detail.getByText('Agents still receive the claim and example as they are now, with a warning.').isVisible());
         await detail.getByLabel('What did you verify?').fill('I checked the export.');
       }
     }
@@ -807,6 +807,8 @@ test('Needs attention counts each current case once and filters overlapping reas
       { status: 'contradicted' },
       { status: 'candidate', source_removed: true },
       { status: 'forgotten', check_failed: true },
+      { status: 'active', source_removed: true },
+      { status: 'active', check_failed: true, check_reviewed: true },
     ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', ...item }));
     projectApi = async path => path.startsWith('attention') ? { records, version: 'one' } : path === 'preferences' ? {} : records;
     document.body.append(h('a', { 'data-count': 'attention' }), await recordsView());
@@ -822,18 +824,13 @@ test('Needs attention counts each current case once and filters overlapping reas
   await page.getByRole('button', { name: 'Needs attention (3)' }).click();
   const rows = page.locator('.memory-table tr.selectable');
   assert.equal(await rows.count(), 3);
-  const byCommit = page.getByRole('link', { name: 'Review by commit' });
-  assert.ok(await byCommit.isHidden());
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    for (const label of ['Check failed', 'Contradicted', 'Catalog changed', 'Source changed']) {
+    for (const label of ['Check failed', 'Contradicted', 'Catalog changed', 'Source reviews']) {
       await page.getByRole('button', { name: label + ' (1)' }).click();
       assert.equal(await rows.count(), 1);
     }
     assert.ok(await rows.getByText('Recommendation ready').isVisible());
-    await byCommit.focus();
-    await page.evaluate(() => state.repaintDomains());
-    assert.ok(await byCommit.evaluate(el => el === document.activeElement));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await page.evaluate(async () => document.querySelector('.memories').replaceWith(await recordsView()));
@@ -900,7 +897,28 @@ test('Verify against code shows progress and approves one recommendation', async
   await page.waitForFunction(() => window.said);
   const proof = (await page.evaluate(() => [...posts, ...saved])).find(([path]) => path.endsWith('/verify'));
   assert.equal(proof[1].example, null);
-  assert.match(await page.evaluate(() => said), /source warning and the claim stay unchanged/);
+  assert.match(await page.evaluate(() => said), /saved the proof of memory #87\. Agents still receive the claim with a warning/);
+});
+
+test('A review that ends after the dialog closed refreshes the page', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => {
+    state.digest = 'example';
+    window.renders = 0;
+    render = () => { window.renders++; };
+    confirmRequest = async () => true;
+    const record = { id: 1, text: 'Keep this rule.', source_lines: [] };
+    projectApi = async path => {
+      if (path.endsWith('preview')) { return { records: [record], token: 'token', agent: 'Codex' }; }
+      return new Promise(resolve => { window.answer = () => resolve({ decisions: [{ action: 'investigate', memory: 1, reason: 'Unclear.', verification: 'Test it.', lines: [] }] }); });
+    };
+    reviewCommit(state.digest, 'abc123', [record]);
+  });
+  await page.getByRole('dialog').getByText('Close', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.renders), 0);
+  await page.evaluate(() => answer());
+  await page.waitForFunction(() => window.renders === 1);
+  assert.equal(await page.getByRole('dialog').count(), 0);
 });
 
 test('A saved recommendation cannot start a second review during approval', async t => {

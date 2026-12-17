@@ -1001,7 +1001,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { failed: "Failed check", source: "Source changed", review: "Memory review", aliases: "Alias" };
+  const names = { failed: "Failed check", source: "Source review", review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1225,18 +1225,28 @@ const domainReasons = [
   ["suggestions", "Domain suggestions", hasDomainSuggestion],
 ];
 const attentionReasons = [
-  ["source", "Source changed", record => record.source_removed],
-  ["failed", "Check failed", record => record.check_failed],
+  ["source", "Source reviews", openSourceReview],
+  ["failed", "Check failed", openCheckFailure],
   ["contradicted", "Contradicted", record => record.status === "contradicted"],
   ...domainReasons,
 ];
+
+// A changed source only warns agents. The user decides on a recommendation or a saved investigation.
+function openSourceReview(record) {
+  return Boolean(record.proposal_ready || record.investigation_open || record.earlier_investigation);
+}
+
+// A later proof finishes the review of a failed check.
+function openCheckFailure(record) {
+  return Boolean(record.check_failed && !record.check_reviewed);
+}
 
 function needsAttention(record) {
   return record.status === "contradicted" || (record.status === "active" && reviewSuggested(record));
 }
 
 function reviewSuggested(record) {
-  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || hasDomainSuggestion(record)
+  return Boolean(openCheckFailure(record) || openSourceReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
     || codexFailed(record));
 }
 
@@ -1245,7 +1255,7 @@ const memoryHealth = [
   ["automated", "Automated check", record => Boolean(record.saved_check), "superseded"],
   ["unchecked", "No saved check", record => record.status === "active" && !record.saved_check, ""],
   ["review", "Review suggested", reviewSuggested, "candidate"],
-  ["failed", "Check failed", record => Boolean(record.check_failed), "forgotten"],
+  ["failed", "Check failed", openCheckFailure, "forgotten"],
   ["source", "Source changed", record => Boolean(record.source_removed), "candidate"],
   ["unused", "Never recalled", record => record.deliveries === 0, ""],
   ["shared", "Shared revision", record => Boolean(record.shared), "pinned"]
@@ -2128,6 +2138,11 @@ function sourceLines(record, reload, review) {
       h("div", { class: "actions" }, h("code", {}, item.path), tag("Removed in " + item.commit.slice(0, 10), "forgotten")),
       slot));
   }
+  if (record.earlier_investigation) {
+    const { reason, verification, clarification } = record.earlier_investigation;
+    panel.append(h("div", { class: "callout" }, h("p", {}, "The code or the memory changed after you saved this investigation. Verify against code to continue, or save your own proof to finish."),
+      facts([["Earlier findings", reason], verification ? ["How to verify", verification] : null, clarification ? ["Your clarification", clarification] : null])));
+  }
   if (!slots.size) { return { node: panel }; }
   const status = h("div", { role: "status", class: "muted" }, "Reading the Git diff…");
   panel.append(status);
@@ -2167,8 +2182,7 @@ function sourceLines(record, reload, review) {
         h("small", {}, !combined ? "Preview the request before sending it to " + state.judge + "."
           : record.investigation_open ? "Open the saved findings without sending another request."
           : record.proposal_ready ? "An agent already compared this memory with the code."
-          : state.judge + " reads the latest commit and compares it with this memory. You approve each change."),
-        record.status === "active" ? h("a", { href: "#/" + digest + "/health" }, "Review by commit") : null));
+          : state.judge + " reads the latest commit and compares it with this memory. You approve each change.")));
     } catch (error) {
       started = false;
       status.replaceChildren(error.message, " ", h("button", { type: "button", onclick: start }, "Retry"));
@@ -2594,9 +2608,6 @@ async function recordsView(linkedRecord) {
       } }, `${label} (${found.length})`);
     }));
     const selected = options.find(([id]) => id === state.attentionReason)[2];
-    if (selected.some(record => record.status === "active") && selected.every(record => record.source_removed)) {
-      reasons.append(h("a", { id: "review-by-commit", href: "#/" + state.digest + "/health" }, "Review by commit"));
-    }
     reasons.hidden = !rows.length && !state.attentionReason;
     return selected;
   }
@@ -2711,7 +2722,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
     const isOpen = state.openRecord?.id === record.id;
     const { lead, condition } = splitClaim(record.text);
     const verify = attention && !domainReasons.some(([id]) => id === state.attentionReason)
-      && (record.source_removed || record.check_failed || record.status === "contradicted");
+      && (openSourceReview(record) || openCheckFailure(record) || record.status === "contradicted");
     const toggle = () => {
       state.openRecord = isOpen ? null : { id: record.id, tab: verify ? 1 : 0 };
       paint();
@@ -2737,7 +2748,8 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
             record.kind && record.kind + " · ", counted(record.deliveries ?? 0, "recall", "recalls")),
           detailButton("record", record.id, isOpen, toggle, attention
             ? !verify ? "Review domains" : record.investigation_open ? "Resume investigation" : record.proposal_ready ? "Review recommendation"
-              : record.status === "contradicted" ? "Review contradiction" : record.check_failed ? "Review failed check" : "Review source change"
+              : record.earlier_investigation ? "Investigate again"
+              : record.status === "contradicted" ? "Review contradiction" : "Review failed check"
             : "Show details"))),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
@@ -2745,9 +2757,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       h("td", { "data-label": attention ? "Reason" : "Status" }, h("span", { class: "tags" },
         state.recordTab === "active" || (attention && record.status === "active") ? null : tag(recordStatusLabel(record.status), record.status),
         record.pinned ? tag("Pinned", "pinned") : null,
-        record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
+        (attention ? openCheckFailure(record) : record.check_failed) ? tag(automatedCheckLabel(record), "forgotten") : null,
         record.source_removed ? tag("Source changed", "candidate") : null,
         record.investigation_open ? tag("Investigation saved", "candidate") : null,
+        record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,
         record.proposal_ready ? tag("Recommendation ready", "active") : null,
         (attention || isCurrentRecord(record)) && domainReasons.map(([, label, matches]) =>
           matches(record) && tag(label, "candidate")))));
@@ -3137,13 +3150,14 @@ function verifyAgain(record, post, changed) {
         await post("verify", { proof: proof.input.value, example, expect: record.status });
         verificationDrafts.delete(draftKey);
         changed(proofOnly
-          ? `MemConstruct saved the proof of memory #${record.id}. The source warning and the claim stay unchanged.`
+          ? `MemConstruct saved the proof of memory #${record.id}. Agents still receive the claim with a warning.`
           : `Memory #${record.id} is verified.`);
       }),
     }, proofOnly ? "Save my proof" : "Verify again")));
   if (!proofOnly) { return fields; }
   return h("details", { open: verificationDrafts.has(draftKey) }, h("summary", {}, "I checked this myself"),
-    h("p", { class: "muted" }, "This saves your proof only. Agents still receive the claim and example as they are now."), fields);
+    h("p", { class: "muted" }, (openSourceReview(record) ? "This saves your proof and closes the saved review, including its findings. " : "This saves your proof only. ")
+      + "Agents still receive the claim and example as they are now, with a warning."), fields);
 }
 
 // Alias proposals.
@@ -5079,9 +5093,14 @@ async function reviewCommit(digest, commit, records, { draftId = null, fresh = f
   dialog.showModal();
   try {
     const { decisions } = await post("assess", { token: preview.token });
-    if (!dialog.open || state.digest !== digest) { dialog.close(); return; }
     const actionable = decisions.some(item => item.action !== "investigate");
-    refreshOnClose = Boolean(resume || preview.replaces?.length || decisions.some(item => item.action === "investigate"));
+    refreshOnClose = Boolean(resume || preview.replaces?.length || decisions.some(item => item.action === "investigate" || item.continues));
+    if (!dialog.open || state.digest !== digest) {
+      // The user closed the dialog during the review, and the server saved the result.
+      if (!dialog.open && refreshOnClose && state.digest === digest) { render(false); }
+      dialog.close();
+      return;
+    }
     if (actionable) { content.append(h("p", { class: "muted" }, "Only selected changes will apply. Updating source lines preserves the original proof. Approving a revision immediately replaces the original. Check the evidence and example before approval.")); }
     for (const item of decisions) {
       const record = preview.records.find(r => r.id === item.memory);
@@ -5185,7 +5204,7 @@ async function healthView() {
     proposals.some(other => other !== r && other.revision_of === r.revision_of));
   const evidence = h("div", { role: "status" });
   section.append(
-    group("Failed checks", active.filter(r => r.check_failed), "Run each command in a terminal in this project.",
+    group("Failed checks", active.filter(openCheckFailure), "Run each command in a terminal in this project.",
       r => [verification(r, "Review proof"), r.saved_check ? recheckCommand(r) : null]),
     sourceGroups(active.filter(r => r.source_removed), digest, limit),
     group("Contradicted", records.filter(r => r.status === "contradicted"),

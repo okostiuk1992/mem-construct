@@ -42,6 +42,7 @@ from mem_construct.memory.domain.records import (
     record_digest,
     shares_subject,
     usable_example,
+    unfinished,
 )
 from mem_construct.memory.domain.sources import (
     check_source,
@@ -104,6 +105,12 @@ def source_freshness(lines: list[SourceLineStatus]) -> str:
     if not lines:
         return "untracked"
     return "current" if all(item["state"] == "current" for item in lines) else "unknown"
+
+
+INVESTIGATION_CHANGED = "The investigation changed. Reopen the review."
+# The wait for another writer after a judge run.
+SAVE_ATTEMPTS = 10
+SAVE_RETRY_SECONDS = 0.3
 
 
 @dataclass(frozen=True)
@@ -256,7 +263,7 @@ class RecordStore(SourceLineStore):
                 raise RecordChangedError("Inspect the changed memory again.")
             proposal = self.source_proposal(head, snapshot)
             investigation = (
-                proposal if proposal and proposal["action"] == "investigate" else None
+                unfinished(proposal) if proposal else self.earlier_investigation(memory)
             )
             record["source_review"] = {
                 "fingerprint": self.source_fingerprint(head, snapshot, investigation),
@@ -413,6 +420,24 @@ class RecordStore(SourceLineStore):
         ).fetchone()
         return cast(SourceDecision, json.loads(row[0])) if row else None
 
+    def latest_source_decision(self, memory: int) -> SourceDecision | None:
+        """Return the decision that was saved last, at any commit."""
+        row = self.db.execute(
+            "SELECT decision FROM source_proposals WHERE memory=? ORDER BY rowid DESC LIMIT 1",
+            (memory,),
+        ).fetchone()
+        return cast(SourceDecision, json.loads(row[0])) if row else None
+
+    def earlier_investigation(self, memory: int) -> SourceDecision | None:
+        """Return the latest saved decision of an investigation that the user did not finish.
+
+        A later commit or check makes it outdated. A recommendation can continue an investigation.
+        """
+        decision = self.latest_source_decision(memory)
+        if decision and decision.get("continues"):
+            return decision
+        return unfinished(decision)
+
     def propose_sources(
         self, head: str, snapshot: SourceSnapshot, decision: SourceDecision
     ) -> bool:
@@ -420,6 +445,8 @@ class RecordStore(SourceLineStore):
         with self.db:
             self._begin_at_head(head)
             self.require_source_snapshots([snapshot])
+            if self.earlier_investigation(snapshot.memory):
+                raise RecordChangedError(INVESTIGATION_CHANGED)
             inserted = self.db.execute(
                 """INSERT INTO source_proposals(memory,fingerprint,decision) VALUES(?,?,?)
                 ON CONFLICT(memory,fingerprint) DO NOTHING""",
@@ -431,14 +458,57 @@ class RecordStore(SourceLineStore):
             )
         return inserted.rowcount == 1
 
+    def open_source_reviews(self) -> list[int]:
+        """List the active records with a source decision that waits for the user.
+
+        A removed source line alone only warns agents.
+        """
+        head = self.head()
+        proposed = self.db.execute(
+            """SELECT DISTINCT p.memory FROM source_proposals p
+            JOIN memories m ON m.id=p.memory WHERE m.status='active' ORDER BY p.memory"""
+        ).fetchall()
+        lines = self.all_source_lines([row[0] for row in proposed])
+        return [
+            memory
+            for memory, sources in lines.items()
+            if removed_source(sources)
+            and (
+                self.source_proposal(head, self.source_snapshot(memory))
+                or self.earlier_investigation(memory)
+            )
+        ]
+
     def save_investigations(
         self,
         head: str,
         snapshots: list[SourceSnapshot],
-        previous: dict[int, SourceDecision],
+        latest: dict[int, SourceDecision],
         updates: dict[int, SourceDecision],
     ) -> None:
-        """Save unresolved findings and follow-up results without changing recall."""
+        """Save unresolved findings and follow-up results without changing recall.
+
+        The judge already finished, so a short lock of another writer must not lose its answer.
+        Refuse when another review saved a decision after this one read the latest decisions.
+        """
+        for attempt in range(1, SAVE_ATTEMPTS + 1):
+            try:
+                return self._write_investigations(head, snapshots, latest, updates)
+            except sqlite3.OperationalError as exc:
+                if (
+                    exc.sqlite_errorcode != sqlite3.SQLITE_BUSY
+                    or attempt == SAVE_ATTEMPTS
+                ):
+                    raise
+                time.sleep(SAVE_RETRY_SECONDS)
+
+    def _write_investigations(
+        self,
+        head: str,
+        snapshots: list[SourceSnapshot],
+        latest: dict[int, SourceDecision],
+        updates: dict[int, SourceDecision],
+    ) -> None:
         with self.db:
             self._begin_at_head(head)
             self.require_source_snapshots(snapshots)
@@ -446,13 +516,12 @@ class RecordStore(SourceLineStore):
                 memory = snapshot.memory
                 if memory not in updates:
                     continue
-                if self.source_proposal(head, snapshot) != previous.get(memory):
-                    raise RecordChangedError(
-                        "The investigation changed. Reopen the review."
-                    )
+                if self.latest_source_decision(memory) != latest.get(memory):
+                    raise RecordChangedError(INVESTIGATION_CHANGED)
+                # A replaced row moves to the end, so the latest save has the highest rowid.
                 self.db.execute(
-                    """INSERT INTO source_proposals(memory,fingerprint,decision) VALUES(?,?,?)
-                    ON CONFLICT(memory,fingerprint) DO UPDATE SET decision=excluded.decision""",
+                    """INSERT OR REPLACE INTO source_proposals(memory,fingerprint,decision)
+                    VALUES(?,?,?)""",
                     (
                         memory,
                         self.source_fingerprint(head, snapshot),
@@ -516,7 +585,7 @@ class RecordStore(SourceLineStore):
         head: str,
         snapshots: list[SourceSnapshot],
         decisions: list[SourceDecision],
-        expected_proposals: dict[int, SourceDecision] | None = None,
+        latest: dict[int, SourceDecision] | None = None,
     ) -> dict[str, int]:
         """Apply the decisions that the user approved in one transaction."""
         selected = [item["memory"] for item in decisions]
@@ -561,12 +630,10 @@ class RecordStore(SourceLineStore):
             self.require_source_snapshots(snapshots)
             for snapshot, item in zip(snapshots, decisions, strict=True):
                 memory = item["memory"]
-                if expected_proposals is not None and self.source_proposal(
-                    head, snapshot
-                ) != expected_proposals.get(memory):
-                    raise RecordChangedError(
-                        "The investigation changed. Reopen the review."
-                    )
+                if latest is not None and (
+                    self.latest_source_decision(memory) != latest.get(memory)
+                ):
+                    raise RecordChangedError(INVESTIGATION_CHANGED)
                 record = self.inspect(memory)
                 if record["status"] != "active":
                     raise RecordChangedError(
@@ -681,6 +748,8 @@ class RecordStore(SourceLineStore):
         stored, replacements = self._prepare_source_lines(
             memory, lines, previous, expected_head
         )
+        states = source_line_states(self.root, self.head(), replacements)
+        resolved = all(state != "removed" for state, _ in states)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             record = self.inspect(memory)
@@ -696,6 +765,11 @@ class RecordStore(SourceLineStore):
             if self._saved_lines(memory) != stored:
                 raise RecordChangedError(LINES_CHANGED)
             self._replace_source_lines(memory, replacements)
+            if resolved:
+                # The new lines finish the review, so a later change starts without old findings.
+                self.db.execute(
+                    "DELETE FROM source_proposals WHERE memory=?", (memory,)
+                )
         return self.source_lines(memory)
 
     def save_recall_note(
@@ -869,7 +943,7 @@ class RecordStore(SourceLineStore):
             dr.error AS review_error, dr.checked AS review_checked,
             dr.catalog_version AS review_catalog,
             coalesce(d.n, 0) AS deliveries,d.last_recall,ld.created AS last_recalled,a.last_update,a.last_verified,
-            coalesce(last.action='check failed',0) AS check_failed,
+            coalesce(last.action='check failed',0) AS check_failed,coalesce(a.last_check,0) AS last_check,
             EXISTS(SELECT 1 FROM team_heads th WHERE th.memory=m.id AND th.digest IS NOT NULL) AS shared
             FROM memories m
             LEFT JOIN activity a ON a.memory=m.id
@@ -908,6 +982,11 @@ class RecordStore(SourceLineStore):
             )
             record["record_version"] = _record_version(record)
             _with_source_lines(record, source_lines.get(record["id"], []))
+            # A later proof finishes the review of a failed check. Agents still receive the warning.
+            last_check = record.pop("last_check")
+            record["check_reviewed"] = bool(
+                record["check_failed"] and (record["last_verified"] or 0) > last_check
+            )
             if (
                 record["id"] in proposals
                 and record["source_removed"]
@@ -916,12 +995,14 @@ class RecordStore(SourceLineStore):
                 proposal = self.source_proposal(
                     current_head, self.source_snapshot(record["id"])
                 )
-                record["investigation_open"] = bool(
-                    proposal and proposal["action"] == "investigate"
-                )
+                record["investigation_open"] = unfinished(proposal) is not None
                 record["proposal_ready"] = bool(
                     proposal and not record["investigation_open"]
                 )
+                if not proposal:
+                    record["earlier_investigation"] = self.earlier_investigation(
+                        record["id"]
+                    )
             if record["status"] == "candidate":
                 record = self._include_candidate_review(record, current_head)
             else:
@@ -1752,6 +1833,11 @@ class RecordStore(SourceLineStore):
                 expect,
                 expected_version,
             )
+            if operation == "verify":
+                # The proof finishes the review of the changed sources.
+                self.db.execute(
+                    "DELETE FROM source_proposals WHERE memory=?", (memory,)
+                )
             if indexed is not None:
                 self._put_vector(memory, *indexed)
             return result

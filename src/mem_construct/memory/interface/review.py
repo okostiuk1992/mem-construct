@@ -26,7 +26,6 @@ from mem_construct.classification.infrastructure.catalog_files import (
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import TaskLookup
-from mem_construct.memory.application.store_source_lines import removed_source
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
@@ -307,13 +306,9 @@ def reminder(store: Store) -> str:
                 f"{len(scoped)} records keep a background scope (mem-construct catalog-check)"
             )
 
-    removed = sum(
-        1 for lines in store.all_source_lines().values() if removed_source(lines)
-    )
-    if removed:
-        parts.append(
-            f"{removed} memories depend on a removed source line (mem-construct ui)"
-        )
+    waiting = len(store.open_source_reviews())
+    if waiting:
+        parts.append(f"{waiting} source reviews wait for a decision (mem-construct ui)")
 
     checks = store.stored_checks()
     old = 0

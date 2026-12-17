@@ -257,7 +257,7 @@ def store_summary(folder: Path) -> StoreSummary:
             summary["failed_checks"] = (
                 db.execute("""SELECT count(*) FROM memories m WHERE status='active'
                 AND (SELECT action FROM memory_activity WHERE memory=m.id
-                AND action IN ('check failed','check saved','check passed')
+                AND action IN ('check failed','check saved','check passed','verified')
                 ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
             )
         if "alias_proposals" in tables:

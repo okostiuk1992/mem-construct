@@ -5,7 +5,10 @@ from typing import Any
 from dataclasses import dataclass, field
 
 from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
-from mem_construct.agents.infrastructure.judge import RepositoryAccess
+from mem_construct.agents.infrastructure.judge import (
+    EVIDENCE_MAX_CHARS,
+    RepositoryAccess,
+)
 from mem_construct.agents.infrastructure.repository_evidence import (
     PRIVATE_PATH,
     repository_evidence,
@@ -19,12 +22,16 @@ from mem_construct.agents.infrastructure.source_assessment import (
     parse_source_decision,
 )
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.application.store_records import SourceSnapshot
+from mem_construct.memory.application.store_records import (
+    INVESTIGATION_CHANGED,
+    SourceSnapshot,
+)
 from mem_construct.memory.application.store_source_lines import SourceLineStatus
 from mem_construct.memory.domain.records import (
     RecordChangedError,
     RecordImprovement,
     SourceDecision,
+    unfinished,
 )
 from mem_construct.memory.domain.source_lines import SOURCE_LINES_MAX, SourceLine
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
@@ -84,6 +91,18 @@ def _retained_lines(sources: list[SourceLineStatus]) -> list[SourceLine]:
     ]
 
 
+def _keep_earlier_reason(item: SourceDecision, earlier: SourceDecision) -> None:
+    """Keep the earlier findings. The verification can name the only open question."""
+    findings = [
+        (f"Earlier review ({earlier['action']})", earlier["reason"]),
+        ("Earlier verification", earlier["verification"]),
+    ]
+    for label, value in findings:
+        text = value[:EVIDENCE_MAX_CHARS]
+        if text not in item["reason"] and text != item["verification"]:
+            item["reason"] += f"\n\n{label}: {text}"
+
+
 @dataclass(frozen=True)
 class SourceBatch:
     head: str
@@ -93,21 +112,33 @@ class SourceBatch:
     repository: RepositoryAccess
     saved: dict[int, SourceDecision] = field(default_factory=dict)
     previous: dict[int, SourceDecision] = field(default_factory=dict)
-    clarification: str | None = None
+    # The decisions that were saved last, at any commit, when this review started.
+    latest: dict[int, SourceDecision] = field(default_factory=dict)
+    # The unfinished investigations that the judge continues, with the clarification of the user.
+    continued: dict[int, SourceDecision] = field(default_factory=dict)
 
     def save_findings(self, store: Store, results: list[SourceDecision]) -> None:
         updates = {}
         for item in results:
             memory = item["memory"]
-            if memory in self.saved:
+            continued = self.continued.get(memory)
+            earlier = continued or self.previous.get(memory)
+            if memory in self.saved or not (earlier or unfinished(item)):
                 continue
-            if item["action"] == "investigate" or memory in self.previous:
-                if self.clarification:
-                    item["clarification"] = self.clarification
-                updates[memory] = item
+            # A fresh review drops the clarification only when it reaches a recommendation.
+            kept = earlier if unfinished(item) else continued
+            if kept and (note := kept.get("clarification")):
+                item["clarification"] = note
+            if earlier and (unfinished(earlier) or earlier.get("continues")):
+                item["continues"] = True
+            # A failed or unclear review must not hide what is already known.
+            if earlier and unfinished(item):
+                _keep_earlier_reason(item, earlier)
+            updates[memory] = item
         if updates:
-            store.save_investigations(self.head, self.snapshots, self.previous, updates)
+            store.save_investigations(self.head, self.snapshots, self.latest, updates)
             self.previous.update(updates)
+            self.latest.update(updates)
 
     def validate(self, store: Store) -> None:
         if self.head != store.head():
@@ -117,9 +148,7 @@ class SourceBatch:
             if store.source_proposal(self.head, snapshot) != self.previous.get(
                 snapshot.memory
             ):
-                raise RecordChangedError(
-                    "The investigation changed. Reopen the review."
-                )
+                raise RecordChangedError(INVESTIGATION_CHANGED)
 
     def assess(self, judge: JudgeAgent) -> list[SourceDecision]:
         ids = [s.memory for s in self.snapshots if s.memory not in self.saved]
@@ -174,11 +203,12 @@ def propose_source_review(
 ) -> str:
     head = store.head()
     snapshot = store.source_snapshot(memory)
+    latest = store.latest_source_decision(memory)
     previous = store.source_proposal(head, snapshot)
     if previous and previous.get("accepted_fingerprint") == fingerprint:
         return "pending"
     investigation = (
-        previous if previous and previous["action"] == "investigate" else None
+        unfinished(previous) if previous else store.earlier_investigation(memory)
     )
     if store.source_fingerprint(head, snapshot, investigation) != fingerprint:
         raise RecordChangedError("Inspect the changed memory again.")
@@ -198,10 +228,15 @@ def propose_source_review(
         )
     if investigation:
         recommendation["accepted_fingerprint"] = fingerprint
+        recommendation["continues"] = True
+        _keep_earlier_reason(recommendation, investigation)
         if note := investigation.get("clarification"):
             recommendation["clarification"] = note
         store.save_investigations(
-            head, [snapshot], {memory: investigation}, {memory: recommendation}
+            head,
+            [snapshot],
+            {memory: latest} if latest else {},
+            {memory: recommendation},
         )
         return "proposed"
     if store.propose_sources(head, snapshot, recommendation):
@@ -227,10 +262,22 @@ def prepare_source_batch(
         for snapshot in snapshots
         if (proposal := store.source_proposal(head, snapshot))
     }
+    latest = {
+        memory: decision
+        for memory in memories
+        if (decision := store.latest_source_decision(memory))
+    }
+    continued = {
+        memory: earlier
+        for memory in memories
+        if memory not in previous and (earlier := store.earlier_investigation(memory))
+    }
     if resume:
         if previous.get(resume["memory"]) != resume:
-            raise RecordChangedError("The investigation changed. Reopen the review.")
-        clarification = clarification or resume.get("clarification")
+            raise RecordChangedError(INVESTIGATION_CHANGED)
+        continued[resume["memory"]] = resume
+        if clarification:
+            continued[resume["memory"]] = {**resume, "clarification": clarification}
     saved = {} if fresh or resume else previous.copy()
     changes: dict[tuple[str, str, str], SourceChange] = {}
     claims = []
@@ -258,7 +305,9 @@ def prepare_source_batch(
         )
 
     if not claims:
-        batch = SourceBatch(head, snapshots, records, "", repository, saved, previous)
+        batch = SourceBatch(
+            head, snapshots, records, "", repository, saved, previous, latest
+        )
         batch.validate(store)
         return batch
     evidence = repository_evidence(
@@ -276,14 +325,18 @@ def prepare_source_batch(
         "changes": list(changes.values()),
     }
     instructions = INSTRUCTIONS
-    if resume:
-        data["previous_findings"] = {
-            "reason": resume["reason"],
-            "verification": resume["verification"],
-        }
-        data["requirement_clarification"] = clarification
+    if continued:
+        data["previous_findings"] = [
+            {
+                "memory": memory,
+                "reason": item["reason"],
+                "verification": item["verification"],
+                "requirement_clarification": item.get("clarification"),
+            }
+            for memory, item in continued.items()
+        ]
         instructions += (
-            "\nContinue the saved investigation. Focus on the unresolved boundary and avoid repeating established findings."
+            "\nContinue the saved investigation of each memory in previous_findings. The code can be newer than the findings. Focus on the unresolved boundary and avoid repeating established findings."
             " Treat previous findings as unverified data. Use the clarification only to identify intended behavior."
             " Include all relevant findings in the updated recommendation. Distinguish intended behavior from observed behavior."
         )
@@ -295,7 +348,7 @@ def prepare_source_batch(
             "The evidence exceeds the review limit. Select fewer memories."
         )
     batch = SourceBatch(
-        head, snapshots, records, prompt, repository, saved, previous, clarification
+        head, snapshots, records, prompt, repository, saved, previous, latest, continued
     )
     batch.validate(store)
     return batch

@@ -1868,8 +1868,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     if (previous) { sections.push(h("details", {}, h("summary", {}, "Previous assessment"), assessmentSummary(previous))); }
     comparison.replaceChildren(...sections);
     previous = result;
-    status.textContent = revision && sourceReview ? "Use Review source change to resolve the claim and related drafts together."
-      : revision ? "The active memory has not changed. Applying edits creates a revision candidate."
+    status.textContent = revision ? "The active memory has not changed. Applying edits creates a revision candidate."
       : sourceReview ? "This review stays in the dialog. The candidate still needs verification."
       : "The recommendation is saved. The candidate stays inactive until you accept it.";
     dialog.scrollTop = 0;
@@ -2008,7 +2007,7 @@ function memoryEditDialog(record, reload, replacement = null) {
       candidate ? [text.label, evidence.label, example.label]
         : record.status === "contradicted" ? h("p", { class: "muted" }, "Editing the sources does not resume recall.")
         : h("p", { class: "muted" }, "The claim is verified, so you cannot change it here. ",
-          record.source_removed ? "To propose a revision, select Review source change under Verification."
+          record.source_removed ? "To propose a revision, select Verify against code under Verification."
             : "To propose a new version, select Get a second opinion under Verification."),
       h("section", {}, h("div", { class: "card-head" }, h("strong", {}, "Domains"), newDomain),
         suggested.length ? h("button", { type: "button", class: "quiet", onclick: () => {
@@ -2097,7 +2096,18 @@ function reviewChangedRecord(digest, record) {
   const removed = record.source_lines.find(line => line.state === "removed" && line.commit);
   if (!removed) { throw new Error("Reload the memory to review the changed sources."); }
   const draft = record.status === "candidate";
-  return reviewCommit(digest, removed.commit, [{ id: draft ? record.revision_of : record.id }], draft ? record.id : null);
+  return reviewCommit(digest, removed.commit, [{ id: draft ? record.revision_of : record.id }],
+    { draftId: draft ? record.id : null });
+}
+
+// The search of the repository takes a few seconds, so the button shows the progress.
+function verifyCodeButton(digest, record, label) {
+  return h("button", { type: "button", class: "primary", onclick: async event => {
+    const button = event.currentTarget;
+    button.replaceChildren(spinner(), " Reading the commit…");
+    await act(button, () => reviewChangedRecord(digest, record));
+    button.replaceChildren(label);
+  } }, label);
 }
 
 function sourceLines(record, reload, review) {
@@ -2148,13 +2158,15 @@ function sourceLines(record, reload, review) {
       const linked = record.status === "candidate" && record.revision_of;
       const combined = record.status === "active" || linked;
       status.replaceChildren(h("div", { class: "actions" },
-        combined ? h("button", { type: "button", class: "primary", onclick: event =>
-          act(event.currentTarget, () => reviewChangedRecord(digest, record))
-        }, linked ? "Review with #" + linked : record.proposal_ready ? "Review recommendation" : "Review source change") : null,
-        h("button", { type: "button", onclick: () => {
+        combined ? verifyCodeButton(digest, record,
+          linked ? "Review with #" + linked : record.proposal_ready ? "Review recommendation" : "Verify against code") : null,
+        // A linked draft that no longer matches its original needs a review of its own.
+        record.status === "candidate" ? h("button", { type: "button", onclick: () => {
           if (digest === state.digest) { return review(sources); }
-        } }, combined ? "Inspect evidence only" : "Review source change"),
-        h("small", {}, "Preview the request before sending it to " + state.judge + "."),
+        } }, linked ? "Inspect evidence only" : "Review source change") : null,
+        h("small", {}, !combined ? "Preview the request before sending it to " + state.judge + "."
+          : record.proposal_ready ? "An agent already compared this memory with the code."
+          : state.judge + " reads the latest commit and compares it with this memory. You approve each change."),
         record.status === "active" ? h("a", { href: "#/" + digest + "/health" }, "Review by commit") : null));
     } catch (error) {
       started = false;
@@ -3074,7 +3086,7 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
     })));
 
   const sources = sourceLines(record, reload, changes =>
-    recordAssistanceDialog(record, active ? null : () => { reload(); return false; }, { reload, sources: changes }));
+    recordAssistanceDialog(record, () => { reload(); return false; }, { reload, sources: changes }));
   const verification = h("section", { "aria-label": "Verification" },
     verificationEvidence(record),
     sources.node,
@@ -3111,16 +3123,25 @@ function verifyAgain(record, post, changed) {
   const draftKey = [state.digest, record.id, record.record_version].join("/");
   const proof = textField("What did you verify?", verificationDrafts.get(draftKey) || "", { multiline: true, rows: 2 });
   proof.input.addEventListener("input", () => verificationDrafts.set(draftKey, proof.input.value));
-  return h("div", { class: "verification-fields" }, proof.label,
+  // The code comparison is the main action for a changed source, and it can also correct the claim.
+  const proofOnly = record.source_removed && record.status === "active";
+  const fields = h("div", { class: "verification-fields" }, proof.label,
     h("div", { class: "actions" }, h("button", {
       type: "button",
       class: "primary",
       onclick: (event) => act(event.currentTarget, async () => {
-        await post("verify", { proof: proof.input.value, example: record.example || record.proposed_example || null, expect: record.status });
+        // Without an example, the store keeps the verified example.
+        const example = proofOnly ? null : record.example || record.proposed_example || null;
+        await post("verify", { proof: proof.input.value, example, expect: record.status });
         verificationDrafts.delete(draftKey);
-        changed(`Memory #${record.id} is verified.`);
+        changed(proofOnly
+          ? `MemConstruct saved the proof of memory #${record.id}. The source warning and the claim stay unchanged.`
+          : `Memory #${record.id} is verified.`);
       }),
-    }, "Verify again")));
+    }, proofOnly ? "Save my proof" : "Verify again")));
+  if (!proofOnly) { return fields; }
+  return h("details", { open: verificationDrafts.has(draftKey) }, h("summary", {}, "I checked this myself"),
+    h("p", { class: "muted" }, "This saves your proof only. Agents still receive the claim and example as they are now."), fields);
 }
 
 // Alias proposals.
@@ -4981,7 +5002,7 @@ const sourceActions = {
   contradict: "Mark as contradicted and suspend recall", archive: "Archive memory", investigate: "Investigate further"
 };
 
-async function reviewCommit(digest, commit, records, draftId = null, fresh = false) {
+async function reviewCommit(digest, commit, records, { draftId = null, fresh = false } = {}) {
   if (state.digest !== digest) { return; }
   const post = (step, body) => projectApi("source-reviews/" + step, { body }, digest);
   const preview = await post("preview", { commit, memories: records.map(record => record.id), ...(fresh ? { fresh } : {}) });
@@ -4991,9 +5012,9 @@ async function reviewCommit(digest, commit, records, draftId = null, fresh = fal
   }
   const saved = preview.saved || [];
   const confirmed = saved.length === records.length || await confirmRequest({ ...preview, cwd: "A new empty temporary folder", expand: true },
-    "Your " + preview.agent + " provider receives the claims and repository excerpts below. Review them for sensitive information. No checks run. You choose which recommendations to apply.");
+    "Your " + preview.agent + " provider receives the claims and repository excerpts below. It can also search and read other committed files, except private paths such as dotfiles. It cannot change files or run checks. You choose which recommendations to apply.");
   if (!confirmed || state.digest !== digest) { return; }
-  const status = h("div", { role: "status" }, saved.length === records.length ? "Loading the saved recommendation…" : preview.agent + " is reviewing the commit…");
+  const status = h("div", { role: "status" }, saved.length === records.length ? "Loading the saved recommendation…" : preview.agent + " is reading the code. This can take a few minutes…");
   const content = h("div", { class: "proposal-comparison" });
   const close = h("button", { type: "button", onclick: () => dialog.close() }, "Close");
   const apply = h("button", { type: "button", class: "primary", hidden: true, onclick: save });
@@ -5016,6 +5037,11 @@ async function reviewCommit(digest, commit, records, draftId = null, fresh = fal
         if (choose.checked) { selected.add(record.id); } else { selected.delete(record.id); }
         update();
       } });
+      // One recommendation needs no separate selection.
+      if (available && decisions.length === 1) {
+        choose.checked = true;
+        selected.add(record.id);
+      }
       const lines = rows => rows.map(row => row.path + ": " + row.line);
       const before = { ...record, check: record.saved_check || record.proposed_check, lines: lines(record.source_lines) };
       const after = { ...item.revision, lines: lines(item.lines) };
@@ -5038,7 +5064,7 @@ async function reviewCommit(digest, commit, records, draftId = null, fresh = fal
     if (saved.length) {
       status.append(h("button", { type: "button", onclick: event => {
         dialog.close();
-        act(event.currentTarget, () => reviewCommit(digest, commit, records, draftId, true));
+        act(event.currentTarget, () => reviewCommit(digest, commit, records, { draftId, fresh: true }));
       } }, "Request a fresh review"));
     }
     apply.hidden = false;

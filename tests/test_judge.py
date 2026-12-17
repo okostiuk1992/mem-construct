@@ -260,8 +260,8 @@ class JudgeTests(ProjectFixture):
         with patch.dict(os.environ, env):
             codex = run_record_assessment(self.judge, "Review.")
             args = json.loads(self.log.read_text())["args"]
-            self.assertIn("shell_tool", args)
-            self.assertIn("unified_exec", args)
+            self.assertIn("features.shell_tool=false", args)
+            self.assertIn("features.unified_exec=false", args)
             self.assertTrue(codex["review"]["needs_verification"])
             self.assertFalse(codex["review"]["accept"])
             self.assertEqual(

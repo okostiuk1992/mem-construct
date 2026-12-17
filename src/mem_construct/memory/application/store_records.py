@@ -1419,7 +1419,7 @@ class RecordStore(SourceLineStore):
             )
         if "removed" in states:
             raise RecordChangedError(
-                "The source lines need review. Select Review source change before proposing a revision."
+                "The source lines need review. Select Verify against code before proposing a revision."
             )
         with self.db:
             self._begin_at_head(revision)

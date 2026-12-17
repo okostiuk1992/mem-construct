@@ -176,7 +176,7 @@ context.loadCatalog=async()=>({domains:[],kinds:[]});
 const view=await context.recordsView(1);
 const panel=nodes(view).find(n=>n.attrs["aria-label"]==="Verification");
 assert.equal(panel.hidden,false);
-assert.match(text(panel),/Verify again/);
+assert.match(text(panel),/Save my proof/);
 """)
 
     def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
@@ -938,7 +938,7 @@ context.projectApi=async(path,options,digest)=>{
   }
   assert.deepEqual(plain(options.body),{token:"token"});
   return {review:{reason:"The claim still holds.",accept:true},review_head:sources.head,
-    original:active,proposal:{...active,text:"A reworded claim."}};
+    original:active,proposal:null};
 };
 const view=context.recordDetail(active,()=>{});
 const find=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
@@ -946,7 +946,10 @@ assert.equal(context.calls.length,0);
 await find("Verification").attrs.onclick();
 assert.match(text(view),/document_end/);
 assert.doesNotMatch(text(view),/Get a second opinion/);
-await find("Inspect evidence only").attrs.onclick();
+assert.ok(find("Verify against code")&&!find("Inspect evidence only")&&!find("Review source change"));
+const candidate={...active,status:"candidate"};
+context.recordAssistanceDialog(candidate,()=>false,{reload(){},sources});
+await new Promise(resolve=>setImmediate(resolve));
 assert.deepEqual(plain(context.calls),["records/7/source-changes","records/7/assistance/preview"]);
 assert.match(text(context.dialog),/Request cancelled/);
 confirm=true;
@@ -956,8 +959,8 @@ assert.equal(context.calls.at(-1),"records/7/assistance/generate");
 assert.match(text(context.dialog),/The claim still holds/);
 await button("Ask again").onclick();
 await ask.onclick();
-assert.doesNotMatch(text(context.dialog),/Create revision candidate/);
-button("Use in editor").attrs.onclick();
+assert.match(text(context.dialog),/The candidate still needs verification/);
+find("Use in editor").attrs.onclick();
 assert.equal(input("Source lines (optional)").value,replacement.path+": "+replacement.line+"\nREADME.md: Keep this line.");
 assert.equal(context.calls.length,6);
 await save();
@@ -1163,7 +1166,10 @@ assert.deepEqual(bar(detail({status:"candidate"})),["Review"]);
 assert.deepEqual(bar(detail({status:"forgotten",previous:"active"})),["Restore"]);
 for(const status of ["candidate","forgotten"]){assert.equal(verify(detail({status,source_removed:true})),undefined);}
 assert.equal(verify(detail({status:"active"})),undefined);
-assert.ok(verify(detail({status:"active",source_removed:true})));
+const changed=detail({status:"active",source_removed:true});
+assert.equal(verify(changed),undefined);
+assert.match(text(changed),/I checked this myself[\s\S]*Save my proof/);
+assert.ok(verify(detail({status:"contradicted",source_removed:true})));
 assert.ok(verify(detail({status:"active",check_failed:true})));
 assert.match(text(section(detail({status:"active"}),"Verification")),/Get a second opinion from Codex/);
 assert.doesNotMatch(text(section(detail({status:"candidate"}),"Verification")),/second opinion/);

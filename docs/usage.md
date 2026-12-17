@@ -130,7 +130,7 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
   **Edit** changes its domains, source lines, and note. Select **Verification** to check the proof or request a second opinion.
-  **Verify again** appears after a failed check, a removed source line, or a contradiction. Use `memc verify ID` at other times.
+  **Verify again** appears after a failed check or a contradiction. **Verify against code** appears after a removed source line. Use `memc verify ID` at other times.
   Use `memc pin ID` to pin a memory.
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
   On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
@@ -228,7 +228,7 @@ On **Memories**, **Active** shows the records that agents can recall. **Archived
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record can need other domains after someone adds or removes a domain. A change to a name, parent, description, or background setting has the same effect.
 An alias edit does not flag a record, because the judge does not read aliases.
-Alias edits from before this version can still flag records when Git does not track the catalog.
+Alias edits from before this version can still flag records when Git does not track the catalog, or after more than 200 later catalog commits.
 A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
@@ -562,16 +562,21 @@ The first proposal stays available for the same commit, memory, checks, and link
 Select **Review recommendation** to compare the changes. Select **Request a fresh review** to get another assessment.
 For a group, the judge receives only the cases without saved recommendations unless you request a fresh review.
 
-Select **Review source change** to preview a request to the configured judge, Codex or Claude.
+For an active memory, select **Verify against code** to preview a request to the configured judge, Codex or Claude.
 Review the diff, suggestions, and repository evidence before you select **Send request**.
-The judge assesses the claim, example, and proof. The assessment stays in the dialog.
-The judge cannot change the source lines or run tests.
+The judge compares the claim, example, and proof with the code. It can search and read files of the latest commit.
+It cannot read uncommitted files, private paths such as dotfiles, or files outside the repository.
+It cannot change files or run tests. You approve its recommendation in the dialog.
+A revision also replaces the claim and the example.
+To save your own proof instead, expand **I checked this myself** and select **Save my proof**. This action does not change the claim, example, or source warning.
+For a candidate, select **Review source change**. The assessment stays in the dialog.
 
 For a linked revision with removed source lines, select **Approve** or **Review with** beside the original memory ID.
 MemConstruct includes pending revisions that share the original version and its saved source lines.
 The review shows one recommendation for the original and its listed drafts.
+For a separate opinion on the draft, select **Inspect evidence only**.
 Approval closes the listed drafts and applies the recommendation together. You can inspect the closed drafts in History.
-Use **Inspect evidence only** for a separate opinion. Select **Use in editor** to replace a line manually.
+Select **Use in editor** to replace a line manually.
 Team exports do not include source lines. A memory without source lines gets no flag.
 
 ### Review changes by commit
@@ -582,6 +587,7 @@ A memory can appear under several commits. Review unrelated candidates separatel
 1. Select up to six memories in one group.
 2. Select **Review by commit**.
 3. Inspect the exact request for sensitive information. The request includes claims, proof, checks, Git changes and selected repository excerpts.
+   The judge can also read other committed files, except private paths.
 4. Select **Send request** to ask the configured judge for one assessment of the group.
 5. Compare each recommendation with the current requirement, implementation and tests. The judge cannot run tests.
 6. Select the decisions you approve. Select **Apply selected**.

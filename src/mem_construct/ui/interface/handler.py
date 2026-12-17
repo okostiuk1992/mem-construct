@@ -82,6 +82,7 @@ from mem_construct.agents.application.judge_record import (
 )
 from mem_construct.agents.infrastructure.judge import (
     EVIDENCE_MAX_CHARS,
+    RepositoryAccess,
     judge_command,
     run_record_judge,
     run_record_advice,
@@ -154,9 +155,13 @@ PAGE_POLICY = (
 REPORT_POLICY = "sandbox allow-scripts allow-popups; frame-ancestors 'none'"
 
 
-def judge_preview(judge: JudgeAgent, prompt: str) -> dict[str, object]:
+def judge_preview(
+    judge: JudgeAgent, prompt: str, repository: RepositoryAccess | None = None
+) -> dict[str, object]:
     """Show the judge command and prompt size before the run."""
-    command = judge_command(judge, Path("<temporary folder>"), "<answer schema>")
+    command = judge_command(
+        judge, Path("<temporary folder>"), "<answer schema>", repository
+    )
     return {
         "agent": judge.name,
         "command": command,
@@ -1356,7 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
                 )
             )
             return {
-                **judge_preview(judge, batch.prompt),
+                **judge_preview(judge, batch.prompt, batch.repository),
                 "token": token,
                 "prompt": batch.prompt,
                 "head": batch.head,

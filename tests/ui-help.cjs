@@ -218,7 +218,7 @@ test('Memories show evidence below the selected row without narrowing the list',
     assert.ok(await first.locator('.evidence-preview').isHidden());
     const tabs = detail.getByRole('group', { name: 'Memory details' }).getByRole('button');
     assert.deepEqual(await tabs.allTextContents(), ['Summary', 'Verification', 'Related', 'History']);
-    assert.ok(await detail.getByText('Verify again').isHidden());
+    assert.ok(await detail.getByText('Save my proof').isHidden());
     const rows = await tabs.evaluateAll(items => items.map(item => item.offsetTop));
     assert.equal(new Set(rows).size, width === 320 ? 2 : 1);
     for (const [index, label] of ['Summary', 'Verification', 'Related', 'History'].entries()) {
@@ -228,19 +228,20 @@ test('Memories show evidence below the selected row without narrowing the list',
       assert.ok(await detail.getByText('Edit', { exact: true }).isVisible());
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       if (label === 'Verification') {
-        await detail.getByRole('button', { name: 'Review source change' }).waitFor();
+        await detail.getByRole('button', { name: 'Verify against code' }).waitFor();
         assert.ok(await detail.getByRole('button', { name: 'Use in editor' }).isVisible());
         assert.equal(await detail.locator('.source-diff .removed').textContent(), '-Retry once.');
         assert.equal(await detail.locator('.source-diff .added').textContent(), '+Retry only once before asking for confirmation.');
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-        assert.ok(await detail.getByText('Verify again').isVisible());
+        if (!(await detail.getByText('Save my proof').isVisible())) { await detail.getByText('I checked this myself').click(); }
+        assert.ok(await detail.getByText('Agents still receive the claim and example as they are now.').isVisible());
         await detail.getByLabel('What did you verify?').fill('I checked the export.');
       }
     }
     await tabs.nth(1).click();
     await first.locator('input').check();
     assert.equal(await detail.getByLabel('What did you verify?').inputValue(), 'I checked the export.');
-    assert.ok(await detail.getByText('Verify again').isVisible());
+    assert.ok(await detail.getByText('Save my proof').isVisible());
     await first.locator('input').uncheck();
     for (const label of ['Active', 'Unclassified']) {
       const badge = first.getByText(label, { exact: true });
@@ -840,6 +841,66 @@ test('Needs attention counts each current case once and filters overlapping reas
   assert.ok(await rows.getByText('Recommendation ready').isVisible());
   await page.evaluate(() => resolveAttention());
   assert.equal(await badge.textContent(), '');
+});
+
+test('Verify against code shows progress and approves one recommendation', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.judge = 'Codex';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    const commit = 'a'.repeat(40);
+    const line = { path: 'rules.py', line: 'reject(provider)', state: 'removed', commit };
+    const record = { id: 87, status: 'active', kind: 'rule', scopes: '[]', text: 'Reject other offices.', example: 'Office B is rejected.',
+      proof: 'Accept other offices.', record_version: 'v1', source_removed: true, source_lines: [line], review_history: [] };
+    window.posts = [];
+    window.saved = [];
+    say = message => { window.said = message; };
+    refreshChrome = render = () => {};
+    confirmRequest = async () => true;
+    projectApi = async (path, options) => {
+      if (path.endsWith('/source-changes')) { return { head: 'b', lines: [line], changes: [{ ...line, diff: [], suggestions: [] }] }; }
+      if (path.endsWith('/preview')) {
+        await new Promise(resolve => { window.prepare = resolve; });
+        return { records: [record], saved: [], token: 'token', agent: 'Codex' };
+      }
+      if (path.endsWith('/assess')) {
+        return { decisions: [{ memory: 87, action: 'revise', reason: 'The code accepts them.', verification: 'Run the test.',
+          lines: [{ path: 'rules.py', line: 'accept(provider)' }],
+          revision: { text: 'Accept other offices.', evidence: 'See rules.py.', example: 'Office B is accepted.', check: null } }] };
+      }
+      window.posts.push([path, options.body]);
+      return { 87: 88 };
+    };
+    api = async (path, options) => { saved.push([path, options?.body]); return {}; };
+    const reload = () => {};
+    const table = h('table', {}, h('tbody', {}, h('tr', {}, h('td', {}, recordDetail(record, reload, [record], { id: 87, tab: 1 })))));
+    document.body.append(h('main', {}, table));
+  });
+  const button = page.getByRole('button', { name: 'Verify against code' });
+  await button.click();
+  await page.getByText('Reading the commit…').waitFor();
+  await page.evaluate(() => prepare());
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Apply selected (1)').waitFor();
+  assert.match(await dialog.innerText(), /Office B is accepted/);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 740 });
+    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  await dialog.getByText('Apply selected (1)').click();
+  await dialog.getByText('Applied 1 decision.').waitFor();
+  assert.deepEqual((await page.evaluate(() => posts)).at(-1)[1].memories, [87]);
+  await dialog.getByText('Close', { exact: true }).click();
+  assert.ok(await button.isEnabled());
+
+  await page.getByText('I checked this myself').click();
+  await page.getByLabel('What did you verify?').fill('I read the code.');
+  await page.getByText('Save my proof').click();
+  await page.waitForFunction(() => window.said);
+  const proof = (await page.evaluate(() => [...posts, ...saved])).find(([path]) => path.endsWith('/verify'));
+  assert.equal(proof[1].example, null);
+  assert.match(await page.evaluate(() => said), /source warning and the claim stay unchanged/);
 });
 
 test('A saved recommendation cannot start a second review during approval', async t => {

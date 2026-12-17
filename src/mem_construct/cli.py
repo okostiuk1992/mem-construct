@@ -362,6 +362,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="Put the pinned embedder in the local Hugging Face cache.",
     )
 
+    p = sub.add_parser(
+        "repository-reader",
+        description="Serve the files of one commit to the judge. MemConstruct starts it.",
+    )
+    p.add_argument("root", type=Path)
+    p.add_argument("commit")
+
     for op in ("hook", "start"):
         p = sub.add_parser(op)
         if op == "hook":
@@ -561,6 +568,15 @@ def run_mcp(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     from mem_construct.agents.interface.mcp_server import serve
 
     serve(a.project)
+
+
+def run_repository_reader(
+    a: argparse.Namespace, parser: argparse.ArgumentParser
+) -> None:
+    # The hooks run this module for each prompt. Only this command loads the MCP SDK.
+    from mem_construct.agents.interface.repository_reader import serve_repository
+
+    serve_repository(a.root, a.commit)
 
 
 def run_remind(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
@@ -782,6 +798,7 @@ DIRECT_COMMANDS: dict[
     "download-model": run_download_model,
     "hook": run_hook,
     "mcp": run_mcp,
+    "repository-reader": run_repository_reader,
     "remind": run_remind,
     "ui": run_ui,
     "catalog-draft": run_catalog_draft,

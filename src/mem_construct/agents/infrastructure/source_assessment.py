@@ -4,7 +4,11 @@ import json
 import re
 from typing import Any
 
-from mem_construct.agents.infrastructure.judge import load_reply, run_agent
+from mem_construct.agents.infrastructure.judge import (
+    RepositoryAccess,
+    load_reply,
+    run_agent,
+)
 from mem_construct.agents.infrastructure.record_improvement import (
     IMPROVEMENT_SCHEMA,
     parse_record_improvement,
@@ -127,9 +131,12 @@ def parse_source_decision(item: Any) -> SourceDecision:
 
 
 def assess_sources(
-    judge: JudgeAgent, prompt: str, memories: list[int]
+    judge: JudgeAgent,
+    prompt: str,
+    memories: list[int],
+    repository: RepositoryAccess,
 ) -> list[SourceDecision]:
-    reply = load_reply(run_agent(judge, prompt, SOURCE_SCHEMA))
+    reply = load_reply(run_agent(judge, prompt, SOURCE_SCHEMA, repository))
     if (
         not isinstance(reply, dict)
         or set(reply) != {"decisions"}

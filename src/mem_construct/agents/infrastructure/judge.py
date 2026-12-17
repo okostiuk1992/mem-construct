@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
@@ -221,14 +222,90 @@ def transcript_excerpt(paths: list[str]) -> str:
     return "\n".join(excerpt)
 
 
-def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[str]:
+# The judge reads text that can hold instructions, so Codex runs without its shell, without
+# the connected apps of the user, such as mail and chat, and without other agents.
+# An older Codex ignores a feature that it does not know.
+CODEX_DISABLED_FEATURES = (
+    "hooks",
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "browser_use",
+    "browser_use_external",
+    "in_app_browser",
+    "computer_use",
+    "image_generation",
+    "multi_agent",
+    "view_image",
+    # These are the names of the same features in earlier versions.
+    "connectors",
+    "collab",
+    "view_image_tool",
+)
+# The judge gets this MCP server only when a review needs the repository.
+REPOSITORY_SERVER = "repository"
+REPOSITORY_TOOLS = ("search", "read_file")
+
+
+@dataclass(frozen=True)
+class RepositoryAccess:
+    """The commit that the judge can search and read."""
+
+    root: Path
+    commit: str
+
+    def command(self) -> list[str]:
+        module = [sys.executable, "-m", "mem_construct.cli", "repository-reader"]
+        return [*module, str(self.root), self.commit]
+
+
+def repository_options(judge: JudgeAgent, repository: RepositoryAccess) -> list[str]:
+    """Return the judge options that start the reader as its only MCP server.
+
+    The judge keeps no shell. A read-only sandbox stops writes, but a shell in it can
+    still read files outside the repository.
+    """
+    command, *args = repository.command()
+    if judge.provider == "claude":
+        server = {REPOSITORY_SERVER: {"command": command, "args": args}}
+        tools = [f"mcp__{REPOSITORY_SERVER}__{tool}" for tool in REPOSITORY_TOOLS]
+        return [
+            "--mcp-config",
+            json.dumps({"mcpServers": server}),
+            "--allowedTools",
+            ",".join(tools),
+        ]
+    prefix = f"mcp_servers.{REPOSITORY_SERVER}."
+    # JSON strings and lists are also TOML values. TOML refuses the escapes of some characters.
+    settings = {
+        "command": json.dumps(command, ensure_ascii=False),
+        "args": json.dumps(args, ensure_ascii=False),
+        "default_tools_approval_mode": '"approve"',
+        # A review without the reader must fail, because it claims to compare the code.
+        "required": "true",
+    }
+    return [
+        option
+        for key, value in settings.items()
+        for option in ("-c", f"{prefix}{key}={value}")
+    ]
+
+
+def judge_command(
+    judge: JudgeAgent,
+    folder: Path,
+    answer_schema: str,
+    repository: RepositoryAccess | None = None,
+) -> list[str]:
     """Run the judge agent read-only in folder/work, without user config or session files.
 
     The empty folder has no project hooks and no MCP server, so the judge cannot start
-    another review request. Codex reads folder/schema.json and writes folder/answer.json.
-    Claude gets the schema as text and a neutral system prompt. It has no tools, and it
-    writes its answer to stdout.
+    another review request. With a repository, its only tools search and read one commit.
+    Codex reads folder/schema.json and writes folder/answer.json. Claude gets the schema
+    as text and a neutral system prompt, and it writes its answer to stdout.
     """
+    reader = repository_options(judge, repository) if repository else []
     if judge.provider == "claude":
         return [
             judge.command,
@@ -248,17 +325,19 @@ def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[s
             '{"disableAllHooks":true}',
             "--no-session-persistence",
             "--disable-slash-commands",
+            *reader,
         ]
     return [
         judge.command,
         "exec",
         "--ephemeral",
-        "--disable",
-        "hooks",
-        "--disable",
-        "shell_tool",
-        "--disable",
-        "unified_exec",
+        *(
+            option
+            for feature in CODEX_DISABLED_FEATURES
+            for option in ("-c", f"features.{feature}=false")
+        ),
+        "-c",
+        'web_search="disabled"',
         "--ignore-user-config",
         "--ignore-rules",
         "--skip-git-repo-check",
@@ -270,6 +349,7 @@ def judge_command(judge: JudgeAgent, folder: Path, answer_schema: str) -> list[s
         str(folder / "schema.json"),
         "--output-last-message",
         str(folder / "answer.json"),
+        *reader,
         "-",
     ]
 
@@ -385,7 +465,12 @@ def judge_environment(judge: JudgeAgent) -> dict[str, str]:
     return env
 
 
-def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> str:
+def run_agent(
+    judge: JudgeAgent,
+    prompt: str,
+    answer_schema: dict[str, Any],
+    repository: RepositoryAccess | None = None,
+) -> str:
     """Run the judge agent once and return its final message, which follows answer_schema."""
     with tempfile.TemporaryDirectory(prefix="mem-construct-judge-") as name:
         folder = Path(name)
@@ -395,7 +480,7 @@ def run_agent(judge: JudgeAgent, prompt: str, answer_schema: dict[str, Any]) -> 
         (folder / "schema.json").write_text(schema)
         try:
             done = subprocess.run(
-                judge_command(judge, folder, schema),
+                judge_command(judge, folder, schema, repository),
                 input=prompt,
                 text=True,
                 capture_output=True,

@@ -1638,7 +1638,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         path.write_text(json.dumps(data))
         self.assertEqual(record()["missing_domains"], ["s"])
 
-    def test_only_catalog_fields_of_the_judge_flag_a_record(self):
+    def test_only_catalog_fields_of_the_judge_flag_a_record(self) -> None:
         memory = self.candidate()
         path = self.root / ".memory/domains.json"
 
@@ -1672,7 +1672,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
                 self.api("POST", f"records/{memory}/domains/keep", {})
                 self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
 
-    def test_an_agreement_counts_after_an_alias_edit_during_the_check(self):
+    def test_an_agreement_counts_after_an_alias_edit_during_the_check(self) -> None:
         memory = self.candidate()
         path = self.root / ".memory/domains.json"
         data = json.loads(path.read_text())
@@ -1689,7 +1689,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             )
         self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
 
-    def test_the_catalog_history_leaves_the_standard_input_alone(self):
+    def test_the_catalog_history_leaves_the_standard_input_alone(self) -> None:
         # Git does not track the catalog. An MCP server has its messages in the input.
         code = (
             "import sys; from pathlib import Path; "
@@ -1709,7 +1709,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.assertEqual(process.stdout.readline(), "[]\n")
             self.assertEqual(process.stdout.readline(), "client message\n")
 
-    def test_an_older_store_reads_alias_edits_from_the_git_history(self):
+    def test_an_older_store_reads_alias_edits_from_the_git_history(self) -> None:
         memory = self.candidate()
         path = self.root / ".memory/domains.json"
         data = json.loads(path.read_text())
@@ -3731,6 +3731,62 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(
                 self.s.record_review_history(candidate)[-1]["event"], "rejected"
             )
+
+    def test_a_proof_alone_keeps_the_claim_example_and_warning(self) -> None:
+        memory = self.changed_group(1)[0][0]
+        path = f"records/{memory}/verify"
+        body = {"proof": "Confirmed.", "example": "1.5 gives 1.", "expect": "active"}
+        self.assertEqual(self.api("POST", path, body).status, 200)
+        before = self.s.inspect_details(memory)
+        body = {"proof": "I read the code.", "example": None, "expect": "active"}
+        self.assertEqual(self.api("POST", path, body).status, 200)
+        after = self.s.inspect_details(memory)
+        self.assertEqual(after["proof"], "I read the code.")
+        for key in ("text", "example", "source_removed", "source_lines"):
+            self.assertEqual(after[key], before[key])
+        self.assertTrue(after["source_removed"])
+
+    def test_a_review_corrects_a_wrong_example_of_an_unchanged_claim(self) -> None:
+        ids, request, new = self.changed_group(1)
+        memory = ids[0]
+        self.api(
+            "POST",
+            f"records/{memory}/verify",
+            {
+                "proof": "Confirmed by maintainer.",
+                "example": "10.01 becomes 10.01.",
+                "expect": "active",
+            },
+        )
+        self.assertEqual(self.s.inspect(memory)["example"], "10.01 becomes 10.01.")
+        claim = self.s.inspect(memory)["text"]
+        revision = dict(
+            text=claim,
+            evidence="See rules.md.",
+            example="10.01 becomes 10.01",
+            check=None,
+        )
+        route = "source-reviews/"
+        token = {"token": self.api("POST", route + "preview", request).json()["token"]}
+        answer = {
+            "decisions": [
+                self.decision(memory, "revise", lines=[new], revision=revision)
+            ]
+        }
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps(answer),
+        ):
+            assessed = self.api("POST", route + "assess", token).json()["decisions"]
+        self.assertEqual(assessed[0]["action"], "revise")
+        body = {**token, "memories": ids, "confirm_resolution": True}
+        target = self.api("POST", route + "apply", body).json()[str(memory)]
+        corrected = self.s.inspect(target)
+        self.assertEqual(
+            (corrected["status"], corrected["text"], corrected["example"]),
+            ("active", claim, "10.01 becomes 10.01"),
+        )
+        self.assertEqual(self.s.inspect(memory)["status"], "superseded")
 
     def test_source_revision_preserves_a_disputed_draft(self) -> None:
         candidates = []

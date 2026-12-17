@@ -72,7 +72,10 @@ def committed_catalogs(root: Path) -> list[dict[str, dict[str, Any]]]:
     # -m also lists the catalog of a merge that combines two edits.
     log = ["log", "--all", "-m", f"--max-count={HISTORY_MAX_COMMITS}", "--format="]
     try:
-        rows = run([*log, "--raw", "--no-abbrev", "--", catalog_setting()]).decode()
+        try:
+            rows = run([*log, "--raw", "--no-abbrev", "--", catalog_setting()]).decode()
+        except subprocess.CalledProcessError:
+            return []  # The catalog is outside the repository.
         # A raw row holds the modes, the blob IDs before and after, and the status.
         blobs = {row.split()[3] for row in rows.splitlines() if row.startswith(":")}
         if not blobs:
@@ -80,12 +83,10 @@ def committed_catalogs(root: Path) -> list[dict[str, dict[str, Any]]]:
         return batch_catalogs(
             run(["cat-file", "--batch"], "".join(f"{blob}\n" for blob in blobs))
         )
-    except subprocess.CalledProcessError:
-        return []  # The catalog is outside the repository.
-    except subprocess.TimeoutExpired:
+    except subprocess.SubprocessError as exc:
         print(
-            "Git did not list the earlier catalogs in time. Earlier alias edits can "
-            "still flag memories for a domain check.",
+            f"Git could not read the earlier catalogs ({type(exc).__name__}). Earlier "
+            "alias edits can still flag memories for a domain check.",
             file=sys.stderr,
         )
         return []
@@ -103,7 +104,7 @@ def batch_catalogs(output: bytes) -> list[dict[str, dict[str, Any]]]:
         stream.readline()
         try:
             catalogs.append(checked_catalog(json.loads(content)))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue  # An earlier commit can hold an invalid catalog.
     return catalogs
 

@@ -245,7 +245,7 @@ class SourceLineTests(ProjectFixture):
         self.s.save_source_lines(candidate, [])
         self.write(replacement)
         head = self.commit("Remove the rule")
-        with self.assertRaisesRegex(RecordChangedError, "Review source change"):
+        with self.assertRaisesRegex(RecordChangedError, "Verify against code"):
             self.s.create_record_revision(
                 memory, revision, expected_version=snapshot.version
             )

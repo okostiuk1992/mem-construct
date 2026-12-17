@@ -1236,7 +1236,8 @@ function needsAttention(record) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || hasDomainSuggestion(record));
+  return Boolean(record.check_failed || record.source_removed || recordDomainIssue(record) || hasDomainSuggestion(record)
+    || codexFailed(record));
 }
 
 const memoryHealth = [
@@ -2498,11 +2499,21 @@ async function recordsView(linkedRecord) {
     table);
 
   let records = null;
+  // The table and the suggestion queue share these records and their order.
+  let visible = [];
   // The records that you selected for a domain revalidation.
   const revalidate = new Set();
   let loadNumber = 0;
-  async function loadTable() {
+  let latestLoad = null;
+  // A newer read replaces an older one. Each caller waits until the table shows the newest read.
+  function loadTable() {
+    latestLoad = readRecords();
+    return latestLoad;
+  }
+
+  async function readRecords() {
     const load = ++loadNumber;
+    const checked = revalidationJob()?.done;
     const params = new URLSearchParams({ visibility: "all" });
     for (const [key, value] of Object.entries(state.filters)) {
       // The server filters by kind, domain, and text. The page filters by status.
@@ -2512,14 +2523,20 @@ async function recordsView(linkedRecord) {
     try {
       fetched = await projectApi(`records?${params}`);
     } catch (error) {
-      if (load === loadNumber) {
-        records = null;
-        updateStatusOptions();
-        table.replaceChildren(h("div", { class: "callout load-error" }, h("p", {}, error.message)));
-      }
+      if (load !== loadNumber) { return latestLoad; }
+      records = null;
+      visible = [];
+      updateStatusOptions();
+      table.replaceChildren(h("div", { class: "callout load-error" }, h("p", {}, error.message)));
       return;
     }
-    if (load !== loadNumber) { return; }
+    if (load !== loadNumber) { return latestLoad; }
+    // A domain check finished after the server read these records.
+    if (revalidationJob()?.done !== checked) { return loadTable(); }
+    for (const record of fetched) {
+      const refused = revalidationJob()?.refused.get(record.id);
+      if (refused && refused.version === record.record_version) { record.domain_review = refused.review; }
+    }
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     paint();
   }
@@ -2575,7 +2592,7 @@ async function recordsView(linkedRecord) {
     const attention = state.recordTab === "attention";
     if (!attention) { reasons.hidden = true; }
     const rows = attention ? paintReasons(records.filter(needsAttention)) : records;
-    const visible = rows.filter(record => inMemoryTab(record.status, state.recordTab)
+    visible = rows.filter(record => inMemoryTab(record.status, state.recordTab)
       && (!state.filters.status || record.status === state.filters.status));
     if (sort.value !== "id") {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
@@ -2588,11 +2605,35 @@ async function recordsView(linkedRecord) {
     const present = new Set(selectable.map(record => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
     table.replaceChildren(
-      memoryToolbar(visible, revalidate, loadTable, attention),
+      memoryToolbar(visible, revalidate, attention, () => reviewSuggestions()),
       recordTable(visible, loadTable, paintRows, revalidate, selectable));
   }
 
-  state.repaintDomains = paintRows;
+  // The queue opens each shown suggestion once. The function returns false when none remain.
+  function reviewSuggestions(skipped = new Set()) {
+    const record = visible.find(record => canReviewDomains(record) && !skipped.has(record.id));
+    if (!record) { return false; }
+    domainSuggestionDialog(record, loadTable, "review-suggestions",
+      { next: () => reviewSuggestions(skipped.add(record.id)) });
+    return true;
+  }
+
+  // A reload can replace the records during a run, so a result goes to the record that the page has now.
+  state.repaintDomains = (result) => {
+    const record = result && records?.find(({ id }) => id === result.id);
+    // The user changed this memory after the run started, so only the store knows its current result.
+    const changed = record && record.record_version !== result.version;
+    if (record && !changed) {
+      const agrees = result.review.status === "agrees";
+      record.domain_review = agrees ? null : result.review;
+      // An open memory stays in the list until the run ends.
+      if (agrees && state.openRecord?.id !== record.id) { record.scopes_catalog_changed = false; }
+    }
+    paintTabs();
+    paintRows();
+    const job = revalidationJob();
+    return changed || !job || job.finished ? loadTable() : null;
+  };
   await loadTable();
   if (linkedRecord && records && !records.some(record => record.id === linkedRecord)) {
     section.append(empty("This memory is no longer available."));
@@ -3531,12 +3572,12 @@ function selectAllButton(shown, selection, limit, paint) {
   } }, all ? "Clear selection" : count < shown.length ? `Select first ${count}` : `Select all (${count})`);
 }
 
-function selectionCheck(selected, selection, reload) {
+function selectionCheck(selected, selection) {
   return [
     h("span", { class: "memory-count", role: "status" }, `${counted(selected.length, "memory", "memories")} selected`),
     h("button", { type: "button", class: "primary", onclick: () => {
       selection.clear();
-      return startRevalidation(selected, reload);
+      return startRevalidation(selected);
     } }, "Revalidate selected"),
   ];
 }
@@ -3552,7 +3593,7 @@ function selectionExport(selected) {
   ];
 }
 
-function domainIssueActions(shown, reload) {
+function domainIssueActions(shown) {
   const targets = shown.filter(needsDomainCheck);
   if (!targets.length) { return []; }
   const missing = targets.filter(record => recordDomainIssue(record) === "missing").length;
@@ -3562,39 +3603,68 @@ function domainIssueActions(shown, reload) {
       changed && `The domain catalog changed after you saved ${counted(changed, "memory", "memories")}.`,
       missing && `Lookups for new domains cannot recall ${counted(missing, "memory", "memories")} with a removed domain.`,
     ].filter(Boolean).join(" ")),
-    h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets, reload) },
+    h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
       `Revalidate ${counted(targets.length, "memory", "memories")}`),
   ];
 }
 
-function memoryToolbar(visible, selection, reload, attention) {
+function runResults(job) {
+  return [`${job.agrees.size} agreed`, `${job.differs} with suggestions`, job.failed && `${job.failed} failed`].filter(Boolean).join(" · ");
+}
+
+// A check that waits or runs can replace the suggestion, so the user reviews it later.
+function canReviewDomains(record) {
+  return isCurrentRecord(record) && hasDomainSuggestion(record) && !revalidationJob()?.steps.has(record.id);
+}
+
+function reviewButton(shown, review, primary) {
+  const count = shown.filter(canReviewDomains).length;
+  return count ? [h("button", { type: "button", id: "review-suggestions", class: primary && "primary", onclick: review },
+    `Review ${counted(count, "suggestion", "suggestions")}`)] : [];
+}
+
+function memoryToolbar(visible, selection, attention, review) {
   const job = revalidationJob();
   const shown = visible.filter(isCurrentRecord);
   const selected = shown.filter(record => selection.has(record.id));
   const toolbar = h("div", { class: "actions catalog-change memory-toolbar" });
   if (job && !job.finished) {
     toolbar.append(h("span", { class: "row-meta", role: "status" }, spinner(),
-      ` ${state.judge} is reading memory ${Math.min(job.done + 1, job.total)} of ${job.total}`),
+      ` ${job.judge} checked ${job.done} of ${job.total}: ${runResults(job)}`),
+      h("progress", { max: job.total, value: job.done, "aria-label": "Checked memories" }),
+      ...reviewButton(shown, review, true),
       h("button", { type: "button", id: "stop-revalidation", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
     if (selected.length) { toolbar.append(...selectionExport(selected)); }
     return toolbar;
   }
+  if (job) {
+    toolbar.append(h("span", { class: "memory-count", role: "status" },
+      `${job.judge} checked ${job.done} of ${counted(job.total, "memory", "memories")}: ${runResults(job)}.`));
+  }
   if (selected.length) {
-    toolbar.append(...selectionCheck(selected, selection, reload), ...selectionExport(selected));
+    toolbar.append(...selectionCheck(selected, selection), ...selectionExport(selected));
   } else if (attention) {
-    toolbar.append(...domainIssueActions(shown, reload));
+    toolbar.append(...domainIssueActions(shown));
   } else if (state.filters.status) {
     toolbar.append(h("span", { class: "memory-count", role: "status" }, counted(visible.length, "memory", "memories")));
   }
+  if (attention || job) { toolbar.append(...reviewButton(shown, review, !toolbar.querySelector(".primary"))); }
   const failures = shown.filter(codexFailed);
   if (failures.length) {
-    toolbar.append(h("button", { type: "button", onclick: () => startRevalidation(failures, reload, true) },
+    toolbar.append(h("button", { type: "button", onclick: () => startRevalidation(failures, true) },
       `Retry failed (${failures.length})`));
   }
   const notes = [
     failures.some(nodeMissing) ? "The judge could not find Node.js. After you fix the search path, select Retry failed." : "",
     job?.skipped ? `The last run stopped because checks failed. It skipped ${counted(job.skipped, "memory", "memories")}.` : "",
   ].filter(Boolean);
+  if (job) {
+    toolbar.append(h("button", { type: "button", class: "quiet", onclick: () => {
+      state.revalidation = null;
+      state.repaintDomains();
+      $(".memories .record-views [aria-pressed=true]")?.focus();
+    } }, "Dismiss results"));
+  }
   if (notes.length) { toolbar.append(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
   return toolbar;
 }
@@ -3614,43 +3684,52 @@ function nodeMissing(item) {
 
 // The domain revalidation runs the judge for one item at a time in the background.
 // The store keeps each failure and each difference, so they stay after a reload.
-async function startRevalidation(items, reload, retry = false) {
+async function startRevalidation(items, retry = false) {
   const digest = state.digest;
   const job = {
-    digest, judge: state.judge, total: items.length, done: 0, stopped: false, skipped: 0,
+    digest, judge: state.judge, total: items.length, done: 0, differs: 0, failed: 0, stopped: false, skipped: 0,
     // The items that wait or run, and the items where the judge agrees in this run.
-    steps: new Map(items.map((item) => [item.id, "waiting"])), agrees: new Map(),
+    steps: new Map(items.map((item) => [item.id, "waiting"])), agrees: new Map(), refused: new Map(),
   };
   state.revalidation = job;
   let failuresInRow = 0;
   const current = () => state.revalidation === job && state.digest === digest;
-  const repaint = () => { if (current()) { state.repaintDomains?.(); } };
+  // The latest result waits for the repaint that shows the next memory.
+  let result = null;
+  const repaint = () => current() ? state.repaintDomains?.(result) : null;
   for (const item of items) {
     // A run in another project replaces this run. Its Stop button cannot reach this one.
     if (job.stopped || state.revalidation !== job) { break; }
     job.steps.set(item.id, "running");
     repaint();
+    let review;
     try {
-      const { review } = await api(`projects/${digest}/records/${item.id}/domains/revalidate`, { body: {} });
-      item.domain_review = review.status === "agrees" ? null : review;
-      if (review.status === "agrees") { job.agrees.set(item.id, item.record_version); }
+      ({ review } = await api(`projects/${digest}/records/${item.id}/domains/revalidate`, { body: {} }));
     } catch (error) {
-      // The server refused the request, so the store keeps no result. The row shows the error until a reload.
-      item.domain_review = { status: "failed", suggestions: [], error: error.message };
+      // The store keeps no result of a refused request, so the run keeps it for the row and for a retry.
+      review = { status: "failed", suggestions: [], error: error.message };
+      job.refused.set(item.id, { version: item.record_version, review });
     }
+    result = { id: item.id, version: item.record_version, review };
     job.steps.delete(item.id);
     job.done++;
-    failuresInRow = codexFailed(item) ? failuresInRow + 1 : 0;
+    if (review.status === "agrees") {
+      job.agrees.set(item.id, item.record_version);
+    } else if (review.status === "failed") {
+      job.failed++;
+    } else {
+      job.differs++;
+    }
+    failuresInRow = review.status === "failed" ? failuresInRow + 1 : 0;
     const reachedFailureLimit = !retry && failuresInRow === REVALIDATE_FAILURE_MAX;
-    if (nodeMissing(item) || reachedFailureLimit) {
+    if (nodeMissing({ domain_review: review }) || reachedFailureLimit) {
       job.skipped = items.length - job.done;
       break;
     }
   }
   job.steps.clear();
   job.finished = true;
-  repaint();
-  if (current()) { await reload(); }
+  await repaint();
 }
 
 function spinner() {
@@ -3668,20 +3747,16 @@ function revalidationResult(item, reload) {
     return h("div", { class: "row-meta" }, tag("Domain check failed", "forgotten"), " ", nodeMissing(item) ? "Node.js unavailable" : review.error,
       h("button", { type: "button", disabled: Boolean(job && !job.finished), onclick: (event) => {
         event.stopPropagation();
-        return startRevalidation([item], reload, true);
+        return startRevalidation([item], true);
       } }, "Check again"));
   }
   if (hasDomainSuggestion(item)) {
-    const current = domains(item).filter(id => id !== "unknown");
-    const suggested = review.suggestions.map(({ id }) => id);
-    const added = review.suggestions.filter(({ id }) => !current.includes(id));
-    const removed = current.filter(id => !suggested.includes(id));
-    const kept = review.suggestions.filter(({ id }) => current.includes(id));
+    const { added, removed } = suggestedDomains(item);
     return h("button", { type: "button", class: "domain-result", id: `review-domains-${item.id}`,
       "aria-label": `Review changes for memory ${item.id}. Add ${added.length}, remove ${removed.length}.`,
       onclick: event => {
         event.stopPropagation();
-        domainSuggestionDialog(item, { added, removed, kept, suggested }, reload, event.currentTarget);
+        domainSuggestionDialog(item, reload, event.currentTarget.id);
       } }, "Review changes",
       added.length > 0 && h("span", { class: "domain-add" }, `+${added.length}`),
       removed.length > 0 && h("span", { class: "domain-remove" }, `−${removed.length}`));
@@ -3692,14 +3767,30 @@ function revalidationResult(item, reload) {
   return null;
 }
 
-function domainSuggestionDialog(record, { added, removed, kept, suggested }, reload, trigger) {
+function suggestedDomains(record) {
+  const { suggestions } = record.domain_review;
+  const current = domains(record).filter(id => id !== "unknown");
+  const suggested = suggestions.map(({ id }) => id);
+  return {
+    suggested,
+    added: suggestions.filter(({ id }) => !current.includes(id)),
+    removed: current.filter(id => !suggested.includes(id)),
+    kept: suggestions.filter(({ id }) => current.includes(id)),
+  };
+}
+
+// With a queue, the dialog opens the next suggestion after a decision or a skip.
+function domainSuggestionDialog(record, reload, triggerId, queue = null) {
+  const { added, removed, kept, suggested } = suggestedDomains(record);
   const digest = state.digest;
   const path = `projects/${digest}/records/${record.id}`;
   const page = state.renderCount;
   const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
+  const skip = queue && h("button", { type: "button" }, "Skip");
   const keep = h("button", { type: "button" }, "Keep current");
   const apply = h("button", { type: "button", class: "primary" }, "Apply changes");
+  const buttons = [cancel, skip, keep, apply].filter(Boolean);
   const change = (label, id, reason) => h("li", {},
     h("span", { class: `domain-${label.toLowerCase()}` }, label),
     h("div", {}, h("strong", {}, domainName(id)), reason && h("p", { class: "muted" }, reason)));
@@ -3713,21 +3804,28 @@ function domainSuggestionDialog(record, { added, removed, kept, suggested }, rel
           removed.map(id => change("Remove", id)),
           kept.map(({ id, reason }) => change("Keep", id, reason))),
         !suggested.length && h("p", {}, "If you apply these changes, the memory becomes Unclassified."))),
-    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, keep, apply)));
+    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, buttons)));
   const decide = (save, message) => async () => {
-    for (const button of [cancel, keep, apply]) { button.disabled = true; }
+    for (const button of buttons) { button.disabled = true; }
     try {
       await save();
     } catch (error) {
       status.textContent = error.message;
-      for (const button of [cancel, keep, apply]) { button.disabled = false; }
+      for (const button of buttons) { button.disabled = false; }
       return;
     }
-    dialog.close();
-    if (state.digest !== digest || state.renderCount !== page) { return; }
+    if (state.digest !== digest || state.renderCount !== page) {
+      dialog.close();
+      return;
+    }
     say(message);
+    // The dialog stays open until the list is current, so the user cannot open an old suggestion.
     await reload();
-    if (state.renderCount === page && document.activeElement === document.body) {
+    dialog.close();
+    // The removal releases the focus at once, so the next lines can place it.
+    dialog.remove();
+    if (state.renderCount !== page || queue?.next()) { return; }
+    if (document.activeElement === document.body) {
       const row = document.getElementById(`record-toggle-${record.id}`);
       (row || $(".memory-table .domain-result") || $(".memories .record-views [aria-pressed=true]"))?.focus();
     }
@@ -3737,10 +3835,19 @@ function domainSuggestionDialog(record, { added, removed, kept, suggested }, rel
   } }), "MemConstruct saved the suggested domains.");
   keep.onclick = decide(() => api(`${path}/domains/keep`, { body: {} }), "MemConstruct kept the current domains.");
   cancel.onclick = () => dialog.close();
+  if (skip) {
+    skip.onclick = () => {
+      dialog.close();
+      dialog.remove();
+      // The browser history can show another page behind the dialog.
+      if (state.renderCount === page) { queue.next(); }
+    };
+  }
   dialog.addEventListener("cancel", (event) => { if (apply.disabled) { event.preventDefault(); } });
   dialog.addEventListener("close", () => {
     dialog.remove();
-    if (!apply.disabled) { trigger?.focus(); }
+    // A repaint during a run replaces the button that opened the dialog.
+    if (!apply.disabled) { document.getElementById(triggerId)?.focus(); }
   });
   document.body.append(dialog);
   dialog.showModal();

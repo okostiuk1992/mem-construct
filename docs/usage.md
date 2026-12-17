@@ -237,6 +237,11 @@ To choose memories yourself, select active memories or candidates. Then select *
 Candidates appear in **All**.
 If a filter hides a memory, the app removes it from the selection.
 The judge reads the claim, evidence, and example of one memory at a time.
+During the check, the page shows the progress and the results. In **Needs attention**, a memory leaves the list when the judge agrees with its domains and no other reason applies.
+A memory with open details can stay until the check ends.
+Select **Review suggestions** to review the suggested changes one after another, also while the check runs.
+After **Apply changes** or **Keep current**, the dialog opens the next suggestion. Select **Skip** to decide later.
+The results stay on the page after the check. Select **Dismiss results** to remove them.
 Select **Stop** to finish the current check and skip the remaining memories.
 The check stops after three failures in a row. The remaining memories keep their issues.
 A retry continues after failures, unless the judge cannot find Node.js.
@@ -543,6 +548,7 @@ MemConstruct searches the current commit for the same line in other files or sim
 It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
 
 The **Memories** badge counts each active memory with a changed source, failed check, or domain issue once.
+A failed domain check also counts.
 It also counts contradicted memories. Open **Needs attention** to filter by reason. The view lists the reasons with memories and the selected reason.
 A memory can have several reasons. **To review** lists candidates separately.
 

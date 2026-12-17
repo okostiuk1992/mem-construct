@@ -432,6 +432,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
 .memories .filters input::placeholder { color: var(--muted); opacity: 1; }
 .memory-toolbar:empty { display: none; }
+.memory-toolbar > .row-meta:has(.spinner) { flex-wrap: nowrap; }
+.memory-toolbar progress { flex: 1 1 8rem; min-width: 0; accent-color: var(--ours); }
 .memory-count { flex: 1 1 16rem; font-variant-numeric: tabular-nums; }
 .memory-toolbar > .row-meta:not(:has(.spinner)) { flex-basis: 100%; color: var(--muted); }
 .domain-result {
@@ -452,7 +454,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .domain-dialog .quiet { margin-inline-end: auto; }
 @media (max-width: 480px) {
   .domain-dialog .actions { display: grid; grid-template-columns: 1fr 1fr; }
-  .domain-dialog .quiet { grid-row: 2; grid-column: 1 / -1; margin: 0; }
+  .domain-dialog .quiet { order: 1; grid-column: 1 / -1; margin: 0; }
+  .domain-dialog .actions > .primary:nth-child(4) { grid-column: 1 / -1; }
   .domain-dialog button { min-height: 44px; padding-inline: 5px; }
 }
 .memory-table .task-select input { width: 16px; height: 16px; margin: 3px 0 0; }

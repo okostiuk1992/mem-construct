@@ -345,18 +345,18 @@ test('A long domain check keeps the focus on Stop and leaves the focused row vis
   const stop = page.getByRole('button', { name: 'Stop' });
   await stop.focus();
   await page.evaluate(() => finish());
-  await page.getByText('reading memory 2 of 30').waitFor();
+  await page.getByText('checked 1 of 30').waitFor();
   assert.ok(await stop.evaluate(el => el === document.activeElement));
-  const reason = page.getByRole('button', { name: 'Catalog changed (29)' });
+  const reason = page.locator('#attention-reason-changed');
   await reason.click();
   await page.evaluate(() => finish());
-  await page.getByText('reading memory 3 of 30').waitFor();
+  await page.getByText('checked 2 of 30').waitFor();
   assert.ok(await reason.evaluate(el => el === document.activeElement));
   await page.getByLabel('Select memory 15', { exact: true }).check();
   const exportSelected = page.getByRole('button', { name: 'Export selected' });
   await exportSelected.focus();
   await page.evaluate(() => finish());
-  await page.getByText('reading memory 4 of 30').waitFor();
+  await page.getByText('checked 3 of 30').waitFor();
   assert.ok(await exportSelected.evaluate(el => el === document.activeElement));
   await stop.press('Enter');
   const toggle = page.locator('#record-toggle-15');
@@ -366,6 +366,294 @@ test('A long domain check keeps the focus on Stop and leaves the focused row vis
   await page.evaluate(() => new Promise(requestAnimationFrame));
   assert.ok(await toggle.evaluate(el => el === document.activeElement));
   assert.equal(await page.evaluate(() => window.checks), 4);
+});
+
+test('A domain check shows results live and opens each suggestion for review', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    // Each read returns new objects, as the API does.
+    const stored = Array.from({ length: 6 }, (_, id) => ({
+      id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep reference ' + id + '.',
+      record_version: 'v1', scopes_catalog_changed: true,
+    }));
+    const read = () => structuredClone(stored);
+    window.decisions = [];
+    projectApi = async () => {
+      const rows = read();
+      if (window.holdRead) { await new Promise(resolve => { window.releaseRead = resolve; }); }
+      return rows;
+    };
+    api = async path => {
+      const [, , , id, action, step] = path.split('/');
+      const record = stored[Number(id)];
+      if (step === 'revalidate') {
+        const review = await new Promise(resolve => { window.answer = resolve; });
+        if (review.status === 'agrees') { record.scopes_catalog_changed = false; } else { record.domain_review = review; }
+        return { review: structuredClone(review) };
+      }
+      window.decisions.push([Number(id), step || action]);
+      record.domain_review = null;
+      record.scopes_catalog_changed = false;
+    };
+    document.body.append(h('main', {}, await recordsView()), h('div', { id: 'status' }));
+  });
+  const rows = page.locator('.memory-table tr.selectable');
+  const dialog = page.getByRole('dialog');
+  const checked = n => page.getByText(`Codex checked ${n} of 6`).waitFor();
+  const answer = status => page.evaluate(value => answer({ status: value, suggestions: [{ id: 'Refunds', reason: 'Retries.' }] }), status);
+  await page.getByText('Revalidate 6 memories').click();
+  await answer('agrees');
+  await checked(1);
+  assert.equal(await rows.count(), 5);
+  assert.ok(await page.getByRole('button', { name: 'Needs attention (5)' }).isVisible());
+  for (const n of [2, 3, 4]) {
+    await answer('differs');
+    await checked(n);
+  }
+  assert.ok(await page.getByText('1 agreed · 3 with suggestions').isVisible());
+  assert.equal(await page.getByRole('progressbar').evaluate(bar => bar.value), 4);
+  for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+
+  await page.getByText('Review 3 suggestions').click();
+  await dialog.getByText('Memory #1').waitFor();
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  for (const label of ['Cancel', 'Skip', 'Keep current', 'Apply changes']) {
+    assert.ok(await dialog.getByText(label, { exact: true }).evaluate(button => {
+      const rect = button.getBoundingClientRect();
+      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+    }));
+  }
+  await dialog.getByText('Skip').click();
+  await dialog.getByText('Memory #2').waitFor();
+  // A result arrives while the page reads the records again after a decision.
+  await page.evaluate(() => { window.holdRead = true; });
+  await dialog.getByText('Apply changes').click();
+  await page.waitForFunction(() => window.releaseRead);
+  // The dialog covers the old suggestions until the list is current.
+  assert.equal(await dialog.count(), 1);
+  assert.ok(await dialog.getByText('Apply changes').isDisabled());
+  await answer('differs');
+  await checked(5);
+  await page.evaluate(() => { window.holdRead = false; releaseRead(); });
+  await dialog.getByText('Memory #3').waitFor();
+  assert.ok(await page.locator('#review-domains-4').isVisible());
+  await dialog.getByText('Keep current').click();
+  await dialog.getByText('Memory #4').waitFor();
+  assert.ok(await dialog.getByText('Skip').isVisible());
+  await answer('failed');
+  await page.getByText('Codex checked 6 of 6 memories: 1 agreed · 4 with suggestions · 1 failed.').waitFor();
+  await dialog.getByText('Cancel').click();
+  await page.waitForFunction(() => document.activeElement.id === 'review-suggestions');
+  assert.deepEqual(await page.evaluate(() => window.decisions), [[2, 'scope'], [3, 'keep']]);
+  assert.ok(await page.getByText('Review 2 suggestions').isVisible());
+  assert.ok(await page.getByText('Retry failed (1)').isVisible());
+  await page.getByText('Dismiss results').click();
+  assert.equal(await page.getByText('Codex checked').count(), 0);
+  assert.ok(await page.getByRole('button', { name: 'Needs attention (3)' }).evaluate(el => el === document.activeElement));
+  assert.ok(await page.getByText('Review 2 suggestions').isVisible());
+});
+
+test('The suggestion queue offers only open decisions of the shown project', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    const review = { status: 'differs', suggestions: [{ id: 'Refunds', reason: 'Retries.' }] };
+    window.stored = [1, 2, 3, 4].map(id => ({
+      id, status: id === 3 ? 'contradicted' : 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep reference ' + id + '.',
+      record_version: 'v1', scopes_catalog_changed: true, domain_review: review,
+    }));
+    projectApi = async () => {
+      const rows = structuredClone(stored);
+      if (window.holdRead) {
+        window.holdRead = false;
+        await new Promise((resolve, reject) => { window.releaseRead = resolve; window.failRead = reject; });
+      }
+      return rows;
+    };
+    api = async path => {
+      const record = stored.find(({ id }) => path.includes(`/records/${id}/`));
+      if (path.endsWith('/revalidate')) { return { review: await new Promise(resolve => { window.answer = resolve; }) }; }
+      record.domain_review = null;
+      record.scopes_catalog_changed = false;
+    };
+    document.body.append(h('main', {}, await recordsView()), h('div', { id: 'status' }));
+  });
+  const dialog = page.getByRole('dialog');
+  const review = count => page.getByRole('button', { name: `Review ${count}` });
+
+  // The contradicted memory has no decision.
+  await review('3 suggestions').click();
+  await dialog.getByText('Memory #1').waitFor();
+  // Another page replaces the list behind the dialog.
+  await page.evaluate(() => { state.renderCount++; });
+  await dialog.getByText('Skip').click();
+  assert.equal(await dialog.count(), 0);
+
+  // A memory that waits for a check leaves the queue.
+  await page.getByLabel('Select memory 1', { exact: true }).check();
+  await page.getByText('Revalidate selected').click();
+  await review('2 suggestions').click();
+  await dialog.getByText('Memory #2').waitFor();
+  // The last check ends while the page reads the records after a decision.
+  await page.evaluate(() => { window.holdRead = true; });
+  await dialog.getByText('Keep current').click();
+  await page.waitForFunction(() => window.releaseRead);
+  await page.evaluate(() => {
+    window.releaseFirst = releaseRead;
+    window.holdRead = true;
+    answer(stored[0].domain_review);
+  });
+  await page.getByText('Codex checked 1 of 1 memory').waitFor();
+  // The read at the end of the run replaces the first read. The decision waits for it.
+  await page.evaluate(() => new Promise(resolve => { releaseFirst(); setTimeout(resolve); }));
+  assert.match(await dialog.innerText(), /Memory #2/);
+  assert.ok(await dialog.getByText('Skip').isDisabled());
+  await page.evaluate(() => releaseRead());
+  await dialog.getByText('Memory #1').waitFor();
+
+  // A failed read ends the review.
+  await page.evaluate(() => { window.holdRead = true; window.releaseRead = null; });
+  await dialog.getByText('Keep current').click();
+  await page.waitForFunction(() => window.releaseRead);
+  await page.evaluate(() => failRead(new Error('The read failed.')));
+  await page.getByText('The read failed.').waitFor();
+  assert.equal(await dialog.count(), 0);
+});
+
+test('A run keeps refused requests for a retry and protects changed memories', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    window.stored = [1, 2, 3].map(id => ({
+      id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep reference ' + id + '.',
+      record_version: 'v1', scopes_catalog_changed: true,
+    }));
+    const suggestion = { status: 'differs', suggestions: [{ id: 'Refunds', reason: 'Retries.' }] };
+    stored[0].domain_review = suggestion;
+    window.reads = 0;
+    projectApi = async () => { window.reads++; return structuredClone(stored); };
+    api = () => new Promise((resolve, reject) => {
+      window.answer = review => resolve({ review });
+      window.refuse = () => reject(new Error('The server refused.'));
+    });
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  await page.getByText('Select all (3)').click();
+  await page.getByText('Revalidate selected').click();
+  await page.evaluate(() => refuse());
+  await page.getByText('Codex checked 1 of 3').waitFor();
+  // The user changes memory 2 while the judge reads its old content.
+  await page.evaluate(async () => {
+    stored[1].record_version = 'v2';
+    document.querySelector('.memories').replaceWith(await recordsView());
+    answer({ status: 'differs', suggestions: [{ id: 'Refunds', reason: 'Retries.' }] });
+  });
+  await page.getByText('Codex checked 2 of 3').waitFor();
+  assert.equal(await page.locator('#review-domains-2').count(), 0);
+  const reads = await page.evaluate(() => {
+    stored[2].scopes_catalog_changed = false;
+    answer({ status: 'agrees' });
+    return window.reads;
+  });
+  await page.waitForFunction(before => window.reads > before, reads);
+  await page.getByRole('button', { name: 'Needs attention (2)' }).waitFor();
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));
+  assert.ok(await page.getByText('The server refused.').isVisible());
+  assert.ok(await page.getByText('Retry failed (1)').isVisible());
+  // The store still has the earlier suggestion of memory 1.
+  await page.getByText('Dismiss results').click();
+  await page.getByText('Review 1 suggestion').waitFor();
+});
+
+test('A run recovers after a failed read and keeps a refused memory in the list', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    // The suggestion is the only reason for attention.
+    const stored = [{
+      id: 1, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep it.', record_version: 'v1',
+      domain_review: { status: 'differs', suggestions: [{ id: 'Refunds', reason: 'Retries.' }] },
+    }];
+    projectApi = async () => {
+      if (window.failReads) { throw new Error('The read failed.'); }
+      return structuredClone(stored);
+    };
+    api = () => new Promise((resolve, reject) => { window.refuse = () => reject(new Error('The server refused.')); });
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  await page.getByText('Select all (1)').click();
+  await page.getByText('Revalidate selected').click();
+  await page.evaluate(() => { window.failReads = true; });
+  await page.getByLabel('Kind').selectOption('rule');
+  await page.getByText('The read failed.').waitFor();
+  await page.evaluate(() => { window.failReads = false; refuse(); });
+  await page.getByText('Retry failed (1)').waitFor();
+  assert.ok(await page.getByText('The server refused.').isVisible());
+});
+
+test('A run updates the page that the user returned to', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    const stored = [{ id: 1, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep it.', scopes_catalog_changed: true }];
+    projectApi = async path => {
+      if (!path.startsWith('records?')) { return {}; }
+      const rows = structuredClone(stored);
+      if (window.holdReads) { await new Promise(resolve => window.holdReads.push(resolve)); }
+      return rows;
+    };
+    api = async () => {
+      const review = await new Promise(resolve => { window.answer = resolve; });
+      stored[0].scopes_catalog_changed = false;
+      return { review };
+    };
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  await page.getByText('Revalidate 1 memory').click();
+  await page.evaluate(async () => document.querySelector('.memories').replaceWith(await recordsView()));
+  await page.locator('#record-toggle-1').click();
+  await page.evaluate(() => answer({ status: 'agrees' }));
+  await page.getByRole('button', { name: 'Needs attention (0)' }).waitFor();
+
+  // A run that ends during the first load does not return a page without its table.
+  const tables = await page.evaluate(async () => {
+    const settle = () => new Promise(resolve => setTimeout(resolve));
+    const run = startRevalidation([{ id: 1 }]);
+    window.holdReads = [];
+    const opening = recordsView();
+    await settle();
+    answer({ status: 'agrees' });
+    await settle();
+    const [first, ...later] = window.holdReads;
+    window.holdReads = null;
+    first();
+    await settle();
+    later.forEach(resolve => resolve());
+    const view = await opening;
+    await run;
+    return view.querySelectorAll('.memory-toolbar').length;
+  });
+  assert.equal(tables, 1);
 });
 
 test('The new domain dialog keeps unsaved memory edits and restores focus', async t => {

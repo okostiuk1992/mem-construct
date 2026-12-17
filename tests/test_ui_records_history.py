@@ -291,7 +291,7 @@ assert.ok(!nodes(active).some(n=>n.tag==="button"&&/^\s*Revalidate/.test(text(n)
     def test_a_status_filter_shows_the_number_of_matching_memories(self) -> None:
         self.run_frontend(r"""
 const bar=()=>text(context.memoryToolbar(
-  [{id:1,status:"contradicted"},{id:2,status:"contradicted"}],new Set(),async()=>{},false));
+  [{id:1,status:"contradicted"},{id:2,status:"contradicted"}],new Set(),false));
 assert.doesNotMatch(bar(),/memories/);
 vm.runInContext('state.filters.status="contradicted"',context);
 assert.match(bar(),/2 memories/);
@@ -300,9 +300,9 @@ assert.match(bar(),/2 memories/);
     def test_selected_active_memories_can_be_exported_during_a_run(self) -> None:
         self.run_frontend(r"""
 const shown=[{id:1,status:"active"},{id:2,status:"candidate"}];
-const bar=ids=>context.memoryToolbar(shown,new Set(ids),async()=>{},true);
+const bar=ids=>context.memoryToolbar(shown,new Set(ids),true);
 const button=(node,label)=>nodes(node).find(n=>n.tag==="button"&&text(n).trim()===label);
-vm.runInContext('state.revalidation={digest:state.digest,done:0,total:2}',context);
+vm.runInContext('state.revalidation={digest:state.digest,done:0,total:2,agrees:new Map(),refused:new Map(),differs:0,failed:0}',context);
 assert.ok(button(bar([1]),"Stop")&&!button(bar([1]),"Revalidate selected"));
 assert.ok(!button(bar([]),"Export selected"));
 assert.ok(button(bar([1,2]),"Export selected").disabled);
@@ -318,9 +318,9 @@ const calls=[],finish=[];
 context.api=path=>new Promise(resolve=>{calls.push(path.split("/").slice(1,4).join("/"));finish.push(resolve);});
 const rows=()=>[1,2].map(id=>({id,status:"active"}));
 const agree={review:{status:"agrees"}};
-const first=context.startRevalidation(rows(),async()=>{});
+const first=context.startRevalidation(rows());
 vm.runInContext('state.digest="other"',context);
-const second=context.startRevalidation(rows(),async()=>{});
+const second=context.startRevalidation(rows());
 finish[0](agree);
 await first;
 finish[1](agree);
@@ -379,14 +379,14 @@ api=async path=>{
 const view=await vm.runInContext("recordsView()",context);
 const retry=()=>nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Retry"));
 assert.match(text(view),/could not find Node.js/);
-assert.match(text(retry()),/Retry failed \(22\)/);
+assert.match(text(retry()),/Retry failed \(23\)/);
 await retry().attrs.onclick();
-assert.deepEqual(calls,[2]);
-assert.match(text(view),/skipped 21 memories/);
+assert.deepEqual(calls,[0]);
+assert.match(text(view),/skipped 22 memories/);
 context.missing=false;
 calls.length=0;
 await retry().attrs.onclick();
-assert.deepEqual(calls,Array.from({length:22},(_,i)=>i+2));
+assert.deepEqual(calls,[0,...Array.from({length:22},(_,i)=>i+2)]);
 assert.ok(!retry());
 """)
 
@@ -440,7 +440,8 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),
 calls.length=0;
 const record=context.served[1];
 record.domain_review={status:"differs",suggestions:[]};
-vm.runInContext("state.repaintDomains()",context);
+await vm.runInContext("state.revalidation=null;state.repaintDomains()",context);
+calls.length=0;
 review(2).attrs.onclick({stopPropagation(){},currentTarget:review(2)});
 assert.match(text(context.dialog),/Unclassified/);
 await button(context.dialog,"Keep current").onclick();
@@ -493,7 +494,7 @@ api=path=>new Promise(resolve=>{requests.push(path);globalThis.finish=resolve;})
 const view=await context.recordsView();
 const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
 const run=button("Revalidate 2 memories").attrs.onclick();
-assert.match(text(view),/reading memory 1 of 2/);
+assert.match(text(view),/Codex checked 0 of 2: 0 agreed/);
 assert.match(text(view),/Waiting for Codex/);
 button("Stop").attrs.onclick();
 context.rows[0].scopes_catalog_changed=false;

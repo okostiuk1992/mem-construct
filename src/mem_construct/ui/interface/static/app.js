@@ -1516,7 +1516,7 @@ function reviewHistoryList(entries) {
   return h("ol", {}, entries.map((entry) => h("li", {},
       h("strong", {}, entry.event === "recommendation" ? `${state.judge} recommended ${decisionLabel(entry).toLowerCase()}`
         : ({ accepted: "Memory accepted", rejected: "Memory rejected", keep: "Source lines updated",
-          revise: "Revision proposed", contradict: "Recall suspended", archive: "Memory archived" })[entry.event]),
+          revise: "Revision proposed", revision_approved: "Revision approved", contradict: "Recall suspended", archive: "Memory archived" })[entry.event]),
       entry.reason ? h("p", {}, h("strong", {}, "Reason: "), entry.reason) : null,
       h("p", { class: "proposal-text" }, inlineCode(entry.evidence)),
       entry.review_head ? h("small", { class: "muted" }, "Reviewed at " + entry.review_head.slice(0, 10) + " · ") : null,
@@ -1694,6 +1694,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   function lock(value) {
     busy = value;
     cancel.disabled = submit.disabled = context.input.disabled = note.disabled = repository.disabled = value;
+    if (sources) { repository.disabled = true; }
     actions.inert = comparison.inert = value;
   }
   const action = (label, work, cls = "") => {
@@ -1711,7 +1712,7 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
   function followUp(inspect) {
     preview = null;
     note.checked = false;
-    repository.checked = inspect;
+    repository.checked = Boolean(sources) || inspect;
     request.hidden = false;
     submit.textContent = `Ask ${state.judge}`;
     status.textContent = "The previous assessment remains below until you receive a new answer.";
@@ -1745,15 +1746,15 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     } finally { lock(false); }
   }
   function showResult(result, token) {
-    const sourceReview = sources && result.includedRepository;
+    const sourceReview = Boolean(sources);
     const changed = !revision && !sourceReview && reviewed(result.record);
-    const choices = new Map();
+    const choices = sourceReview ? null : new Map();
     const diff = result.proposal ? proposalComparison(result.original, result.proposal,
       [["text", "Claim"], ["evidence", "Evidence"], ["example", "Example"], ["check", "Check"]], undefined, choices) : null;
     const buttons = [];
     const changes = diff?.changed ? h("details", { class: "assessment-edits" },
       h("summary", {}, `Suggested improvements (${diff.changed})`), diff.node,
-      action(revision ? "Create revision candidate" : "Apply selected changes", () => apply(token, choices), "primary")) : null;
+      sourceReview ? null : action(revision ? "Create revision candidate" : "Apply selected changes", () => apply(token, choices), "primary")) : null;
     if (changed || result.review.stale) {
       actions.replaceChildren();
       comparison.replaceChildren(assessmentSummary(result));
@@ -1762,12 +1763,12 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
       cancel.textContent = "Close";
       return;
     }
-    if (!revision && options.acceptRecommendation && canAcceptRecommendation(result.review)) {
+    if (!sourceReview && !revision && options.acceptRecommendation && canAcceptRecommendation(result.review)) {
       buttons.push(action("Accept recommendation", () => { dialog.close(); options.acceptRecommendation.click(); }, "primary"));
     }
     if (result.review.needs_verification) { buttons.push(copyTask(result)); }
     buttons.push(action("Verify against repository", () => followUp(true)));
-    if (changes) {
+    if (changes && !sourceReview) {
       buttons.push(action("Improve memory", () => {
         changes.open = true;
         choices.values().next().value.editor.focus();
@@ -1798,7 +1799,8 @@ function recordAssistanceDialog(record, reviewed, options = {}) {
     if (previous) { sections.push(h("details", {}, h("summary", {}, "Previous assessment"), assessmentSummary(previous))); }
     comparison.replaceChildren(...sections);
     previous = result;
-    status.textContent = revision ? "The active memory has not changed. Applying edits creates a revision candidate."
+    status.textContent = revision && sourceReview ? "Use Review source change to resolve the claim and related drafts together."
+      : revision ? "The active memory has not changed. Applying edits creates a revision candidate."
       : sourceReview ? "This review stays in the dialog. The candidate still needs verification."
       : "The recommendation is saved. The candidate stays inactive until you accept it.";
     dialog.scrollTop = 0;
@@ -2067,10 +2069,16 @@ function sourceLines(record, reload, review) {
         slot.append(choices || h("small", {}, "No replacement found in the current commit."));
       }
       if (record.status === "contradicted") { status.replaceChildren(); return; }
+      const linked = record.status === "candidate" && record.revision_of;
+      const combined = record.status === "active" || linked;
       status.replaceChildren(h("div", { class: "actions" },
-        h("button", { type: "button", class: "primary", onclick: () => {
+        combined ? h("button", { type: "button", class: "primary", onclick: event =>
+          act(event.currentTarget, () => reviewCommit(digest, sources.changes[0].commit,
+            [{ id: linked || record.id }], linked ? record.id : null))
+        }, linked ? "Review with #" + linked : "Review source change") : null,
+        h("button", { type: "button", onclick: () => {
           if (digest === state.digest) { return review(sources); }
-        } }, "Review source change"),
+        } }, combined ? "Inspect evidence only" : "Review source change"),
         h("small", {}, "Preview the request before sending it to " + state.judge + "."),
         record.status === "active" ? h("a", { href: "#/" + digest + "/health" }, "Review by commit") : null));
     } catch (error) {
@@ -2287,7 +2295,8 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         inline ? null : sourceTaskFact(record)?.[1]),
       h(inline ? "h3" : "h2", { id: "candidate-claim", tabindex: "-1" }, inlineCode(lead)),
       details,
-      record.revision_of ? h("p", { class: "callout" }, "Revision candidate for ", recordReference(record.revision_of), ". The source stays active until you accept this candidate.") : null,
+      record.revision_of ? h("div", { class: "callout" }, h("span", {}, "Revision candidate for ", recordReference(record.revision_of), ". ",
+        record.source_removed ? "Review both memories together before approval." : "The source stays active until you accept this candidate.")) : null,
       record.source_removed ? lines : null,
       domainNotice(record),
       comparisons(record, true),
@@ -4746,14 +4755,18 @@ function sourceGroups(records, digest, limit) {
 }
 
 const sourceActions = {
-  keep: "Keep claim and replace source lines", revise: "Create revision candidate",
+  keep: "Keep claim and replace source lines", revise: "Approve evidence and replace the active memory",
   contradict: "Mark as contradicted and suspend recall", archive: "Archive memory", investigate: "Investigate further"
 };
 
-async function reviewCommit(digest, commit, records) {
+async function reviewCommit(digest, commit, records, draftId = null) {
+  if (state.digest !== digest) { return; }
   const post = (step, body) => projectApi("source-reviews/" + step, { body }, digest);
   const preview = await post("preview", { commit, memories: records.map(record => record.id) });
   if (state.digest !== digest) { return; }
+  if (draftId && !preview.records.some(r => r.drafts?.some(d => d.id === draftId))) {
+    throw new Error("This draft has different sources or a different original version. Review it separately.");
+  }
   const confirmed = await confirmRequest({ ...preview, cwd: "A new empty temporary folder", expand: true },
     "Your " + preview.agent + " provider receives the claims and repository excerpts below. Review them for sensitive information. No checks run. You choose which recommendations to apply.");
   if (!confirmed || state.digest !== digest) { return; }
@@ -4772,7 +4785,7 @@ async function reviewCommit(digest, commit, records) {
   try {
     const { decisions } = await post("assess", { token: preview.token });
     if (!dialog.open || state.digest !== digest) { dialog.close(); return; }
-    content.append(h("p", { class: "muted" }, "Only selected changes will apply. Updating source lines preserves the original proof. Revision candidates require separate approval."));
+    content.append(h("p", { class: "muted" }, "Only selected changes will apply. Updating source lines preserves the original proof. Approving a revision immediately replaces the original. Check the evidence and example before approval."));
     for (const item of decisions) {
       const record = preview.records.find(r => r.id === item.memory);
       const available = item.action !== "investigate" && (item.action !== "keep" || item.lines.length);
@@ -4789,7 +4802,11 @@ async function reviewCommit(digest, commit, records) {
         h("strong", {}, "#" + record.id + " · " + record.text),
         facts([["Recommendation", sourceActions[item.action]], ["Reason", item.reason], ["How to verify", item.verification]]),
         fields.length ? proposalComparison(before, after, fields).node : null,
-        item.revision && !item.lines.length ? "The candidate will inherit the original source lines." : null,
+        (record.drafts || []).map(draft => h("div", { class: "callout" },
+          h("strong", {}, available ? "Approval also closes draft #" + draft.id : "Draft #" + draft.id + " stays pending."),
+          draft.disputed ? h("p", {}, "A previous reviewer raised an objection to this draft.") : null,
+          h("p", {}, draft.text), facts([["Evidence", draft.evidence], ["Example", draft.proposed_example],
+            ["Check", draft.proposed_check?.join(" ")]]))),
         available ? h("label", { class: "assist-choice" }, choose, sourceActions[item.action])
           : h("p", { class: "muted" }, "The warning stays open. Review the evidence manually.")));
     }
@@ -4805,13 +4822,13 @@ async function reviewCommit(digest, commit, records) {
     if (state.digest !== digest) { dialog.close(); return; }
     apply.disabled = close.disabled = content.inert = true;
     try {
-      const result = await post("apply", { token: preview.token, memories: [...selected] });
-      const drafts = Object.entries(result).filter(([id, target]) => Number(id) !== target);
+      const result = await post("apply", { token: preview.token, memories: [...selected], confirm_resolution: true });
+      const revisions = Object.entries(result).filter(([id, target]) => Number(id) !== target);
       apply.hidden = true;
       status.replaceChildren("Applied " + counted(selected.size, "decision", "decisions") + ".",
-        ...drafts.map(([, id]) => h("p", {}, h("a", { href: "#/" + digest + "/review?record=" + id,
-          onclick: () => dialog.close() }, "Review revision candidate #" + id))));
-      dialog.addEventListener("close", () => { if (state.digest === digest && state.view === "health") { render(false); } });
+        ...revisions.map(([, id]) => h("p", {}, "Approved revision ",
+          h("a", { href: "#/" + digest + "/records?record=" + id, onclick: () => dialog.close() }, "Memory #" + id))));
+      dialog.addEventListener("close", () => { if (state.digest === digest) { render(false); } });
     } catch (error) {
       status.textContent = error.message;
       content.inert = false;

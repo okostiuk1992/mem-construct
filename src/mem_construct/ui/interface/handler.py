@@ -1354,7 +1354,7 @@ class Handler(BaseHTTPRequestHandler):
                     decisions = batch.assess(pending["judge"])
                     with self.server.open_store(digest, vectors=False) as store:
                         batch.validate(store)
-                    pending["decisions"] = decisions
+                        pending["decisions"] = batch.recommendations(store, decisions)
                     pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
                 return {"decisions": pending["decisions"]}
             if step != "apply" or pending["decisions"] is None:
@@ -1370,6 +1370,13 @@ class Handler(BaseHTTPRequestHandler):
             if not selected <= by_id.keys():
                 raise ValueError("Select only memories from this review.")
             snapshots = [s for s in batch.snapshots if s.memory in selected]
+            if any(
+                s.drafts or by_id[s.memory]["action"] == "revise" for s in snapshots
+            ):
+                if body.get("confirm_resolution") is not True:
+                    raise ValueError(
+                        "Confirm the revision and the listed draft closures."
+                    )
             with self.server.open_store(digest, vectors=True) as store:
                 applied = store.apply_source_decisions(
                     batch.head, snapshots, [by_id[s.memory] for s in snapshots]

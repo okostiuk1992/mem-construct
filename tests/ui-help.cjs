@@ -361,6 +361,7 @@ test('A commit review applies only the decisions the user selected', async t => 
     const records = [1, 2, 3].map(id => ({
       id, status: 'active', text: 'Refund rule ' + id, source_removed: true, source_lines: [line, line],
     }));
+    records[0].drafts = [{ id: 87, text: 'Previous draft.', evidence: 'Old evidence.' }];
     window.requests = [];
     confirmRequest = async () => true;
     projectApi = async (path, options) => {
@@ -386,6 +387,7 @@ test('A commit review applies only the decisions the user selected', async t => 
   await button.click();
   const dialog = page.getByRole('dialog');
   assert.equal(await dialog.getByRole('checkbox').count(), 2);
+  assert.ok(await dialog.getByText('Approval also closes draft #87').isVisible());
   assert.ok(await dialog.getByText('Investigate further').isVisible());
   assert.ok(await dialog.getByText('rules.md: Round refunds down.').isVisible());
   for (const width of [1280, 720, 390, 320]) {
@@ -399,6 +401,45 @@ test('A commit review applies only the decisions the user selected', async t => 
   assert.deepEqual(await page.evaluate(() => requests), [
     ['source-reviews/preview', { commit: 'a'.repeat(40), memories: [1, 2, 3] }],
     ['source-reviews/assess', { token: 'preview' }],
-    ['source-reviews/apply', { token: 'preview', memories: [1] }],
+    ['source-reviews/apply', { token: 'preview', memories: [1], confirm_resolution: true }],
+  ]);
+});
+
+test('A linked draft opens a single review and the approved revision link closes it', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    const commit = 'a'.repeat(40);
+    const line = { path: 'rules.md', line: 'Round down.', state: 'removed', commit };
+    const draft = { id: 87, status: 'candidate', text: 'Previous draft.', revision_of: 79,
+      source_lines: [line], source_removed: true };
+    const original = { id: 79, drafts: [draft], text: 'Round down.', source_lines: [line] };
+    window.requests = [];
+    render = () => {};
+    confirmRequest = async () => true;
+    projectApi = async (path, options) => {
+      if (path.endsWith('source-changes')) {
+        return { lines: [line], changes: [{ ...line, diff: [], suggestions: [] }] };
+      }
+      requests.push(options.body);
+      if (path.endsWith('preview')) { return { records: [original], token: 'token', agent: 'Codex' }; }
+      if (path.endsWith('assess')) {
+        return { decisions: [{ action: 'revise', memory: 79, reason: 'New policy.', verification: 'Check the policy.',
+          lines: [{ path: 'rules.md', line: 'Round up.' }], revision: { text: 'Round up.', evidence: 'New policy.' } }] };
+      }
+      return { 79: 88 };
+    };
+    const panel = sourceLines(draft, () => {}, () => {});
+    document.body.append(panel.node);
+    await panel.start();
+  });
+  await page.getByText('Review with #79').click();
+  await page.getByLabel('Apply to memory #79').check();
+  await page.getByText('Apply selected (1)').click();
+  await page.getByText('Memory #88').click();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  assert.deepEqual(await page.evaluate(() => requests), [
+    { commit: 'a'.repeat(40), memories: [79] }, { token: 'token' },
+    { token: 'token', memories: [79], confirm_resolution: true },
   ]);
 });

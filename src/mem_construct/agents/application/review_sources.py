@@ -20,6 +20,7 @@ from mem_construct.memory.application.store_source_lines import SourceLineStatus
 from mem_construct.memory.domain.records import RecordChangedError, SourceDecision
 from mem_construct.memory.domain.source_lines import SOURCE_LINES_MAX, SourceLine
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
+from mem_construct.workspace.infrastructure.source_lines import SavedLine
 
 SOURCE_BATCH_MAX = 6
 INSTRUCTIONS = """Review all claims independently using the shared Git evidence.
@@ -28,9 +29,16 @@ Trace the removed behavior through the current implementation, callers and tests
 Compare each claim, exception, example and proof with that evidence. Cite paths and explain uncertainty.
 Check whether the suggested test covers the boundary. Give a focused test or manual procedure in verification.
 No tests ran during this review. A failed check or missing line alone cannot disprove a requirement.
-Choose keep when the claim still applies. Choose revise for a supported change in scope or wording.
+Each original and its pending drafts form one case. Compare all drafts. Return only the original ID.
+Choose keep for unchanged behavior, rewording, clarification or moved implementation.
+Choose revise only for a proven change to a requirement. Explain the changed behavior in meaning_change.
+Leave meaning_change empty for wording changes and other actions. Never infer changed requirements from deleted code alone.
+Choose regression when code may violate a requirement that still applies. Identify the failing boundary in verification.
+Keep questions, follow-up instructions and investigation notes out of the claim, evidence and example.
+Put those notes in reason or verification. Report unresolved gaps in missing_evidence and questions.
+Approval replaces the original for revise and closes the listed drafts. Choose investigate if any draft needs separate consideration.
 Choose archive only if the requirement is obsolete. Choose contradict only when direct evidence refutes the claim.
-Choose investigate for incomplete evidence or a possible implementation regression.
+Choose investigate for incomplete evidence. Never recommend replacing a requirement without current supporting lines.
 For keep or revise, return the complete set of up to five supporting lines at HEAD, including unchanged support.
 Reserve the number of slots in retained_count. MemConstruct retains current excluded lines locally.
 Copy exact whole lines and paths. Prefer a relevant test assertion alongside its implementation.
@@ -39,6 +47,10 @@ Only revise requires a revision. Use null for other actions. Preserve supported 
 Give a concrete example when supported. Use null for the check unless the evidence supplies exact executable arguments.
 Do not invent results. Never treat a prior success as evidence that a check still passes.
 Return one decision per memory."""
+
+
+def _same_claim(original: str, proposed: str) -> bool:
+    return original.strip().rstrip(".") == proposed.strip().rstrip(".")
 
 
 def _retained_lines(sources: list[SourceLineStatus]) -> list[SourceLine]:
@@ -62,19 +74,44 @@ class SourceBatch:
         store.require_source_snapshots(self.snapshots)
 
     def assess(self, judge: JudgeAgent) -> list[SourceDecision]:
+        return assess_sources(judge, self.prompt, [s.memory for s in self.snapshots])
+
+    def recommendations(
+        self, store: Store, decisions: list[SourceDecision]
+    ) -> list[SourceDecision]:
         records = {record["id"]: record for record in self.records}
-        decisions = assess_sources(judge, self.prompt, list(records))
         for index, item in enumerate(decisions):
-            if not item["lines"]:
+            if item["action"] not in ("keep", "revise"):
                 continue
-            sources = records[item["memory"]]["source_lines"]
-            retained = _retained_lines(sources)
-            if len(item["lines"]) + len(retained) > SOURCE_LINES_MAX:
+            record = records[item["memory"]]
+            draft = item["revision"]
+            if draft and _same_claim(record["text"], draft["text"]):
+                item["action"], item["revision"] = "keep", None
+                draft = None
+            retained = _retained_lines(record["source_lines"])
+            problem = ""
+            if not item["lines"]:
+                problem = "No current replacement lines support this recommendation."
+            elif draft and record["kind"] == "rule" and not draft["example"]:
+                problem = "The revised rule needs a concrete example."
+            elif len(item["lines"]) + len(retained) > SOURCE_LINES_MAX:
+                problem = f"The proposed and retained lines exceed the limit of {SOURCE_LINES_MAX} source lines."
+            elif not store.current_replacements(
+                self.head,
+                [
+                    SavedLine(line["path"], line["line"], self.head)
+                    for line in item["lines"]
+                ],
+            ):
+                problem = "The proposed lines do not match the reviewed commit."
+            elif draft:
+                problem = store.revision_conflict(item["memory"], draft["text"]) or ""
+            if problem:
                 decisions[index] = SourceDecision(
                     memory=item["memory"],
                     action="investigate",
-                    reason=f"The proposed and retained lines exceed the limit of {SOURCE_LINES_MAX} source lines.",
-                    verification="Review the source lines individually before replacing them.",
+                    reason=problem + "\n" + item["reason"],
+                    verification=item["verification"],
                     lines=[],
                     revision=None,
                 )
@@ -86,7 +123,7 @@ class SourceBatch:
 def prepare_source_batch(store: Store, commit: str, memories: list[int]) -> SourceBatch:
     head = store.head()
     snapshots = [store.source_snapshot(memory) for memory in memories]
-    records = store.source_claims(memories)
+    records = store.source_claims(snapshots)
     changes: dict[tuple[str, str, str], SourceChange] = {}
     claims = []
     for record in records:

@@ -1,6 +1,7 @@
 """Validate the recommendations from a single review of related source changes."""
 
 import json
+import re
 from typing import Any
 
 from mem_construct.agents.infrastructure.judge import load_reply, run_agent
@@ -20,9 +21,15 @@ from mem_construct.memory.domain.source_lines import (
 )
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
-ACTIONS = ("keep", "revise", "archive", "contradict", "investigate")
+REVIEW_NOTE = re.compile(
+    r"(?:^|[.!?]\s+|\n)\s*(?:(?:verify|investigate|check|confirm) separately\b|"
+    r"(?:open question|follow[- ]up|todo|investigation note):)",
+    re.IGNORECASE,
+)
+ACTIONS = ("regression", "keep", "revise", "archive", "contradict", "investigate")
 FIELDS: dict[str, Any] = {
     "memory": {"type": "integer"},
+    "meaning_change": {"type": "string", "maxLength": EVIDENCE_MAX_CHARS},
     "action": {"type": "string", "enum": list(ACTIONS)},
     "reason": {"type": "string", "maxLength": EVIDENCE_MAX_CHARS},
     "verification": {"type": "string", "maxLength": EVIDENCE_MAX_CHARS},
@@ -82,7 +89,14 @@ def _decision(item: Any) -> SourceDecision:
         )
     if (action == "revise") != (item["revision"] is not None):
         raise RuntimeError("Supply a draft only for a revision.")
+    delta = item["meaning_change"]
+    if not isinstance(delta, str) or len(delta) > EVIDENCE_MAX_CHARS:
+        raise RuntimeError("Describe the change in meaning.")
+    reason = item["reason"]
     revision = None
+    if action == "regression":
+        action = "investigate"
+        reason = "Possible regression. " + reason
     if action == "revise":
         draft = parse_record_improvement(json.dumps(item["revision"]))
         revision = RecordImprovement(
@@ -91,10 +105,21 @@ def _decision(item: Any) -> SourceDecision:
             example=draft["example"],
             check=draft["check"],
         )
+        gaps = [draft.get("missing_evidence"), draft.get("questions")]
+        for value in (draft["text"], draft["example"], draft["evidence"]):
+            if value and (note := REVIEW_NOTE.search(value)):
+                gaps.append(value[note.start() :].lstrip(".!? \n"))
+        if any(gaps):
+            reason = "\n".join([reason, *(gap for gap in gaps if gap)])
+            action, revision, lines = "investigate", None, []
+        elif not delta.strip():
+            action, revision = "keep", None
+        else:
+            reason = delta.strip() + "\n" + reason
     return SourceDecision(
         memory=item["memory"],
         action=action,
-        reason=item["reason"],
+        reason=reason,
         verification=item["verification"],
         lines=lines,
         revision=revision,

@@ -3380,7 +3380,9 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.assertEqual(self.api("POST", path, body).status, 400)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
 
-    def changed_group(self, count: int) -> tuple[list[int], dict, dict]:
+    def changed_group(
+        self, count: int, drafts: list[int] | None = None
+    ) -> tuple[list[int], dict, dict]:
         old = {"path": "rules.md", "line": "Refunds round down."}
         new = {"path": "rules.md", "line": "Refunds always round down."}
         ids = []
@@ -3393,18 +3395,259 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
                     memory = self.record(f"Refunds round down for item {index}.", "r")
                     self.s.save_source_lines(memory, [source])
                     ids.append(memory)
+                    if drafts is not None:
+                        draft = self.s.create_record_revision(
+                            memory,
+                            dict(
+                                text="Round down refunds.",
+                                evidence="See rules.md.",
+                                example=None,
+                                check=None,
+                            ),
+                            expected_version=self.s.inspect(memory)["record_version"],
+                        )
+                        drafts.append(draft["id"])
         return ids, {"commit": self.s.head(), "memories": ids}, new
 
     def decision(self, memory: int, action: str, **fields: object) -> dict:
         return {
             "memory": memory,
             "action": action,
+            "meaning_change": "New requirement." if action == "revise" else "",
             "reason": "See rules.md.",
             "verification": "Test a fractional refund.",
             "lines": [],
             "revision": None,
             **fields,
         }
+
+    def test_linked_draft_and_original_share_one_decision(self) -> None:
+        candidates = []
+        ids, request, new = self.changed_group(2, candidates)
+        original, revised = ids
+        draft = dict(
+            text="Round down refunds.",
+            evidence="See rules.md.",
+            example=None,
+            check=None,
+        )
+        route = "source-reviews/"
+        preview = self.api("POST", route + "preview", request).json()
+        self.assertEqual(
+            [[d["id"] for d in r["drafts"]] for r in preview["records"]],
+            [[c] for c in candidates],
+        )
+        self.assertIn(draft["text"], preview["prompt"])
+        token = {"token": preview["token"]}
+        decisions = [
+            self.decision(
+                original, "revise", meaning_change="", lines=[new], revision=draft
+            ),
+            self.decision(
+                revised,
+                "revise",
+                lines=[new],
+                revision={**draft, "text": "Round all refunds down."},
+            ),
+        ]
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": decisions}),
+        ) as judge:
+            assessed = self.api("POST", route + "assess", token).json()["decisions"]
+            self.assertEqual([d["action"] for d in assessed], ["keep", "revise"])
+            judge.assert_called_once()
+        body = {**token, "memories": ids}
+        self.assertEqual(self.api("POST", route + "apply", body).status, 400)
+        self.assertEqual(self.s.candidate_count(), 2)
+        body["confirm_resolution"] = True
+        result = self.api("POST", route + "apply", body).json()
+        self.assertEqual(self.api("POST", route + "apply", body).json(), result)
+        self.assertEqual(result[str(original)], original)
+        self.assertEqual(self.s.inspect(original)["proof"], "Confirmed by maintainer.")
+        self.assertEqual(self.s.inspect(revised)["status"], "superseded")
+        self.assertEqual(self.s.inspect(result[str(revised)])["status"], "active")
+        self.assertEqual(
+            self.s.record_review_history(revised)[-1]["event"], "revision_approved"
+        )
+        self.assertEqual(self.s.candidate_count(), 0)
+        for candidate in candidates:
+            self.assertEqual(self.s.inspect(candidate)["status"], "forgotten")
+            self.assertEqual(
+                self.s.record_review_history(candidate)[-1]["event"], "rejected"
+            )
+
+    def test_source_revision_preserves_a_disputed_draft(self) -> None:
+        candidates = []
+        ids, request, new = self.changed_group(1, candidates)
+        draft = self.s.inspect(candidates[0])
+        self.s.propose_review(
+            draft["id"], False, "Missing independent proof.", review_head="a" * 40
+        )
+        route = "source-reviews/"
+        preview = self.api("POST", route + "preview", request).json()
+        proposal = self.decision(
+            ids[0],
+            "revise",
+            lines=[new],
+            revision=dict(
+                text=draft["text"], evidence=draft["evidence"], example=None, check=None
+            ),
+        )
+        token = {"token": preview["token"]}
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": [proposal]}),
+        ):
+            decision = self.api("POST", route + "assess", token).json()["decisions"][0]
+        self.assertEqual(decision["action"], "investigate")
+        self.assertIn("proof", decision["reason"])
+        self.assertTrue(preview["records"][0]["drafts"][0]["disputed"])
+        for variant in (draft["text"].rstrip("."), "Round the refund amount down."):
+            self.assertIn("proof", self.s.revision_conflict(ids[0], variant) or "")
+        self.assertEqual(
+            self.api(
+                "POST",
+                route + "apply",
+                {**token, "memories": ids, "confirm_resolution": True},
+            ).status,
+            400,
+        )
+        self.assertEqual(self.s.inspect(draft["id"])["status"], "candidate")
+
+    def test_source_revision_conflicts_require_investigation(self) -> None:
+        ids, request, new = self.changed_group(1)
+        original = ids[0]
+        draft = dict(
+            text="Round cash refunds up.",
+            evidence="See rules.md.",
+            example=None,
+            check=None,
+        )
+        proposal = self.decision(original, "revise", lines=[new], revision=draft)
+        route = "source-reviews/"
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps({"decisions": [proposal]}),
+        ):
+
+            def assess() -> tuple[dict, dict]:
+                token = {
+                    "token": self.api("POST", route + "preview", request).json()[
+                        "token"
+                    ]
+                }
+                result = self.api("POST", route + "assess", token).json()["decisions"][
+                    0
+                ]
+                return token, result
+
+            token, first = assess()
+            self.assertEqual(first["action"], "revise")
+            other = self.record("Round cash refunds down.", "r")
+            _, second = assess()
+            self.assertEqual(second["action"], "investigate")
+            self.assertIn(f"#{other}", second["reason"])
+            approved = self.api(
+                "POST",
+                route + "apply",
+                {**token, "memories": ids, "confirm_resolution": True},
+            )
+            self.assertEqual(approved.status, 400)
+            self.assertEqual(self.s.inspect(original)["status"], "active")
+
+    def test_linked_draft_change_invalidates_approval(self) -> None:
+        candidates = []
+        ids, request, new = self.changed_group(1, candidates)
+        original = ids[0]
+        draft = self.s.inspect(candidates[0])
+        route = "source-reviews/"
+        token = {"token": self.api("POST", route + "preview", request).json()["token"]}
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps(
+                {"decisions": [self.decision(original, "keep", lines=[new])]}
+            ),
+        ):
+            self.assertEqual(self.api("POST", route + "assess", token).status, 200)
+        self.s.save_source_lines(draft["id"], [new])
+        response = self.api(
+            "POST",
+            route + "apply",
+            {**token, "memories": ids, "confirm_resolution": True},
+        )
+        self.assertEqual(response.status, 400)
+        self.assertTrue(self.s.inspect_details(original)["source_removed"])
+        self.assertEqual(self.s.inspect(draft["id"])["status"], "candidate")
+
+    def test_source_investigation_keeps_questions_out_of_memory(self) -> None:
+        ids, request, new = self.changed_group(6)
+        draft = dict(
+            text="Round refunds up.", evidence="See rules.md.", example=None, check=None
+        )
+        decisions = [
+            self.decision(ids[0], "regression"),
+            self.decision(ids[1], "revise", revision=draft),
+            self.decision(
+                ids[2],
+                "revise",
+                revision={
+                    **draft,
+                    "questions": "Verify separately whether retries apply.",
+                    "missing_evidence": "",
+                },
+                lines=[new],
+            ),
+            self.decision(
+                ids[3],
+                "revise",
+                revision={**draft, "text": self.s.inspect(ids[3])["text"]},
+                lines=[new],
+            ),
+            self.decision(
+                ids[4], "keep", lines=[{**new, "line": "Refunds round down."}]
+            ),
+            self.decision(
+                ids[5],
+                "revise",
+                revision={
+                    **draft,
+                    "text": "Round refunds up. Verify separately whether retries apply.",
+                },
+                lines=[new],
+            ),
+        ]
+        route = "source-reviews/"
+        token = {"token": self.api("POST", route + "preview", request).json()["token"]}
+        locked = []
+
+        def judge(*args: object) -> str:
+            locked.append(self.server.store_lock.locked())
+            return json.dumps({"decisions": decisions})
+
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent", judge
+        ):
+            result = self.api("POST", route + "assess", token).json()["decisions"]
+        self.assertEqual(locked, [False])
+        self.assertEqual(
+            [d["action"] for d in result],
+            ["investigate"] * 3 + ["keep", "investigate", "investigate"],
+        )
+        self.assertIn("Possible regression", result[0]["reason"])
+        self.assertIn("No current replacement", result[1]["reason"])
+        self.assertIn("Verify separately", result[2]["reason"])
+        self.assertTrue(all(d["revision"] is None for d in result))
+        self.assertEqual(
+            self.api(
+                "POST",
+                route + "apply",
+                {**token, "memories": ids, "confirm_resolution": True},
+            ).status,
+            400,
+        )
+        self.assertTrue(all(self.s.inspect(i)["status"] == "active" for i in ids))
+        self.assertEqual(self.s.candidate_count(), 0)
 
     def test_group_replacements_preserve_current_excluded_lines_locally(self) -> None:
         local = {"path": ".local.md", "line": "Use whole cents."}
@@ -3459,7 +3702,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertIn("limit", blocked["reason"])
         for item in proposals:
             self.assertEqual(item["lines"], [new, local])
-        selected = {**token, "memories": [keep, revise]}
+        selected = {**token, "memories": [keep, revise], "confirm_resolution": True}
         result = self.api("POST", route + "apply", selected).json()
         self.assertTrue(self.s.inspect_details(overflow)["source_removed"])
         for target in (keep, result[str(revise)]):
@@ -3512,7 +3755,12 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             )
             for _ in range(2):
                 response = self.api("POST", route + "assess", token)
-                self.assertEqual(response.json(), {"decisions": decisions})
+                expected = [
+                    {k: v for k, v in d.items() if k != "meaning_change"}
+                    for d in decisions
+                ]
+                expected[1]["reason"] = "New requirement.\nSee rules.md."
+                self.assertEqual(response.json(), {"decisions": expected})
             judge.assert_called_once()
             self.assertEqual(judge.call_args.args[1], preview["prompt"])
         self.assertFalse(self.marker.exists())
@@ -3529,7 +3777,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             self.s.record_review_history(keep),
             history,
         )
-        selected = {**token, "memories": ids[:-1]}
+        selected = {**token, "memories": ids[:-1], "confirm_resolution": True}
         result = self.api("POST", route + "apply", selected).json()
         self.assertEqual(self.api("POST", route + "apply", selected).json(), result)
         self.assertEqual(
@@ -3545,11 +3793,12 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(self.s.inspect(archive)["status"], "forgotten")
         self.assertEqual(self.s.inspect(investigate)["status"], "active")
         self.assertEqual(self.s.inspect(suspend)["status"], "contradicted")
-        self.assertEqual(self.s.inspect(revise)["status"], "active")
+        self.assertEqual(self.s.inspect(revise)["status"], "superseded")
         draft = result[str(revise)]
         self.assertEqual(self.s.inspect(draft)["revision_of"], revise)
         self.assertEqual(self.s.inspect_details(draft)["source_freshness"], "current")
-        self.assertEqual(self.s.candidate_count(), 1)
+        self.assertEqual(self.s.candidate_count(), 0)
+        self.assertEqual(self.s.inspect(draft)["status"], "active")
         self.assertNotIn(
             suspend,
             [r["id"] for r in self.s.recall("new", "refunds", "retry")["records"]],

@@ -835,7 +835,8 @@ context.projectApi=async(path,options,digest)=>{
     return {agent:"Codex",review_head:sources.head,token:"token"};
   }
   assert.deepEqual(plain(options.body),{token:"token"});
-  return {review:{reason:"The claim still holds.",accept:true},review_head:sources.head};
+  return {review:{reason:"The claim still holds.",accept:true},review_head:sources.head,
+    original:active,proposal:{...active,text:"A reworded claim."}};
 };
 const view=context.recordDetail(active,()=>{});
 const find=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
@@ -843,16 +844,20 @@ assert.equal(context.calls.length,0);
 await find("Verification").attrs.onclick();
 assert.match(text(view),/document_end/);
 assert.doesNotMatch(text(view),/Get a second opinion/);
-await find("Review source change").attrs.onclick();
+await find("Inspect evidence only").attrs.onclick();
 assert.deepEqual(plain(context.calls),["records/7/source-changes","records/7/assistance/preview"]);
 assert.match(text(context.dialog),/Request cancelled/);
 confirm=true;
-await button("Ask Codex").onclick();
+const ask=button("Ask Codex");
+await ask.onclick();
 assert.equal(context.calls.at(-1),"records/7/assistance/generate");
 assert.match(text(context.dialog),/The claim still holds/);
+await button("Ask again").onclick();
+await ask.onclick();
+assert.doesNotMatch(text(context.dialog),/Create revision candidate/);
 button("Use in editor").attrs.onclick();
 assert.equal(input("Source lines (optional)").value,replacement.path+": "+replacement.line+"\nREADME.md: Keep this line.");
-assert.equal(context.calls.length,4);
+assert.equal(context.calls.length,6);
 await save();
 assert.deepEqual(plain(context.calls.at(-1)),["source-lines",{source_head:sources.head,record_version:"v1",
   previous:[{path:removed.path,line:removed.line},{path:other.path,line:other.line}],

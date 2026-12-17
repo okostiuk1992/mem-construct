@@ -200,6 +200,27 @@ class SourceLineTests(ProjectFixture):
                 self.s.apply_source_decisions(head, [snapshot], [decision])
             self.s.db.set_trace_callback(None)
             self.assertEqual(timeouts, [0])
+
+            def note_timeout(sql: str) -> None:
+                if sql == "BEGIN IMMEDIATE":
+                    timeouts.append(
+                        self.s.db.execute("PRAGMA busy_timeout").fetchone()[0]
+                    )
+
+            self.s.db.set_trace_callback(note_timeout)
+            with self.assertRaises(sqlite3.OperationalError):
+                self.s.create_record_revision(
+                    memory,
+                    dict(
+                        text="Another claim.",
+                        evidence="See the rule.",
+                        example=None,
+                        check=None,
+                    ),
+                    expected_version=snapshot.version,
+                )
+            self.s.db.set_trace_callback(None)
+            self.assertEqual(timeouts, [0, 0])
             writer.db.rollback()
             self.assertEqual(
                 self.s.db.execute("PRAGMA busy_timeout").fetchone()[0], 100
@@ -210,8 +231,7 @@ class SourceLineTests(ProjectFixture):
     def test_a_reused_revision_must_have_the_reviewed_lines(self) -> None:
         memory = self.submit()
         self.s.edit(memory, "verify", "It applies.")
-        self.write("{}")
-        head = self.commit("Remove the rule")
+        replacement = '"run_at": "document_end"'
         snapshot = self.s.source_snapshot(memory)
         revision = dict(
             text="A new load rule applies.",
@@ -223,12 +243,18 @@ class SourceLineTests(ProjectFixture):
             memory, revision, expected_version=snapshot.version
         )["id"]
         self.s.save_source_lines(candidate, [])
+        self.write(replacement)
+        head = self.commit("Remove the rule")
+        with self.assertRaisesRegex(RecordChangedError, "Review source change"):
+            self.s.create_record_revision(
+                memory, revision, expected_version=snapshot.version
+            )
         decision = dict(
             memory=memory,
             action="revise",
             reason="The scope changed.",
             verification="Read the contract.",
-            lines=[],
+            lines=[{"path": MANIFEST, "line": replacement}],
             revision=revision,
         )
         with self.assertRaises(RecordChangedError):
@@ -377,6 +403,18 @@ class SourceLineTests(ProjectFixture):
             self.assertEqual(self.state(memory, other), "current")
         self.assertEqual(self.state(memory), "absent")
         self.assertFalse(self.s.records()[-1]["source_removed"])
+        active = self.s.edit(memory, "verify", "Seen on the feature branch.")
+        draft = self.s.create_record_revision(
+            memory,
+            dict(
+                text="Another claim.",
+                evidence="See settings.",
+                example=None,
+                check=None,
+            ),
+            expected_version=active["record_version"],
+        )
+        self.assertEqual(self.state(draft["id"]), "absent")
 
         self.git("merge", "-q", "--squash", "feature")
         self.commit("Merge the setting")

@@ -541,16 +541,17 @@ Review the diff, suggestions, and repository evidence before you select **Send r
 The judge assesses the claim, example, and proof. The assessment stays in the dialog.
 The judge cannot change the source lines or run tests.
 
-If the claim still applies, verify it again. Select **Use in editor** beside a replacement.
-Review the source lines before you select **Save changes**. Saving the lines does not verify the claim.
-If the claim changed, review the suggested improvements. For an active memory, select **Create revision candidate** when available.
-Update the source lines on the revision before you approve it. Archive the original memory if the rule no longer applies.
+For a linked revision, select **Review with** beside the original memory ID.
+MemConstruct includes pending revisions that share the original version and its saved source lines.
+The judge returns one recommendation for the original and its listed drafts.
+Approval closes the listed drafts and applies the recommendation together. You can inspect the closed drafts in History.
+Use **Inspect evidence only** for a separate opinion. Select **Use in editor** to replace a line manually.
 Team exports do not include source lines. A memory without source lines gets no flag.
 
 ### Review changes by commit
 
 Open **Health center**. Expand **Changed sources**. Each group lists active memories that cite lines removed by the same commit.
-A memory can appear under several commits. Candidates still need individual review.
+A memory can appear under several commits. Review unrelated candidates separately.
 
 1. Select up to six memories in one group.
 2. Select **Review by commit**.
@@ -562,12 +563,15 @@ A memory can appear under several commits. Candidates still need individual revi
 | Recommendation | Effect of approval |
 |---|---|
 | Keep | MemConstruct replaces the source lines. The claim and proof stay unchanged. |
-| Revise | MemConstruct creates a revision candidate. The original stays active until you approve the revision. |
+| Revise | You confirm the evidence and example. MemConstruct activates the revised memory and supersedes the original immediately. |
 | Archive | MemConstruct removes the obsolete memory from recall. |
 | Contradict | MemConstruct suspends recall and keeps the previous proof. Review **History** before you supply new proof with **Verify again**. |
 | Investigate | The warning stays open. Check for missing evidence or a regression before changing the memory. |
 
-If a requirement still applies but the implementation violates it, investigate the code before you retire the rule.
+A change in wording alone does not require a revision. Keep and Revise require current replacement lines.
+Possible regressions, conflicting claims, missing evidence and unresolved questions need investigation. The original stays active and the drafts stay pending.
+An open objection to any pending draft of the original blocks revision approval in this dialog, even when the wording changes.
+Review notes stay separate from the claim.
 A recommendation alone changes nothing. MemConstruct applies the selected decisions together.
 MemConstruct keeps current lines from excluded paths in the proposed replacements. The judge does not receive those lines.
 If the combined list exceeds five lines, MemConstruct marks only that memory for investigation.

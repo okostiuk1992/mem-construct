@@ -902,6 +902,10 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .tabs a:hover, #nav-toggle:hover { background: var(--sheet); }
 .tabs a[aria-current] { color: var(--ours); background: var(--ours-soft); font-weight: 600; }
 .tabs .count { margin-left: auto; }
+.memory-nav { display: flex; align-items: center; }
+.memory-nav [data-view] { flex: 1; }
+.tabs .memory-nav .count { padding: 3px 8px; border-radius: 999px; background: var(--gate-soft); color: var(--gate); }
+.tabs .memory-nav .count:empty, .tabs.compact .memory-nav .count { display: none; }
 @media (min-width: 980px) {
   .workspace:has(.tabs:not([hidden])) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(20px, 2.4vw, 36px); }
   .tabs { position: sticky; top: 0; align-self: start; width: var(--navWidth, 220px); padding-right: 14px; max-height: 100dvh; overflow-y: auto; border-right: 1px solid var(--rule); }

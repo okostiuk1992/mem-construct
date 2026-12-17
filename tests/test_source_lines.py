@@ -548,6 +548,58 @@ class SourceLineTests(ProjectFixture):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.submit(source_lines=[{"path": path, "line": line}])
 
+    def test_shared_source_review_uses_the_store_and_commit(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "Checked.")
+        self.write("{}")
+        self.commit("Move the load rule")
+        linked = self.base / "linked"
+        self.git("worktree", "add", "-q", "-b", "shared", str(linked))
+        original = self.s.inspect_details(memory)["source_review"]["fingerprint"]
+        decision = dict(
+            memory=memory,
+            action="keep",
+            reason="Original",
+            verification="Check.",
+            lines=[],
+            revision=None,
+        )
+        snapshot = self.s.source_snapshot(memory)
+        self.s.propose_sources(self.s.head(), snapshot, decision)
+        with closing(Store(linked)) as other:
+            self.assertEqual(
+                other.inspect_details(memory)["source_review"]["fingerprint"], original
+            )
+            self.write("different = true", linked, "settings.txt")
+            self.commit("Change settings", linked)
+            self.assertNotEqual(
+                other.inspect_details(memory)["source_review"]["fingerprint"], original
+            )
+
+            other.propose_sources(
+                other.head(), snapshot, {**decision, "reason": "Other"}
+            )
+            self.assertEqual(
+                other.source_proposal(other.head(), snapshot)["reason"], "Other"
+            )
+            self.assertEqual(self.s.source_proposal(self.s.head(), snapshot), decision)
+
+    def test_changed_check_cannot_attach_to_previous_inspection(self) -> None:
+        memory = self.submit()
+        self.s.edit(memory, "verify", "Checked.")
+        self.write("{}")
+        self.commit("Move the load rule")
+        read = self.s.source_lines
+
+        def update_check(mid: int) -> list:
+            lines = read(mid)
+            self.s.save_check(mid, ["pytest"])
+            return lines
+
+        with patch.object(self.s, "source_lines", update_check):
+            with self.assertRaises(RecordChangedError):
+                self.s.inspect_details(memory)
+
     def test_changing_one_line_keeps_the_flag_of_another(self) -> None:
         memory = self.submit()
         linked = self.base / "linked"
@@ -681,6 +733,49 @@ class SourceLineTests(ProjectFixture):
             json.loads(recalled)["evidence_warnings"], {str(memory): "Source changed."}
         )
         self.assertIn("verify the claim", json.loads(recalled)["guidance"])
+        self.assertIn("propose_sources", json.loads(recalled)["guidance"])
+        review = json.loads(details)["source_review"]
+        self.assertFalse(review["pending"])
+        proposal = {
+            "memory": memory,
+            "fingerprint": review["fingerprint"],
+            "reason": "The manifest sets the run time.",
+            "verification": "Check the manifest.",
+            "lines": [{"path": MANIFEST, "line": '  "run_at": "document_end"'}],
+        }
+        revision = {
+            "text": "The script runs at document end.",
+            "evidence": "The manifest sets document_end.",
+            "example": None,
+            "check": None,
+        }
+        missing, outdated, first, retry, inspected = mcp_calls(
+            self.root,
+            dict(os.environ),
+            [
+                ("propose_sources", {**proposal, "lines": lines}),
+                ("propose_sources", {**proposal, "fingerprint": "obsolete"}),
+                (
+                    "propose_sources",
+                    {
+                        **proposal,
+                        "meaning_change": "The script now runs earlier.",
+                        "revision": revision,
+                    },
+                ),
+                ("propose_sources", proposal),
+                ("inspect", {"memory": memory}),
+            ],
+        )
+        self.assertTrue(missing[0])
+        self.assertTrue(outdated[0])
+        self.assertFalse(first[0], first)
+        saved = self.s.source_proposal(self.s.head(), self.s.source_snapshot(memory))
+        self.assertEqual(saved["revision"], revision)
+        self.assertNotEqual(self.s.inspect(memory)["text"], revision["text"])
+        self.assertEqual(json.loads(first[1])["status"], "proposed")
+        self.assertEqual(json.loads(retry[1])["status"], "pending")
+        self.assertTrue(json.loads(inspected[1])["source_review"]["pending"])
         (flagged,) = json.loads(stale)
         self.assertEqual(flagged["id"], memory)
         self.assertEqual(flagged["source_lines"][0]["commit"], removed)

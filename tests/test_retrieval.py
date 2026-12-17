@@ -493,6 +493,7 @@ class IntegrationTests(ProjectFixture):
                         "memory_health",
                         "analyze_domains",
                         "simulate_domains",
+                        "propose_sources",
                         "review_stale",
                         "preview_import",
                         "preview_export",

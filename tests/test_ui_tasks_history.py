@@ -625,12 +625,12 @@ candidateCard=(record,skip,resolve)=>{
 `,context);
 const view=await vm.runInContext("reviewView()",context);
 const tabs=nodes(view).find(n=>n.attrs?.["aria-label"]==="Memory views").children;
-assert.deepEqual(tabs.map(n=>n.textContent),["Active (2)","To review (1)","Archived (1)","All (4)"]);
-assert.equal(tabs[1].attrs["aria-pressed"],"true");
+assert.deepEqual(tabs.map(n=>n.textContent),["Active (2)","Needs attention (0)","To review (1)","Archived (1)","All (4)"]);
+assert.equal(tabs[2].attrs["aria-pressed"],"true");
 context.resolveCandidate();
-assert.equal(tabs[1].textContent,"To review (0)");
+assert.equal(tabs[2].textContent,"To review (0)");
 assert.match(text(view),/A claim/);
-tabs[2].attrs.onclick();
+tabs[3].attrs.onclick();
 assert.equal(context.location.hash,"#/project/records");
 assert.equal(vm.runInContext("state.recordTab",context),"archived");
 """)

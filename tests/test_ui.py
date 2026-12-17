@@ -3421,6 +3421,136 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
             **fields,
         }
 
+    def test_direct_approval_without_lines_ignores_only_unrelated_commits(self) -> None:
+        candidates = []
+        _, _, new = self.changed_group(1, candidates)
+        memory = candidates[0]
+        self.s.save_source_lines(memory, [])
+        path = f"records/{memory}/verify"
+        body = {
+            "expect": "candidate",
+            "record_version": self.s.inspect(memory)["record_version"],
+            "proof": "UI",
+        }
+        embed = "mem_construct.memory.application.store_records.embed"
+
+        def add_line(texts: list[str]) -> None:
+            with closing(Store(self.root)) as writer:
+                writer.save_source_lines(memory, [new])
+
+        with patch(embed, add_line):
+            self.assertEqual(self.api("POST", path, body).status, 400)
+        self.s.save_source_lines(memory, [])
+
+        def unrelated_commit(texts: list[str]) -> None:
+            (self.root / "other.md").write_text("Separate work.")
+            subprocess.run(["git", "-C", str(self.root), "add", "other.md"], check=True)
+            commit(self.root)
+
+        with patch(embed, unrelated_commit):
+            self.assertEqual(self.api("POST", path, body).status, 200)
+
+    def test_direct_approval_cannot_activate_a_revision_with_removed_sources(
+        self,
+    ) -> None:
+        candidates = []
+        ids, _, new = self.changed_group(1, candidates)
+        draft = self.s.inspect(candidates[0])
+        path = f"records/{draft['id']}/verify"
+        body = {
+            "expect": "candidate",
+            "record_version": draft["record_version"],
+            "proof": "UI",
+        }
+        refused = self.api("POST", path, body)
+        self.assertEqual(refused.status, 400)
+        self.assertEqual(refused.json()["code"], "record_changed")
+        self.assertEqual(self.s.inspect(ids[0])["status"], "active")
+        self.assertEqual(self.s.inspect(draft["id"])["status"], "candidate")
+        self.s.save_source_lines(draft["id"], [new])
+
+        def remove_line(texts: list[str]) -> None:
+            (self.root / "rules.md").write_text("Another policy.\n")
+            subprocess.run(["git", "-C", str(self.root), "add", "rules.md"], check=True)
+            commit(self.root)
+
+        with patch("mem_construct.memory.application.store_records.embed", remove_line):
+            self.assertEqual(self.api("POST", path, body).status, 400)
+        self.assertEqual(self.s.inspect(draft["id"])["status"], "candidate")
+        self.s.save_source_lines(draft["id"], [{**new, "line": "Another policy."}])
+        self.assertEqual(self.api("POST", path, body).status, 200)
+
+    def test_saved_proposal_reuses_the_review_and_requires_approval(self) -> None:
+        drafts = []
+        ids, request, new = self.changed_group(2, drafts)
+        first, second = ids
+        attention = self.api("GET", "attention").json()
+        self.assertEqual(len(attention["records"]), 2)
+        self.assertTrue(
+            all(r["source_removed"] and "text" not in r for r in attention["records"])
+        )
+        self.assertNotIn(
+            "records",
+            self.api("GET", "attention?version=" + attention["version"]).json(),
+        )
+        original = self.s.inspect_details(first)
+        self.assertEqual(original["source_review"]["drafts"][0]["id"], drafts[0])
+        snapshot = self.s.source_snapshot(first)
+        decision = dict(
+            memory=first,
+            action="keep",
+            reason="The policy still applies.",
+            verification="Check rounding.",
+            lines=[new],
+            revision=None,
+        )
+        self.assertTrue(self.s.propose_sources(self.s.head(), snapshot, decision))
+        self.assertFalse(self.s.propose_sources(self.s.head(), snapshot, decision))
+        self.assertTrue(self.s.inspect_details(first)["source_removed"])
+        route = "source-reviews/"
+        mixed = self.api("POST", route + "preview", request).json()
+        self.assertEqual(mixed["saved"], [first])
+        self.assertNotIn(original["text"], mixed["prompt"])
+        single = {**request, "memories": [first]}
+        preview = self.api("POST", route + "preview", single).json()
+        self.assertEqual(preview["prompt"], "")
+        fresh = self.api("POST", route + "preview", {**single, "fresh": True}).json()
+        self.assertEqual(fresh["saved"], [])
+        token = {"token": preview["token"]}
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent",
+            return_value=json.dumps(
+                {"decisions": [self.decision(second, "keep", lines=[new])]}
+            ),
+        ) as judge:
+            result = self.api("POST", route + "assess", token).json()
+            self.assertEqual(result["decisions"], [decision])
+            judge.assert_not_called()
+            combined = self.api(
+                "POST", route + "assess", {"token": mixed["token"]}
+            ).json()
+            self.assertEqual([item["memory"] for item in combined["decisions"]], ids)
+            judge.assert_called_once()
+        body = {**token, "memories": [first], "confirm_resolution": True}
+        self.assertEqual(self.api("POST", route + "apply", body).status, 200)
+        self.assertFalse(self.s.inspect_details(first)["source_removed"])
+        self.assertEqual(self.s.inspect(first)["proof"], original["proof"])
+        self.assertEqual(self.s.inspect(drafts[0])["status"], "forgotten")
+        self.assertEqual(self.s.inspect(drafts[1])["status"], "candidate")
+
+    def test_saved_proposal_expires_when_check_changes(self) -> None:
+        ids, request, new = self.changed_group(1)
+        memory = ids[0]
+        self.s.propose_sources(
+            self.s.head(),
+            self.s.source_snapshot(memory),
+            self.decision(memory, "keep", lines=[new]),
+        )
+        self.s.save_check(memory, ["pytest"])
+        preview = self.api("POST", "source-reviews/preview", request).json()
+        self.assertEqual(preview["saved"], [])
+        self.assertFalse(self.s.inspect_details(memory)["source_review"]["pending"])
+
     def test_linked_draft_and_original_share_one_decision(self) -> None:
         candidates = []
         ids, request, new = self.changed_group(2, candidates)

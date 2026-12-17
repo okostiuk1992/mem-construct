@@ -405,23 +405,26 @@ test('A commit review applies only the decisions the user selected', async t => 
   ]);
 });
 
-test('A linked draft opens a single review and the approved revision link closes it', async t => {
+test('Approve opens a single review for a linked draft and the approved revision link closes it', async t => {
   const page = await appPage(t);
   await page.evaluate(async () => {
     state.digest = 'example';
     const commit = 'a'.repeat(40);
     const line = { path: 'rules.md', line: 'Round down.', state: 'removed', commit };
-    const draft = { id: 87, status: 'candidate', text: 'Previous draft.', revision_of: 79,
+    state.catalog = { domains: [] };
+    const draft = { id: 87, status: 'candidate', kind: 'rule', scopes: '[]', approval_needs_proof: true, text: 'Previous draft.', revision_of: 79,
+      proposed_review: { accept: true, record_version: 'v1', evidence: 'Reviewed.' },
       source_lines: [line], source_removed: true };
     const original = { id: 79, drafts: [draft], text: 'Round down.', source_lines: [line] };
     window.requests = [];
     render = () => {};
-    confirmRequest = async () => true;
+    confirmRequest = async () => requests.length > 1;
     projectApi = async (path, options) => {
       if (path.endsWith('source-changes')) {
         return { lines: [line], changes: [{ ...line, diff: [], suggestions: [] }] };
       }
-      requests.push(options.body);
+      if (path === 'records/79') { return { ...original, scopes: '[]' }; }
+      requests.push([path, options.body]);
       if (path.endsWith('preview')) { return { records: [original], token: 'token', agent: 'Codex' }; }
       if (path.endsWith('assess')) {
         return { decisions: [{ action: 'revise', memory: 79, reason: 'New policy.', verification: 'Check the policy.',
@@ -429,17 +432,120 @@ test('A linked draft opens a single review and the approved revision link closes
       }
       return { 79: 88 };
     };
-    const panel = sourceLines(draft, () => {}, () => {});
-    document.body.append(panel.node);
-    await panel.start();
+    document.body.append(candidateCard(draft, () => {}, () => {}));
   });
+  assert.doesNotMatch(await page.locator('body').innerText(), /makes the memory active/);
   await page.getByText('Review with #79').click();
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await page.getByLabel('Apply to memory #79').check();
   await page.getByText('Apply selected (1)').click();
   await page.getByText('Memory #88').click();
   assert.equal(await page.locator('dialog[open]').count(), 0);
   assert.deepEqual(await page.evaluate(() => requests), [
-    { commit: 'a'.repeat(40), memories: [79] }, { token: 'token' },
-    { token: 'token', memories: [79], confirm_resolution: true },
+    ['source-reviews/preview', { commit: 'a'.repeat(40), memories: [79] }],
+    ['source-reviews/preview', { commit: 'a'.repeat(40), memories: [79] }],
+    ['source-reviews/assess', { token: 'token' }],
+    ['source-reviews/apply', { token: 'token', memories: [79], confirm_resolution: true }],
   ]);
+});
+
+test('Needs attention counts each current case once and filters overlapping reasons', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.preferences = {};
+    state.digest = 'example';
+    const project = { digest: state.digest, records: { active: 3, contradicted: 1, candidate: 1, forgotten: 1 } };
+    state.projects = [project];
+    const records = [
+      { status: 'active', source_removed: true, check_failed: true, proposal_ready: true },
+      { status: 'active', scopes_catalog_changed: true },
+      { status: 'active', deliveries: 0 },
+      { status: 'contradicted' },
+      { status: 'candidate', source_removed: true },
+      { status: 'forgotten', check_failed: true },
+    ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', ...item }));
+    projectApi = async path => path.startsWith('attention') ? { records, version: 'one' } : path === 'preferences' ? {} : records;
+    document.body.append(h('a', { 'data-count': 'attention' }), await recordsView());
+    await refreshAttention(project);
+    window.resolveAttention = async () => {
+      records.splice(0, records.length);
+      await refreshAttention(project, true);
+    };
+  });
+  const badge = page.locator('[data-count=attention]');
+  assert.equal(await badge.textContent(), '3');
+  assert.equal(await page.getByRole('link', { name: '3 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
+  await page.getByRole('button', { name: 'Needs attention (3)' }).click();
+  const rows = page.locator('.memory-table tr.selectable');
+  assert.equal(await rows.count(), 3);
+  for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    for (const label of ['Check failed', 'Contradicted', 'Domain issues', 'Source changed']) {
+      await page.getByRole('button', { name: label + ' (1)' }).click();
+      assert.equal(await rows.count(), 1);
+    }
+    assert.ok(await rows.getByText('Recommendation ready').isVisible());
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await page.evaluate(async () => document.querySelector('.memories').replaceWith(await recordsView()));
+  assert.equal(await rows.count(), 1);
+  assert.ok(await rows.getByText('Recommendation ready').isVisible());
+  await page.evaluate(() => resolveAttention());
+  assert.equal(await badge.textContent(), '');
+});
+
+test('A saved recommendation cannot start a second review during approval', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    const records = [{ id: 1, text: 'Keep this rule.', source_lines: [] }];
+    confirmRequest = () => { throw new Error('Unexpected request'); };
+    projectApi = async path => {
+      if (path.endsWith('preview')) { return { records, saved: [1], token: 'token' }; }
+      if (path.endsWith('assess')) {
+        return { decisions: [{ action: 'keep', memory: 1, lines: [{ path: 'rules.md', line: 'Keep this rule.' }] }] };
+      }
+      return new Promise((resolve, reject) => { window.finishApproval = resolve; window.failApproval = reject; });
+    };
+    await reviewCommit(state.digest, 'abc123', records);
+  });
+  await page.getByLabel('Apply to memory #1').check();
+  await page.getByText('Apply selected (1)').click();
+  assert.ok(await page.getByText('Request a fresh review').isDisabled());
+  await page.evaluate(() => failApproval(new Error('Retry approval.')));
+  await page.getByText('Retry approval.', { exact: true }).waitFor();
+  assert.ok(await page.getByText('Request a fresh review').isEnabled());
+  await page.getByText('Apply selected (1)').click();
+  await page.evaluate(() => finishApproval({ 1: 1 }));
+  await page.getByText('Applied 1 decision.').waitFor();
+});
+
+test('Attention polling backs off after errors and repaints only for later evidence changes', async t => {
+  const page = await appPage(t);
+  const result = await page.evaluate(async () => {
+    state.digest = 'example';
+    state.view = 'records';
+    const project = { digest: state.digest, records: { active: 1 } };
+    state.projects = [project];
+    const signature = () => liveSignature([project]);
+    const initial = signature();
+    let calls = 0;
+    let errors = 0;
+    say = () => { errors++; };
+    projectApi = async () => {
+      calls++;
+      if (calls < 3) { throw new Error('Temporary error.'); }
+      return { records: [], version: 'v' + calls };
+    };
+    await refreshAttention(project);
+    await refreshAttention(project);
+    const immediate = calls;
+    await refreshAttention(project, true);
+    await refreshAttention(project, true);
+    const loaded = signature();
+    await refreshAttention(project, true);
+    return { immediate, errors, initialPaint: initial === loaded, changed: loaded !== signature() };
+  });
+  assert.deepEqual(result, { immediate: 1, errors: 1, initialPaint: true, changed: true });
 });

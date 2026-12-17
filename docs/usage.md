@@ -152,7 +152,10 @@ Select **Approve** to make the memory active. MemConstruct saves the submitted e
 To save your own proof, or to check the claim, expand **Not sure? Check the claim first**.
 The section contains **Check with agent**, **Get a second opinion**, the source lines, and the proof field.
 If a commit removed a source line, the card shows [**Review source change**](#detect-changed-sources) beside the Git diff instead of **Get a second opinion**.
-**Approve** needs your own proof when the card shows one of these warnings:
+For a revision candidate with removed source lines, **Approve** and `Alt+A` open the [combined review](#review-changes-by-commit).
+If MemConstruct has a saved recommendation, review it. Otherwise, preview the request before sending it.
+Select **Apply selected** to approve your decision.
+Other candidates require your own proof in the following cases.
 
 - A commit removed a source line of the claim.
 - The claim can conflict with an active memory.
@@ -536,14 +539,25 @@ The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.
 It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
 
+The **Memories** badge counts each active memory with a changed source, failed check, or domain issue once.
+It also counts contradicted memories. Open **Needs attention** to filter by reason.
+A memory can have several reasons. **To review** lists candidates separately.
+
+When an agent needs a memory with changed sources, the recall instructions ask it to check the current implementation and tests.
+The agent can use `inspect` and `propose_sources` to save a recommendation for your approval.
+A pending recommendation does not change recall, proof, or source lines.
+The first proposal stays available for the same commit, memory, checks, and linked drafts.
+Select **Review recommendation** to compare the changes. Select **Request a fresh review** to get another assessment.
+For a group, the judge receives only the cases without saved recommendations unless you request a fresh review.
+
 Select **Review source change** to preview a request to the configured judge, Codex or Claude.
 Review the diff, suggestions, and repository evidence before you select **Send request**.
 The judge assesses the claim, example, and proof. The assessment stays in the dialog.
 The judge cannot change the source lines or run tests.
 
-For a linked revision, select **Review with** beside the original memory ID.
+For a linked revision with removed source lines, select **Approve** or **Review with** beside the original memory ID.
 MemConstruct includes pending revisions that share the original version and its saved source lines.
-The judge returns one recommendation for the original and its listed drafts.
+The review shows one recommendation for the original and its listed drafts.
 Approval closes the listed drafts and applies the recommendation together. You can inspect the closed drafts in History.
 Use **Inspect evidence only** for a separate opinion. Select **Use in editor** to replace a line manually.
 Team exports do not include source lines. A memory without source lines gets no flag.
@@ -701,7 +715,9 @@ This range can include changes from other work in the same branch.
 Select **Proposed memories** to open the first pending memory. Select another memory in the list to review it.
 The page shows similar active memories. Similar wording does not prove a duplicate.
 Use **Compare memories** to inspect the conditions and exceptions. Read **Evidence** on the card.
-Select **Approve** to save the submitted evidence as the proof, or enter your own proof first. Select **Later** to keep the candidate in the queue and show the next one.
+For a revision with removed source lines, **Approve** opens the [combined review](#review-changes-by-commit).
+For other candidates, select **Approve** to save the submitted evidence or enter your own proof first.
+Select **Later** to keep the candidate in the queue and show the next one.
 Select **Check with agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
 The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to select **Later**, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.

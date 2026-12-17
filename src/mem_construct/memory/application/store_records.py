@@ -5,7 +5,7 @@ import json
 import time
 import sqlite3
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
@@ -238,12 +238,30 @@ class RecordStore(SourceLineStore):
         source = self.db.execute(
             "SELECT source,part FROM record_sources WHERE memory=?", (memory,)
         ).fetchone()
+        record["saved_check"] = json.loads(check["command"]) if check else None
+        record["saved_check_revision"] = check["revision"] if check else None
         lines = self.source_lines(memory)
         _with_source_lines(record, lines)
+        if record["status"] == "active" and record["source_removed"]:
+            head = self.head()
+            snapshot = self.source_snapshot(memory)
+            claim = self.source_claims([snapshot])[0]
+            self.require_source_snapshots([snapshot])
+            evidence = ("source_lines", "saved_check", "saved_check_revision")
+            if (
+                head != self.head()
+                or snapshot.version != record["record_version"]
+                or any(claim[field] != record[field] for field in evidence)
+            ):
+                raise RecordChangedError("Inspect the changed memory again.")
+            record["source_review"] = {
+                "fingerprint": self.source_fingerprint(head, snapshot),
+                "head": head,
+                "pending": self.source_proposal(head, snapshot) is not None,
+                "drafts": claim["drafts"],
+            }
         return {
             **record,
-            "saved_check": json.loads(check["command"]) if check else None,
-            "saved_check_revision": check["revision"] if check else None,
             "source": dict(source) if source else None,
             "related": self.related_memories(memory, record["text"]),
             "review_history": self.record_review_history(memory),
@@ -370,6 +388,37 @@ class RecordStore(SourceLineStore):
             tuple(drafts),
         )
 
+    def source_fingerprint(self, head: str, snapshot: SourceSnapshot) -> str:
+        data = json.dumps([self.folder.name, head, asdict(snapshot)], sort_keys=True)
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    def source_proposal(
+        self, head: str, snapshot: SourceSnapshot
+    ) -> SourceDecision | None:
+        row = self.db.execute(
+            "SELECT decision FROM source_proposals WHERE memory=? AND fingerprint=?",
+            (snapshot.memory, self.source_fingerprint(head, snapshot)),
+        ).fetchone()
+        return cast(SourceDecision, json.loads(row[0])) if row else None
+
+    def propose_sources(
+        self, head: str, snapshot: SourceSnapshot, decision: SourceDecision
+    ) -> bool:
+        """Keep the first recommendation for this version until the user decides."""
+        with self.db:
+            self._begin_at_head(head)
+            self.require_source_snapshots([snapshot])
+            inserted = self.db.execute(
+                """INSERT INTO source_proposals(memory,fingerprint,decision) VALUES(?,?,?)
+                ON CONFLICT(memory,fingerprint) DO NOTHING""",
+                (
+                    snapshot.memory,
+                    self.source_fingerprint(head, snapshot),
+                    json.dumps(decision),
+                ),
+            )
+        return inserted.rowcount == 1
+
     def require_source_snapshots(self, snapshots: list[SourceSnapshot]) -> None:
         for snapshot in snapshots:
             if self.source_snapshot(snapshot.memory) != snapshot:
@@ -491,6 +540,9 @@ class RecordStore(SourceLineStore):
                 )
                 if memory in indexes:
                     self._put_vector(target, *indexes[memory])
+                self.db.execute(
+                    "DELETE FROM source_proposals WHERE memory=?", (memory,)
+                )
                 result[str(memory)] = target
         return result
 
@@ -749,6 +801,9 @@ class RecordStore(SourceLineStore):
         """
         records = []
         current_head = self.head()
+        proposals = {
+            row[0] for row in self.db.execute("SELECT memory FROM source_proposals")
+        }
         current = self.current_catalog_version()
         source_lines = self.all_source_lines()
         for row in self.db.execute(
@@ -803,6 +858,17 @@ class RecordStore(SourceLineStore):
             )
             record["record_version"] = _record_version(record)
             _with_source_lines(record, source_lines.get(record["id"], []))
+            if (
+                record["id"] in proposals
+                and record["source_removed"]
+                and record["status"] == "active"
+            ):
+                record["proposal_ready"] = (
+                    self.source_proposal(
+                        current_head, self.source_snapshot(record["id"])
+                    )
+                    is not None
+                )
             if record["status"] == "candidate":
                 record = self._include_candidate_review(record, current_head)
             else:
@@ -1578,6 +1644,8 @@ class RecordStore(SourceLineStore):
         example: str | None = None,
         expect: str | None = None,
         expected_version: str | None = None,
+        *,
+        review_revision_sources: bool = False,
     ) -> dict[str, Any]:
         """Change a record. With expect, refuse when another process changed its status."""
         if expected_version is not None and (
@@ -1585,9 +1653,29 @@ class RecordStore(SourceLineStore):
         ):
             raise ValueError("Supply the assessed record version.")
         indexed = None
+        reviewed_head = None
+        lines = None
         if operation in ("verify", "restore"):
             # Embed outside the write transaction. The record can only become active here.
             before = self.inspect(memory)
+            if (
+                review_revision_sources
+                and operation == "verify"
+                and before["status"] == "candidate"
+                and before["revision_of"] is not None
+            ):
+                lines = self._saved_lines(memory)
+                if lines:
+                    reviewed_head = self.head()
+                    if any(
+                        state in ("removed", "unknown")
+                        for state, _ in source_line_states(
+                            self.root, reviewed_head, lines
+                        )
+                    ):
+                        raise RecordChangedError(
+                            "The revision needs a source review. Reload the candidate and inspect the source lines."
+                        )
             if example is not None and example.strip():
                 before = {**before, "example": example.strip()}
             text = vector_text(before)
@@ -1595,7 +1683,12 @@ class RecordStore(SourceLineStore):
             indexed = (text, vectors[0]) if vectors else None
 
         with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
+            if reviewed_head is None:
+                self.db.execute("BEGIN IMMEDIATE")
+            else:
+                self._begin_at_head(reviewed_head)
+            if lines is not None and lines != self._saved_lines(memory):
+                raise RecordChangedError(LINES_CHANGED)
             result = self._edit_record(
                 memory,
                 operation,

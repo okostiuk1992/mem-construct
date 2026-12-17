@@ -146,6 +146,9 @@ CREATE INDEX IF NOT EXISTS change_reviews_source ON change_reviews(source_task);
 CREATE TABLE IF NOT EXISTS task_heads(task TEXT PRIMARY KEY REFERENCES tasks(id), head TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS lookup_coverage(task TEXT REFERENCES tasks(id), event TEXT NOT NULL,
  in_scope_records INTEGER NOT NULL CHECK(in_scope_records>=0), PRIMARY KEY(task,event));
+CREATE TABLE IF NOT EXISTS source_proposals(
+ memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ fingerprint TEXT NOT NULL, decision TEXT NOT NULL, PRIMARY KEY(memory,fingerprint));
 CREATE TABLE IF NOT EXISTS record_sources(memory INTEGER PRIMARY KEY REFERENCES memories(id),
  source TEXT NOT NULL, part INTEGER NOT NULL CHECK(part>=0));
 CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);

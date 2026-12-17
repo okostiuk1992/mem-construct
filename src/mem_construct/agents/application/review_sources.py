@@ -2,7 +2,7 @@
 
 import json
 from typing import Any
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
 from mem_construct.agents.infrastructure.repository_evidence import (
@@ -13,7 +13,10 @@ from mem_construct.agents.infrastructure.source_changes import (
     SourceChange,
     source_change,
 )
-from mem_construct.agents.infrastructure.source_assessment import assess_sources
+from mem_construct.agents.infrastructure.source_assessment import (
+    assess_sources,
+    parse_source_decision,
+)
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_records import SourceSnapshot
 from mem_construct.memory.application.store_source_lines import SourceLineStatus
@@ -67,6 +70,7 @@ class SourceBatch:
     snapshots: list[SourceSnapshot]
     records: list[dict[str, Any]]
     prompt: str
+    saved: dict[int, SourceDecision] = field(default_factory=dict)
 
     def validate(self, store: Store) -> None:
         if self.head != store.head():
@@ -74,7 +78,8 @@ class SourceBatch:
         store.require_source_snapshots(self.snapshots)
 
     def assess(self, judge: JudgeAgent) -> list[SourceDecision]:
-        return assess_sources(judge, self.prompt, [s.memory for s in self.snapshots])
+        ids = [s.memory for s in self.snapshots if s.memory not in self.saved]
+        return assess_sources(judge, self.prompt, ids) if ids else []
 
     def recommendations(
         self, store: Store, decisions: list[SourceDecision]
@@ -117,13 +122,48 @@ class SourceBatch:
                 )
                 continue
             item["lines"].extend(retained)
-        return decisions
+        return [*self.saved.values(), *decisions]
 
 
-def prepare_source_batch(store: Store, commit: str, memories: list[int]) -> SourceBatch:
+def propose_source_review(
+    store: Store, memory: int, fingerprint: str, fields: dict[str, Any]
+) -> str:
+    head = store.head()
+    snapshot = store.source_snapshot(memory)
+    if store.source_fingerprint(head, snapshot) != fingerprint:
+        raise RecordChangedError("Inspect the changed memory again.")
+    records = store.source_claims([snapshot])
+    if not any(line["state"] == "removed" for line in records[0]["source_lines"]):
+        raise ValueError("Select a memory with a removed source line.")
+    if store.source_proposal(head, snapshot):
+        return "pending"
+    decision = parse_source_decision({**fields, "memory": memory})
+    batch = SourceBatch(head, [snapshot], records, "")
+    recommendation = batch.recommendations(store, [decision])[0]
+    if recommendation["action"] not in ("keep", "revise"):
+        raise ValueError(
+            "Supply current evidence for a supported claim. " + recommendation["reason"]
+        )
+    if store.propose_sources(head, snapshot, recommendation):
+        return "proposed"
+    return "pending"
+
+
+def prepare_source_batch(
+    store: Store, commit: str, memories: list[int], *, fresh: bool = False
+) -> SourceBatch:
     head = store.head()
     snapshots = [store.source_snapshot(memory) for memory in memories]
     records = store.source_claims(snapshots)
+    saved = (
+        {}
+        if fresh
+        else {
+            snapshot.memory: proposal
+            for snapshot in snapshots
+            if (proposal := store.source_proposal(head, snapshot))
+        }
+    )
     changes: dict[tuple[str, str, str], SourceChange] = {}
     claims = []
     for record in records:
@@ -132,6 +172,8 @@ def prepare_source_batch(store: Store, commit: str, memories: list[int]) -> Sour
             raise RecordChangedError(
                 "The commit group changed. Reload the Health center."
             )
+        if record["id"] in saved:
+            continue
         visible = [item for item in sources if not PRIVATE_PATH.search(item["path"])]
         for item in visible:
             if item["commit"]:
@@ -147,6 +189,10 @@ def prepare_source_batch(store: Store, commit: str, memories: list[int]) -> Sour
             }
         )
 
+    if not claims:
+        batch = SourceBatch(head, snapshots, records, "", saved)
+        batch.validate(store)
+        return batch
     evidence = repository_evidence(
         store.root,
         head,
@@ -168,6 +214,6 @@ def prepare_source_batch(store: Store, commit: str, memories: list[int]) -> Sour
         raise ValueError(
             "The evidence exceeds the review limit. Select fewer memories."
         )
-    batch = SourceBatch(head, snapshots, records, prompt)
+    batch = SourceBatch(head, snapshots, records, prompt, saved)
     batch.validate(store)
     return batch

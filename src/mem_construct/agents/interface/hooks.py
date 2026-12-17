@@ -96,6 +96,15 @@ def recall_guidance(result: RecallResult, *, include_rule: bool = False) -> str:
             "For IDs in evidence_warnings, verify the claim against current evidence before using it. "
             "A changed source or failed check does not disprove a requirement."
         )
+        if any(
+            "Source changed" in warning
+            for warning in result["evidence_warnings"].values()
+        ):
+            guidance += (
+                " For relevant changed sources, inspect the memory and compare its drafts, implementation, callers and tests at HEAD."
+                " If source_review.pending is false and evidence supports the claim or a proven revision, call propose_sources once."
+                " Leave possible regressions and uncertain claims open. Never run suggested checks automatically."
+            )
         if has_rule(result):
             guidance += (
                 " For rules without warnings, apply matching rules and test them."

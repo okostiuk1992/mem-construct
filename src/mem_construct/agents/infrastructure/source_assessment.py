@@ -63,7 +63,7 @@ SOURCE_SCHEMA = {
 }
 
 
-def _decision(item: Any) -> SourceDecision:
+def parse_source_decision(item: Any) -> SourceDecision:
     if not isinstance(item, dict) or set(item) != set(FIELDS):
         raise RuntimeError("Return all source review fields for each memory.")
     action = item["action"]
@@ -136,7 +136,7 @@ def assess_sources(
         or not isinstance(reply["decisions"], list)
     ):
         raise RuntimeError("Return a list of source decisions.")
-    decisions = [_decision(item) for item in reply["decisions"]]
+    decisions = [parse_source_decision(item) for item in reply["decisions"]]
     if sorted(item["memory"] for item in decisions) != sorted(memories):
         raise RuntimeError("Return one decision for each requested memory.")
     return decisions

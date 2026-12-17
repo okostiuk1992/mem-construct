@@ -334,6 +334,26 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store_lock:
                 project = reconnect_project(self.server.state, digest, root)
             return self.send_json(HTTPStatus.OK, project)
+        if parts == ["attention"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                version = f"{store.head()}-{store.current_catalog_version()}"
+                summary: dict[str, object] = {"version": version}
+                if query.get("version") != version:
+                    summary["records"] = [
+                        {
+                            "status": r["status"],
+                            "source_removed": r["source_removed"],
+                            "check_failed": r["check_failed"],
+                            "missing_domains": r["missing_domains"],
+                            "scopes_catalog_changed": r["scopes_catalog_changed"],
+                            "domain_review": {
+                                "status": (r["domain_review"] or {}).get("status")
+                            },
+                        }
+                        for r in store.records()
+                        if r["status"] in ("active", "contradicted")
+                    ]
+            return self.send_json(HTTPStatus.OK, summary)
         if parts == ["health"] and get:
             return self.send_json(
                 HTTPStatus.OK,
@@ -1320,7 +1340,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Select the commit that removed the source lines.")
             memories = source_ids(body)
             with self.server.open_store(digest, vectors=False) as store:
-                batch = prepare_source_batch(store, commit, memories)
+                batch = prepare_source_batch(
+                    store, commit, memories, fresh=body.get("fresh") is True
+                )
                 judge = judge_agent_setting()
             token = self.server.keep_source_batch(
                 PendingSourceBatch(
@@ -1339,6 +1361,7 @@ class Handler(BaseHTTPRequestHandler):
                 "prompt": batch.prompt,
                 "head": batch.head,
                 "records": batch.records,
+                "saved": list(batch.saved),
             }
 
         with self.server.claim_source_batch(body.get("token"), digest) as pending:
@@ -1347,7 +1370,7 @@ class Handler(BaseHTTPRequestHandler):
                 if pending["decisions"] is None:
                     with self.server.open_store(digest, vectors=False) as store:
                         batch.validate(store)
-                        if judge_agent_setting() != pending["judge"]:
+                        if batch.prompt and judge_agent_setting() != pending["judge"]:
                             raise RecordChangedError(
                                 "The judge changed. Prepare another review."
                             )
@@ -1705,6 +1728,7 @@ class Handler(BaseHTTPRequestHandler):
                 example,
                 expect,
                 expected_version=expected_version,
+                review_revision_sources=True,
             )
             return find_record(store, memory)
 

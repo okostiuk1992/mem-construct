@@ -957,3 +957,55 @@ test('Attention polling backs off after errors and repaints only for later evide
   });
   assert.deepEqual(result, { immediate: 1, errors: 1, initialPaint: true, changed: true });
 });
+
+test('An investigation can wait, resume or use a clarification without approving the memory', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    window.calls = [];
+    window.allow = false;
+    window.confirmations = 0;
+    render = () => {};
+    confirmRequest = async () => { confirmations++; return window.allow; };
+    const records = [{ id: 87, text: 'Keep this rule.', source_lines: [] }];
+    projectApi = async (path, options) => {
+      calls.push([path, options.body]);
+      if (path.endsWith('preview')) {
+        return { records, saved: options.body.resume ? [] : [87], token: 'token', agent: 'Codex' };
+      }
+      return { decisions: [{ action: 'investigate', memory: 87, reason: 'Unclear.', verification: 'Check the boundary.', lines: [] }] };
+    };
+    window.reopen = () => reviewCommit(state.digest, 'abc123', records);
+    await reopen();
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  assert.equal(await button('Apply selected (0)').count(), 0);
+  await button('Keep for later').click();
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await page.evaluate(() => reopen());
+  await button('Investigate in Codex').click();
+  assert.equal(await page.evaluate(() => calls.at(-1)[1].resume), 'token');
+  await button('Clarify requirement').click();
+  const field = page.getByLabel('What should happen?');
+  await field.fill('Only use the selected office.');
+  for (const [width, height] of [[320,740],[640,320],[768,1024],[1280,800]]) {
+    await page.setViewportSize({ width, height });
+    assert.ok(await page.locator('dialog[open]').evaluate(el => el.scrollWidth <= el.clientWidth));
+  }
+  await button('Preview updated request').click();
+  assert.equal(await field.inputValue(), 'Only use the selected office.');
+  assert.equal(await page.evaluate(() => calls.at(-1)[1].clarification), 'Only use the selected office.');
+  await page.evaluate(() => { window.allow = true; });
+  await button('Preview updated request').click();
+  await button('Keep for later').waitFor();
+  assert.equal(await page.locator('dialog[open]').count(), 1);
+  assert.equal(await page.evaluate(() => calls.filter(([path]) => path.endsWith('apply')).length), 0);
+  await page.evaluate(() => {
+    const original = projectApi;
+    projectApi = (...args) => new Promise(resolve => { window.release = () => resolve(original(...args)); });
+  });
+  await button('Investigate in Codex').click();
+  await button('Close').click();
+  await page.evaluate(() => release());
+  assert.equal(await page.evaluate(() => confirmations), 3);
+});

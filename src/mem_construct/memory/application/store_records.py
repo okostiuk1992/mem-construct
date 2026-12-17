@@ -254,11 +254,16 @@ class RecordStore(SourceLineStore):
                 or any(claim[field] != record[field] for field in evidence)
             ):
                 raise RecordChangedError("Inspect the changed memory again.")
+            proposal = self.source_proposal(head, snapshot)
+            investigation = (
+                proposal if proposal and proposal["action"] == "investigate" else None
+            )
             record["source_review"] = {
-                "fingerprint": self.source_fingerprint(head, snapshot),
+                "fingerprint": self.source_fingerprint(head, snapshot, investigation),
                 "head": head,
-                "pending": self.source_proposal(head, snapshot) is not None,
+                "pending": proposal is not None and investigation is None,
                 "drafts": claim["drafts"],
+                **({"investigation": investigation} if investigation else {}),
             }
         return {
             **record,
@@ -388,8 +393,15 @@ class RecordStore(SourceLineStore):
             tuple(drafts),
         )
 
-    def source_fingerprint(self, head: str, snapshot: SourceSnapshot) -> str:
+    def source_fingerprint(
+        self,
+        head: str,
+        snapshot: SourceSnapshot,
+        investigation: SourceDecision | None = None,
+    ) -> str:
         data = json.dumps([self.folder.name, head, asdict(snapshot)], sort_keys=True)
+        if investigation:
+            data += json.dumps(investigation, sort_keys=True)
         return hashlib.sha256(data.encode()).hexdigest()
 
     def source_proposal(
@@ -418,6 +430,35 @@ class RecordStore(SourceLineStore):
                 ),
             )
         return inserted.rowcount == 1
+
+    def save_investigations(
+        self,
+        head: str,
+        snapshots: list[SourceSnapshot],
+        previous: dict[int, SourceDecision],
+        updates: dict[int, SourceDecision],
+    ) -> None:
+        """Save unresolved findings and follow-up results without changing recall."""
+        with self.db:
+            self._begin_at_head(head)
+            self.require_source_snapshots(snapshots)
+            for snapshot in snapshots:
+                memory = snapshot.memory
+                if memory not in updates:
+                    continue
+                if self.source_proposal(head, snapshot) != previous.get(memory):
+                    raise RecordChangedError(
+                        "The investigation changed. Reopen the review."
+                    )
+                self.db.execute(
+                    """INSERT INTO source_proposals(memory,fingerprint,decision) VALUES(?,?,?)
+                    ON CONFLICT(memory,fingerprint) DO UPDATE SET decision=excluded.decision""",
+                    (
+                        memory,
+                        self.source_fingerprint(head, snapshot),
+                        json.dumps(updates[memory]),
+                    ),
+                )
 
     def require_source_snapshots(self, snapshots: list[SourceSnapshot]) -> None:
         for snapshot in snapshots:
@@ -475,6 +516,7 @@ class RecordStore(SourceLineStore):
         head: str,
         snapshots: list[SourceSnapshot],
         decisions: list[SourceDecision],
+        expected_proposals: dict[int, SourceDecision] | None = None,
     ) -> dict[str, int]:
         """Apply the decisions that the user approved in one transaction."""
         selected = [item["memory"] for item in decisions]
@@ -519,6 +561,12 @@ class RecordStore(SourceLineStore):
             self.require_source_snapshots(snapshots)
             for snapshot, item in zip(snapshots, decisions, strict=True):
                 memory = item["memory"]
+                if expected_proposals is not None and self.source_proposal(
+                    head, snapshot
+                ) != expected_proposals.get(memory):
+                    raise RecordChangedError(
+                        "The investigation changed. Reopen the review."
+                    )
                 record = self.inspect(memory)
                 if record["status"] != "active":
                     raise RecordChangedError(
@@ -865,11 +913,14 @@ class RecordStore(SourceLineStore):
                 and record["source_removed"]
                 and record["status"] == "active"
             ):
-                record["proposal_ready"] = (
-                    self.source_proposal(
-                        current_head, self.source_snapshot(record["id"])
-                    )
-                    is not None
+                proposal = self.source_proposal(
+                    current_head, self.source_snapshot(record["id"])
+                )
+                record["investigation_open"] = bool(
+                    proposal and proposal["action"] == "investigate"
+                )
+                record["proposal_ready"] = bool(
+                    proposal and not record["investigation_open"]
                 )
             if record["status"] == "candidate":
                 record = self._include_candidate_review(record, current_head)

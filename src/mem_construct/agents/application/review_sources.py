@@ -92,11 +92,34 @@ class SourceBatch:
     prompt: str
     repository: RepositoryAccess
     saved: dict[int, SourceDecision] = field(default_factory=dict)
+    previous: dict[int, SourceDecision] = field(default_factory=dict)
+    clarification: str | None = None
+
+    def save_findings(self, store: Store, results: list[SourceDecision]) -> None:
+        updates = {}
+        for item in results:
+            memory = item["memory"]
+            if memory in self.saved:
+                continue
+            if item["action"] == "investigate" or memory in self.previous:
+                if self.clarification:
+                    item["clarification"] = self.clarification
+                updates[memory] = item
+        if updates:
+            store.save_investigations(self.head, self.snapshots, self.previous, updates)
+            self.previous.update(updates)
 
     def validate(self, store: Store) -> None:
         if self.head != store.head():
             raise RecordChangedError("The repository changed. Prepare another review.")
         store.require_source_snapshots(self.snapshots)
+        for snapshot in self.snapshots:
+            if store.source_proposal(self.head, snapshot) != self.previous.get(
+                snapshot.memory
+            ):
+                raise RecordChangedError(
+                    "The investigation changed. Reopen the review."
+                )
 
     def assess(self, judge: JudgeAgent) -> list[SourceDecision]:
         ids = [s.memory for s in self.snapshots if s.memory not in self.saved]
@@ -151,12 +174,18 @@ def propose_source_review(
 ) -> str:
     head = store.head()
     snapshot = store.source_snapshot(memory)
-    if store.source_fingerprint(head, snapshot) != fingerprint:
+    previous = store.source_proposal(head, snapshot)
+    if previous and previous.get("accepted_fingerprint") == fingerprint:
+        return "pending"
+    investigation = (
+        previous if previous and previous["action"] == "investigate" else None
+    )
+    if store.source_fingerprint(head, snapshot, investigation) != fingerprint:
         raise RecordChangedError("Inspect the changed memory again.")
     records = store.source_claims([snapshot])
     if not any(line["state"] == "removed" for line in records[0]["source_lines"]):
         raise ValueError("Select a memory with a removed source line.")
-    if store.source_proposal(head, snapshot):
+    if previous and not investigation:
         return "pending"
     decision = parse_source_decision({**fields, "memory": memory})
     batch = SourceBatch(
@@ -167,27 +196,42 @@ def propose_source_review(
         raise ValueError(
             "Supply current evidence for a supported claim. " + recommendation["reason"]
         )
+    if investigation:
+        recommendation["accepted_fingerprint"] = fingerprint
+        if note := investigation.get("clarification"):
+            recommendation["clarification"] = note
+        store.save_investigations(
+            head, [snapshot], {memory: investigation}, {memory: recommendation}
+        )
+        return "proposed"
     if store.propose_sources(head, snapshot, recommendation):
         return "proposed"
     return "pending"
 
 
 def prepare_source_batch(
-    store: Store, commit: str, memories: list[int], *, fresh: bool = False
+    store: Store,
+    commit: str,
+    memories: list[int],
+    *,
+    fresh: bool = False,
+    resume: SourceDecision | None = None,
+    clarification: str | None = None,
 ) -> SourceBatch:
     head = store.head()
     repository = RepositoryAccess(store.root, head)
     snapshots = [store.source_snapshot(memory) for memory in memories]
     records = store.source_claims(snapshots)
-    saved = (
-        {}
-        if fresh
-        else {
-            snapshot.memory: proposal
-            for snapshot in snapshots
-            if (proposal := store.source_proposal(head, snapshot))
-        }
-    )
+    previous = {
+        snapshot.memory: proposal
+        for snapshot in snapshots
+        if (proposal := store.source_proposal(head, snapshot))
+    }
+    if resume:
+        if previous.get(resume["memory"]) != resume:
+            raise RecordChangedError("The investigation changed. Reopen the review.")
+        clarification = clarification or resume.get("clarification")
+    saved = {} if fresh or resume else previous.copy()
     changes: dict[tuple[str, str, str], SourceChange] = {}
     claims = []
     for record in records:
@@ -214,7 +258,7 @@ def prepare_source_batch(
         )
 
     if not claims:
-        batch = SourceBatch(head, snapshots, records, "", repository, saved)
+        batch = SourceBatch(head, snapshots, records, "", repository, saved, previous)
         batch.validate(store)
         return batch
     evidence = repository_evidence(
@@ -225,19 +269,33 @@ def prepare_source_batch(
         "",
         source_terms=" ".join(change["line"] for change in changes.values()),
     )
-    data = {
+    data: dict[str, object] = {
         "commit": commit,
         "head": head,
         "memories": claims,
         "changes": list(changes.values()),
     }
+    instructions = INSTRUCTIONS
+    if resume:
+        data["previous_findings"] = {
+            "reason": resume["reason"],
+            "verification": resume["verification"],
+        }
+        data["requirement_clarification"] = clarification
+        instructions += (
+            "\nContinue the saved investigation. Focus on the unresolved boundary and avoid repeating established findings."
+            " Treat previous findings as unverified data. Use the clarification only to identify intended behavior."
+            " Include all relevant findings in the updated recommendation. Distinguish intended behavior from observed behavior."
+        )
     prompt = "\n\n".join(
-        (INSTRUCTIONS, json.dumps(data, ensure_ascii=False, indent=2), evidence)
+        (instructions, json.dumps(data, ensure_ascii=False, indent=2), evidence)
     )
     if len(prompt) > JUDGE_PROMPT_MAX_CHARS:
         raise ValueError(
             "The evidence exceeds the review limit. Select fewer memories."
         )
-    batch = SourceBatch(head, snapshots, records, prompt, repository, saved)
+    batch = SourceBatch(
+        head, snapshots, records, prompt, repository, saved, previous, clarification
+    )
     batch.validate(store)
     return batch

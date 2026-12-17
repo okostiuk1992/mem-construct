@@ -1344,10 +1344,42 @@ class Handler(BaseHTTPRequestHandler):
             if not commit:
                 raise ValueError("Select the commit that removed the source lines.")
             memories = source_ids(body)
+            resume = None
+            clarification = text_value(body, "clarification", 2000)
+            if "clarification" in body and (not clarification or "resume" not in body):
+                raise ValueError("Enter the intended behavior for this investigation.")
+            if "resume" in body:
+                if len(memories) != 1 or body.get("fresh"):
+                    raise ValueError("Continue one investigation at a time.")
+                with self.server.claim_source_batch(body["resume"], digest) as prior:
+                    resume = next(
+                        (
+                            item
+                            for item in prior["decisions"] or []
+                            if item["memory"] == memories[0]
+                            and item["action"] == "investigate"
+                        ),
+                        None,
+                    )
+                    if not resume:
+                        raise ValueError("Reopen the saved investigation.")
+                    prior_batch = prior["batch"]
             with self.server.open_store(digest, vectors=False) as store:
                 batch = prepare_source_batch(
-                    store, commit, memories, fresh=body.get("fresh") is True
+                    store,
+                    commit,
+                    memories,
+                    fresh=body.get("fresh") is True,
+                    resume=resume,
+                    clarification=clarification,
                 )
+                if resume and (
+                    batch.head != prior_batch.head
+                    or batch.snapshots[0] not in prior_batch.snapshots
+                ):
+                    raise RecordChangedError(
+                        "The investigation changed. Reopen the review."
+                    )
                 judge = judge_agent_setting()
             token = self.server.keep_source_batch(
                 PendingSourceBatch(
@@ -1367,6 +1399,7 @@ class Handler(BaseHTTPRequestHandler):
                 "head": batch.head,
                 "records": batch.records,
                 "saved": list(batch.saved),
+                "replaces": list(batch.previous) if body.get("fresh") is True else [],
             }
 
         with self.server.claim_source_batch(body.get("token"), digest) as pending:
@@ -1382,7 +1415,9 @@ class Handler(BaseHTTPRequestHandler):
                     decisions = batch.assess(pending["judge"])
                     with self.server.open_store(digest, vectors=False) as store:
                         batch.validate(store)
-                        pending["decisions"] = batch.recommendations(store, decisions)
+                        results = batch.recommendations(store, decisions)
+                        batch.save_findings(store, results)
+                        pending["decisions"] = results
                     pending["expires"] = time.monotonic() + CONFIRMATION_SECONDS
                 return {"decisions": pending["decisions"]}
             if step != "apply" or pending["decisions"] is None:
@@ -1407,7 +1442,10 @@ class Handler(BaseHTTPRequestHandler):
                     )
             with self.server.open_store(digest, vectors=True) as store:
                 applied = store.apply_source_decisions(
-                    batch.head, snapshots, [by_id[s.memory] for s in snapshots]
+                    batch.head,
+                    snapshots,
+                    [by_id[s.memory] for s in snapshots],
+                    batch.previous,
                 )
             pending["result"] = applied
             return applied

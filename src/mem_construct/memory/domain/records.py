@@ -62,6 +62,8 @@ class SourceDecision(TypedDict):
     verification: str
     lines: list[SourceLine]
     revision: RecordImprovement | None
+    clarification: NotRequired[str]
+    accepted_fingerprint: NotRequired[str]
 
 
 # A pitfall records a verified failure cause, for example a helper that a fresh checkout leaves unchanged.

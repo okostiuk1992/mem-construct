@@ -15,6 +15,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
+from mem_construct.agents.application.review_sources import propose_source_review
 from test_store import ProjectFixture
 
 from mem_construct.agents.application.suggest_task_domains import (
@@ -3890,6 +3891,130 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(response.status, 400)
         self.assertTrue(self.s.inspect_details(original)["source_removed"])
         self.assertEqual(self.s.inspect(draft["id"])["status"], "candidate")
+
+    def test_agent_can_supply_evidence_after_an_investigation(self) -> None:
+        ids, request, new = self.changed_group(1)
+        memory = ids[0]
+        before = self.s.inspect_details(memory)["source_review"]["fingerprint"]
+        snapshot = self.s.source_snapshot(memory)
+        investigation = self.decision(
+            memory, "investigate", clarification="Round down."
+        )
+        self.s.save_investigations(
+            self.s.head(), [snapshot], {}, {memory: investigation}
+        )
+        review = self.s.inspect_details(memory)["source_review"]
+        self.assertFalse(review["pending"])
+        self.assertEqual(review["investigation"], investigation)
+        fields = self.decision(memory, "keep", lines=[new])
+        with self.assertRaises(ValueError):
+            propose_source_review(self.s, memory, before, fields)
+        self.assertEqual(
+            propose_source_review(self.s, memory, review["fingerprint"], fields),
+            "proposed",
+        )
+        self.assertEqual(
+            propose_source_review(self.s, memory, review["fingerprint"], fields),
+            "pending",
+        )
+        self.assertEqual(
+            self.s.source_proposal(self.s.head(), snapshot)["clarification"],
+            "Round down.",
+        )
+        self.assertTrue(self.s.inspect_details(memory)["source_review"]["pending"])
+
+    def test_resume_saved_investigation_after_restart_and_confirm_once(self) -> None:
+        drafts = []
+        ids, request, new = self.changed_group(1, drafts)
+        memory = ids[0]
+        route = "source-reviews/"
+
+        def preview(**extra: object) -> dict:
+            response = self.api("POST", route + "preview", {**request, **extra})
+            self.assertEqual(response.status, 200, response.body)
+            return response.json()
+
+        def assess(review: dict) -> dict:
+            response = self.api("POST", route + "assess", {"token": review["token"]})
+            self.assertEqual(response.status, 200, response.body)
+            return response.json()["decisions"][0]
+
+        with patch(
+            "mem_construct.agents.infrastructure.source_assessment.run_agent"
+        ) as judge:
+            judge.return_value = json.dumps(
+                {
+                    "decisions": [
+                        self.decision(
+                            memory, "investigate", reason="Rounding is unclear."
+                        )
+                    ]
+                }
+            )
+            initial = preview()
+            first = assess(initial)
+            immediate = preview(resume=initial["token"])
+            self.assertIn(first["reason"], immediate["prompt"])
+            self.server.pending_sources.clear()
+            with closing(Store(self.root)) as reopened:
+                self.assertTrue(reopened.records()[0]["investigation_open"])
+            saved = preview()
+            self.assertEqual(saved["prompt"], "")
+            self.assertEqual(assess(saved), first)
+            judge.assert_called_once()
+            resume = saved["token"]
+            for invalid in (" ", 3, "a" * 2001):
+                self.assertEqual(
+                    self.api(
+                        "POST",
+                        route + "preview",
+                        {**request, "resume": resume, "clarification": invalid},
+                    ).status,
+                    400,
+                )
+            clarification = "Round down all refunds."
+            follow = preview(resume=resume, clarification=clarification)
+            self.assertIn(first["reason"], follow["prompt"])
+            self.assertIn(first["verification"], follow["prompt"])
+            self.assertIn(clarification, follow["prompt"])
+            self.assertEqual(assess(preview()), first)
+            stale = preview(resume=resume)
+            updated = assess(follow)
+            self.assertEqual(updated["clarification"], clarification)
+            self.assertEqual(
+                self.api("POST", route + "assess", {"token": stale["token"]}).status,
+                400,
+            )
+            self.assertEqual(judge.call_count, 2)
+            again = preview()
+            self.assertEqual(assess(again), updated)
+            continued = preview(resume=again["token"])
+            self.assertIn(clarification, continued["prompt"])
+            judge.return_value = json.dumps(
+                {"decisions": [self.decision(memory, "keep", lines=[new])]}
+            )
+            result = assess(continued)
+            self.assertEqual(result["action"], "keep")
+            ready = preview()
+            self.assertEqual(assess(ready), result)
+            fresh = preview(fresh=True)
+            self.assertEqual(fresh["replaces"], ids)
+            self.assertEqual(assess(preview()), result)
+            judge.return_value = json.dumps({"decisions": [self.decision(memory, "keep", lines=[new], reason="New evidence.")]})
+            replacement = assess(fresh)
+            self.assertEqual(replacement["reason"], "New evidence.")
+            ready = preview()
+            self.assertEqual(assess(ready), replacement)
+            self.assertTrue(self.s.inspect_details(memory)["source_removed"])
+            self.assertEqual(self.s.candidate_count(), 1)
+            body = {
+                "token": fresh["token"],
+                "memories": ids,
+                "confirm_resolution": True,
+            }
+            self.assertEqual(self.api("POST", route + "apply", body).status, 200)
+            self.assertFalse(self.s.inspect_details(memory)["source_removed"])
+            self.assertEqual(self.s.candidate_count(), 0)
 
     def test_source_investigation_keeps_questions_out_of_memory(self) -> None:
         ids, request, new = self.changed_group(6)

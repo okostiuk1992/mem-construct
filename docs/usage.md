@@ -558,7 +558,9 @@ A memory can have several reasons. **To review** lists candidates separately.
 When an agent needs a memory with changed sources, the recall instructions ask it to check the current implementation and tests.
 The agent can use `inspect` and `propose_sources` to save a recommendation for your approval.
 A pending recommendation does not change recall, proof, or source lines.
-The first proposal stays available for the same commit, memory, checks, and linked drafts.
+The saved proposal stays available for the same commit, memory, checks, and linked drafts.
+A successful fresh review replaces the saved proposal and any saved clarification.
+The preview lists the affected memories. You still approve memory changes separately.
 Select **Review recommendation** to compare the changes. Select **Request a fresh review** to get another assessment.
 For a group, the judge receives only the cases without saved recommendations unless you request a fresh review.
 
@@ -570,6 +572,16 @@ It cannot change files or run tests. You approve its recommendation in the dialo
 A revision also replaces the claim and the example.
 To save your own proof instead, expand **I checked this myself** and select **Save my proof**. This action does not change the claim, example, or source warning.
 For a candidate, select **Review source change**. The assessment stays in the dialog.
+
+If the result is **Investigate further**, MemConstruct saves the findings locally. The source warning stays open.
+Agents that inspect this memory receive the saved findings and clarification while the investigation stays open.
+
+- Select **Investigate in Codex** to continue with the findings and committed code. The button names your configured judge.
+- Select **Clarify requirement** to describe the intended behavior. Select **Preview updated request** to review the clarification before sending it.
+- Select **Keep for later** to leave the investigation open. Select **Resume investigation** under **Needs attention** to reopen it without another judge request.
+
+A successful follow-up updates the saved result. Only **Apply selected** changes the memory or closes linked drafts.
+A different commit, memory version, check, or linked draft requires another review.
 
 For a linked revision with removed source lines, select **Approve** or **Review with** beside the original memory ID.
 MemConstruct includes pending revisions that share the original version and its saved source lines.

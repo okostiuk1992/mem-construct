@@ -325,6 +325,31 @@ def migrate_record_scope_catalogs(db: sqlite3.Connection, version: str) -> None:
         )
 
 
+def has_judged_catalogs(db: sqlite3.Connection) -> bool:
+    return bool(
+        db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='judged_catalogs'"
+        ).fetchone()
+    )
+
+
+def note_judged_catalogs(db: sqlite3.Connection, versions: dict[str, str]) -> None:
+    """Keep the judged version of each catalog version.
+
+    Records keep the full catalog version, because an older process that is still
+    running writes and compares it.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS judged_catalogs(
+            catalog_version TEXT PRIMARY KEY, judged_version TEXT NOT NULL)"""
+        )
+        db.executemany(
+            "INSERT OR REPLACE INTO judged_catalogs VALUES(?,?)", versions.items()
+        )
+
+
 def migrate_task_domains(db: sqlite3.Connection) -> None:
     """Add the catalog version of confirmed domains. An older row has none."""
     with db:

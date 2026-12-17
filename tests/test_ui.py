@@ -246,6 +246,10 @@ class HandlerTests(ProjectFixture):
     def candidate(self, text="Refunds round down.", **kw) -> int:
         return self.s.submit("old", text, "Seen in refunds.py.", ["r"], **kw)["id"]
 
+    def stored_record(self, memory: int) -> dict:
+        records = self.api("GET", "records?visibility=all").json()
+        return next(r for r in records if r["id"] == memory)
+
     def marking(self, code: int = 0) -> list[str]:
         return [
             sys.executable,
@@ -1612,8 +1616,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         memory = self.candidate()
 
         def record() -> dict:
-            records = self.api("GET", "records?visibility=all").json()
-            return next(r for r in records if r["id"] == memory)
+            return self.stored_record(memory)
 
         self.api(
             "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
@@ -1635,6 +1638,119 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         path.write_text(json.dumps(data))
         self.assertEqual(record()["missing_domains"], ["s"])
 
+    def test_only_catalog_fields_of_the_judge_flag_a_record(self):
+        memory = self.candidate()
+        path = self.root / ".memory/domains.json"
+
+        def edit(**fields: object) -> dict:
+            data = json.loads(path.read_text())
+            data["domains"][0].update(fields)
+            path.write_text(json.dumps(data))
+            return self.stored_record(memory)
+
+        self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
+        version = self.s.current_catalog_version()
+        self.s.save_record_domain_review(
+            memory, version, [{"id": "s", "reason": "Shipping."}]
+        )
+        # An alias edit keeps the flag and the review that waits for the user.
+        record = edit(aliases=["one more alias"])
+        self.assertFalse(record["scopes_catalog_changed"])
+        self.assertEqual(record["domain_review"]["status"], "differs")
+        # A missing background flag means false.
+        self.assertFalse(edit(background=False)["scopes_catalog_changed"])
+
+        for fields in (
+            {"name": "Another name"},
+            {"description": "Another purpose."},
+            {"background": True},
+        ):
+            with self.subTest(fields=fields):
+                record = edit(**fields)
+                self.assertTrue(record["scopes_catalog_changed"])
+                self.assertIsNone(record["domain_review"])
+                self.api("POST", f"records/{memory}/domains/keep", {})
+                self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
+
+    def test_an_agreement_counts_after_an_alias_edit_during_the_check(self):
+        memory = self.candidate()
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["domains"][0]["description"] = "Another purpose."
+        path.write_text(json.dumps(data))
+        self.assertTrue(self.stored_record(memory)["scopes_catalog_changed"])
+        with closing(Store(self.root, vectors=False)) as store:
+            version = store.current_catalog_version()
+        data["domains"][0]["aliases"] = ["one more alias"]
+        path.write_text(json.dumps(data))
+        with closing(Store(self.root, vectors=False)) as store:
+            store.save_record_domain_review(
+                memory, version, [{"id": "r", "reason": "Refunds."}]
+            )
+        self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
+
+    def test_the_catalog_history_leaves_the_standard_input_alone(self):
+        # Git does not track the catalog. An MCP server has its messages in the input.
+        code = (
+            "import sys; from pathlib import Path; "
+            "from mem_construct.classification.infrastructure.catalog_files "
+            "import committed_catalogs; "
+            "print(committed_catalogs(Path(sys.argv[1]))); print(sys.stdin.readline())"
+        )
+        with subprocess.Popen(
+            [sys.executable, "-c", code, str(self.root)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        ) as process:
+            assert process.stdin is not None and process.stdout is not None
+            process.stdin.write("client message\n")
+            process.stdin.flush()
+            self.assertEqual(process.stdout.readline(), "[]\n")
+            self.assertEqual(process.stdout.readline(), "client message\n")
+
+    def test_an_older_store_reads_alias_edits_from_the_git_history(self):
+        memory = self.candidate()
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+
+        def run_git(*args: str) -> None:
+            subprocess.run(["git", "-C", str(self.root), *args], check=True)
+
+        def commit_catalog(message: str) -> None:
+            path.write_text(json.dumps(data))
+            run_git("add", "-f", ".memory/domains.json")
+            run_git("commit", "-qm", message)
+
+        def reopened() -> dict:
+            with self.s.db:
+                self.s.db.execute("DROP TABLE IF EXISTS judged_catalogs")
+            return self.stored_record(memory)
+
+        commit_catalog("Add the catalog.")
+        path.write_text("{")
+        run_git("commit", "-qam", "Break the catalog.")
+        data["domains"][0]["aliases"] = ["one more alias"]
+        commit_catalog("Add an alias.")
+        self.assertFalse(reopened()["scopes_catalog_changed"])
+        # A merge can hold a catalog that neither parent has.
+        run_git("checkout", "-qb", "side")
+        data["domains"][0]["aliases"] = ["side alias"]
+        commit_catalog("Add a side alias.")
+        run_git("checkout", "-q", "-")
+        data["domains"][0]["aliases"] = ["main alias"]
+        commit_catalog("Add a main alias.")
+        run_git("merge", "-q", "--no-commit", "-s", "ours", "side")
+        data["domains"][0]["aliases"] = ["main alias", "side alias"]
+        commit_catalog("Merge both aliases.")
+        self.api("POST", f"records/{memory}/domains/keep", {})
+        data["domains"][0]["aliases"] = []
+        commit_catalog("Remove the aliases.")
+        self.assertFalse(reopened()["scopes_catalog_changed"])
+        data["domains"][0]["description"] = "Another purpose."
+        commit_catalog("Change a description.")
+        self.assertTrue(reopened()["scopes_catalog_changed"])
+
     def test_record_revalidation_keeps_results_until_a_decision(self):
         memory = self.candidate()
         self.api(
@@ -1642,8 +1758,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         )
 
         def record() -> dict:
-            records = self.api("GET", "records?visibility=all").json()
-            return next(r for r in records if r["id"] == memory)
+            return self.stored_record(memory)
 
         def revalidate(answer: object) -> dict:
             target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"

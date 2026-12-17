@@ -11,6 +11,8 @@ from typing import Any
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog,
     catalog_version,
+    committed_catalogs,
+    judged_catalog_version,
 )
 from mem_construct.embedding.infrastructure.embedder import (
     EMBED_BATCH,
@@ -20,6 +22,7 @@ from mem_construct.embedding.infrastructure.embedder import (
 from mem_construct.memory.infrastructure.database import (
     SCHEMA,
     VECTOR_SCHEMA,
+    has_judged_catalogs,
     migrate_record_scope_catalogs,
     migrate_summary_drafts,
     migrate_task_domains,
@@ -34,6 +37,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_memory_activity,
     migrate_record_duplicates,
     migrate_record_ids,
+    note_judged_catalogs,
 )
 from mem_construct.workspace.infrastructure.project import (
     STORE_FILE,
@@ -138,9 +142,30 @@ class StoreConnection:
 
         self.nodes = catalog(self.root)
         migrate_record_scope_catalogs(self.db, catalog_version(self.nodes))
+        self._note_judged_catalog()
         if vectors:
             self._open_vectors()
             self.index_vectors()
+
+    def _note_judged_catalog(self) -> None:
+        """Keep the judged version of the current catalog.
+
+        The first call also reads the committed catalogs, so earlier alias edits flag no record.
+        """
+        version = catalog_version(self.nodes)
+        judged = judged_catalog_version(self.nodes)
+        known = {}
+        if not has_judged_catalogs(self.db):
+            known = {
+                catalog_version(nodes): judged_catalog_version(nodes)
+                for nodes in committed_catalogs(self.root)
+            }
+        elif self.db.execute(
+            "SELECT 1 FROM judged_catalogs WHERE catalog_version=? AND judged_version=?",
+            (version, judged),
+        ).fetchone():
+            return
+        note_judged_catalogs(self.db, {**known, version: judged})
 
     def _load_vector_extension(self) -> None:
         try:

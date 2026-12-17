@@ -236,7 +236,7 @@ def serve(project: str) -> None:
 
     @server.tool(structured_output=False, annotations=read)
     def review_stale() -> str:
-        """List active memory IDs with a failed check, a removed source line or an older domain catalog. Verify each claim before changing it."""
+        """List active memory IDs with a failed check, a removed source line or a domain catalog that changed for the judge. Verify each claim before changing it."""
         with closing(existing_store()) as store:
             return compact_json(
                 [

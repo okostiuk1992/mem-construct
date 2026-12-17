@@ -6,10 +6,12 @@ programming language.
 
 import fcntl
 import hashlib
+import io
 import json
 import re
 import shlex
 import subprocess
+import sys
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,12 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from mem_construct.classification.domain.catalog import (
+    JUDGED_FIELDS,
     checked_catalog,
     domain_name,
     module_names,
     usable_domain_id,
 )
 from mem_construct.workspace.infrastructure.settings import catalog_setting
+
+HISTORY_MAX_COMMITS = 200
+HISTORY_TIMEOUT_SECONDS = 2
 
 
 def catalog(root: Path) -> dict[str, dict[str, Any]]:
@@ -34,6 +40,72 @@ def catalog_version(nodes: dict[str, dict[str, Any]]) -> str:
     """Return a short fingerprint of the domains. Any catalog edit changes it."""
     text = json.dumps(nodes, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def judged_catalog_version(nodes: dict[str, dict[str, Any]]) -> str:
+    """Return a fingerprint of the fields that the judge reads. An alias edit keeps it."""
+    return catalog_version(
+        {
+            key: {field: node[field] for field in JUDGED_FIELDS if node.get(field)}
+            for key, node in nodes.items()
+        }
+    )
+
+
+def committed_catalogs(root: Path) -> list[dict[str, dict[str, Any]]]:
+    """Return the recent catalogs that Git keeps on any branch.
+
+    The list is empty when Git does not track the catalog.
+    """
+
+    def run(args: list[str], text: str = "") -> bytes:
+        # The input is never None. Git would then read the standard input of this process,
+        # which holds the messages of an MCP client.
+        return subprocess.run(
+            ["git", "-C", str(root), *args],
+            input=text.encode(),
+            capture_output=True,
+            timeout=HISTORY_TIMEOUT_SECONDS,
+            check=True,
+        ).stdout
+
+    # -m also lists the catalog of a merge that combines two edits.
+    log = ["log", "--all", "-m", f"--max-count={HISTORY_MAX_COMMITS}", "--format="]
+    try:
+        rows = run([*log, "--raw", "--no-abbrev", "--", catalog_setting()]).decode()
+        # A raw row holds the modes, the blob IDs before and after, and the status.
+        blobs = {row.split()[3] for row in rows.splitlines() if row.startswith(":")}
+        if not blobs:
+            return []
+        return batch_catalogs(
+            run(["cat-file", "--batch"], "".join(f"{blob}\n" for blob in blobs))
+        )
+    except subprocess.CalledProcessError:
+        return []  # The catalog is outside the repository.
+    except subprocess.TimeoutExpired:
+        print(
+            "Git did not list the earlier catalogs in time. Earlier alias edits can "
+            "still flag memories for a domain check.",
+            file=sys.stderr,
+        )
+        return []
+
+
+def batch_catalogs(output: bytes) -> list[dict[str, dict[str, Any]]]:
+    """Read the valid catalogs in the output of git cat-file --batch."""
+    catalogs = []
+    stream = io.BytesIO(output)
+    while header := stream.readline().split():
+        # A deleted catalog has a blob ID of zeros, and Git reports it as missing.
+        if len(header) != 3:
+            continue
+        content = stream.read(int(header[2]))
+        stream.readline()
+        try:
+            catalogs.append(checked_catalog(json.loads(content)))
+        except ValueError:
+            continue  # An earlier commit can hold an invalid catalog.
+    return catalogs
 
 
 def read_catalog(path: Path) -> dict[str, dict[str, Any]]:

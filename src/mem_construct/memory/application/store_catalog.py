@@ -16,6 +16,7 @@ from mem_construct.classification.domain.catalog import (
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
     catalog_version,
+    judged_catalog_version,
     catalog_write_lock,
     format_catalog,
     read_catalog,
@@ -216,6 +217,14 @@ class CatalogStore(StoreConnection):
 
     def current_catalog_version(self) -> str:
         return catalog_version(self.nodes)
+
+    def equivalent_catalog_versions(self) -> set[str]:
+        """Return the catalog versions that the judge reads like the current catalog."""
+        rows = self.db.execute(
+            "SELECT catalog_version FROM judged_catalogs WHERE judged_version=?",
+            (judged_catalog_version(self.nodes),),
+        )
+        return {self.current_catalog_version(), *(row[0] for row in rows)}
 
     def record_domain_review(
         self,

@@ -9,6 +9,9 @@ from typing import Any, TypedDict
 # The frozen classifier: keywords first, then module names as weak evidence when the
 # keywords find no domain. Each label records this name in classifier_override.
 MODULE_CLASSIFIER = "rules-modules"
+# The judge reads these fields to choose the domains of a record. Aliases only label prompts.
+JUDGED_LABELS = ("id", "name", "parent", "background")
+JUDGED_FIELDS = (*JUDGED_LABELS, "description")
 DOMAIN_FIELD_LIMITS = {"id": 100, "name": 140, "description": 600}
 # An issue key of Jira and similar trackers, for example APS-504. Each project has its own
 # project key, so the pattern accepts each key.

@@ -17,6 +17,7 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
 from mem_construct.classification.domain.catalog import (
     BROAD_DOMAIN_MIN_TEXTS,
     DOMAIN_FIELD_LIMITS,
+    JUDGED_LABELS,
     classify,
     catalog_overlaps,
     is_background,
@@ -440,11 +441,7 @@ def record_prompt(record: dict[str, Any], instructions: str) -> str:
 def catalog_prompt(instructions: str, nodes: dict[str, dict[str, Any]]) -> str:
     prefix = instructions + "\n\nProject catalog:\n"
     catalog = [
-        {
-            key: node[key]
-            for key in ("id", "name", "parent", "background")
-            if key in node
-        }
+        {key: node[key] for key in JUDGED_LABELS if key in node}
         for node in nodes.values()
     ]
     descriptions = [node.get("description", "") for node in nodes.values()]

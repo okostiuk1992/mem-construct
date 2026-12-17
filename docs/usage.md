@@ -226,7 +226,10 @@ The saved proof starts with "Accepted the judge recommendation" and contains the
 On **Memories**, **Active** shows the records that agents can recall. **Archived** shows archived and superseded records. **All** shows every record.
 **Active**, **Needs attention**, and **All** also mark rows with two domain issues. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
-A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
+A record can need other domains after someone adds or removes a domain. A change to a name, parent, description, or background setting has the same effect.
+An alias edit does not flag a record, because the judge does not read aliases.
+Alias edits from before this version can still flag records when Git does not track the catalog.
+A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
 Open **Needs attention**. Select **Removed domain** or **Catalog changed** to filter the list.

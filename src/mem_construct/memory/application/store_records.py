@@ -737,8 +737,8 @@ class RecordStore(SourceLineStore):
         """Keep a judge domain check of a record until the user decides on it.
 
         A failure or a difference stays. When the judge agrees, nothing waits for
-        the user, and the scopes count as set for the catalog that the judge read,
-        if that catalog is still current.
+        the user, and the scopes count as set for the current catalog, if the judge
+        would read it like the checked catalog.
         """
         if (suggestions is None) == (error is None):
             raise ValueError("Supply domain suggestions or the judge error.")
@@ -776,7 +776,7 @@ class RecordStore(SourceLineStore):
             self.db.execute(
                 "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
             )
-            if checked_version == self.current_catalog_version():
+            if checked_version in self.equivalent_catalog_versions():
                 self._stamp_record_scopes(memory)
         return review
 
@@ -804,7 +804,7 @@ class RecordStore(SourceLineStore):
         proposals = {
             row[0] for row in self.db.execute("SELECT memory FROM source_proposals")
         }
-        current = self.current_catalog_version()
+        equivalent = self.equivalent_catalog_versions()
         source_lines = self.all_source_lines()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
@@ -840,8 +840,10 @@ class RecordStore(SourceLineStore):
             if record["saved_check"]:
                 record["saved_check"] = json.loads(record["saved_check"])
             # A record whose scopes have no catalog version counts as changed.
-            record["scopes_catalog_changed"] = record.pop("scope_catalog") != current
-            # A judge domain check that waits for the user. A check of an older catalog is left out.
+            record["scopes_catalog_changed"] = (
+                record.pop("scope_catalog") not in equivalent
+            )
+            # A judge domain check that waits for the user. A check of a different catalog is left out.
             review = {key: record.pop(f"review_{key}") for key in REVIEW_COLUMNS}
             record["domain_review"] = (
                 DomainReview(
@@ -850,7 +852,7 @@ class RecordStore(SourceLineStore):
                     error=review["error"],
                     checked=review["checked"],
                 )
-                if review["catalog"] == current
+                if review["catalog"] in equivalent
                 else None
             )
             record["missing_domains"] = missing_domains(

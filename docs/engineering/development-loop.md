@@ -24,8 +24,8 @@ After the third pass, report remaining findings and review gaps.
 If you have permission to delegate, start this loop after the `reviewer` loop succeeds.
 For a separate review request, report findings against the requested commits. Distinguish that assessment from approval to release.
 
-- For work done in Claude, run local Codex Sol 6.2 at `xhigh` effort.
-- For work done in Codex, run local Claude Opus 5.5 at `high` effort.
+- For work done in Claude, run local Codex Astra 6.3 at `high` effort.
+- For work done in Codex, run local Claude Opus 5.5 at `xhigh` effort.
 
 ### Select the changes
 

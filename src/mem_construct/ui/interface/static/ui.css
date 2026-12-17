@@ -428,15 +428,12 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 @media (max-width: 700px) { .proposal-values { grid-template-columns: minmax(0, 1fr); } }
 
 .record-claim { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.record-views { display: flex; flex-wrap: wrap; gap: 6px; }
+.record-views { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .record-views button[aria-pressed="true"] { border-color: var(--ours); background: var(--ours-soft); color: var(--ink); }
 .memories .filters input::placeholder { color: var(--muted); opacity: 1; }
-.memory-toolbar:has(> .memory-count:empty:only-child) { display: none; }
-.memory-count { margin-inline-end: auto; gap: 6px 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.memory-count [role="status"] { color: var(--ink); }
+.memory-toolbar:empty { display: none; }
+.memory-count { flex: 1 1 16rem; font-variant-numeric: tabular-nums; }
 .memory-toolbar > .row-meta:not(:has(.spinner)) { flex-basis: 100%; color: var(--muted); }
-.memory-link { border: 0; padding: 3px 0; color: var(--ours); }
-.memory-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .domain-result {
   display: flex; align-items: center; gap: 6px; margin-top: 5px; max-width: 100%;
   color: var(--ours); background: var(--sheet); font-variant-numeric: tabular-nums;
@@ -486,7 +483,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 }
 @media (min-height: 640px) {
   .memory-table :focus { scroll-margin-block-start: 10rem; }
-  .memory-toolbar:has(.primary):not(:has(.row-meta)) {
+  .memory-toolbar:has(+ .memory-table .task-select input:checked):not(:has(.row-meta)) {
     position: sticky; top: 0; z-index: 1;
   }
 }
@@ -840,7 +837,6 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   .export-bar { position: static; }
 }
 
-.memory-count:empty { display: none; }
 @media (max-width: 760px) {
   .compact-intro h1 { font-size: 1.2rem; }
 }

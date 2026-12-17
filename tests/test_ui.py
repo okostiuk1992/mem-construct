@@ -1388,6 +1388,16 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         path = f"api/projects/{store_folder(other).name}/preferences"
         self.assertEqual(self.request("GET", path).json(), {})
 
+    def test_preferences_accept_the_issue_filter_of_an_earlier_version(self) -> None:
+        saved = {"memoryTab": "attention", "issue": "changed"}
+        path = store_folder(self.root) / "ui-preferences.json"
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.assertEqual(self.api("GET", "preferences").json(), saved)
+        self.assertEqual(
+            self.api("POST", "preferences", {"domain": "r"}).json(),
+            {**saved, "domain": "r"},
+        )
+
     def test_an_unknown_project_is_not_found(self):
         self.assertEqual(
             self.request("GET", f"api/projects/{'0' * 64}/records").status, 404

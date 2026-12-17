@@ -157,10 +157,9 @@ test('Memories show evidence below the selected row without narrowing the list',
   await page.evaluate(async () => {
     state.catalog = { domains: [{ id: 'billing', name: 'Billing' }], kinds: ['rule'] };
     state.recordTab = 'all';
-    state.filters.issue = 'changed';
     state.preferences = {};
     const records = Array.from({ length: 22 }, (_, i) => ({
-      id: 1000 + i, status: 'active', kind: 'rule', scopes: i === 21 ? '["unknown"]' : '["billing"]', scopes_catalog_changed: true,
+      id: 1000 + i, status: 'active', kind: 'rule', scopes: i === 21 ? '["unknown"]' : '["billing"]', scopes_catalog_changed: i !== 20,
       source_removed: i === 21, source_lines: [{ path: 'README.md', line: 'Retry once.', state: 'removed', commit: 'abc123' }],
       deliveries: i, last_recalled: '2026-12-15 18:30:00', evidence: 'The refund export test passed.',
       proof: 'Verified in the billing test suite.', review_history: [],
@@ -197,7 +196,7 @@ test('Memories show evidence below the selected row without narrowing the list',
   assert.match(await first.innerText(), /21 recalls/);
   assert.ok(await first.getByText('Source changed').isVisible());
   await select.click();
-  assert.equal(await page.locator('.memory-table input:checked').count(), 20);
+  assert.equal(await page.locator('.memory-table input:checked').count(), 22);
   assert.ok(await first.locator('input').isChecked());
   await select.click();
   assert.equal(await page.getByText('Saved filters').count(), 0);
@@ -261,9 +260,9 @@ test('Memories show evidence below the selected row without narrowing the list',
   }));
   const sort = page.getByLabel('Sort by');
   const search = page.getByPlaceholder('Claim, evidence, proof, or example');
-  assert.equal((await sort.boundingBox()).width, (await search.boundingBox()).width);
+  assert.equal((await sort.boundingBox()).y, (await page.getByLabel('Status').boundingBox()).y);
   await page.getByRole('button', { name: 'Active (22)' }).click();
-  assert.equal((await sort.boundingBox()).y, (await page.locator('#domain-status').boundingBox()).y);
+  assert.equal((await sort.boundingBox()).width, (await search.boundingBox()).width);
   assert.ok(await first.getByText('Source changed').isVisible());
   assert.ok(await first.getByText('Active', { exact: true }).isHidden());
   assert.ok(await page.locator('.memory-table tr.selectable').nth(1).locator('[data-label="Status"]').isHidden());
@@ -274,6 +273,7 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
   await page.evaluate(async () => {
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
+    state.recordTab = 'attention';
     const records = [{
       id: 7, status: 'active', kind: 'rule', scopes: '["Billing","Shipping"]',
       text: 'Keep the original reference when you retry a refund.',
@@ -305,13 +305,67 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
     assert.ok(await dialog.isHidden());
     assert.ok(await review.evaluate(el => el === document.activeElement));
   }
-  await page.getByRole('button', { name: 'Suggestions (2)' }).click();
+  await page.getByRole('button', { name: 'Domain suggestions (2)' }).click();
   for (const id of [7, 8]) {
     await page.locator('#review-domains-' + id).press('Enter');
     await dialog.getByText('Keep current').press('Enter');
-    const target = id === 7 ? '#review-domains-8' : '#domain-status';
-    assert.ok(await page.locator(target).evaluate(el => el === document.activeElement));
+    const target = id === 7 ? page.locator('#review-domains-8') : page.getByRole('button', { name: 'Needs attention (0)' });
+    assert.ok(await target.evaluate(el => el === document.activeElement));
   }
+});
+
+test('A long domain check keeps the focus on Stop and leaves the focused row visible', async t => {
+  const page = await appPage(t);
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.evaluate(async () => {
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.judge = 'Codex';
+    state.recordTab = 'attention';
+    const records = Array.from({ length: 30 }, (_, id) => ({
+      id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep the original reference.',
+      scopes_catalog_changed: id > 0, missing_domains: id ? [] : ['Billing'],
+    }));
+    projectApi = async () => records;
+    window.checks = 0;
+    api = () => new Promise(resolve => { window.checks++; window.finish = () => resolve({ review: { status: 'agrees' } }); });
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  const uncovered = button => {
+    button.focus();
+    const rect = button.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+  };
+  await page.locator('#record-toggle-29').focus();
+  assert.ok(await page.locator('#record-toggle-15').evaluate(uncovered));
+  await page.getByText('Select all (30)').click();
+  await page.locator('#record-toggle-29').focus();
+  assert.ok(await page.locator('#record-toggle-15').evaluate(uncovered));
+  await page.getByText('Clear selection').click();
+  await page.getByText('Revalidate 30 memories').click();
+  const stop = page.getByRole('button', { name: 'Stop' });
+  await stop.focus();
+  await page.evaluate(() => finish());
+  await page.getByText('reading memory 2 of 30').waitFor();
+  assert.ok(await stop.evaluate(el => el === document.activeElement));
+  const reason = page.getByRole('button', { name: 'Catalog changed (29)' });
+  await reason.click();
+  await page.evaluate(() => finish());
+  await page.getByText('reading memory 3 of 30').waitFor();
+  assert.ok(await reason.evaluate(el => el === document.activeElement));
+  await page.getByLabel('Select memory 15', { exact: true }).check();
+  const exportSelected = page.getByRole('button', { name: 'Export selected' });
+  await exportSelected.focus();
+  await page.evaluate(() => finish());
+  await page.getByText('reading memory 4 of 30').waitFor();
+  assert.ok(await exportSelected.evaluate(el => el === document.activeElement));
+  await stop.press('Enter');
+  const toggle = page.locator('#record-toggle-15');
+  await toggle.focus();
+  await page.evaluate(() => finish());
+  await stop.waitFor({ state: 'detached' });
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.ok(await toggle.evaluate(el => el === document.activeElement));
+  assert.equal(await page.evaluate(() => window.checks), 4);
 });
 
 test('The new domain dialog keeps unsaved memory edits and restores focus', async t => {
@@ -479,13 +533,18 @@ test('Needs attention counts each current case once and filters overlapping reas
   await page.getByRole('button', { name: 'Needs attention (3)' }).click();
   const rows = page.locator('.memory-table tr.selectable');
   assert.equal(await rows.count(), 3);
+  const byCommit = page.getByRole('link', { name: 'Review by commit' });
+  assert.ok(await byCommit.isHidden());
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    for (const label of ['Check failed', 'Contradicted', 'Domain issues', 'Source changed']) {
+    for (const label of ['Check failed', 'Contradicted', 'Catalog changed', 'Source changed']) {
       await page.getByRole('button', { name: label + ' (1)' }).click();
       assert.equal(await rows.count(), 1);
     }
     assert.ok(await rows.getByText('Recommendation ready').isVisible());
+    await byCommit.focus();
+    await page.evaluate(() => state.repaintDomains());
+    assert.ok(await byCommit.evaluate(el => el === document.activeElement));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
   }
   await page.evaluate(async () => document.querySelector('.memories').replaceWith(await recordsView()));

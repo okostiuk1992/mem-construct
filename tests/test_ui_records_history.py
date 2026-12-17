@@ -191,10 +191,11 @@ assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),
   ["#/project/records?record=1","#/project/review?record=2"]);
 """)
 
-    def test_records_page_shows_domain_issues_and_filters_them(self) -> None:
+    def test_attention_reasons_filter_domain_issues_without_empty_reasons(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({domains:[],kinds:[]});
+state.recordTab="attention";
 projectApi=async()=>[
   {id:1,status:"active",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
   {id:2,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true},
@@ -204,33 +205,59 @@ projectApi=async()=>[
 recordTable=(rows)=>{globalThis.rows=rows;return h("div");};
 `,context);
 const view=await vm.runInContext("recordsView()",context);
-assert.match(text(view),/Lookups for new domains cannot recall/);
-assert.ok(nodes(view).some(n=>n.tag==="button"&&text(n).trim()==="Catalog changed (1)"));
-assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
-const filter=nodes(view).find(n=>n.tag==="label"&&text(n).includes("Domain status"));
-const issue=filter.children[1];
-assert.equal(Boolean(filter.hidden),false);
-assert.deepEqual(issue.children.map(o=>text(o).trim()),["All","Removed domain (1)","Catalog changed (1)"]);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Removed domain (1)").attrs.onclick();
+const reasons=nodes(view).find(n=>n.attrs["aria-label"]==="Attention reasons");
+vm.runInContext("document.getElementById=()=>null",context);
+const labels=()=>reasons.children.map(n=>text(n).trim());
+const choose=label=>reasons.children.find(n=>text(n).trim()===label).attrs.onclick();
+assert.deepEqual(labels(),["All reasons (2)","Removed domain (1)","Catalog changed (1)"]);
+assert.match(text(view),/Lookups for new domains cannot recall 1 memory/);
+assert.doesNotMatch(text(view),/Domain status/);
+assert.ok(nodes(view).find(n=>n.tag==="label"&&text(n).includes("Status")).hidden);
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2]);
+choose("Removed domain (1)");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
-assert.equal(issue.value,"missing");
-assert.match(text(view),/1 memory\s+uses\s+a removed domain/);
-issue.value="changed";issue.listeners.change();
+choose("Catalog changed (1)");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
-assert.match(text(view),/1 memory\s+uses\s+an older catalog/);
-nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Clear filter").attrs.onclick();
-assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2,3]);
-assert.equal(issue.value,"");
+assert.doesNotMatch(text(view),/Lookups for new domains/);
+vm.runInContext('globalThis.saved=projectApi;projectApi=async()=>[]',context);
+const kind=nodes(view).find(n=>n.tag==="label"&&text(n).trim().startsWith("Kind")).children[1];
+kind.listeners.change();
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(reasons.hidden,false);
+assert.deepEqual(labels(),["All reasons (0)","Catalog changed (0)"]);
+choose("All reasons (0)");
+assert.equal(reasons.hidden,true);
+vm.runInContext('projectApi=saved',context);
+kind.listeners.change();
+await new Promise(resolve=>setImmediate(resolve));
+choose("Catalog changed (1)");
+choose("All reasons (2)");
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2]);
 """)
 
-    def test_memory_toolbar_revalidates_only_visible_selected_rows(self) -> None:
+    def test_a_contradicted_row_names_the_domain_reason_that_lists_it(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.recordTab="attention";state.catalog={domains:[]};',context);
+const record={id:1,text:"Sample",status:"contradicted",scopes:'["gone"]',missing_domains:["gone"]};
+const reason=()=>text(nodes(context.recordTable([record],()=>{})).find(n=>n.attrs["data-label"]==="Reason"));
+assert.match(reason(),/Contradicted\s+Removed domain/);
+record.missing_domains=[];record.scopes_catalog_changed=true;
+assert.match(reason(),/Contradicted\s+Catalog changed/);
+assert.match(text(context.recordTable([],()=>{})),/No memory needs attention/);
+vm.runInContext('state.filters.q="refund"',context);
+assert.match(text(context.recordTable([],()=>{})),/clear the search/);
+""")
+
+    def test_memory_toolbar_revalidates_every_row_or_only_visible_selected_rows(
+        self,
+    ) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 document.getElementById=()=>null;
-state.filters.issue="changed";
+state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
-projectApi=async()=>Array.from({length:24},(_,id)=>({
-  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==23,
+projectApi=async()=>Array.from({length:79},(_,id)=>({
+  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==78,source_removed:id===78,
   domain_review:id===0?{status:"failed",error:"Timeout"}:null
 }));
 startRevalidation=(chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
@@ -239,30 +266,103 @@ const view=await vm.runInContext("recordsView()",context);
 const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
 const box=id=>nodes(view).find(n=>n.attrs.id==="record-select-"+id);
 const select=id=>box(id).attrs.onchange({currentTarget:{checked:true}});
-assert.ok(button("Revalidate first 20 memories"));
+button("Revalidate 77 memories").attrs.onclick();
+assert.equal(context.ids.length,77);
 assert.ok(box(0).disabled);
 const header=nodes(view).find(n=>n.tag==="thead");
-assert.ok(nodes(header).includes(button("Select first 20")));
-button("Select first 20").attrs.onclick();
+assert.ok(nodes(header).includes(button("Select all (78)")));
+button("Select all (78)").attrs.onclick();
 assert.ok(!box(0).checked);
-assert.ok(box(20).checked);
-assert.ok(box(21).disabled);
-assert.ok(button("Revalidate selected (20)"));
-assert.ok(!button("Revalidate first 20 memories"));
+assert.ok(box(1).checked&&box(78).checked);
+assert.match(text(view),/78 memories selected/);
+assert.ok(!button("Revalidate 77 memories"));
 button("Clear selection").attrs.onclick();
-button("Clear filter").attrs.onclick();
-select(23);select(1);
-button("Catalog changed (23)").attrs.onclick();
-assert.ok(!box(23));
-button("Revalidate selected (1)").attrs.onclick();
+select(78);select(1);
+button("Catalog changed (78)").attrs.onclick();
+assert.ok(!box(78));
+assert.match(text(view),/1 memory selected/);
+button("Revalidate selected").attrs.onclick();
 assert.deepEqual(Array.from(context.ids),[1]);
+vm.runInContext('state.recordTab="active"',context);
+const active=await vm.runInContext("recordsView()",context);
+assert.ok(!nodes(active).some(n=>n.tag==="button"&&/^\s*Revalidate/.test(text(n))));
+""")
+
+    def test_a_status_filter_shows_the_number_of_matching_memories(self) -> None:
+        self.run_frontend(r"""
+const bar=()=>text(context.memoryToolbar(
+  [{id:1,status:"contradicted"},{id:2,status:"contradicted"}],new Set(),async()=>{},false));
+assert.doesNotMatch(bar(),/memories/);
+vm.runInContext('state.filters.status="contradicted"',context);
+assert.match(bar(),/2 memories/);
+""")
+
+    def test_selected_active_memories_can_be_exported_during_a_run(self) -> None:
+        self.run_frontend(r"""
+const shown=[{id:1,status:"active"},{id:2,status:"candidate"}];
+const bar=ids=>context.memoryToolbar(shown,new Set(ids),async()=>{},true);
+const button=(node,label)=>nodes(node).find(n=>n.tag==="button"&&text(n).trim()===label);
+vm.runInContext('state.revalidation={digest:state.digest,done:0,total:2}',context);
+assert.ok(button(bar([1]),"Stop")&&!button(bar([1]),"Revalidate selected"));
+assert.ok(!button(bar([]),"Export selected"));
+assert.ok(button(bar([1,2]),"Export selected").disabled);
+assert.match(text(bar([1,2])),/Select only active memories/);
+button(bar([1]),"Export selected").attrs.onclick();
+assert.equal(context.location.hash,"#/project/sharing");
+assert.deepEqual(vm.runInContext("[...exportSelections.get(state.digest)].join()",context),"1");
+""")
+
+    def test_a_run_in_another_project_stops_the_first_run(self) -> None:
+        self.run_frontend(r"""
+const calls=[],finish=[];
+context.api=path=>new Promise(resolve=>{calls.push(path.split("/").slice(1,4).join("/"));finish.push(resolve);});
+const rows=()=>[1,2].map(id=>({id,status:"active"}));
+const agree={review:{status:"agrees"}};
+const first=context.startRevalidation(rows(),async()=>{});
+vm.runInContext('state.digest="other"',context);
+const second=context.startRevalidation(rows(),async()=>{});
+finish[0](agree);
+await first;
+finish[1](agree);
+await new Promise(resolve=>setImmediate(resolve));
+finish[2](agree);
+await second;
+assert.deepEqual(calls,["project/records/1","other/records/1","other/records/2"]);
+""")
+
+    def test_revalidation_stops_after_failures_in_a_row_and_retry_continues(
+        self,
+    ) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+state.recordTab="attention";
+loadCatalog=async()=>({domains:[],kinds:[]});
+const rows=Array.from({length:8},(_,id)=>({
+  id,text:"Sample",status:"active",scopes:'["a"]',scopes_catalog_changed:true
+}));
+projectApi=async()=>rows;
+api=async path=>{
+  const id=Number(path.split("/")[3]);
+  calls.push(id);
+  return {review:id===2?{status:"agrees"}:{status:"failed",error:"Not signed in"}};
+};
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+const button=label=>nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+await button("Revalidate 8 memories").attrs.onclick();
+assert.deepEqual(calls,[0,1,2,3,4,5]);
+assert.match(text(view),/stopped because checks failed\. It skipped 2 memories/);
+calls.length=0;
+await button("Retry failed (5)").attrs.onclick();
+assert.deepEqual(calls,[0,1,3,4,5]);
 """)
 
     def test_retry_visible_failures_stops_when_node_is_missing(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
-state.filters.issue="changed";
+state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 const failure={status:"failed",error:"Codex exited with status 127: env: node: No such file or directory"};
 const rows=Array.from({length:24},(_,id)=>({
@@ -279,17 +379,14 @@ api=async path=>{
 const view=await vm.runInContext("recordsView()",context);
 const retry=()=>nodes(view).find(n=>n.tag==="button"&&text(n).trim().startsWith("Retry"));
 assert.match(text(view),/could not find Node.js/);
-assert.match(text(retry()),/Retry first 20 failed/);
+assert.match(text(retry()),/Retry failed \(22\)/);
 await retry().attrs.onclick();
 assert.deepEqual(calls,[2]);
-assert.match(text(view),/skipped 19 memories/);
+assert.match(text(view),/skipped 21 memories/);
 context.missing=false;
 calls.length=0;
 await retry().attrs.onclick();
-assert.deepEqual(calls,Array.from({length:20},(_,i)=>i+2));
-assert.match(text(retry()),/Retry failed \(2\)/);
-await retry().attrs.onclick();
-assert.deepEqual(calls.slice(-2),[22,23]);
+assert.deepEqual(calls,Array.from({length:22},(_,i)=>i+2));
 assert.ok(!retry());
 """)
 
@@ -322,15 +419,15 @@ const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()=
 const review=id=>nodes(view).find(n=>n.attrs.id==="review-domains-"+id);
 assert.match(text(view),/Domain check failed\s+Codex timed out\./);
 calls.length=0;
-await button(view,"Revalidate 2 memories").attrs.onclick();
-assert.deepEqual(calls.map(([p])=>p).filter(p=>p.includes("revalidate")),["records/1/domains/revalidate","records/2/domains/revalidate"]);
 assert.ok(!button(view,"Revalidate 2 memories"));
+for(const id of [1,2]){nodes(view).find(n=>n.attrs.id==="record-select-"+id).attrs.onchange({currentTarget:{checked:true}});}
+await button(view,"Revalidate selected").attrs.onclick();
+assert.deepEqual(calls.map(([p])=>p).filter(p=>p.includes("revalidate")),["records/1/domains/revalidate","records/2/domains/revalidate"]);
+assert.ok(!button(view,"Revalidate selected"));
 assert.ok(!button(view,"Keep current")&&!button(view,"Apply suggested"));
 assert.match(text(review(2)),/Review changes\s+\+1\s+−1/);
-button(view,"Suggestions (2)").attrs.onclick();
 assert.ok(review(1)&&review(2));
-assert.doesNotMatch(text(view),/Fine|Archived\s+Removed|timed out/);
-assert.ok(!nodes(view).some(n=>n.attrs.id==="record-select-3"));
+assert.match(text(view),/Domain suggestions/);
 calls.length=0;
 let stopped=false;
 review(2).attrs.onclick({stopPropagation(){stopped=true;},currentTarget:review(2)});
@@ -343,7 +440,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),
 calls.length=0;
 const record=context.served[1];
 record.domain_review={status:"differs",suggestions:[]};
-button(view,"Clear filter").attrs.onclick();
+vm.runInContext("state.repaintDomains()",context);
 review(2).attrs.onclick({stopPropagation(){},currentTarget:review(2)});
 assert.match(text(context.dialog),/Unclassified/);
 await button(context.dialog,"Keep current").onclick();
@@ -386,6 +483,7 @@ assert.doesNotMatch(text(open()),/Remove/);
     def test_stopping_revalidation_finishes_only_the_current_memory(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
+state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 globalThis.rows=[1,2].map(id=>({id,status:"active",scopes:'["a"]',record_version:"v1",scopes_catalog_changed:true}));
 projectApi=async()=>rows;
@@ -403,7 +501,10 @@ context.finish({review:{status:"agrees"}});
 await run;
 assert.equal(context.requests.length,1);
 assert.ok(!button("Stop"));
-assert.match(text(view),/Codex agrees/);
+assert.doesNotMatch(text(view),/Codex agrees/);
+vm.runInContext('state.recordTab="active"',context);
+assert.match(text(await context.recordsView()),/Codex agrees/);
+vm.runInContext('state.recordTab="attention"',context);
 context.rows[0].scopes_catalog_changed=true;
 const updated=await context.recordsView();
 assert.doesNotMatch(text(updated),/Codex agrees/);
@@ -1197,7 +1298,7 @@ const search=nodes(view).find(n=>n.attrs.type==="search");
 search.value="private";search.listeners.input();
 await vm.runInContext("preferenceWrites",context);
 assert.deepEqual(JSON.parse(JSON.stringify(writes)),[
-  ["project",{memoryTab:"archived",status:"",issue:""}],["project",{domain:"food"}]
+  ["project",{memoryTab:"archived",status:""}],["project",{domain:"food"}]
 ]);
 vm.runInContext('state.filters={};state.recordTab="active";restoreView({view:"memories"})',context);
 assert.equal(vm.runInContext("state.recordTab",context),"archived");

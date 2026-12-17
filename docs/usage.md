@@ -224,24 +224,27 @@ Accept the candidate with **Approve**, with a passing check that you run, or wit
 The saved proof starts with "Accepted the judge recommendation" and contains the evidence of the judge.
 
 On **Memories**, **Active** shows the records that agents can recall. **Archived** shows archived and superseded records. **All** shows every record.
-**Active** and **All** also report two domain issues. Use **All** to include candidates. The domains of a record decide which lookups recall it.
+**Active**, **Needs attention**, and **All** also mark rows with two domain issues. The domains of a record decide which lookups recall it.
 A record that names a domain that the catalog no longer has is not recalled for the new domains. Its row shows the removed domain.
 A record whose domains were set before the latest catalog edit can need other domains. A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
-Select **Removed domain** or **Catalog changed** beside the memory count to filter the list.
-You can also use the **Domain status** filter.
-Select **Clear filter** or **All** to show every record again. Changing the domains of a record clears its issue.
-Select **Revalidate** to check up to 20 memories with domain issues.
+Open **Needs attention**. Select **Removed domain** or **Catalog changed** to filter the list.
+Select **All reasons** to clear the reason. The other filters stay active. Changing the domains of a record clears its issue.
+Select **Revalidate** to check all shown active memories with domain issues.
 This action skips memories with pending suggestions or failed domain checks.
-To choose memories yourself, select up to 20 rows. Then select **Revalidate selected**.
+To choose memories yourself, select active memories or candidates. Then select **Revalidate selected**.
+Candidates appear in **All**.
 If a filter hides a memory, the app removes it from the selection.
 The judge reads the claim, evidence, and example of one memory at a time.
 Select **Stop** to finish the current check and skip the remaining memories.
-After you fix a judge error, select **Retry failed** to retry up to 20 visible failures.
+The check stops after three failures in a row. The remaining memories keep their issues.
+A retry continues after failures, unless the judge cannot find Node.js.
+A check in another project stops the first check after its current memory.
+After you fix a judge error, select **Retry failed** to retry all visible failures.
 Select **Check again** to retry one row.
 
-Select **Suggestions** to show only memories with pending domain changes.
+In **Needs attention**, select **Domain suggestions** to show only memories with pending domain changes.
 Each **Review changes** button shows how many domains the judge proposes to add (+) or remove (−).
 Select **Review changes** to see which domains the judge proposes to add, remove, or keep.
 The dialog shows the reasons for the suggested domains.
@@ -261,7 +264,7 @@ Linked candidates can block deletion. The dialog lists these records and does no
 Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
 Each row shows the main claim first. If the claim has a condition, the row shows it below the title.
-The **Status** column flags failed checks and changed source lines.
+The **Status** column flags failed checks and changed source lines. **Needs attention** names this column **Reason**.
 Select **Show details** to open the memory tabs.
 
 - **Summary** shows the full claim, exceptions, evidence, and source task.
@@ -540,7 +543,7 @@ MemConstruct searches the current commit for the same line in other files or sim
 It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
 
 The **Memories** badge counts each active memory with a changed source, failed check, or domain issue once.
-It also counts contradicted memories. Open **Needs attention** to filter by reason.
+It also counts contradicted memories. Open **Needs attention** to filter by reason. The view lists the reasons with memories and the selected reason.
 A memory can have several reasons. **To review** lists candidates separately.
 
 When an agent needs a memory with changed sources, the recall instructions ask it to check the current implementation and tests.

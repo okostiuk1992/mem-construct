@@ -41,6 +41,7 @@ VIEW_OPTIONS = {
     "taskFilter": ("needs", "all", "dismissed"),
     "status": ("", *STATUSES),
     "kind": ("", *KINDS),
+    # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }
 

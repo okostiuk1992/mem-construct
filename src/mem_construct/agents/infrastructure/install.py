@@ -98,6 +98,9 @@ class InstallationCheck:
 
 def changed_hooks(root: Path, agent: str, writes: dict[Path, str | None]) -> bool:
     """Compare existing MemConstruct hooks with the proposed installation."""
+    if agent == "antigravity":
+        hooks = root / AGENT_FILES[agent].hook_file
+        return hooks in writes and is_antigravity_hook(json_object(hooks).get(SERVER))
     if agent not in ("codex", "claude"):
         return False
     files = AGENT_FILES[agent]

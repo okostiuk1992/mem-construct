@@ -118,6 +118,58 @@ def block_text(block: Any) -> str | None:
     return None
 
 
+USER_REQUEST_START = "<USER_REQUEST>"
+USER_REQUEST_END = "</USER_REQUEST>"
+TIMESTAMP_PREFIXES = ("Created At: ", "Completed At: ")
+
+
+def antigravity_user_text(content: str) -> str:
+    """Extract the user's request text when Antigravity wraps it in tags."""
+    start = content.find(USER_REQUEST_START)
+    end = content.find(USER_REQUEST_END, start + len(USER_REQUEST_START)) if start != -1 else -1
+    if start != -1 and end != -1:
+        return content[start + len(USER_REQUEST_START) : end].strip()
+    return content.strip()
+
+
+def antigravity_tool_text(content: str) -> str:
+    """Strip leading step timestamps from an Antigravity tool output."""
+    lines = content.splitlines()
+    index = 0
+    while index < len(lines) and lines[index].startswith(TIMESTAMP_PREFIXES):
+        index += 1
+    return "\n".join(lines[index:]).strip()
+
+
+def antigravity_entries(event: dict) -> list[tuple[str, str]]:
+    """Return the role and text of one Antigravity transcript step."""
+    kind = event.get("type")
+    if kind == "USER_INPUT" and isinstance(event.get("content"), str):
+        text = antigravity_user_text(event["content"])
+        return [("user", text)] if text else []
+    if kind == "PLANNER_RESPONSE":
+        entries: list[tuple[str, str]] = []
+        content = event.get("content")
+        if isinstance(content, str) and content.strip():
+            entries.append(("assistant", content.strip()))
+        tool_calls = event.get("tool_calls")
+        if isinstance(tool_calls, list):
+            for call in tool_calls:
+                if isinstance(call, dict) and isinstance(call.get("name"), str):
+                    entries.append(
+                        (
+                            "assistant",
+                            f"[tool {call['name']}] "
+                            + clip(json.dumps(call.get("args")), TOOL_TEXT_MAX_CHARS),
+                        )
+                    )
+        return entries
+    if kind == "GENERIC" and isinstance(event.get("content"), str):
+        text = antigravity_tool_text(event["content"])
+        return [("tool", "[tool result] " + clip(text, TOOL_TEXT_MAX_CHARS))] if text else []
+    return []
+
+
 def line_entries(event: dict) -> list[tuple[str, str]]:
     """Return the role and the text of each message in one transcript line."""
     # Claude Code: {"type": "user" | "assistant", "message": {"content": ...}}.
@@ -130,22 +182,23 @@ def line_entries(event: dict) -> list[tuple[str, str]]:
 
     # Codex: {"type": "response_item", "payload": {"type": ..., ...}}.
     payload = event.get("payload")
-    if event.get("type") != "response_item" or not isinstance(payload, dict):
+    if event.get("type") == "response_item" and isinstance(payload, dict):
+        kind = payload.get("type")
+        if kind == "message" and isinstance(payload.get("content"), list):
+            role = str(payload.get("role"))
+            return [(role, t) for t in (block_text(b) for b in payload["content"]) if t]
+        if kind == "function_call":
+            text = f"[tool {payload.get('name')}] " + clip(
+                str(payload.get("arguments")), TOOL_TEXT_MAX_CHARS
+            )
+            return [("assistant", text)]
+        if kind == "function_call_output":
+            output = payload.get("output")
+            text = output if isinstance(output, str) else json.dumps(output)
+            return [("tool", "[tool result] " + clip(text, TOOL_TEXT_MAX_CHARS))]
         return []
-    kind = payload.get("type")
-    if kind == "message" and isinstance(payload.get("content"), list):
-        role = str(payload.get("role"))
-        return [(role, t) for t in (block_text(b) for b in payload["content"]) if t]
-    if kind == "function_call":
-        text = f"[tool {payload.get('name')}] " + clip(
-            str(payload.get("arguments")), TOOL_TEXT_MAX_CHARS
-        )
-        return [("assistant", text)]
-    if kind == "function_call_output":
-        output = payload.get("output")
-        text = output if isinstance(output, str) else json.dumps(output)
-        return [("tool", "[tool result] " + clip(text, TOOL_TEXT_MAX_CHARS))]
-    return []
+
+    return antigravity_entries(event)
 
 
 def read_transcript_lines(paths: list[str]) -> list[str]:

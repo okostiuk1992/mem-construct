@@ -129,31 +129,44 @@ class OnboardingTests(unittest.TestCase):
         self.assertEqual(updates(), {})
         self.cli("init", "--agent", "codex")
         self.cli("init", "--agent", "claude")
+        self.cli("init", "--agent", "antigravity")
         self.assertEqual(updates(), {})
         codex = self.project / ".codex/hooks.json"
         claude = self.project / ".claude/settings.local.json"
+        antigravity = self.project / ".agents/hooks.json"
         config = json.loads(codex.read_text())
         del config["hooks"]["Stop"]
         codex.write_text(json.dumps(config))
         config = json.loads(claude.read_text())
         config["hooks"]["PostToolUse"][0]["hooks"][0]["if"] = "Bash(git push *)"
         claude.write_text(json.dumps(config))
-        before = (codex.read_bytes(), claude.read_bytes())
+        config = json.loads(antigravity.read_text())
+        del config["mem-construct"]["PostToolUse"]
+        antigravity.write_text(json.dumps(config))
+        before = (codex.read_bytes(), claude.read_bytes(), antigravity.read_bytes())
         commands = updates()
         self.assertEqual(
             commands,
             {
                 "codex": "memc init --agent codex",
                 "claude": "memc init --agent claude",
+                "antigravity": "memc init --agent antigravity",
             },
         )
-        self.assertEqual(before, (codex.read_bytes(), claude.read_bytes()))
+        self.assertEqual(
+            before, (codex.read_bytes(), claude.read_bytes(), antigravity.read_bytes())
+        )
         self.assertIn(
             "select to update hooks", self.cli("init", "--interactive", answers="q\n")
         )
         self.cli(*commands["codex"].split()[1:])
-        self.assertEqual(updates(), {"claude": commands["claude"]})
+        self.assertEqual(
+            updates(),
+            {"claude": commands["claude"], "antigravity": commands["antigravity"]},
+        )
         self.cli(*commands["claude"].split()[1:])
+        self.assertEqual(updates(), {"antigravity": commands["antigravity"]})
+        self.cli(*commands["antigravity"].split()[1:])
         self.assertEqual(updates(), {})
         (self.project / ".mcp.json").unlink()
         self.assertEqual(updates(), {})

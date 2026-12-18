@@ -24,8 +24,11 @@ from mem_construct.agents.infrastructure.install_claude import (
 )
 
 
+ANTIGRAVITY_FLAT_EVENTS = ("PreInvocation", "Stop")
+ANTIGRAVITY_TOOL_EVENTS = ("PostToolUse",)
+ANTIGRAVITY_TOOL_MATCHER = "run_command"
 # PreInvocation runs before each model call. The hook answers only the first call of a turn.
-ANTIGRAVITY_EVENTS = ("PreInvocation", "Stop")
+ANTIGRAVITY_EVENTS = (*ANTIGRAVITY_FLAT_EVENTS, *ANTIGRAVITY_TOOL_EVENTS)
 
 
 def antigravity_hook() -> dict[str, object]:
@@ -35,14 +38,42 @@ def antigravity_hook() -> dict[str, object]:
         "command": shlex.join([*command, *AGENT_FILES["antigravity"].hook_args]),
         "timeout": 15,
     }
-    return {event: [dict(handler)] for event in ANTIGRAVITY_EVENTS}
+    hook: dict[str, object] = {
+        event: [dict(handler)] for event in ANTIGRAVITY_FLAT_EVENTS
+    }
+    for event in ANTIGRAVITY_TOOL_EVENTS:
+        hook[event] = [{"matcher": ANTIGRAVITY_TOOL_MATCHER, "hooks": [dict(handler)]}]
+    return hook
 
 
 def is_antigravity_hook(entry: object) -> bool:
     """Whether each handler of the named hook runs the memory hook."""
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or not entry:
         return False
-    handlers = [h for event in ANTIGRAVITY_EVENTS for h in entry.get(event) or []]
+    if any(key not in ANTIGRAVITY_EVENTS for key in entry):
+        return False
+    handlers: list[object] = []
+    for event in ANTIGRAVITY_FLAT_EVENTS:
+        if event not in entry:
+            continue
+        items = entry[event]
+        if not isinstance(items, list) or not items:
+            return False
+        handlers.extend(items)
+    for event in ANTIGRAVITY_TOOL_EVENTS:
+        if event not in entry:
+            continue
+        groups = entry[event]
+        if not isinstance(groups, list) or not groups:
+            return False
+        for group in groups:
+            if (
+                not isinstance(group, dict)
+                or not isinstance(group.get("hooks"), list)
+                or not group["hooks"]
+            ):
+                return False
+            handlers.extend(group["hooks"])
     return bool(handlers) and all(
         isinstance(h, dict)
         and isinstance(h.get("command"), str)

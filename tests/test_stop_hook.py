@@ -80,6 +80,28 @@ class StopHookFixture(RepositoryFixture):
         git("-C", str(self.main), "add", "-A")
         git("-C", str(self.main), "commit", "-q", "-m", message)
 
+    def antigravity(self, event: str, env=None, **fields):
+        request = {
+            "conversationId": "c1",
+            "workspacePaths": [str(self.main)],
+            "transcriptPath": "/tmp/transcript.jsonl",
+            "modelName": "auto",
+            "lastUserInput": "Fix the billing rounding.",
+            "hookEventName": event,
+            "cwd": str(self.main),
+            **fields,
+        }
+        run = self.cli(
+            self.main / ".agents",
+            "hook",
+            "--host",
+            "antigravity",
+            stdin=json.dumps(request),
+            env=env or self.on,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return json.loads(run.stdout)
+
 
 class StopHookTests(StopHookFixture):
     def test_stop_ignores_validation_before_an_edit(self) -> None:
@@ -320,29 +342,7 @@ class StopHookTests(StopHookFixture):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, "")
 
-    def antigravity(self, event: str, **fields):
-        request = {
-            "conversationId": "c1",
-            "workspacePaths": [str(self.main)],
-            "transcriptPath": "/tmp/transcript.jsonl",
-            "modelName": "auto",
-            "lastUserInput": "Fix the billing rounding.",
-            "hookEventName": event,
-            "cwd": str(self.main),
-            **fields,
-        }
-        run = self.cli(
-            self.main / ".agents",
-            "hook",
-            "--host",
-            "antigravity",
-            stdin=json.dumps(request),
-            env=self.on,
-        )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        return json.loads(run.stdout)
-
-    def test_antigravity_request_injects_memory_and_stops_silently(self):
+    def test_antigravity_request_injects_memory_and_stops_on_validated_turn(self):
         (self.main / ".agents").mkdir()
         reply = self.antigravity("PreInvocation", invocationNum=0, initialNumSteps=0)
         [step] = reply["injectSteps"]
@@ -350,15 +350,60 @@ class StopHookTests(StopHookFixture):
         # Later model calls of the turn get nothing.
         later = self.antigravity("PreInvocation", invocationNum=1, initialNumSteps=0)
         self.assertEqual(later, {})
-        self.change()
-        cancel = self.antigravity("Stop", terminationReason="USER_CANCELED")
-        self.assertEqual(cancel, {})
-        stop = self.antigravity("Stop", terminationReason="NO_TOOL_CALL")
-        self.assertEqual(stop, {})
-        again = self.antigravity(
-            "Stop", terminationReason="NO_TOOL_CALL", continuationActive=True
+        # Blank transcript paths normalize to None in host_turns.
+        blank = self.antigravity(
+            "PreInvocation", invocationNum=0, initialNumSteps=1, transcriptPath="   "
         )
-        self.assertEqual(again, {})
+        self.assertIn("injectSteps", blank)
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            turns = store.db.execute(
+                "SELECT turn, transcript FROM host_turns WHERE session='c1' ORDER BY rowid"
+            ).fetchall()
+            self.assertEqual(
+                [(r["turn"], r["transcript"]) for r in turns],
+                [("0", "/tmp/transcript.jsonl"), ("1", None)],
+            )
+            self.change()
+            cancel = self.antigravity("Stop", terminationReason="USER_CANCELED")
+            self.assertEqual(cancel, {})
+            # No passing milestone yet: Stop stays silent.
+            self.assertEqual(
+                self.antigravity("Stop", terminationReason="NO_TOOL_CALL"), {}
+            )
+            store.record_milestone("c1", "Validation", "Tests passed.", "passed")
+            # Non-normal stops do not force continuation or consume submit_reminders.
+            self.assertEqual(
+                self.antigravity("Stop", terminationReason="TERMINAL_STEP_TYPE"), {}
+            )
+            stop = self.antigravity("Stop", terminationReason="NO_TOOL_CALL")
+            self.assertEqual(stop["decision"], "continue")
+            self.assertIn("skip_memory", stop["reason"])
+            again = self.antigravity(
+                "Stop", terminationReason="NO_TOOL_CALL", continuationActive=True
+            )
+            self.assertEqual(again, {})
+            self.assertEqual(
+                self.antigravity("Stop", terminationReason="NO_TOOL_CALL"), {}
+            )
+            bad = self.cli(
+                self.main / ".agents",
+                "hook",
+                "--host",
+                "antigravity",
+                stdin=json.dumps(
+                    {
+                        "conversationId": "c1",
+                        "hookEventName": "PreInvocation",
+                        "cwd": str(self.main),
+                        "lastUserInput": "Fix it.",
+                        "invocationNum": False,
+                        "initialNumSteps": 0,
+                    }
+                ),
+                env=self.on,
+            )
+            self.assertEqual((bad.returncode, bad.stdout), (0, ""))
+            self.assertIn("invocationNum", bad.stderr)
 
     def test_a_store_of_an_earlier_version_gets_the_table(self):
         self.prompt()
@@ -397,9 +442,12 @@ class StopHookInstallTests(RepositoryFixture):
             self.assertTrue(stop["command"].endswith("mem_construct.cli hook" + args))
         antigravity = json.loads((self.main / ".agents/hooks.json").read_text())
         hook = antigravity["mem-construct"]
-        self.assertEqual(sorted(hook), ["PreInvocation", "Stop"])
+        self.assertEqual(sorted(hook), ["PostToolUse", "PreInvocation", "Stop"])
         self.assertEqual(hook["PreInvocation"], hook["Stop"])
         [handler] = hook["Stop"]
+        self.assertEqual(
+            hook["PostToolUse"], [{"matcher": "run_command", "hooks": [handler]}]
+        )
         self.assertTrue(
             handler["command"].endswith("mem_construct.cli hook --host antigravity")
         )
@@ -466,6 +514,57 @@ class StopHookInstallTests(RepositoryFixture):
         run = self.cli(self.main, "install", "--agent", "antigravity")
         self.assertEqual(run.returncode, 1)
         self.assertIn("has another mem-construct hook", run.stderr)
+
+        # An unknown event or a foreign PostToolUse entry is also refused and kept on uninstall.
+        for foreign in (
+            {
+                "PreInvocation": [{"command": "python -m mem_construct.cli hook --host antigravity"}],
+                "PreToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo other"}]}],
+            },
+            {
+                "PreInvocation": [{"command": "python -m mem_construct.cli hook --host antigravity"}],
+                "PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo other"}]}],
+            },
+        ):
+            path.write_text(json.dumps({"mem-construct": foreign}))
+            run = self.cli(self.main, "install", "--agent", "antigravity")
+            self.assertEqual(run.returncode, 1)
+            self.assertIn("has another mem-construct hook", run.stderr)
+            self.cli(self.main, "uninstall", "--agent", "antigravity")
+            self.assertEqual(json.loads(path.read_text()), {"mem-construct": foreign})
+
+    def test_antigravity_upgrade_detects_legacy_hooks_and_installs_post_tool_use(self):
+        path = self.main / ".agents/hooks.json"
+        path.parent.mkdir()
+        legacy = {
+            "mem-construct": {
+                "PreInvocation": [
+                    {
+                        "type": "command",
+                        "command": f"{sys.executable} -m mem_construct.cli hook --host antigravity",
+                        "timeout": 15,
+                    }
+                ],
+                "Stop": [
+                    {
+                        "type": "command",
+                        "command": f"{sys.executable} -m mem_construct.cli hook --host antigravity",
+                        "timeout": 15,
+                    }
+                ],
+            }
+        }
+        path.write_text(json.dumps(legacy))
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertEqual(
+            doctor["worktrees"][0]["hook_updates"],
+            {"antigravity": "memc init --agent antigravity"},
+        )
+        run = self.cli(self.main, "init", "--agent", "antigravity")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        doctor = json.loads(self.cli(self.main, "doctor").stdout)
+        self.assertTrue(doctor["worktrees"][0]["antigravity"])
+        self.assertEqual(doctor["worktrees"][0]["hook_updates"], {})
 
     def test_upgrade_replaces_legacy_stop_and_filtered_push_once(self):
         self.cli(self.main, "install", "--agent", "claude")
@@ -644,6 +743,125 @@ class ChangeReviewTests(StopHookFixture):
             time.sleep(0.2)
         self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
         self.assertIsNone(store.pushed_review("s1"))
+
+    def test_antigravity_push_drafts_summary_with_transcript(self):
+        store = self.review_store()
+        (self.main / ".agents").mkdir()
+        transcript = self.base / "agy-transcript.jsonl"
+        transcript.write_text(
+            "\n".join(
+                json.dumps(entry)
+                for entry in (
+                    {
+                        "type": "USER_INPUT",
+                        "content": "<USER_REQUEST>\nRound billing to cents.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal\n</ADDITIONAL_METADATA>",
+                    },
+                    {"type": "SYSTEM_MESSAGE", "content": "Hidden system prompt"},
+                    {
+                        "type": "PLANNER_RESPONSE",
+                        "thinking": "Secret chain of thought",
+                        "tool_calls": [
+                            {"name": "run_command", "args": {"CommandLine": "make test"}}
+                        ],
+                    },
+                    {
+                        "type": "GENERIC",
+                        "content": "Created At: 2026-12-18T10:00:00Z\nCompleted At: 2026-12-18T10:00:05Z\n12 passed",
+                    },
+                    {"type": "PLANNER_RESPONSE", "content": "Done. Tests pass."},
+                )
+            )
+        )
+        remote = self.base / "remote.git"
+        git("init", "-q", "--bare", str(remote))
+        git("-C", str(self.main), "remote", "add", "origin", str(remote))
+        git("-C", str(self.main), "push", "-q", "-u", "origin", "HEAD")
+        log = self.base / "agy-log.jsonl"
+        codex = self.base / "codex"
+        candidate = {
+            "text": "Round billing amounts to cents.",
+            "evidence": "12 passed",
+            "example": "1.005 -> 1.01",
+            "kind": "rule",
+        }
+        codex.write_text(
+            f"#!{sys.executable}\n"
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            "prompt = sys.stdin.read()\n"
+            f"with open({str(log)!r}, 'a') as f:\n"
+            "    f.write(json.dumps(prompt) + '\\n')\n"
+            "with open(args[args.index('--output-schema') + 1]) as s:\n"
+            "    props = json.load(s)['properties']\n"
+            "answer = args[args.index('--output-last-message') + 1]\n"
+            "with open(answer, 'w') as out:\n"
+            f"    out.write(json.dumps({SUMMARY!r} if 'title' in props else {candidate!r}))\n"
+        )
+        codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
+        env = {
+            **self.on,
+            "MEMORY_SUMMARY_ON_PUSH": "on",
+            "MEMORY_JUDGE_CODEX": str(codex),
+        }
+
+        self.antigravity(
+            "PreInvocation",
+            env=env,
+            invocationNum=0,
+            initialNumSteps=0,
+            transcriptPath=str(transcript),
+            lastUserInput="Round billing to cents.",
+        )
+        self.change()
+        self.commit("Billing rounding")
+        git("-C", str(self.main), "push", "-q", "origin", "HEAD")
+
+        # Non-run_command or failed run_command starts no draft.
+        for extra in (
+            {
+                "stepIdx": 1,
+                "toolCall": {"id": "call-read", "name": "read_file", "args": {}},
+            },
+            {
+                "stepIdx": 2,
+                "toolCall": {
+                    "id": "call-fail",
+                    "name": "run_command",
+                    "args": {"CommandLine": "git push origin HEAD"},
+                },
+                "error": "exit status 1",
+            },
+        ):
+            self.assertEqual(
+                self.antigravity("PostToolUse", env=env, **extra), {}
+            )
+            self.assertIsNone(store.summary_draft("c1"))
+
+        reply = self.antigravity(
+            "PostToolUse",
+            env=env,
+            stepIdx=3,
+            toolCall={
+                "id": "call-push",
+                "name": "run_command",
+                "args": {"CommandLine": "git push origin HEAD"},
+            },
+        )
+        self.assertEqual(reply, {})
+        deadline = time.monotonic() + 30
+        while (store.summary_draft("c1") or {}).get("status") != "ready":
+            self.assertLess(time.monotonic(), deadline, store.summary_draft("c1"))
+            time.sleep(0.2)
+        self.assertEqual(store.summary_draft("c1")["proposal"], SUMMARY)
+        prompts = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(prompts), 2)
+        prompt_sent = prompts[0]
+        self.assertIn("USER: Round billing to cents.", prompt_sent)
+        self.assertIn("ASSISTANT: Done. Tests pass.", prompt_sent)
+        self.assertIn("TOOL: [tool result] 12 passed", prompt_sent)
+        self.assertNotIn("Hidden system prompt", prompt_sent)
+        self.assertNotIn("Secret chain of thought", prompt_sent)
+        self.assertEqual(store.one("SELECT count(*) AS n FROM push_candidates")["n"], 1)
 
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()

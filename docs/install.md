@@ -323,18 +323,18 @@ memc doctor
 
 Check that `problems` and `not_ignored` are empty. An agent shows `true` when its project hooks and MCP configuration match the installer.
 If you configured MCP globally, the agent can show `false` even when its project hooks are current.
-If `hook_updates` lists Codex or Claude Code, run the listed command in that worktree.
+If `hook_updates` lists an agent, run the listed command in that worktree.
 For example, `memc init --agent claude` refreshes Claude Code hooks and MCP configuration without installing Git reminder hooks.
 Run `memc doctor` again. Check that the agent no longer appears in `hook_updates`.
 
-By default, a push from Codex or Claude Code sends task evidence and transcript excerpts to the judge provider without confirmation.
+By default, a push from Codex, Claude Code, or Antigravity sends task evidence and transcript excerpts to the judge provider without confirmation.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
 
 ### 7. Approve the hook and the MCP server in each agent
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook, the stop hook, and the push hook. Trust the project, so that Codex loads its MCP configuration.
 - **Claude Code:** Open a new interactive session. Approve the `mem-construct` server from `.mcp.json`.
-- **Antigravity:** Trust the folder, so that Antigravity loads `.agents/hooks.json` and the `mem-construct` plugin. Use `/hooks` to check the prompt hook and the stop hook. Make sure that the plugin is on in the plugin settings.
+- **Antigravity:** Trust the folder, so that Antigravity loads `.agents/hooks.json` and the `mem-construct` plugin. Use `/hooks` to check the prompt hook, the stop hook, and the push hook. Make sure that the plugin is on in the plugin settings.
 
 The installer does not approve these items for you.
 

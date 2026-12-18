@@ -185,6 +185,41 @@ class JudgeTests(ProjectFixture):
         self.assertLessEqual(len(clipped), MESSAGE_MAX_CHARS + 10)
         self.assertTrue(clipped.startswith("USER: start"))
 
+    def test_transcript_excerpt_reads_antigravity_and_skips_system_and_thinking(self):
+        agy = self.base / "agy.jsonl"
+        events = [
+            {
+                "type": "USER_INPUT",
+                "content": "<USER_REQUEST>\nFix the export.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>",
+            },
+            {"type": "SYSTEM_MESSAGE", "content": "Internal system message"},
+            {
+                "type": "PLANNER_RESPONSE",
+                "thinking": "Internal thinking",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "make test"}}
+                ],
+            },
+            {
+                "type": "GENERIC",
+                "content": "Created At: 2026-12-18T10:00:00Z\nCompleted At: 2026-12-18T10:00:01Z\nok",
+            },
+            {"type": "PLANNER_RESPONSE", "content": "Fixed and tested."},
+            {"type": "USER_INPUT", "content": "Thanks!"},
+        ]
+        agy.write_text("\n".join(json.dumps(e) for e in events))
+        text = transcript_excerpt([str(agy)])
+        self.assertEqual(
+            text.splitlines(),
+            [
+                "USER: Fix the export.",
+                'ASSISTANT: [tool run_command] {"CommandLine": "make test"}',
+                "TOOL: [tool result] ok",
+                "ASSISTANT: Fixed and tested.",
+                "USER: Thanks!",
+            ],
+        )
+
     def test_excerpt_keeps_agent_answers_before_old_tool_lines(self):
         def say(role, text):
             return {"type": role, "message": {"content": text}}

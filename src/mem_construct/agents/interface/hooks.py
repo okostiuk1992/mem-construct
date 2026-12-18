@@ -419,9 +419,7 @@ def confirmed_push_head(command: str, project: str) -> str | None:
         return None
 
 
-def push_hook(request: object, *, host: str = "codex") -> str | None:
-    """Start a draft for the pushed task without waiting for Stop."""
-    payload = parse_tool_request(request)
+def _run_push_hook(payload: ToolRequest, host: str) -> str | None:
     command = payload["command"]
     project = hook_project(host, payload["cwd"])
     if command is None or not runs_git_push(command, payload["cwd"], project):
@@ -449,6 +447,11 @@ def push_hook(request: object, *, host: str = "codex") -> str | None:
                         "MemConstruct started a summary draft. Review it on the Tasks page."
                     )
     return " ".join(line for line in lines if line) or None
+
+
+def push_hook(request: object, *, host: str = "codex") -> str | None:
+    """Start a draft for the pushed task without waiting for Stop."""
+    return _run_push_hook(parse_tool_request(request), host)
 
 
 def hook_task(session_id: str) -> str:
@@ -514,7 +517,9 @@ def hook(request: object, *, host: str = "codex") -> str:
     return text
 
 
-def stop_hook(request: object, *, host: str = "codex") -> str | None:
+def stop_hook(
+    request: object, *, host: str = "codex", can_continue: bool = True
+) -> str | None:
     """Request a decision after a passing assessment of changed files."""
     payload = parse_stop_request(request)
     session = payload["session_id"]
@@ -535,9 +540,9 @@ def stop_hook(request: object, *, host: str = "codex") -> str | None:
         store.label_from_changes(task)
         if content is not None:
             store.claim_change_review(task, session, payload["turn_id"], content)
-        can_continue = not payload["active"]
         if (
             can_continue
+            and not payload["active"]
             and submit_reminder_setting()
             and store.claim_submit_reminder(task, after_validation=True)
         ):
@@ -570,12 +575,7 @@ def antigravity_prompt_request(request: dict) -> HookRequest | None:
     identifies the turn in the conversation.
     """
     call, steps = request.get("invocationNum"), request.get("initialNumSteps")
-    if (
-        not isinstance(call, int)
-        or isinstance(call, bool)
-        or not isinstance(steps, int)
-        or isinstance(steps, bool)
-    ):
+    if type(call) is not int or type(steps) is not int:
         raise ValueError("The hook request needs invocationNum and initialNumSteps.")
     if call != 0:
         return None
@@ -593,36 +593,38 @@ def antigravity_prompt_request(request: dict) -> HookRequest | None:
     )
 
 
-def antigravity_tool_request(request: dict) -> dict[str, object]:
-    """Translate an Antigravity PostToolUse payload into a tool request."""
+def antigravity_tool_request(request: dict) -> ToolRequest:
+    """Parse an Antigravity PostToolUse payload into a ToolRequest."""
+    cwd, session_id = request.get("cwd"), request.get("conversationId")
+    if not nonblank(cwd):
+        raise ValueError("The hook request needs a working directory.")
+    if session_id is not None and not nonblank(session_id):
+        raise ValueError("Supply a nonempty session ID.")
     tool_call = request.get("toolCall")
     if not isinstance(tool_call, dict):
         raise ValueError("The hook request needs a toolCall object.")
-    name = tool_call.get("name")
-    args = tool_call.get("args")
-    error = request.get("error")
+    name, args, error = tool_call.get("name"), tool_call.get("args"), request.get("error")
     if not isinstance(name, str):
         raise ValueError("The hook request needs a toolCall name.")
     if not isinstance(args, dict):
         raise ValueError("The hook toolCall args must be a JSON object.")
     if error is not None and not isinstance(error, str):
         raise ValueError("The hook error must be a string or null.")
+    command = args.get("CommandLine") if name == "run_command" else None
+    if command is not None and not isinstance(command, str):
+        raise ValueError("The hook shell command must be a string.")
+    if error and error.strip():
+        command = None
     event = tool_call.get("id")
+    if event is not None and not nonblank(event):
+        raise ValueError("Supply a nonempty tool use ID.")
     if event is None:
         step = request.get("stepIdx")
-        if isinstance(step, int) and not isinstance(step, bool):
+        if type(step) is int:
             event = f"step-{step}"
-    tool_input = {"command": args.get("CommandLine")} if name == "run_command" else {}
-    tool_name = "Bash" if name == "run_command" else name
-    tool_response = {"error": error} if error and error.strip() else None
-    return {
-        "cwd": request.get("cwd"),
-        "session_id": request.get("conversationId"),
-        "tool_name": tool_name,
-        "tool_input": tool_input,
-        "tool_use_id": event,
-        "tool_response": tool_response,
-    }
+    return ToolRequest(
+        cwd=cwd, command=command, session_id=session_id, event=event, turn_id=None
+    )
 
 
 def answer_antigravity_hook(request: object) -> dict[str, object]:
@@ -637,21 +639,21 @@ def answer_antigravity_hook(request: object) -> dict[str, object]:
             return {}
         return {"injectSteps": [{"systemMessage": {"systemMessage": extra}}]}
     if event == "PostToolUse":
-        push_hook(antigravity_tool_request(request), host="antigravity")
+        _run_push_hook(antigravity_tool_request(request), "antigravity")
         return {}
     if event == "Stop":
         if request.get("terminationReason") in ANTIGRAVITY_ABORTS:
             return {}
-        active = request.get("continuationActive", False)
-        if not isinstance(active, bool):
-            raise ValueError("continuationActive must be true or false.")
         stop = {
             "cwd": request.get("cwd"),
             "session_id": request.get("conversationId"),
-            "stop_hook_active": active
-            or request.get("terminationReason") != ANTIGRAVITY_NORMAL_STOP,
+            "stop_hook_active": request.get("continuationActive", False),
         }
-        reason = stop_hook(stop, host="antigravity")
+        reason = stop_hook(
+            stop,
+            host="antigravity",
+            can_continue=request.get("terminationReason") == ANTIGRAVITY_NORMAL_STOP,
+        )
         return {"decision": "continue", "reason": reason} if reason else {}
     raise ValueError(f"The Antigravity hook does not answer {event!r}.")
 

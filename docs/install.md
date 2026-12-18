@@ -206,7 +206,7 @@ The remaining steps apply to installation from source.
 - macOS or Linux with Git.
 - Python 3.15.2. The interpreter must support SQLite FTS5 and load SQLite extensions. On macOS, use Homebrew Python.
 - Poetry 2.5.1. If Poetry is absent, install it with `pipx install 'poetry==2.5.1'`.
-- Codex, Claude Code, or both.
+- Codex, Claude Code, or Antigravity.
 
 ## Steps
 

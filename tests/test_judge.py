@@ -202,6 +202,10 @@ class JudgeTests(ProjectFixture):
             },
             {
                 "type": "GENERIC",
+                "content": "Created At: 2026-12-18T10:00:00Z",
+            },
+            {
+                "type": "GENERIC",
                 "content": "Created At: 2026-12-18T10:00:00Z\nCompleted At: 2026-12-18T10:00:01Z\nok",
             },
             {"type": "PLANNER_RESPONSE", "content": "Fixed and tested."},

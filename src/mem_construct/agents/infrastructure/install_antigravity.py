@@ -46,34 +46,35 @@ def antigravity_hook() -> dict[str, object]:
     return hook
 
 
+def _event_handlers(event: str, value: object) -> list[object] | None:
+    if not isinstance(value, list) or not value:
+        return None
+    if event in ANTIGRAVITY_FLAT_EVENTS:
+        return value
+    handlers: list[object] = []
+    for group in value:
+        if (
+            not isinstance(group, dict)
+            or not isinstance(group.get("hooks"), list)
+            or not group["hooks"]
+        ):
+            return None
+        handlers.extend(group["hooks"])
+    return handlers
+
+
 def is_antigravity_hook(entry: object) -> bool:
     """Whether each handler of the named hook runs the memory hook."""
     if not isinstance(entry, dict) or not entry:
         return False
-    if any(key not in ANTIGRAVITY_EVENTS for key in entry):
-        return False
     handlers: list[object] = []
-    for event in ANTIGRAVITY_FLAT_EVENTS:
-        if event not in entry:
-            continue
-        items = entry[event]
-        if not isinstance(items, list) or not items:
+    for event, value in entry.items():
+        if event not in ANTIGRAVITY_EVENTS:
+            return False
+        items = _event_handlers(event, value)
+        if items is None:
             return False
         handlers.extend(items)
-    for event in ANTIGRAVITY_TOOL_EVENTS:
-        if event not in entry:
-            continue
-        groups = entry[event]
-        if not isinstance(groups, list) or not groups:
-            return False
-        for group in groups:
-            if (
-                not isinstance(group, dict)
-                or not isinstance(group.get("hooks"), list)
-                or not group["hooks"]
-            ):
-                return False
-            handlers.extend(group["hooks"])
     return bool(handlers) and all(
         isinstance(h, dict)
         and isinstance(h.get("command"), str)

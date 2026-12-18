@@ -125,20 +125,19 @@ TIMESTAMP_PREFIXES = ("Created At: ", "Completed At: ")
 
 def antigravity_user_text(content: str) -> str:
     """Extract the user's request text when Antigravity wraps it in tags."""
-    start = content.find(USER_REQUEST_START)
-    end = content.find(USER_REQUEST_END, start + len(USER_REQUEST_START)) if start != -1 else -1
-    if start != -1 and end != -1:
-        return content[start + len(USER_REQUEST_START) : end].strip()
+    _, marker, rest = content.partition(USER_REQUEST_START)
+    if marker:
+        body, closing, _ = rest.partition(USER_REQUEST_END)
+        if closing:
+            return body.strip()
     return content.strip()
 
 
 def antigravity_tool_text(content: str) -> str:
     """Strip leading step timestamps from an Antigravity tool output."""
-    lines = content.splitlines()
-    index = 0
-    while index < len(lines) and lines[index].startswith(TIMESTAMP_PREFIXES):
-        index += 1
-    return "\n".join(lines[index:]).strip()
+    while content.startswith(TIMESTAMP_PREFIXES):
+        _, _, content = content.partition("\n")
+    return content.strip()
 
 
 def antigravity_entries(event: dict) -> list[tuple[str, str]]:
@@ -150,8 +149,8 @@ def antigravity_entries(event: dict) -> list[tuple[str, str]]:
     if kind == "PLANNER_RESPONSE":
         entries: list[tuple[str, str]] = []
         content = event.get("content")
-        if isinstance(content, str) and content.strip():
-            entries.append(("assistant", content.strip()))
+        if isinstance(content, str) and (text := content.strip()):
+            entries.append(("assistant", text))
         tool_calls = event.get("tool_calls")
         if isinstance(tool_calls, list):
             for call in tool_calls:

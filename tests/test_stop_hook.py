@@ -16,7 +16,11 @@ from test_judge import FAKE_CODEX
 from test_repository_install import RepositoryFixture, git, mcp_calls
 from test_task_tools import SUMMARY
 
-from mem_construct.agents.interface.hooks import confirmed_push_head, push_hook
+from mem_construct.agents.interface.hooks import (
+    antigravity_tool_request,
+    confirmed_push_head,
+    push_hook,
+)
 from mem_construct.agents.infrastructure.install_common import (
     HOOK_MARKER,
     PUSH_MARKER,
@@ -385,25 +389,54 @@ class StopHookTests(StopHookFixture):
             self.assertEqual(
                 self.antigravity("Stop", terminationReason="NO_TOOL_CALL"), {}
             )
-            bad = self.cli(
-                self.main / ".agents",
-                "hook",
-                "--host",
-                "antigravity",
-                stdin=json.dumps(
-                    {
-                        "conversationId": "c1",
-                        "hookEventName": "PreInvocation",
-                        "cwd": str(self.main),
-                        "lastUserInput": "Fix it.",
-                        "invocationNum": False,
-                        "initialNumSteps": 0,
-                    }
-                ),
-                env=self.on,
-            )
-            self.assertEqual((bad.returncode, bad.stdout), (0, ""))
-            self.assertIn("invocationNum", bad.stderr)
+            for bad_fields in (
+                {"invocationNum": False, "initialNumSteps": 0},
+                {"invocationNum": 0, "initialNumSteps": True},
+            ):
+                bad = self.cli(
+                    self.main / ".agents",
+                    "hook",
+                    "--host",
+                    "antigravity",
+                    stdin=json.dumps(
+                        {
+                            "conversationId": "c1",
+                            "hookEventName": "PreInvocation",
+                            "cwd": str(self.main),
+                            "lastUserInput": "Fix it.",
+                            **bad_fields,
+                        }
+                    ),
+                    env=self.on,
+                )
+                self.assertEqual((bad.returncode, bad.stdout), (0, ""))
+                self.assertIn("invocationNum", bad.stderr)
+
+    def test_antigravity_tool_request_uses_step_idx_fallback(self):
+        parsed = antigravity_tool_request(
+            {
+                "cwd": str(self.main),
+                "conversationId": "c1",
+                "stepIdx": 7,
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "git push"},
+                },
+            }
+        )
+        self.assertEqual(parsed["event"], "step-7")
+        ignored_bool = antigravity_tool_request(
+            {
+                "cwd": str(self.main),
+                "conversationId": "c1",
+                "stepIdx": True,
+                "toolCall": {
+                    "name": "run_command",
+                    "args": {"CommandLine": "git push"},
+                },
+            }
+        )
+        self.assertIsNone(ignored_bool["event"])
 
     def test_a_store_of_an_earlier_version_gets_the_table(self):
         self.prompt()
@@ -862,6 +895,21 @@ class ChangeReviewTests(StopHookFixture):
         self.assertNotIn("Hidden system prompt", prompt_sent)
         self.assertNotIn("Secret chain of thought", prompt_sent)
         self.assertEqual(store.one("SELECT count(*) AS n FROM push_candidates")["n"], 1)
+        # A duplicate delivery of the same PostToolUse event does not trigger another judge run.
+        self.assertEqual(
+            self.antigravity(
+                "PostToolUse",
+                env=env,
+                stepIdx=3,
+                toolCall={
+                    "id": "call-push",
+                    "name": "run_command",
+                    "args": {"CommandLine": "git push origin HEAD"},
+                },
+            ),
+            {},
+        )
+        self.assertEqual(len(log.read_text().splitlines()), 2)
 
     def test_edit_and_commit_in_one_turn_opens_a_review(self):
         self.prompt()

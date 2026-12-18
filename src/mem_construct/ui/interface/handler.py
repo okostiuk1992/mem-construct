@@ -812,6 +812,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
             if operation == "apply":
                 store.set_domain_priorities(changes, version, data_version=data_version)
+                store.narrow_background_scopes()
                 return {"version": store.current_catalog_version()}
             if store.current_catalog_version() != version:
                 raise ValueError("The catalog changed. Analyze domain health again.")

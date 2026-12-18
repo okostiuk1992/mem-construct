@@ -57,6 +57,7 @@ from mem_construct.agents.infrastructure.install import (
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     git,
+    host_specific_executable,
     record_project,
     state_root,
     store_exists,
@@ -77,6 +78,7 @@ from mem_construct.memory.interface.review import (
     reminder,
     review,
     sample_fingerprint,
+    stale_checks,
     visible,
 )
 from mem_construct.workspace.infrastructure.settings import (
@@ -282,6 +284,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=RECENT_TASKS,
         help="The number of recent tasks to label.",
     )
+    p.add_argument(
+        "--fix-scopes",
+        action="store_true",
+        help="Strip background scopes from records that also have a foreground domain.",
+    )
 
     p = sub.add_parser(
         "domain-health",
@@ -326,6 +333,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the stored verification command of active records again.",
     )
     p.add_argument("memory", type=int, nargs="*")
+    p.add_argument(
+        "--stale",
+        action="store_true",
+        help="Run only saved checks flagged as stale.",
+    )
 
     p = sub.add_parser(
         "ui",
@@ -936,21 +948,49 @@ def run_check_command(c: StoreCommand) -> object:
             "Select an eligible record and specify its verification command."
         )
 
-    code, result = run_check(store, a.memory, cmd, a.example)
+    host_exec = host_specific_executable(cmd)
+    if host_exec is not None:
+        print(
+            f"mem-construct check: {host_exec} points to a host version manager; "
+            "prefer a PATH executable name.",
+            file=sys.stderr,
+        )
+    try:
+        code, result = run_check(store, a.memory, cmd, a.example)
+    except ValueError as exc:
+        c.parser.exit(1, f"mem-construct check: {exc}\n")
     if code:
         raise SystemExit(code)
     return result
 
 
 def run_recheck(c: StoreCommand) -> None:
+    if c.args.stale and c.args.memory:
+        c.parser.error("Use --stale without memory IDs.")
     store = c.store
+    checks = stale_checks(store) if c.args.stale else store.stored_checks(c.args.memory)
     head = store.head()
+    versions = {
+        check["memory"]: store.inspect(check["memory"])["record_version"]
+        for check in checks
+    }
+    outcomes: dict[tuple[str, ...], int] = {}
+    for check in checks:
+        key = tuple(check["command"])
+        if key not in outcomes:
+            outcomes[key] = subprocess.run(
+                check["command"], cwd=store.root, stdout=sys.stderr
+            ).returncode
+
     result = []
-    for check in store.stored_checks(c.args.memory):
-        version = store.inspect(check["memory"])["record_version"]
-        run = subprocess.run(check["command"], cwd=store.root, stdout=sys.stderr)
+    for check in checks:
+        code = outcomes[tuple(check["command"])]
         store.record_recheck(
-            check["memory"], check["command"], version, run.returncode == 0
+            check["memory"],
+            check["command"],
+            versions[check["memory"]],
+            code == 0,
+            revision=head,
         )
         result.append(
             {
@@ -958,8 +998,8 @@ def run_recheck(c: StoreCommand) -> None:
                 "command": shlex.join(check["command"]),
                 "verified_revision": check["revision"],
                 "current_revision": head,
-                "passed": run.returncode == 0,
-                "exit_code": run.returncode,
+                "passed": code == 0,
+                "exit_code": code,
             }
         )
 
@@ -979,11 +1019,12 @@ def run_review(c: StoreCommand) -> None:
 
 def run_catalog_check(c: StoreCommand) -> object:
     a, store = c.args, c.store
+    fixed = store.narrow_background_scopes() if a.fix_scopes else None
     recent = store.recent_prompts(a.recent)
     unmatched = [text for text in recent if catalog_labels(store, text) == ["unknown"]]
     path = store.catalog_path()
 
-    return {
+    report: dict[str, object] = {
         "catalog": str(path),
         "domains": len(store.nodes),
         "overlaps": catalog_overlaps(store.nodes),
@@ -998,6 +1039,9 @@ def run_catalog_check(c: StoreCommand) -> object:
             "unmatched_prompts": [text[:200] for text in unmatched[:10]],
         },
     }
+    if fixed is not None:
+        report["fixed_scopes"] = fixed
+    return report
 
 
 def run_domain_health(c: StoreCommand) -> object:
@@ -1080,8 +1124,10 @@ def domain_health_result(
         store.set_domain_priorities(
             changes, version, data_version=data_version, expected_target=target
         )
+        narrowed = store.narrow_background_scopes()
         return {
             "applied": preview["changes"],
+            "narrowed_records": narrowed,
             "version": store.current_catalog_version(),
         }
 

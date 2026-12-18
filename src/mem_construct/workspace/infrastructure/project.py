@@ -13,6 +13,7 @@ from pathlib import Path
 from shutil import copyfile
 from typing import TypedDict
 
+from mem_construct.memory.domain.records import absolute_directory_flag_args
 from mem_construct.shared.files import atomic
 
 
@@ -300,3 +301,72 @@ def record_project(cwd: str | Path, folder: Path) -> ProjectRecord:
         text = json.dumps({"version": 1, **record}, indent=2, ensure_ascii=False)
         atomic(folder / PROJECT_FILE, text + "\n")
     return record
+
+
+AGENT_WORKTREE_MARKERS = ("/.codex/worktrees/", "/.claude/worktrees/")
+VERSION_MANAGER_MARKERS = ("/.nvm/", "/.pyenv/", "/.asdf/", "/.rbenv/", "/.volta/")
+
+
+def worktree_roots(root: str | Path) -> list[Path]:
+    """Return resolved paths of all Git worktrees for this repository."""
+    fallback = [Path(root).resolve()]
+    try:
+        output = git(root, "worktree", "list", "--porcelain")
+    except (subprocess.CalledProcessError, OSError):
+        return fallback
+    roots = [
+        Path(line.removeprefix("worktree ")).resolve()
+        for line in output.splitlines()
+        if line.startswith("worktree ")
+    ]
+    return roots or fallback
+
+
+def non_portable_check_argument(command: list[str], root: str | Path) -> str | None:
+    """Return the first non-portable directory flag or repository-bound absolute path."""
+    flag_paths = absolute_directory_flag_args(command)
+    if flag_paths:
+        return flag_paths[0]
+    roots: list[Path] | None = None
+    for arg in command:
+        if arg.startswith("-C/"):
+            value = arg[2:]
+        elif "=" in arg:
+            value = arg.partition("=")[2]
+        else:
+            value = arg
+        if not value.startswith("/"):
+            continue
+        if any(marker in value for marker in AGENT_WORKTREE_MARKERS):
+            return arg
+        if roots is None:
+            roots = worktree_roots(root)
+        candidate = Path(value).resolve()
+        if any(candidate == wt or wt in candidate.parents for wt in roots):
+            return arg
+    return None
+
+
+def host_specific_executable(command: list[str]) -> str | None:
+    """Return the executable path when it points inside a host version-manager folder."""
+    if not command:
+        return None
+    program = command[0]
+    if program.startswith("/") and any(
+        marker in program for marker in VERSION_MANAGER_MARKERS
+    ):
+        return program
+    return None
+
+
+def committed_changed_files(
+    root: str | Path, start: str, head: str
+) -> set[str] | None:
+    """Return files changed between start and head, or None if unreachable."""
+    if start in ("", "unborn") or head in ("", "unborn"):
+        return None
+    if start == head:
+        return set()
+    if not is_ancestor(root, start, head):
+        return None
+    return set(git_paths(root, "diff", "--name-only", "--no-renames", f"{start}..{head}"))

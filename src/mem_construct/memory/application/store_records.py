@@ -9,6 +9,9 @@ from dataclasses import asdict, dataclass
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    BackgroundScopedRecord,
+    background_scoped_records,
+    foreground,
     missing_domains,
     rule_labels,
     scope_ids,
@@ -51,6 +54,9 @@ from mem_construct.memory.application.store_connection import (
     MAX_COSINE_DISTANCE,
     pack,
     vector_text,
+)
+from mem_construct.workspace.infrastructure.project import (
+    non_portable_check_argument,
 )
 from mem_construct.workspace.infrastructure.source_lines import (
     SavedLine,
@@ -1418,6 +1424,8 @@ class RecordStore(SourceLineStore):
         check_source(source, part)
 
         command = checked_command(check) if check is not None else None
+        if command is not None:
+            self._check_portable_command(command)
         lines = self.existing_source_lines(source_lines or [])
         if scopes is None:
             # A record without scopes takes the domains of the task, so label it first.
@@ -1425,13 +1433,16 @@ class RecordStore(SourceLineStore):
         labels = json.loads(
             self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
         )
-        ids = scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes)
+        ids = foreground(
+            self.nodes,
+            scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes),
+        )
         if (
             scopes is None
             and ids == ["unknown"]
             and labels.get("scope_source") != "explicit_tag"
         ):
-            ids = self._claim_domains(text, example)
+            ids = foreground(self.nodes, self._claim_domains(text, example))
         revision = self.head()
         # The claim alone is compared, so a retry with another example scores the same.
         duplicate = self._nearest_active_record(text.strip())
@@ -1910,9 +1921,10 @@ class RecordStore(SourceLineStore):
             if row["status"] == "candidate" or replaces is not None:
                 self._advance_team_head(memory, replaces)
         elif operation == "scope":
+            normalized = foreground(self.nodes, scope_ids(self.nodes, scopes))
             self.db.execute(
                 "UPDATE memories SET scopes=? WHERE id=?",
-                (json.dumps(scope_ids(self.nodes, scopes)), memory),
+                (json.dumps(normalized), memory),
             )
             self._stamp_record_scopes(memory)
             self.db.execute(
@@ -2208,11 +2220,43 @@ class RecordStore(SourceLineStore):
             self.db.execute("DELETE FROM memories WHERE id=?", (memory,))
         return {"memory": memory, "deleted": True}
 
+    def _check_portable_command(self, command: list[str]) -> None:
+        offending = non_portable_check_argument(command, self.root)
+        if offending is not None:
+            raise ValueError(
+                f"Use repository-relative paths in check commands, not {offending!r}."
+            )
+
+    def narrow_background_scopes(self) -> list[BackgroundScopedRecord]:
+        """Strip background domains from verifiable records that also have a foreground domain."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            rows = self.db.execute(
+                f"""SELECT id,scopes FROM memories
+                WHERE status IN ({",".join("?" * len(VERIFIABLE_STATUSES))})
+                ORDER BY id""",
+                VERIFIABLE_STATUSES,
+            ).fetchall()
+            records = [(int(r["id"]), list(json.loads(r["scopes"]))) for r in rows]
+            narrowed = background_scoped_records(self.nodes, records)
+            for item in narrowed:
+                memory = item["memory"]
+                self.db.execute(
+                    "UPDATE memories SET scopes=? WHERE id=?",
+                    (json.dumps(item["suggested_scopes"]), memory),
+                )
+                self._stamp_record_scopes(memory)
+                self.db.execute(
+                    "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
+                )
+            return narrowed
+
     def save_active_check(
         self, memory: int, command: list[str], *, expected_version: str
     ) -> dict[str, Any]:
         """Save a successful check without replacing an active record's proof."""
         checked = checked_arguments(command)
+        self._check_portable_command(checked)
         revision = self.head()
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
@@ -2235,6 +2279,7 @@ class RecordStore(SourceLineStore):
         """Keep the command that verified a record, so a later recheck can detect drift."""
         if not command or not all(isinstance(part, str) for part in command):
             raise ValueError("Supply the verification command as a list of strings.")
+        self._check_portable_command(command)
         with self.db:
             self.db.execute(
                 """INSERT INTO checks(memory,command,revision) VALUES(?,?,?)
@@ -2243,9 +2288,18 @@ class RecordStore(SourceLineStore):
             )
 
     def record_recheck(
-        self, memory: int, command: list[str], version: str, passed: bool
+        self,
+        memory: int,
+        command: list[str],
+        version: str,
+        passed: bool,
+        *,
+        revision: str | None = None,
     ) -> None:
         """Keep a result only while the same active memory still uses the checked command."""
+        checked_revision = (
+            revision if revision is not None else (self.head() if passed else None)
+        )
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             record = self._find_record(memory)
@@ -2259,6 +2313,11 @@ class RecordStore(SourceLineStore):
                 "SELECT command FROM checks WHERE memory=?", (memory,)
             ).fetchone()
             if saved and json.loads(saved["command"]) == command:
+                if passed and checked_revision is not None:
+                    self.db.execute(
+                        "UPDATE checks SET revision=? WHERE memory=?",
+                        (checked_revision, memory),
+                    )
                 self.db.execute(
                     "INSERT INTO memory_activity(memory,action) VALUES(?,?)",
                     (memory, "check passed" if passed else "check failed"),
@@ -2266,7 +2325,7 @@ class RecordStore(SourceLineStore):
 
     def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
         rows = self.db.execute(
-            """SELECT c.memory,c.command,c.revision FROM checks c
+            """SELECT c.memory,c.command,c.revision,m.scopes FROM checks c
             JOIN memories m ON m.id=c.memory WHERE m.status='active' ORDER BY c.memory"""
         ).fetchall()
 
@@ -2281,6 +2340,7 @@ class RecordStore(SourceLineStore):
                 "memory": r["memory"],
                 "command": json.loads(r["command"]),
                 "revision": r["revision"],
+                "scopes": json.loads(r["scopes"]),
             }
             for r in rows
             if not wanted or r["memory"] in wanted

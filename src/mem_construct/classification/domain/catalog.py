@@ -408,3 +408,25 @@ def path_scopes(paths: Iterable[str], nodes: dict[str, dict[str, Any]]) -> list[
     kept = foreground(nodes, kept)
     kept.sort(key=lambda k: (-votes[k], k))
     return sorted(kept[:PATH_SCOPE_LIMIT])
+
+
+def path_domains(
+    path: str,
+    nodes: dict[str, dict[str, Any]],
+    names: Mapping[str, str] | None = None,
+) -> set[str]:
+    """Return catalog domains matching a relative file path by rules or module/folder name."""
+    matched: set[str] = set()
+    scopes = rule_labels(path_text(path), nodes)[1]
+    if scopes != ["unknown"]:
+        matched.update(scopes)
+    lookup = module_names(nodes) if names is None else names
+    parts = [p for p in path.split("/") if p]
+    if parts:
+        stem = parts[-1].split(".", 1)[0]
+        candidates = [*parts[:-1], stem]
+        for candidate in candidates:
+            key = lookup.get(candidate.casefold())
+            if key:
+                matched.add(key)
+    return matched

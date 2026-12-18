@@ -1,0 +1,249 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from test_store import ProjectFixture
+
+from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.interface.review import OLD_CHECK_COMMITS, reminder
+
+
+def git(cwd: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(cwd), *args], text=True, stderr=subprocess.PIPE
+    ).strip()
+
+
+def commit_file(root: Path, rel: str, content: str, message: str) -> str:
+    target = root / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    git(root, "add", rel)
+    git(
+        root,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
+    return git(root, "rev-parse", "HEAD")
+
+
+class RecheckAndScopeHygieneTests(ProjectFixture):
+    def cli(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "mem_construct.cli", *args],
+            cwd=cwd or self.root,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_recheck_deduplicates_commands_and_refreshes_revision(self) -> None:
+        commit_file(self.root, "app.py", "x = 1\n", "init")
+        first = self.record("First rule.", "r")
+        second = self.record("Second rule.", "r")
+        marker = self.base / "runs.txt"
+        probe = (
+            f"import pathlib; p = pathlib.Path({str(marker)!r}); "
+            "p.write_text(p.read_text() + '1' if p.exists() else '1')"
+        )
+        cmd = [sys.executable, "-c", probe]
+        self.s.save_check(first, cmd)
+        self.s.save_check(second, cmd)
+
+        # Advance 21 commits on a file in domain 'r' (refund) so both checks become stale.
+        for i in range(OLD_CHECK_COMMITS + 1):
+            commit_file(self.root, "refund/logic.py", f"v = {i}\n", f"commit {i}")
+
+        self.assertIn("2 saved checks ran", reminder(self.s))
+        rechecked = self.cli("recheck")
+        self.assertEqual(rechecked.returncode, 0, rechecked.stderr)
+        rows = json.loads(rechecked.stdout)
+        self.assertEqual([r["id"] for r in rows], [first, second])
+        self.assertTrue(all(r["passed"] for r in rows))
+        self.assertEqual(marker.read_text(), "1")
+
+        head = git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(self.s.stored_checks([first])[0]["revision"], head)
+        self.assertEqual(self.s.stored_checks([second])[0]["revision"], head)
+        self.assertNotIn("saved checks ran", reminder(self.s))
+
+    def test_recheck_stale_runs_only_stale_and_rejects_ids(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        stale_id = self.record("Refund rule.", "r")
+        fresh_id = self.record("Shipping rule.", "s")
+        self.s.save_check(stale_id, [sys.executable, "-c", "pass"])
+        for i in range(OLD_CHECK_COMMITS + 1):
+            commit_file(self.root, "refund/a.py", f"a = {i + 2}\n", f"refund {i}")
+        self.s.save_check(fresh_id, [sys.executable, "-c", "pass"])
+
+        res = self.cli("recheck", "--stale")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        rows = json.loads(res.stdout)
+        self.assertEqual([r["id"] for r in rows], [stale_id])
+
+        none_stale = self.cli("recheck", "--stale")
+        self.assertEqual(none_stale.returncode, 0, none_stale.stderr)
+        self.assertEqual(json.loads(none_stale.stdout), [])
+
+        bad = self.cli("recheck", "--stale", str(stale_id))
+        self.assertNotEqual(bad.returncode, 0)
+
+    def test_failed_recheck_preserves_revision_and_exits_nonzero(self) -> None:
+        old_rev = commit_file(self.root, "app.py", "x = 1\n", "init")
+        mid = self.record("Failing rule.", "r")
+        self.s.save_check(mid, [sys.executable, "-c", "import sys; sys.exit(1)"])
+        res = self.cli("recheck", str(mid))
+        self.assertEqual(res.returncode, 1)
+        rows = json.loads(res.stdout)
+        self.assertFalse(rows[0]["passed"])
+        self.assertEqual(self.s.stored_checks([mid])[0]["revision"], old_rev)
+
+    def test_background_scopes_stripped_automatically_and_by_fix_flag(self) -> None:
+        catalog_path = self.root / ".memory/domains.json"
+        catalog = {
+            "version": 1,
+            "domains": [
+                {"id": "ext", "name": "Extension", "background": True},
+                {"id": "r", "name": "Refunds", "aliases": ["refund"]},
+                {"id": "s", "name": "Shipping"},
+            ],
+        }
+        catalog_path.write_text(json.dumps(catalog))
+        self.s = Store(self.root)
+
+        # submit() strips background domain when foreground domain is present.
+        m1 = self.s.submit("old", "Refund uses ext.", "Seen.", ["ext", "r"])["id"]
+        self.assertEqual(json.loads(self.s.inspect(m1)["scopes"]), ["r"])
+
+        # submit() keeps background domain when it is the only domain.
+        m2 = self.s.submit("old", "Extension manifest.", "Seen.", ["ext"])["id"]
+        self.assertEqual(json.loads(self.s.inspect(m2)["scopes"]), ["ext"])
+
+        # scope() strips background domain when foreground domain is present.
+        self.s.edit(m1, "scope", "Narrow.", scopes=["ext", "r", "s"])
+        self.assertEqual(json.loads(self.s.inspect(m1)["scopes"]), ["r", "s"])
+
+        # Simulate legacy record with background + foreground scope and fix via catalog-check --fix-scopes.
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE memories SET scopes=? WHERE id=?", (json.dumps(["ext", "r"]), m1)
+            )
+        fixed = json.loads(self.cli("catalog-check", "--fix-scopes").stdout)
+        self.assertEqual(
+            fixed["fixed_scopes"],
+            [{"memory": m1, "scopes": ["ext", "r"], "suggested_scopes": ["r"]}],
+        )
+        self.assertEqual(fixed["background_scoped_records"], [])
+
+        # domain-health --apply strips newly marked background domain from existing records.
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE memories SET scopes=? WHERE id=?", (json.dumps(["r", "s"]), m1)
+            )
+        preview = json.loads(self.cli("domain-health", "--background", "s").stdout)
+        applied = json.loads(
+            self.cli(
+                "domain-health",
+                "--background",
+                "s",
+                "--apply",
+                preview["preview_token"],
+            ).stdout
+        )
+        self.assertEqual(
+            applied["narrowed_records"],
+            [{"memory": m1, "scopes": ["r", "s"], "suggested_scopes": ["r"]}],
+        )
+        self.assertEqual(json.loads(self.s.inspect(m1)["scopes"]), ["r"])
+
+    def test_non_portable_check_paths_rejected_and_nvm_warns(self) -> None:
+        mid = self.record("Portable rule.", "r")
+        version = self.s.inspect(mid)["record_version"]
+        bad_commands = [
+            ["make", "-C", str(self.root), "test"],
+            ["make", f"-C{self.root}", "test"],
+            ["make", f"--directory={self.root}", "test"],
+            ["npm", "--prefix=/tmp/other", "test"],
+            ["pytest", "--rootdir=/tmp/other"],
+            ["pytest", str(self.root / "tests/test_a.py")],
+            ["make", "-C", "/Users/dev/.codex/worktrees/abc/repo", "test"],
+            ["pytest", "/Users/dev/.claude/worktrees/xyz/repo/tests/test_a.py"],
+        ]
+        for cmd in bad_commands:
+            with self.assertRaises(ValueError):
+                self.s.submit("old", "Rule.", "Seen.", ["r"], check=cmd)
+            with self.assertRaises(ValueError):
+                self.s.save_check(mid, cmd)
+            with self.assertRaises(ValueError):
+                self.s.save_active_check(mid, cmd, expected_version=version)
+            with self.assertRaises(ValueError):
+                run_check(self.s, mid, cmd, None, expected_version=version)
+            res = self.cli("check", str(mid), "--", *cmd)
+            self.assertNotEqual(res.returncode, 0)
+
+        # Allowed: sys.executable, relative path, /Applications/...
+        self.s.save_check(mid, [sys.executable, "-c", "pass", "tests/test_a.py"])
+        self.s.save_check(mid, ["make", "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"])
+
+        # Version-manager executable warns on stderr during `mem-construct check`.
+        fake_bin = self.base / ".nvm/versions/node/v26.0.0/bin"
+        fake_bin.mkdir(parents=True)
+        fake_node = fake_bin / "node"
+        fake_node.write_text("#!/bin/sh\nexit 0\n")
+        fake_node.chmod(0o755)
+        res = self.cli("check", str(mid), "--", str(fake_node))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("host version manager", res.stderr)
+
+    def test_scoped_stale_check_reminders(self) -> None:
+        commit_file(self.root, "refund/core.py", "def f():\n    return 1\n", "init")
+        commit_file(self.root, "shipping/ship.py", "def g():\n    return 2\n", "ship")
+        commit_file(self.root, "tests/test_refund.py", "pass\n", "test")
+
+        m_line = self.s.submit(
+            "old",
+            "Refund returns 1.",
+            "Seen.",
+            ["r"],
+            source_lines=[{"path": "refund/core.py", "line": "return 1"}],
+        )["id"]
+        self.s.edit(m_line, "verify", "Ok.")
+        self.s.save_check(m_line, [sys.executable, "-c", "pass"])
+
+        m_domain = self.record("Shipping domain rule.", "s")
+        self.s.save_check(m_domain, [sys.executable, "-c", "pass"])
+
+        m_cmd = self.record("Command path rule.", "b")
+        self.s.save_check(m_cmd, [sys.executable, "tests/test_refund.py"])
+
+        m_unscoped = self.record("Unknown domain rule.", "unknown")
+        self.s.save_check(m_unscoped, [sys.executable, "-c", "pass"])
+
+        # 21 unrelated commits: only unscoped fallback should be flagged.
+        for i in range(OLD_CHECK_COMMITS + 1):
+            commit_file(self.root, "docs/notes.txt", f"note {i}\n", f"docs {i}")
+        self.assertIn("1 saved checks ran", reminder(self.s))
+
+        # Touching shipping/ship.py flags m_domain too (now 2: m_unscoped + m_domain).
+        commit_file(self.root, "shipping/ship.py", "def g():\n    return 3\n", "touch ship")
+        self.assertIn("2 saved checks ran", reminder(self.s))
+
+        # Touching tests/test_refund.py flags m_cmd (now 3).
+        commit_file(self.root, "tests/test_refund.py", "assert True\n", "touch test")
+        self.assertIn("3 saved checks ran", reminder(self.s))
+
+        # Touching refund/core.py flags m_line (now 4).
+        commit_file(self.root, "refund/core.py", "def f():\n    return 2\n", "touch refund")
+        self.assertIn("4 saved checks ran", reminder(self.s))
+
+
+if __name__ == "__main__":
+    unittest.main()

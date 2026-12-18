@@ -5,6 +5,7 @@ import subprocess
 
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import RecordChangedError
+from mem_construct.workspace.infrastructure.project import non_portable_check_argument
 
 
 def run_check(
@@ -25,6 +26,11 @@ def run_check(
     if expected_version is not None and expected_version != captured_version:
         raise RecordChangedError(
             "The record changed. Review its current version before running the check."
+        )
+    offending = non_portable_check_argument(command, store.root)
+    if offending is not None:
+        raise ValueError(
+            f"Use repository-relative paths in check commands, not {offending!r}."
         )
     checked = subprocess.run(command, cwd=store.root)
     if checked.returncode:

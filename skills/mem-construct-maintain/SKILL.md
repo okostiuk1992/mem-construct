@@ -147,5 +147,5 @@ memc domain-health --recent "$recent" --background="$broad" --foreground="$speci
 ```
 
 If the preview no longer matches, stop the save. Show a fresh preview for approval.
-Verify the saved priorities with the local report. Existing memories keep their saved domains.
+Verify the saved priorities with the local report. Applying background priorities automatically strips those background domains from records that also keep a foreground domain.
 Review alias edits and domain splits separately. This command only changes priorities.

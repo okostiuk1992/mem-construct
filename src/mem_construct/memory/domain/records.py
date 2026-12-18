@@ -235,3 +235,53 @@ def checked_command(command: object) -> list[str]:
             "Put manual steps in the evidence."
         )
     return arguments
+
+
+DIRECTORY_FLAGS = frozenset({"-C", "--directory", "--prefix", "--rootdir"})
+_PATH_HINT_CHARS = frozenset("/\\")
+
+
+def absolute_directory_flag_args(command: list[str]) -> list[str]:
+    """Return directory-changing flag arguments that specify an absolute path."""
+    found: list[str] = []
+    skip_next = False
+    for index, arg in enumerate(command[1:], start=1):
+        if skip_next:
+            skip_next = False
+            continue
+        if arg.startswith("-C/"):
+            found.append(arg[2:])
+            continue
+        if arg in DIRECTORY_FLAGS:
+            if index + 1 < len(command) and command[index + 1].startswith("/"):
+                found.append(command[index + 1])
+                skip_next = True
+            continue
+        for flag in DIRECTORY_FLAGS:
+            if flag.startswith("--") and arg.startswith(f"{flag}="):
+                value = arg.partition("=")[2]
+                if value.startswith("/"):
+                    found.append(value)
+                break
+    return found
+
+
+def check_command_paths(command: list[str]) -> list[str]:
+    """Extract repository-relative file paths from a check command's arguments."""
+    paths: list[str] = []
+    for arg in command[1:]:
+        if arg.startswith(("-", "::")):
+            continue
+        candidate = arg.split("::", 1)[0].replace("\\", "/")
+        if not candidate or candidate.startswith("/"):
+            continue
+        while candidate.startswith("./"):
+            candidate = candidate[2:]
+        candidate = candidate.rstrip("/")
+        if not candidate or candidate.startswith("-"):
+            continue
+        if any(ch in candidate for ch in _PATH_HINT_CHARS) or (
+            "." in candidate and not candidate.startswith(".")
+        ):
+            paths.append(candidate)
+    return paths

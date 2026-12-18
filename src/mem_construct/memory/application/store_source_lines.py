@@ -129,3 +129,18 @@ class SourceLineStore(TaskStore):
             "INSERT INTO record_source_lines(memory,path,line,revision) VALUES(?,?,?,?)",
             [(memory, *item) for item in lines],
         )
+
+    def source_line_paths(self, memories: Iterable[int]) -> dict[int, set[str]]:
+        """Return stored source-line paths grouped by memory ID without Git checks."""
+        wanted = list(memories)
+        if not wanted:
+            return {}
+        rows = self.db.execute(
+            """SELECT memory,path FROM record_source_lines
+            WHERE memory IN (SELECT value FROM json_each(?))""",
+            (json.dumps(wanted),),
+        ).fetchall()
+        paths: dict[int, set[str]] = {}
+        for row in rows:
+            paths.setdefault(int(row["memory"]), set()).add(row["path"])
+        return paths

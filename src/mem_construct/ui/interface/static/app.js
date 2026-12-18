@@ -5618,11 +5618,17 @@ async function sharingView() {
       options.map(([key, text]) => h("option", { value: key, selected: key === value }, text))));
   const check = (label, checked, update) => h("label", { class: "team-check" },
     h("input", { type: "checkbox", checked, "data-team-field": label, onchange: event => updateField(label, update, event.target.checked) }), label);
-  const destinations = {
-    pr: ["Create draft pull request", "Git pushes a new branch. GitHub opens a draft for review against main."],
-    download: ["Download JSONL", "Save the selected revisions to a file you can send to a teammate."],
-    stage: ["Stage team file", "Git stages .memory/team.jsonl on your current branch. You review and commit it."],
-    direct: ["Push directly to main", "This updates origin/main without a pull request. You must confirm before Git pushes."]
+  const defaultBranch = () => plan?.default_branch || model?.default_branch || "main";
+  const remoteDefault = () => "origin/" + defaultBranch();
+  const destinations = () => {
+    const base = defaultBranch();
+    const remote = remoteDefault();
+    return {
+      pr: ["Create draft pull request", "Git pushes a new branch. GitHub opens a draft for review against " + base + "."],
+      download: ["Download JSONL", "Save the selected revisions to a file you can send to a teammate."],
+      stage: ["Stage team file", "Git stages .memory/team.jsonl on your current branch. You review and commit it."],
+      direct: ["Push directly to " + base, "This updates " + remote + " without a pull request. You must confirm before Git pushes."]
+    };
   };
   const localChanges = () => model.exports.filter(x => x.status !== "unchanged");
   const incoming = () => plan?.items || [];
@@ -5694,7 +5700,7 @@ async function sharingView() {
         teamIcon(icon), h("div", {}, h("h2", {}, title), note(description)), button));
     }
     task("git", "Team repository",
-      h("span", {}, "Compare ", h("code", {}, ".memory/team.jsonl"), " on ", h("code", {}, "origin/main"), " with your local memories."),
+      h("span", {}, "Compare ", h("code", {}, ".memory/team.jsonl"), " on ", h("code", {}, remoteDefault()), " with your local memories."),
       action("Preview from Git", () => preview({}), "primary"));
     task("file", "Local JSONL file", "Preview a file from a teammate without connecting to Git.",
       action("Choose file", () => file.click()));
@@ -5711,7 +5717,7 @@ async function sharingView() {
         event.memory && "#" + event.memory, h("code", {}, event.revision.slice(0, 10)))));
     if (!events.length && !history.length) { recent.append(note("Your imports and exports will appear here.")); }
     return [
-      canImport() && row(h("strong", {}, plan.commit ? "origin/main · " + plan.commit.slice(0, 10) : "Local JSONL file"),
+      canImport() && row(h("strong", {}, plan.commit ? (plan.default_branch ? "origin/" + plan.default_branch : remoteDefault()) + " · " + plan.commit.slice(0, 10) : "Local JSONL file"),
         remaining > 0 && note(remaining === 1 ? "1 decision needed" : remaining + " decisions needed"),
         action("Resume preview", () => go("Import preview"))),
       tasks,
@@ -5974,7 +5980,7 @@ async function sharingView() {
       const count = selected.filter(item => item.status === key).length;
       return count ? count + " " + key : null;
     }).filter(Boolean);
-    const target = choose("Export destination", Object.entries(destinations).map(([key, [title]]) =>
+    const target = choose("Export destination", Object.entries(destinations()).map(([key, [title]]) =>
       [key, key === "pr" ? "Draft pull request" : title]), destination, value => { destination = value; });
     async function inspect() {
       const options = { ids: selected.map(item => item.memory),
@@ -5999,7 +6005,7 @@ async function sharingView() {
           warnings.length > 0 && action("Review " + warnings.length + (warnings.length === 1 ? " warning" : " warnings"),
             () => showSelected(true), "warn")),
         h("div", { class: "export-destination" }, target,
-          note(destination === "pr" ? [tag("Recommended"), " ", destinations.pr[1]] : destinations[destination][1])),
+          note(destination === "pr" ? [tag("Recommended"), " ", destinations().pr[1]] : destinations()[destination][1])),
         action("Review export", inspect, "primary", !selection.size || warnings.length > 0))];
   }
 
@@ -6032,12 +6038,12 @@ async function sharingView() {
 
   function reviewExport() {
     const { result, options, destination: target } = review;
-    const [label, explanation] = destinations[target];
+    const [label, explanation] = destinations()[target];
     const direct = target === "direct";
     const command = target === "download" ? "memc export-jsonl --out team-delta.jsonl" :
       "memc sync push" + (direct ? " --direct" : "");
     async function send() {
-      if (direct && !window.confirm("Push these revisions directly to origin/main without a pull request?")) { return; }
+      if (direct && !window.confirm("Push these revisions directly to " + remoteDefault() + " without a pull request?")) { return; }
       const reply = await request("/export", { ...options, token: result.token, destination: target, confirm: direct });
       if (reply.data) {
         const url = URL.createObjectURL(new Blob([reply.data], { type: "application/x-ndjson" }));
@@ -6125,7 +6131,7 @@ async function sharingView() {
     const remaining = open().length;
     const applicable = canImport();
     return [
-      row(h("code", {}, plan.commit ? "origin/main · " + plan.commit.slice(0, 10) : "Local JSONL file"),
+      row(h("code", {}, plan.commit ? (plan.default_branch ? "origin/" + plan.default_branch : remoteDefault()) + " · " + plan.commit.slice(0, 10) : "Local JSONL file"),
         note(applicable ? "New and revised memories need local verification before agents can use them." :
           incoming().length ? "No changes are ready to import." : "The team file has no memories.")),
       ...resolve(),

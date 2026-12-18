@@ -344,7 +344,7 @@ Removing a line from the file leaves the local record unchanged.
 ### Review team revisions in the UI
 
 Run `memc ui`. Open **Team sharing** for the project.
-Choose **Preview from Git** to read `origin/main:.memory/team.jsonl`.
+Choose **Preview from Git** to read `.memory/team.jsonl` from `origin`'s default branch (`main` or `master`).
 Alternatively, select **Choose file** to preview a local file.
 The preview does not change your index, working files, or memories.
 The UI accepts files up to 4 MB.
@@ -381,7 +381,7 @@ Expand **Raw JSONL** to check the exact revisions.
 After a successful export, MemConstruct keeps the latest exported copy of each memory locally for comparison.
 A successful retraction removes that copy. Older exports can lack the previous content.
 
-The default destination creates a branch under `memc/sync-` and opens a draft pull request against `main`.
+The default destination creates a branch under `memc/sync-` and opens a draft pull request against `origin`'s default branch.
 Use a GitHub origin and sign in to the GitHub CLI (`gh`) first.
 Git builds the commit from the remote snapshot and preserves unrelated team memories.
 Your working branch and index stay unchanged.
@@ -391,7 +391,7 @@ The export remains pending after this failure.
 Choose **Download JSONL** for a file transfer.
 Choose **Stage team file** to update and stage only `.memory/team.jsonl` in your checkout.
 Commit any existing changes to that file first.
-**Push directly to main** bypasses pull request review and requires confirmation.
+**Push directly to the default branch** bypasses pull request review and requires confirmation.
 
 ### Use the CLI for team revisions
 
@@ -415,7 +415,7 @@ Successful output marks only the selected revisions as exported, even for a down
 Use explicit IDs to send them again. Use a new filename with `--out`.
 Add `--redact` to remove detected private values from the exported copy.
 Without IDs, `memc sync push` sends all pending changes, including retractions.
-Use `--direct` only if you intend to push to `origin/main` without review.
+Use `--direct` only if you intend to push to `origin`'s default branch without review.
 Resolve conflicts and confirm retractions in the UI before you retry a blocked import.
 
 ## Correct the knowledge
@@ -514,12 +514,13 @@ flowchart LR
     D --> E
 ```
 
-1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Reject others with `memc aliases reject 4`.
+1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Accepted aliases stay local in the store until you promote them. Reject others with `memc aliases reject 4`.
+   Run `memc aliases local` to list local accepted aliases that are not yet in `.memory/domains.json`. Run `memc aliases promote --all` (or pass IDs) to write them to the catalog, or add `--pr` to open a draft pull request without changing your working tree.
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
    Propose corrections to aliases or `shared_modules` for review.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
-   Review each claim in `background_scoped_records` before changing its scope with `memc scope MEMORY DOMAIN...`.
+   Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
 5. Commit catalog changes through a pull request.
 
@@ -632,8 +633,9 @@ The **Contradicted** group in **Health center** lists suspended memories. Editin
 ### Run saved checks
 
 `memc recheck ID` runs the stored check for one active record. The UI shows this command on an active memory with a saved check.
+`memc recheck --stale --dry-run` lists stale records and deduplicated commands without running them. `memc recheck --stale` runs only stale checks, executing each unique command once and updating `saved_check_revision` on pass.
 Review the stored command and the working directory before you run it. Maintain requires separate approval for each check.
-Without IDs, `memc recheck` runs all stored checks for active records.
+Without IDs or `--stale`, `memc recheck` runs all stored checks for active records.
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
 Investigate the cause before deciding whether to forget or replace a record.
 

@@ -50,11 +50,16 @@ memc catalog-check --prompt "$task_prompt"
 - Compare `recent.unmatched` and `uncovered_modules` with tracked code. Suggest an existing domain alias where possible.
   Propose a new domain only for a distinct area of work.
 - Check `overlaps`, `stale_module_aliases`, and `stale_shared_modules` against current module names.
-  Review pending phrases with `memc aliases list`. Test ambiguous phrases with representative prompts for both domains.
+  Review pending phrases with `memc aliases list`.
+  Use `memc aliases accept ID` to keep accepted aliases local in the store.
+  Run `memc aliases local` to list local accepted aliases missing from `.memory/domains.json`.
+  Run `memc aliases promote [ID ... | --all]` to write them to the catalog, or add `--pr` for a draft pull request without changing the working tree.
+  Test ambiguous phrases with representative prompts for both domains.
 - Review `broad_domains` with the sample size. A frequent domain can represent the project's main feature.
   Check whether it repeatedly matches unrelated tasks alongside a more specific domain.
-- Inspect IDs in `background_scoped_records`. Catalog edits leave saved scopes unchanged.
-  Check each claim before proposing a narrower scope.
+- Inspect IDs in `background_scoped_records`.
+  `submit`, `scope`, and `domain-health --apply` strip background scopes automatically beside a foreground domain.
+  Check each legacy claim before running `memc catalog-check --fix-scopes` or `memc scope ID DOMAIN...` with approval.
 
 ## Review domain health
 
@@ -130,8 +135,10 @@ Stop after the report unless the user explicitly approves specific actions.
 
 - Show the exact proposed edits. Require explicit approval for each catalog, alias, or memory change, including scope changes.
 - Require separate approval for each stored verification command.
-  Give the user the `memc recheck ID` command and the stored check from `memc inspect ID`.
-  Ask them to review the record ID, working directory, and command arguments before they run it themselves.
+  Preview stale checks and deduplicated commands with `memc recheck --stale --dry-run` before running `memc recheck --stale` or `memc recheck ID`.
+  Show the user the stored check from `memc inspect ID` too.
+  Ask them to review each record ID, working directory, and command before they run it.
+  Passing rechecks run each unique command once and refresh `saved_check_revision`.
   If the check changes, request a new review.
   A failed recheck records the result and leaves verification unchanged.
 - After approved edits, repeat the same catalog checks or inspect the affected IDs. Report any regressions and remaining uncertainty.

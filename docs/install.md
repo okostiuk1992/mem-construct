@@ -311,8 +311,8 @@ memc install --profile guarded \
 The command runs from the worktree root. memc passes the catalog on standard input and appends its path to the arguments.
 The formatter must write the formatted JSON to standard output. memc checks that the JSON values stay the same.
 
-The installer formats an existing catalog when you set the command. memc also uses it for catalog drafts and accepted aliases.
-Use `memc catalog-draft --write` to create or replace the catalog in effect. A formatter error preserves the existing file and leaves pending aliases pending.
+The installer formats an existing catalog when you set the command. memc also uses it for catalog drafts and `memc aliases promote`.
+Use `memc catalog-draft --write` to create or replace the catalog in effect. A formatter error preserves the existing file and leaves local accepted aliases unchanged.
 Use `memc install --profile guarded --no-catalog-formatter` to clear the command. Select the profile that your repository uses.
 
 ### 6. Check the install
@@ -326,6 +326,7 @@ If you configured MCP globally, the agent can show `false` even when its project
 If `hook_updates` lists an agent, run the listed command in that worktree.
 For example, `memc init --agent claude` refreshes Claude Code hooks and MCP configuration without installing Git reminder hooks.
 Run `memc doctor` again. Check that the agent no longer appears in `hook_updates`.
+If `warnings` reports outdated managed skills, run `memc skills update --agent <agent>` in that worktree.
 
 By default, a push from Codex, Claude Code, or Antigravity sends task evidence and transcript excerpts to the judge provider without confirmation.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.

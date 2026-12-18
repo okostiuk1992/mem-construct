@@ -311,7 +311,7 @@ def reminder(store: Store) -> str:
         scoped = problems["background_scoped_records"]
         if scoped:
             parts.append(
-                f"{len(scoped)} records keep a background scope (mem-construct catalog-check)"
+                f"{len(scoped)} records keep a background scope (mem-construct catalog-check --fix-scopes)"
             )
 
     waiting = len(store.open_source_reviews())
@@ -328,7 +328,7 @@ def reminder(store: Store) -> str:
 
     if old:
         parts.append(
-            f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (mem-construct recheck)"
+            f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (mem-construct recheck --stale)"
         )
 
     return "mem-construct: " + "; ".join(parts) if parts else ""

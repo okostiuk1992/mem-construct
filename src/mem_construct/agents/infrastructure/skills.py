@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
 from tempfile import mkdtemp
 
@@ -133,3 +134,40 @@ def manage_skills(
         return states
     finally:
         os.close(fd)
+
+
+def skill_warnings(
+    root: Path, agents: Iterable[str] = ("codex", "claude")
+) -> list[str]:
+    """Check managed skill directories read-only and report outdated or interrupted skills."""
+    warnings: list[str] = []
+    seen_dirs: set[Path] = set()
+    for agent in agents:
+        rel_dir = skill_directory(agent)
+        if rel_dir in seen_dirs:
+            continue
+        seen_dirs.add(rel_dir)
+        folder = root
+        valid_dir = True
+        for part in rel_dir.parts:
+            folder /= part
+            if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+                valid_dir = False
+                break
+        if not valid_dir or not folder.is_dir():
+            continue
+        outdated: list[str] = []
+        for key in NAMES:
+            try:
+                status = skill_status(folder / f"mem-construct-{key}", bundled(key))
+            except ValueError as exc:
+                warnings.append(str(exc))
+                continue
+            if status == "outdated":
+                outdated.append(key)
+        if outdated:
+            warnings.append(
+                f"Outdated MemConstruct skills in {rel_dir}: {', '.join(outdated)}. "
+                f"Run memc skills update --agent {agent}."
+            )
+    return warnings

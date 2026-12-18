@@ -466,24 +466,93 @@ class CatalogStore(StoreConnection):
             and row["alias"] not in disk_nodes[row["domain"]].get("aliases", [])
         ]
 
+    def _selected_accepted_aliases(
+        self, proposals: Iterable[int]
+    ) -> list[dict[str, Any]]:
+        ids = list(dict.fromkeys(proposals))
+        if not ids:
+            raise ValueError("Select at least one accepted alias proposal.")
+        rows: list[dict[str, Any]] = []
+        for proposal in ids:
+            row = self.db.execute(
+                "SELECT id,task,domain,alias,status FROM alias_proposals WHERE id=?",
+                (proposal,),
+            ).fetchone()
+            if row is None or row["status"] != "accepted":
+                raise ValueError("Select an accepted alias proposal.")
+            rows.append(dict(row))
+        return rows
+
+    def _apply_aliases_to_catalog(
+        self, rows: list[dict[str, Any]], previous: str, path: Path
+    ) -> tuple[str, list[dict[str, Any]], list[int], dict[str, dict[str, Any]]]:
+        data = json.loads(previous)
+        nodes = checked_catalog(data)
+        promoted: list[dict[str, Any]] = []
+        already: list[int] = []
+        for row in rows:
+            node = nodes.get(row["domain"])
+            if node is None:
+                raise ValueError(f"The catalog has no domain {row['domain']}.")
+            if row["alias"] in node.get("aliases", []):
+                already.append(int(row["id"]))
+                continue
+            reason = self.alias_conflict(
+                nodes, row["domain"], frozenset(row["alias"].split())
+            )
+            if reason:
+                raise ValueError(f"Reject this proposal: {reason}.")
+            node.setdefault("aliases", []).append(row["alias"])
+            promoted.append(row)
+
+        formatted = previous
+        if promoted:
+            text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+            formatted = format_catalog(
+                self.root, path, text, catalog_formatter_setting()
+            )
+        return formatted, promoted, already, nodes
+
+    def prepare_catalog_promotion(
+        self, previous: str, proposals: Iterable[int] | None = None
+    ) -> tuple[str, PromoteAliasesResult]:
+        """Validate and format accepted aliases against a catalog snapshot without writing."""
+        path = self.catalog_path()
+        if proposals is not None:
+            rows = self._selected_accepted_aliases(proposals)
+        else:
+            disk_nodes = checked_catalog(json.loads(previous))
+            accepted = self.db.execute(
+                "SELECT id,task,domain,alias,status FROM alias_proposals WHERE status='accepted' ORDER BY id"
+            ).fetchall()
+            rows = [
+                dict(row)
+                for row in accepted
+                if row["domain"] in disk_nodes
+                and row["alias"] not in disk_nodes[row["domain"]].get("aliases", [])
+            ]
+            if not rows:
+                return previous, {
+                    "promoted": [],
+                    "already_in_catalog": [],
+                    "catalog": str(path),
+                }
+        formatted, promoted, already, _ = self._apply_aliases_to_catalog(
+            rows, previous, path
+        )
+        return formatted, {
+            "promoted": promoted,
+            "already_in_catalog": already,
+            "catalog": str(path),
+        }
+
     def promote_aliases(
         self, proposals: Iterable[int] | None = None
     ) -> PromoteAliasesResult:
         """Write selected or all local accepted aliases into the catalog file."""
         path = self.catalog_path()
         if proposals is not None:
-            ids = list(dict.fromkeys(proposals))
-            if not ids:
-                raise ValueError("Select at least one accepted alias proposal.")
-            rows: list[dict[str, Any]] = []
-            for proposal in ids:
-                row = self.db.execute(
-                    "SELECT id,task,domain,alias,status FROM alias_proposals WHERE id=?",
-                    (proposal,),
-                ).fetchone()
-                if row is None or row["status"] != "accepted":
-                    raise ValueError("Select an accepted alias proposal.")
-                rows.append(dict(row))
+            rows = self._selected_accepted_aliases(proposals)
         else:
             rows = self.local_aliases()
             if not rows:
@@ -493,30 +562,10 @@ class CatalogStore(StoreConnection):
             previous = catalog_text(path)
             if previous is None:
                 raise ValueError(f"The catalog {path} does not exist.")
-            data = json.loads(previous)
-            nodes = checked_catalog(data)
-            promoted: list[dict[str, Any]] = []
-            already: list[int] = []
-            for row in rows:
-                node = nodes.get(row["domain"])
-                if node is None:
-                    raise ValueError(f"The catalog has no domain {row['domain']}.")
-                if row["alias"] in node.get("aliases", []):
-                    already.append(int(row["id"]))
-                    continue
-                reason = self.alias_conflict(
-                    nodes, row["domain"], frozenset(row["alias"].split())
-                )
-                if reason:
-                    raise ValueError(f"Reject this proposal: {reason}.")
-                node.setdefault("aliases", []).append(row["alias"])
-                promoted.append(row)
-
+            formatted, promoted, already, nodes = self._apply_aliases_to_catalog(
+                rows, previous, path
+            )
             if promoted:
-                text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-                formatted = format_catalog(
-                    self.root, path, text, catalog_formatter_setting()
-                )
                 with catalog_write_lock(self.folder):
                     if catalog_text(path) != previous:
                         continue

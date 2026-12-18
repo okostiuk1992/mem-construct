@@ -371,3 +371,30 @@ class SharingTests(ProjectFixture):
             )
         self.assertEqual((self.root / TEAM_FILE).read_text(), "Local edit")
         self.assertEqual(self.s.team_activity(), [])
+
+    def test_sharing_status_and_preview_report_default_branch(self) -> None:
+        from mem_construct.memory.infrastructure.team_git import local_default_branch
+        from mem_construct.ui.interface.sharing import sharing_request
+
+        bare = self.base / "master-origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/master")
+        work = self.base / "master-work"
+        git(self.base, "clone", "-q", str(bare), str(work))
+        (work / ".memory").mkdir()
+        (work / ".memory/domains.json").write_text(
+            (self.root / ".memory/domains.json").read_text()
+        )
+        git(work, "add", ".memory/domains.json")
+        git(work, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "init")
+        git(work, "branch", "-M", "master")
+        git(work, "push", "-q", "-u", "origin", "master")
+        git(work, "remote", "set-head", "origin", "master")
+
+        self.assertEqual(local_default_branch(work), "master")
+        store = Store(work)
+        self.addCleanup(store.close)
+        status = sharing_request(lambda: nullcontext(store), "status", {})
+        self.assertEqual(status["default_branch"], "master")
+        preview = sharing_request(lambda: nullcontext(store), "preview", {})
+        self.assertEqual(preview["default_branch"], "master")

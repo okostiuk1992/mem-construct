@@ -155,3 +155,24 @@ class DistributionTests(ProjectFixture):
         self.assertEqual(self.s.trace_tables(), before)
         self.assertEqual(self.s.last_team_export(), exports)
         self.assertEqual(self.s.catalog_path().read_bytes(), catalog)
+
+    def test_doctor_warns_once_on_outdated_managed_skills(self) -> None:
+        self.command("skills", "install", "setup")
+        folder = self.root / ".agents/skills/mem-construct-setup"
+        guide = folder / "SKILL.md"
+        guide.write_text("# Old skill\n")
+        stamp = {"SKILL.md": hashlib.sha256(guide.read_bytes()).hexdigest()}
+        (folder / ".memc-sha256").write_text(json.dumps(stamp))
+
+        doctor = json.loads(self.command("doctor"))
+        skill_notes = [w for w in doctor["warnings"] if "Outdated MemConstruct skills" in w]
+        self.assertEqual(len(skill_notes), 1)
+        self.assertIn("setup", skill_notes[0])
+        self.assertIn("memc skills update", skill_notes[0])
+
+        self.command("skills", "update")
+        after = json.loads(self.command("doctor"))
+        self.assertEqual(
+            [w for w in after["warnings"] if "Outdated MemConstruct skills" in w],
+            [],
+        )

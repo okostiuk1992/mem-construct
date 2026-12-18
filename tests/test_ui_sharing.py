@@ -194,3 +194,37 @@ button.attrs.onfocus();
 button.attrs.onblur();
 assert.equal(tips[0].hidden,true);
 """)
+
+    def test_sharing_uses_detected_default_branch_in_labels(self) -> None:
+        self.run_frontend(r"""
+const record={text:"Refund policy",kind:"fact",scopes:[],evidence:"Handbook"};
+const entry={memory:1,status:"new",local:record,change:{record}};
+context.window={confirm:()=>false};
+context.request=(path)=>{
+  if(path==="sharing")return {branch:"feature",default_branch:"master",activity:[],exports:[entry]};
+  if(path==="sharing/preview")return {items:[{status:"new",reason:"New.",change:{lineage:"1",record}}],token:"t",history:[],commit:"1234567",default_branch:"master"};
+  if(path==="sharing/inspect")return {items:[entry],token:"t",data:"raw"};
+  throw Error(path);
+};
+vm.runInContext('teamIcon=()=>h("svg");loadCatalog=async()=>{};projectApi=request;state.catalog={domains:[]}',context);
+const page=await context.sharingView();
+page.querySelectorAll=()=>[];
+const button=label=>nodes(page).find(n=>n.tag==="button"&&text(n).trim()===label);
+const field=label=>nodes(page).find(n=>n.attrs["data-team-field"]===label);
+async function click(label){
+  const el=button(label);
+  assert.ok(el,label);
+  el.removeAttribute=k=>delete el.attrs[k];
+  await el.attrs.onclick({currentTarget:el});
+}
+assert.match(text(page),/origin\/master/);
+await click("Choose memories");
+await click("Select all safe memories");
+field("Export destination").attrs.onchange({target:{value:"direct"}});
+await click("Review export");
+assert.ok(button("Push directly to master"));
+await click("Edit selection");
+await click("Back to sharing");
+await click("Preview from Git");
+assert.match(text(page),/origin\/master · 1234567/);
+""")

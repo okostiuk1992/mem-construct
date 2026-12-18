@@ -5,6 +5,7 @@ from typing import Any
 from mem_construct.memory.application.store_sharing import Decision
 from mem_construct.memory.domain.sharing import encode_changes, fingerprint
 from mem_construct.memory.infrastructure.team_git import (
+    local_default_branch,
     snapshot,
     team_branch,
     team_diff,
@@ -46,6 +47,7 @@ def sharing_request(
                 "last_export": store.last_team_export(),
                 "activity": store.team_activity(),
                 "branch": team_branch(store.root),
+                "default_branch": local_default_branch(store.root),
             }
     if operation == "diff":
         commit = body.get("commit")
@@ -70,6 +72,7 @@ def sharing_request(
                 return {
                     **store.preview_team(changes),
                     "commit": remote["commit"] if remote else None,
+                    "default_branch": remote["branch"] if remote else None,
                     "history": remote["history"] if remote else [],
                 }
             if remote and body.get("commit") != remote["commit"]:

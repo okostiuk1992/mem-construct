@@ -118,6 +118,7 @@ memc doctor
 
 After a full project installation, check that the requested agent reports `true` for this worktree.
 Report any `not_ignored` paths. Keep machine-specific configuration out of commits.
+If `memc doctor` warns about outdated managed skills after a CLI upgrade, run `memc skills update --agent <agent>`.
 Report problems and warnings, including worker failures. Without the worker, recall loses its vector fallback.
 
 Tell the user to start a new session.

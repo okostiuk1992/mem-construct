@@ -41,6 +41,7 @@ from mem_construct.agents.infrastructure.skills import (
     NAMES,
     manage_skills,
     skill_directory,
+    skill_warnings,
 )
 from mem_construct.agents.infrastructure.install import (
     COMMAND_NAMES,
@@ -68,7 +69,11 @@ from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.interface.exchange import format_record, parse_exchange
 from mem_construct.memory.domain.sharing import encode_changes
-from mem_construct.memory.infrastructure.team_git import snapshot
+from mem_construct.memory.infrastructure.team_git import (
+    publish_catalog_pr,
+    remote_file_snapshot,
+    snapshot,
+)
 from mem_construct.memory.interface.team import send_export, team_file
 from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
@@ -277,6 +282,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Promote all local accepted aliases not yet in the catalog file.",
     )
+    p.add_argument(
+        "--pr",
+        action="store_true",
+        help="Publish promoted aliases to a draft pull request without changing the working tree.",
+    )
+    p.add_argument(
+        "--branch",
+        help="Branch name starting with memc/aliases- for aliases promote --pr.",
+    )
 
     p = sub.add_parser(
         "catalog-check",
@@ -343,6 +357,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--stale",
         action="store_true",
         help="Run only saved checks flagged as stale.",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List checks and deduplicated commands without running them.",
     )
 
     p = sub.add_parser(
@@ -976,6 +995,34 @@ def run_recheck(c: StoreCommand) -> None:
     store = c.store
     checks = stale_checks(store) if c.args.stale else store.stored_checks(c.args.memory)
     head = store.head()
+    if c.args.dry_run:
+        commands: dict[tuple[str, ...], list[int]] = {}
+        preview_checks = []
+        for check in checks:
+            key = tuple(check["command"])
+            commands.setdefault(key, []).append(int(check["memory"]))
+            preview_checks.append(
+                {
+                    "id": check["memory"],
+                    "command": shlex.join(check["command"]),
+                    "verified_revision": check["revision"],
+                }
+            )
+        print(
+            json.dumps(
+                {
+                    "dry_run": True,
+                    "current_revision": head,
+                    "checks": preview_checks,
+                    "commands": [
+                        {"command": shlex.join(list(cmd)), "memory_ids": ids}
+                        for cmd, ids in commands.items()
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
+        return
     versions = {
         check["memory"]: store.inspect(check["memory"])["record_version"]
         for check in checks
@@ -1154,6 +1201,10 @@ def domain_health_result(
 
 def run_aliases(c: StoreCommand) -> object:
     a = c.args
+    if a.action != "promote" and (a.pr or a.branch):
+        c.parser.error(f"aliases {a.action} does not accept --pr or --branch.")
+    if a.branch and not a.pr:
+        c.parser.error("Use --branch only with --pr.")
     if a.action in ("list", "local"):
         if a.proposals or a.all:
             c.parser.error(f"aliases {a.action} takes no proposal IDs or --all.")
@@ -1167,8 +1218,33 @@ def run_aliases(c: StoreCommand) -> object:
             c.parser.error("Use --all without proposal IDs.")
         if not a.all and not a.proposals:
             c.parser.error("aliases promote needs proposal IDs or --all.")
+        proposals = None if a.all else a.proposals
         try:
-            return c.store.promote_aliases(None if a.all else a.proposals)
+            if not a.pr:
+                return c.store.promote_aliases(proposals)
+            path = c.store.catalog_path()
+            root = c.store.root.resolve()
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise ValueError(
+                    "Use a repository catalog file inside the project for --pr."
+                )
+            rel_path = path.resolve().relative_to(root).as_posix()
+            default_branch, base, previous = remote_file_snapshot(c.store.root, rel_path)
+            updated, summary = c.store.prepare_catalog_promotion(previous, proposals)
+            if not summary["promoted"]:
+                return {
+                    **summary,
+                    "message": f"origin/{default_branch} already contains these aliases.",
+                }
+            message = publish_catalog_pr(
+                c.store.root,
+                rel_path,
+                base,
+                updated,
+                default_branch,
+                a.branch,
+            )
+            return {**summary, "message": message}
         except ValueError as exc:
             c.parser.exit(1, f"mem-construct aliases: {exc}\n")
     if a.all:
@@ -1311,8 +1387,10 @@ def run_doctor(c: StoreCommand) -> object:
             *catalog_warnings(effective, store.root),
             *ci_fast_path_warnings(store.root),
             *retired_setting_warnings(effective),
+            *skill_warnings(store.root),
         ],
         "pending_aliases": len(store.alias_proposals()),
+        "local_aliases": len(store.local_aliases()),
         "worktrees": states,
     }
 

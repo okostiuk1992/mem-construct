@@ -321,3 +321,21 @@ class SkillTests(ProjectFixture):
                     self.assertEqual(
                         archive.read(filename), (SKILLS / name / filename).read_bytes()
                     )
+
+    def test_bundled_skills_document_current_cli_workflows(self) -> None:
+        maintain = (SKILLS / "mem-construct-maintain" / "SKILL.md").read_text()
+        self.assertIn("memc aliases local", maintain)
+        self.assertIn("memc aliases promote", maintain)
+        self.assertIn("memc catalog-check --fix-scopes", maintain)
+        self.assertIn("memc recheck --stale --dry-run", maintain)
+
+        learn = (SKILLS / "mem-construct-learn" / "SKILL.md").read_text()
+        self.assertIn("repository-relative paths", learn)
+        self.assertIn("strips background domains automatically", learn)
+
+        onboard = (SKILLS / "mem-construct-onboard" / "SKILL.md").read_text()
+        self.assertIn("sync pull --dry-run", onboard)
+        self.assertIn(".memory/team.jsonl", onboard)
+
+        setup = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
+        self.assertIn("memc skills update", setup)

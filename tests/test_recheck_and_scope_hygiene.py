@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import unittest
@@ -230,7 +231,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         # 21 unrelated commits: only unscoped fallback should be flagged.
         for i in range(OLD_CHECK_COMMITS + 1):
             commit_file(self.root, "docs/notes.txt", f"note {i}\n", f"docs {i}")
-        self.assertIn("1 saved checks ran", reminder(self.s))
+        self.assertIn("1 saved checks ran 20+ commits ago (mem-construct recheck --stale)", reminder(self.s))
 
         # Touching shipping/ship.py flags m_domain too (now 2: m_unscoped + m_domain).
         commit_file(self.root, "shipping/ship.py", "def g():\n    return 3\n", "touch ship")
@@ -327,6 +328,108 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         pulled = json.loads(self.cli("sync", "pull", cwd=teammate).stdout)
         self.assertEqual(len(pulled["imported"]), 1)
         self.assertNotIn("team memory changes", reminder(mate_store))
+
+    def test_recheck_dry_run_lists_deduplicated_commands_without_running(self) -> None:
+        flag = self.base / "ran.txt"
+        cmd = [
+            sys.executable,
+            "-c",
+            f"from pathlib import Path; Path({str(flag)!r}).write_text('ran')",
+        ]
+        m1 = self.record("First rule.", "r")
+        m2 = self.record("Second rule.", "r")
+        self.s.save_check(m1, cmd)
+        self.s.save_check(m2, cmd)
+        old_rev = self.s.head()
+        for i in range(OLD_CHECK_COMMITS + 1):
+            commit_file(self.root, "refund/core.py", f"def f():\n    return {i}\n", f"c{i}")
+
+        dry = json.loads(self.cli("recheck", "--stale", "--dry-run").stdout)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual([c["id"] for c in dry["checks"]], [m1, m2])
+        self.assertEqual(len(dry["commands"]), 1)
+        self.assertEqual(dry["commands"][0]["memory_ids"], [m1, m2])
+        self.assertFalse(flag.exists())
+        self.assertEqual(self.s.stored_checks([m1])[0]["revision"], old_rev)
+
+    def test_aliases_promote_pr_pushes_isolated_branch_on_master_remote(self) -> None:
+        remote = self.base / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/master")
+
+        work = self.base / "work"
+        git(self.base, "clone", "-q", str(remote), str(work))
+        catalog_text = (self.root / ".memory/domains.json").read_text()
+        commit_file(work, ".memory/domains.json", catalog_text, "init")
+        git(work, "branch", "-M", "master")
+        git(work, "push", "-q", "-u", "origin", "master")
+
+        store = Store(work)
+        self.addCleanup(store.close)
+        store.start("t1", "refund")
+        store.propose_aliases("t1", "r", ["credit note", "partial refund"])
+        ids = [row["id"] for row in store.alias_proposals()]
+        for proposal_id in ids:
+            store.decide_alias(proposal_id, True)
+
+        gh = self.base / "gh"
+        gh.write_text('#!/bin/sh\necho "https://github.com/org/repo/pull/42"\n')
+        gh.chmod(0o700)
+        env = {**os.environ, "PATH": str(self.base) + os.pathsep + os.environ["PATH"]}
+
+        promoted = json.loads(
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mem_construct.cli",
+                    "aliases",
+                    "promote",
+                    str(ids[0]),
+                    "--pr",
+                    "--branch",
+                    "memc/aliases-credit",
+                ],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(len(promoted["promoted"]), 1)
+        self.assertIn("pull/42", promoted["message"])
+        # Working tree catalog stays untouched; remote branch holds the promoted alias.
+        self.assertEqual((work / ".memory/domains.json").read_text(), catalog_text)
+        self.assertEqual(git(work, "status", "--porcelain"), "")
+        remote_cat = json.loads(git(remote, "show", "memc/aliases-credit:.memory/domains.json"))
+        refund_aliases = next(d["aliases"] for d in remote_cat["domains"] if d["id"] == "r")
+        self.assertIn("credit note", refund_aliases)
+        self.assertNotIn("partial refund", refund_aliases)
+
+        # Promote same ID again when remote already has it -> no-op without pushing.
+        git(remote, "update-ref", "refs/heads/master", git(remote, "rev-parse", "memc/aliases-credit"))
+        noop = json.loads(
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mem_construct.cli",
+                    "aliases",
+                    "promote",
+                    str(ids[0]),
+                    "--pr",
+                ],
+                cwd=work,
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        self.assertEqual(noop["promoted"], [])
+        self.assertEqual(noop["already_in_catalog"], [ids[0]])
+        self.assertIn("origin/master already contains these aliases", noop["message"])
 
 
 if __name__ == "__main__":

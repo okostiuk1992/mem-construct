@@ -5,6 +5,7 @@ other entries of the file. A second install with the same Python changes nothing
 """
 
 import os
+import re
 import shlex
 import shutil
 import sqlite3
@@ -293,6 +294,40 @@ def catalog_warnings(settings: dict[str, str], root: Path) -> list[str]:
     ]
 
 
+_PR_WORKFLOW_RE = re.compile(r"(?m)^\s*pull_request\b")
+
+
+def ci_fast_path_warnings(root: Path) -> list[str]:
+    """Warn when GitHub pull-request workflows lack a .memory/ fast path."""
+    workflows = root / ".github/workflows"
+    if (root / ".github").is_symlink() or workflows.is_symlink() or not workflows.is_dir():
+        return []
+    try:
+        entries = sorted(workflows.iterdir())
+    except OSError:
+        return []
+    has_pr_workflow = False
+    for path in entries:
+        if path.suffix not in (".yml", ".yaml"):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if ".memory/" in text:
+            return []
+        if _PR_WORKFLOW_RE.search(text):
+            has_pr_workflow = True
+    if not has_pr_workflow:
+        return []
+    return [
+        "GitHub PR CI workflows have no .memory/ fast path. Memory-only PRs will run "
+        "full CI; see mem-construct-setup for the fail-closed pattern."
+    ]
+
+
 # The console scripts that --link-command links: the full name and the short name.
 # The first name is the "link" result field.
 COMMAND_NAMES = ("mem-construct", "memc")
@@ -569,6 +604,8 @@ def install_repository(
         settings = found["settings"] if found else {}
 
     warnings = catalog_warnings(settings, root)
+    if not remove:
+        warnings = [*warnings, *ci_fast_path_warnings(root)]
     if warnings:
         result["warnings"] = warnings
     if (folder / SETTINGS_FILE).exists():

@@ -265,6 +265,28 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.addCleanup(reopened.close)
         self.assertIn("credit note", reopened.nodes["r"]["aliases"])
 
+    def test_ci_fast_path_warning_in_doctor_and_install(self) -> None:
+        workflows = self.root / ".github/workflows"
+        workflows.mkdir(parents=True)
+        (workflows / "deploy.yml").write_text("on:\n  push:\n    branches: [main]\n")
+        doc = json.loads(self.cli("doctor").stdout)
+        self.assertEqual(doc["warnings"], [])
+
+        (workflows / "ci.yml").write_text("on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n")
+        doc_warn = json.loads(self.cli("doctor").stdout)
+        self.assertEqual(len(doc_warn["warnings"]), 1)
+        self.assertIn(".memory/ fast path", doc_warn["warnings"][0])
+
+        installed = json.loads(self.cli("install").stdout)
+        self.assertEqual(len(installed["warnings"]), 1)
+        self.assertIn(".memory/ fast path", installed["warnings"][0])
+
+        (workflows / "ci.yml").write_text(
+            "on:\n  pull_request:\njobs:\n  changes:\n    steps:\n      - run: echo .memory/\n"
+        )
+        doc_ok = json.loads(self.cli("doctor").stdout)
+        self.assertEqual(doc_ok["warnings"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

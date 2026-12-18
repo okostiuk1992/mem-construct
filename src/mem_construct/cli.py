@@ -46,6 +46,7 @@ from mem_construct.agents.infrastructure.install import (
     COMMAND_NAMES,
     agent_paths,
     catalog_warnings,
+    ci_fast_path_warnings,
     cli_command,
     command_state,
     install_repository,
@@ -720,7 +721,7 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 if agent:
                     print(f"Connected {AGENT_NAMES[agent]}. {result['next']}")
                     if "warnings" in result:
-                        print("Check the project catalog with memc doctor.")
+                        print("Check warnings with memc doctor.")
                     if "not_ignored" in result:
                         print("Keep these local files out of commits.")
                         print(json.dumps(result["not_ignored"]))
@@ -1308,6 +1309,7 @@ def run_doctor(c: StoreCommand) -> object:
         "problems": problems,
         "warnings": [
             *catalog_warnings(effective, store.root),
+            *ci_fast_path_warnings(store.root),
             *retired_setting_warnings(effective),
         ],
         "pending_aliases": len(store.alias_proposals()),

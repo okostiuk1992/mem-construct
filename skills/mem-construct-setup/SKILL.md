@@ -143,3 +143,15 @@ Compare **Current** and **Background** for tasks matching the domain and tasks w
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.
 Suggest `mem-construct-maintain` for a full review if available.
 Require explicit approval for each catalog, alias, or memory change, including scope changes. Diagnosis alone never authorizes edits.
+
+## Optional fast CI for `.memory/` PRs
+
+`memc install`, `memc init --agent`, and `memc doctor` warn when a GitHub pull-request workflow lacks a `.memory/` fast path.
+They leave workflow files unchanged because branch protection and release dependencies differ across repositories.
+
+When you add a fast path for `.memory/` pull requests, follow these rules:
+
+- Run full CI on `push`, `workflow_dispatch`, and tag builds.
+- Restrict the fast path to `pull_request` events where every changed file is under `.memory/`.
+- Check `.memory/domains.json` as JSON when it exists so invalid catalogs fail CI.
+- Keep required status job names green when the workflow skips heavy jobs.

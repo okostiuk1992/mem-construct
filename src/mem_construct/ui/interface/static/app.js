@@ -3165,7 +3165,11 @@ function verifyAgain(record, post, changed) {
 async function aliasesView() {
   const hash = location.hash;
   const linked = new URLSearchParams(hash.split("?")[1]).get("alias");
-  const [proposals, catalog] = await Promise.all([projectApi("aliases"), loadCatalog()]);
+  const [proposals, localAliases, catalog] = await Promise.all([
+    projectApi("aliases"),
+    projectApi("aliases/local"),
+    loadCatalog(),
+  ]);
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
   section.append(helpSection(`Project domains (${catalog.domains.length})`,
@@ -3177,67 +3181,119 @@ async function aliasesView() {
   }
   if (!proposals.length) {
     section.append(empty("No aliases need review."));
-    return section;
+  } else {
+    const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
+      "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
+    const all = h("input", { type: "checkbox", id: "select-aliases", "aria-label": "Select all alias proposals", onchange: () => {
+      for (const box of boxes) { box.checked = all.checked; }
+      updateSelection();
+    } });
+    let busy = false;
+    function updateSelection() {
+      const count = boxes.filter((box) => box.checked).length;
+      all.checked = count === boxes.length;
+      all.indeterminate = count > 0 && count < boxes.length;
+      acceptButton.disabled = rejectButton.disabled = busy || count === 0;
+      controls.hidden = !count;
+      total.textContent = count + " selected";
+    }
+    const decide = (accept) => async (event) => {
+      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      if (busy || !ids.length) { return; }
+      busy = true;
+      updateSelection();
+      const digest = state.digest;
+      const trigger = event.currentTarget;
+      await act(trigger, async () => {
+        const results = await projectApi("aliases/decide", { body: { ids, accept } });
+        const failed = results.filter((r) => r.error);
+        const completed = results.length - failed.length;
+        for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
+        if (state.digest === digest) { state.catalog = null; }
+        if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
+        if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) return;
+        await render("h1");
+        if (failed.length && state.digest === digest && state.view === "aliases") {
+          $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
+            failed.map((r) => h("li", {}, `Proposal ${r.id}: ${r.error}`))));
+        }
+        say(`${counted(completed, "proposal", "proposals")} ${accept ? "accepted" : "rejected"}.`
+          + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
+      });
+      busy = false;
+      updateSelection();
+    };
+    const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
+    const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
+    const total = h("span", { role: "status" });
+    const controls = h("div", { class: "actions", hidden: true }, total, acceptButton, rejectButton);
+    section.append(
+      h("div", { class: "actions alias-actions" },
+        h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
+        controls),
+      h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
+          ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, proposals.map((p, i) => h("tr", String(p.id) === linked ? { class: "open", "aria-current": "true" } : {},
+          h("td", {}, boxes[i]),
+          h("td", {}, h("label", { for: `alias-${p.id}` }, h("code", {}, p.alias))),
+          h("td", {}, domainName(p.domain))))))));
   }
-  const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
-    "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
-  const all = h("input", { type: "checkbox", id: "select-aliases", "aria-label": "Select all alias proposals", onchange: () => {
-    for (const box of boxes) { box.checked = all.checked; }
-    updateSelection();
-  } });
-  let busy = false;
-  function updateSelection() {
-    const count = boxes.filter((box) => box.checked).length;
-    all.checked = count === boxes.length;
-    all.indeterminate = count > 0 && count < boxes.length;
-    acceptButton.disabled = rejectButton.disabled = busy || count === 0;
-    controls.hidden = !count;
-    total.textContent = count + " selected";
+  if (localAliases.length) {
+    const localBoxes = localAliases.map((p) => h("input", { type: "checkbox", id: `local-alias-${p.id}`, value: String(p.id),
+      "aria-label": `Select local alias ${p.alias} for ${domainName(p.domain)}`, onchange: updateLocalSelection }));
+    const localAll = h("input", { type: "checkbox", id: "select-local-aliases", "aria-label": "Select all local aliases", onchange: () => {
+      for (const box of localBoxes) { box.checked = localAll.checked; }
+      updateLocalSelection();
+    } });
+    let localBusy = false;
+    function updateLocalSelection() {
+      const count = localBoxes.filter((box) => box.checked).length;
+      localAll.checked = count === localBoxes.length;
+      localAll.indeterminate = count > 0 && count < localBoxes.length;
+      promoteButton.disabled = localBusy || count === 0;
+      localControls.hidden = !count;
+      localTotal.textContent = count + " selected";
+    }
+    const promoteButton = h("button", { type: "button", class: "primary", disabled: true, onclick: async (event) => {
+      const ids = localBoxes.filter((b) => b.checked).map((b) => Number(b.value));
+      if (localBusy || !ids.length) { return; }
+      localBusy = true;
+      updateLocalSelection();
+      const digest = state.digest;
+      await act(event.currentTarget, async () => {
+        const res = await projectApi("aliases/promote", { body: { ids } });
+        if (state.digest === digest) { state.catalog = null; }
+        if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
+        await render("h1");
+        const extra = res.already_in_catalog?.length
+          ? ` ${res.already_in_catalog.length} already in catalog.`
+          : "";
+        say(`${counted(res.promoted.length, "alias", "aliases")} promoted to catalog.${extra}`);
+      });
+      localBusy = false;
+      updateLocalSelection();
+    } }, "Promote to catalog");
+    const localTotal = h("span", { role: "status" });
+    const localControls = h("div", { class: "actions", hidden: true }, localTotal, promoteButton);
+    section.append(
+      h("h2", {}, "Local accepted aliases"),
+      h("p", { class: "muted" }, "Accepted aliases apply locally. Promote selected aliases to write them to the shared catalog file."),
+      h("div", { class: "actions alias-actions" },
+        h("div", { class: "actions" }, localAll, h("label", { for: "select-local-aliases" }, "Select all")),
+        localControls),
+      h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
+        h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
+          ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, localAliases.map((p, i) => h("tr", {},
+          h("td", {}, localBoxes[i]),
+          h("td", {}, h("label", { for: `local-alias-${p.id}` }, h("code", {}, p.alias))),
+          h("td", {}, domainName(p.domain))))))));
   }
-  const decide = (accept) => async (event) => {
-    const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
-    if (busy || !ids.length) { return; }
-    busy = true;
-    updateSelection();
-    const digest = state.digest;
-    const trigger = event.currentTarget;
-    await act(trigger, async () => {
-      const results = await projectApi("aliases/decide", { body: { ids, accept } });
-      const failed = results.filter((r) => r.error);
-      const completed = results.length - failed.length;
-      for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
-      if (state.digest === digest) { state.catalog = null; }
-      if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
-      if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) return;
-      await render("h1");
-      if (failed.length && state.digest === digest && state.view === "aliases") {
-        $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
-          failed.map((r) => h("li", {}, `Proposal ${r.id}: ${r.error}`))));
-      }
-      say(`${counted(completed, "proposal", "proposals")} ${accept ? "accepted" : "rejected"}.`
-        + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
-    });
-    busy = false;
-    updateSelection();
-  };
-  const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
-  const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
-  const total = h("span", { role: "status" });
-  const controls = h("div", { class: "actions", hidden: true }, total, acceptButton, rejectButton);
   section.append(
-    h("div", { class: "actions alias-actions" },
-      h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
-      controls),
-    h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
-      h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
-        ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, proposals.map((p, i) => h("tr", String(p.id) === linked ? { class: "open", "aria-current": "true" } : {},
-        h("td", {}, boxes[i]),
-        h("td", {}, h("label", { for: `alias-${p.id}` }, h("code", {}, p.alias))),
-        h("td", {}, domainName(p.domain))))))),
     h("details", { class: "section-disclosure" }, h("summary", {}, "Catalog file"),
       h("div", { class: "disclosure-body" }, h("code", {}, catalog.catalog),
-        h("p", { class: "muted" }, "Commit this file to share accepted aliases across worktrees."))));
+        h("p", { class: "muted" }, "Accepted aliases apply locally. Promote aliases and commit this file to share them across worktrees."))));
   return section;
 }
 

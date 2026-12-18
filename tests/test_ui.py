@@ -2163,9 +2163,36 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(
             [r["status"] for r in accepted.json()], ["accepted", "accepted"]
         )
+        # Accepting keeps the catalog file untouched and exposes local aliases.
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
         shipping = next(d for d in catalog["domains"] if d["id"] == "s")
-        self.assertEqual(shipping["aliases"], ["parcel post", "freight"])
+        self.assertNotIn("aliases", shipping)
+        local = self.api("GET", "aliases/local").json()
+        self.assertEqual([p["alias"] for p in local], ["parcel post", "freight"])
+
+        # Promoting writes selected local aliases to the catalog file.
+        promoted = self.api("POST", "aliases/promote", {"ids": [ids[0]]})
+        self.assertEqual(promoted.status, 200)
+        self.assertEqual([p["alias"] for p in promoted.json()["promoted"]], ["parcel post"])
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        shipping = next(d for d in catalog["domains"] if d["id"] == "s")
+        self.assertEqual(shipping["aliases"], ["parcel post"])
+        self.assertEqual(
+            [p["alias"] for p in self.api("GET", "aliases/local").json()], ["freight"]
+        )
+        promoted_all = self.api("POST", "aliases/promote", {"all": True})
+        self.assertEqual(promoted_all.status, 200)
+        self.assertEqual(self.api("GET", "aliases/local").json(), [])
+        for bad_promote in (
+            {},
+            {"ids": []},
+            {"ids": [1], "all": True},
+            {"all": False},
+            {"ids": [ids[2]]},
+        ):
+            self.assertEqual(
+                self.api("POST", "aliases/promote", bad_promote).status, 400, bad_promote
+            )
 
         # A decided proposal is refused. The other decisions still apply.
         mixed = self.api(

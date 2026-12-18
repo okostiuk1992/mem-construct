@@ -1361,8 +1361,10 @@ class AliasProposalTests(RepositoryFixture):
         run = self.cli(self.main, "aliases", "accept", str(pending[0]["id"]))
         self.assertEqual(run.returncode, 0, run.stderr)
         self.cli(self.main, "aliases", "reject", str(pending[1]["id"]))
-        domains = json.loads(self.catalog.read_text())["domains"]
-        self.assertEqual(domains[0]["aliases"], ["tax rounding"])
+        # Accepting keeps the catalog file untouched and applies the alias locally.
+        self.assertNotIn("aliases", json.loads(self.catalog.read_text())["domains"][0])
+        local = json.loads(self.cli(self.main, "aliases", "local").stdout)
+        self.assertEqual([r["alias"] for r in local], ["tax rounding"])
         run = self.cli(self.main, "aliases", "accept", str(pending[1]["id"]))
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("pending alias proposal", run.stderr)
@@ -1373,6 +1375,13 @@ class AliasProposalTests(RepositoryFixture):
         )
         doctor = json.loads(self.cli(self.main, "doctor").stdout)
         self.assertEqual(doctor["pending_aliases"], 0)
+
+        # Promoting writes selected local accepted aliases into the catalog file.
+        promoted = self.cli(self.main, "aliases", "promote", str(pending[0]["id"]))
+        self.assertEqual(promoted.returncode, 0, promoted.stderr)
+        domains = json.loads(self.catalog.read_text())["domains"]
+        self.assertEqual(domains[0]["aliases"], ["tax rounding"])
+        self.assertEqual(json.loads(self.cli(self.main, "aliases", "local").stdout), [])
 
     def test_formatter_runs_on_install_draft_and_alias_acceptance(self) -> None:
         script = (
@@ -1401,6 +1410,8 @@ class AliasProposalTests(RepositoryFixture):
         pending = json.loads(self.cli(self.main, "aliases", "list").stdout)
         run = self.cli(self.main, "aliases", "accept", str(pending[0]["id"]))
         self.assertEqual(run.returncode, 0, run.stderr)
+        promote = self.cli(self.main, "aliases", "promote", "--all")
+        self.assertEqual(promote.returncode, 0, promote.stderr)
         updated = {
             "version": 1,
             "domains": [{"id": "billing", "name": "Billing", "aliases": ["vat"]}],
@@ -1468,6 +1479,8 @@ class AliasProposalTests(RepositoryFixture):
                 self.assertTrue(started.wait(10))
                 accept = self.cli(self.main, "aliases", "accept", proposal)
                 self.assertEqual(accept.returncode, 0, accept.stderr)
+                promote = self.cli(self.main, "aliases", "promote", proposal)
+                self.assertEqual(promote.returncode, 0, promote.stderr)
             finally:
                 release.set()
             with self.assertRaisesRegex(ValueError, "changed during formatting"):
@@ -1480,7 +1493,7 @@ class AliasProposalTests(RepositoryFixture):
         saved = json.loads((self.folder / SETTINGS_FILE).read_text())
         self.assertNotIn("MEMORY_CATALOG_FORMATTER", saved["settings"])
 
-    def test_formatter_failure_preserves_catalog_and_pending_alias(self) -> None:
+    def test_formatter_failure_preserves_catalog_and_unpromoted_alias(self) -> None:
         old = self.catalog.read_bytes()
         settings_file = self.folder / SETTINGS_FILE
         old_settings = settings_file.read_bytes()
@@ -1500,16 +1513,19 @@ class AliasProposalTests(RepositoryFixture):
         self.assertEqual([error for error, _ in replies], [False])
         pending = self.cli(self.main, "aliases", "list").stdout
         proposal = str(json.loads(pending)[0]["id"])
+        accept = self.cli(self.main, "aliases", "accept", proposal)
+        self.assertEqual(accept.returncode, 0, accept.stderr)
+        local_before = self.cli(self.main, "aliases", "local").stdout
         for command in (fail, shlex.join([sys.executable, "-c", "print('{}')"])):
             with self.subTest(command=command):
                 env = {**self.env, "MEMORY_CATALOG_FORMATTER": command}
-                accept = self.cli(self.main, "aliases", "accept", proposal, env=env)
+                promote = self.cli(self.main, "aliases", "promote", proposal, env=env)
                 draft = self.cli(self.main, "catalog-draft", "--write", env=env)
-                for attempt in (accept, draft):
+                for attempt in (promote, draft):
                     self.assertNotEqual(attempt.returncode, 0)
                     self.assertIn("Cannot format", attempt.stderr)
                 self.assertEqual(self.catalog.read_bytes(), old)
-                self.assertEqual(self.cli(self.main, "aliases", "list").stdout, pending)
+                self.assertEqual(self.cli(self.main, "aliases", "local").stdout, local_before)
 
     def test_failed_formatter_does_not_publish_alias_in_the_store(self) -> None:
         original = self.catalog.read_bytes()
@@ -1525,18 +1541,18 @@ class AliasProposalTests(RepositoryFixture):
             store.start("s1", "Fix tax rounding.")
             store.propose_aliases("s1", "billing", ["vat"])
             pending = store.alias_proposals()
+            store.decide_alias(pending[0]["id"], True)
 
             with self.assertRaisesRegex(ValueError, "format failed"):
-                store.decide_alias(pending[0]["id"], True)
+                store.promote_aliases([pending[0]["id"]])
 
-            self.assertEqual(store.nodes["billing"].get("aliases", []), [])
             self.assertEqual(self.catalog.read_bytes(), original)
-            self.assertEqual(store.alias_proposals(), pending)
+            self.assertEqual(len(store.local_aliases()), 1)
 
             with patch.dict(os.environ, {"MEMORY_CATALOG_FORMATTER": ""}):
-                store.decide_alias(pending[0]["id"], True)
+                store.promote_aliases([pending[0]["id"]])
             self.assertEqual(store.nodes["billing"]["aliases"], ["vat"])
-            self.assertEqual(store.alias_proposals(), [])
+            self.assertEqual(store.local_aliases(), [])
 
     def test_request_follows_each_prompt(self):
         self.assertIn(
@@ -1591,7 +1607,7 @@ class AliasProposalTests(RepositoryFixture):
             again = store.propose_aliases("s1", "returns", ["refunds"])
             self.assertEqual(again["skipped"][0]["reason"], "it is already accepted")
 
-    def test_concurrent_accepts_keep_every_alias(self):
+    def test_concurrent_promotes_keep_every_alias(self):
         self.prompt("s1", "Fix the tax rounding.")
         env = {
             "MEMORY_STATE": self.env["MEMORY_STATE"],
@@ -1601,11 +1617,13 @@ class AliasProposalTests(RepositoryFixture):
             store = Store(self.main)
             store.propose_aliases("s1", "billing", ["vat", "tax line", "invoice"])
             ids = [r["id"] for r in store.alias_proposals()]
+            for i in ids:
+                store.decide_alias(i, True)
 
-            def accept(proposal):
-                Store(self.main).decide_alias(proposal, True)
+            def promote(proposal):
+                Store(self.main).promote_aliases([proposal])
 
-            threads = [threading.Thread(target=accept, args=(i,)) for i in ids]
+            threads = [threading.Thread(target=promote, args=(i,)) for i in ids]
             for thread in threads:
                 thread.start()
             for thread in threads:

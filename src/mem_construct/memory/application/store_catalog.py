@@ -14,6 +14,7 @@ from mem_construct.classification.domain.catalog import (
     terms,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
+    catalog,
     catalog_text,
     catalog_version,
     judged_catalog_version,
@@ -59,6 +60,12 @@ class TaskLookup(TypedDict):
     created: str | None
 
 
+class PromoteAliasesResult(TypedDict):
+    promoted: list[dict[str, Any]]
+    already_in_catalog: list[int]
+    catalog: str
+
+
 class CatalogStore(StoreConnection):
     def create_domain(
         self, domain: str, name: str, description: str | None = None
@@ -80,7 +87,8 @@ class CatalogStore(StoreConnection):
                     description is None
                     or nodes[domain].get("description", "") == description
                 ):
-                    self.nodes = nodes
+                    self._file_catalog_version = catalog_version(nodes)
+                    self.nodes = self._merge_local_aliases(nodes)
                     return entry
                 raise ValueError(f"The domain ID {domain} already exists.")
             data["domains"].append(entry)
@@ -118,7 +126,8 @@ class CatalogStore(StoreConnection):
         if all(
             nodes[key].get("background", False) == flag for key, flag in changes.items()
         ):
-            self.nodes = nodes
+            self._file_catalog_version = catalog_version(nodes)
+            self.nodes = self._merge_local_aliases(nodes)
             return
         if catalog_version(nodes) != expected_version:
             raise ValueError(changed)
@@ -150,7 +159,8 @@ class CatalogStore(StoreConnection):
                         "The store changed during the save. Preview the changes again."
                     )
             atomic(target, text)
-            self.nodes = nodes
+            self._file_catalog_version = catalog_version(nodes)
+            self.nodes = self._merge_local_aliases(nodes)
             return True
 
     def confirm_task_domains(self, task: str, domains: list[str]) -> list[str]:
@@ -216,7 +226,7 @@ class CatalogStore(StoreConnection):
         return selected
 
     def current_catalog_version(self) -> str:
-        return catalog_version(self.nodes)
+        return self._file_catalog_version
 
     def equivalent_catalog_versions(self) -> set[str]:
         """Return the catalog versions that the judge reads like the current catalog."""
@@ -410,55 +420,114 @@ class CatalogStore(StoreConnection):
             raise ValueError("Select a pending alias proposal.")
         return row
 
-    def _prepare_alias(
-        self, path: Path, old: str, row: dict[str, Any]
-    ) -> tuple[str, dict[str, dict[str, Any]]]:
-        data = json.loads(old)
-        nodes = checked_catalog(data)
-        node = nodes.get(row["domain"])
-        if node is None:
-            raise ValueError(f"The catalog has no domain {row['domain']}.")
-        if row["alias"] in node.get("aliases", []):
-            return old, nodes
-        reason = self.alias_conflict(
-            nodes, row["domain"], frozenset(row["alias"].split())
-        )
-        if reason:
-            raise ValueError(f"Reject this proposal: {reason}.")
-        node.setdefault("aliases", []).append(row["alias"])
-        text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
-        return format_catalog(self.root, path, text, catalog_formatter_setting()), nodes
-
     def decide_alias(self, proposal: int, accept: bool) -> dict:
-        """Accept a proposal into the catalog file in effect, or reject it."""
-        path = self.catalog_path()
+        """Accept a proposal into local store state, or reject it."""
         status = "accepted" if accept else "rejected"
-        while True:
-            old = text = ""
-            nodes = None
-            if accept:
-                row = self._pending_alias(proposal)
-                previous = catalog_text(path)
-                if previous is None:
-                    raise ValueError(f"The catalog {path} does not exist.")
-                old = previous
-                text, nodes = self._prepare_alias(path, old, row)
+        path = self.catalog_path()
+        disk_nodes: dict[str, dict[str, Any]] | None = None
+        if accept:
+            if not path.exists():
+                raise ValueError(f"The catalog {path} does not exist.")
+            disk_nodes = read_catalog(path)
 
-            with catalog_write_lock(self.folder), self.db:
-                self.db.execute("BEGIN IMMEDIATE")
-                row = self._pending_alias(proposal)
-                if accept:
-                    # Format outside the write lock. Retry if another acceptance changed the file.
-                    if catalog_text(path) != old:
-                        continue
-                    if text != old:
-                        atomic(path.resolve(), text)
-                self.db.execute(
-                    "UPDATE alias_proposals SET status=? WHERE id=?", (status, proposal)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self._pending_alias(proposal)
+            if accept:
+                assert disk_nodes is not None
+                effective = self._merge_local_aliases(disk_nodes)
+                node = effective.get(row["domain"])
+                if node is None:
+                    raise ValueError(f"The catalog has no domain {row['domain']}.")
+                if row["alias"] not in node.get("aliases", []):
+                    reason = self.alias_conflict(
+                        effective, row["domain"], frozenset(row["alias"].split())
+                    )
+                    if reason:
+                        raise ValueError(f"Reject this proposal: {reason}.")
+            self.db.execute(
+                "UPDATE alias_proposals SET status=? WHERE id=?", (status, proposal)
+            )
+        if disk_nodes is not None:
+            self._file_catalog_version = catalog_version(disk_nodes)
+            self.nodes = self._merge_local_aliases(disk_nodes)
+        return {**row, "status": status}
+
+    def local_aliases(self) -> list[dict]:
+        """Return locally accepted aliases that are not yet in the catalog file."""
+        disk_nodes = catalog(self.root)
+        rows = self.db.execute(
+            "SELECT id,task,domain,alias,status FROM alias_proposals WHERE status='accepted' ORDER BY id"
+        ).fetchall()
+        return [
+            dict(row)
+            for row in rows
+            if row["domain"] in disk_nodes
+            and row["alias"] not in disk_nodes[row["domain"]].get("aliases", [])
+        ]
+
+    def promote_aliases(
+        self, proposals: Iterable[int] | None = None
+    ) -> PromoteAliasesResult:
+        """Write selected or all local accepted aliases into the catalog file."""
+        path = self.catalog_path()
+        if proposals is not None:
+            ids = list(dict.fromkeys(proposals))
+            if not ids:
+                raise ValueError("Select at least one accepted alias proposal.")
+            rows: list[dict[str, Any]] = []
+            for proposal in ids:
+                row = self.db.execute(
+                    "SELECT id,task,domain,alias,status FROM alias_proposals WHERE id=?",
+                    (proposal,),
+                ).fetchone()
+                if row is None or row["status"] != "accepted":
+                    raise ValueError("Select an accepted alias proposal.")
+                rows.append(dict(row))
+        else:
+            rows = self.local_aliases()
+            if not rows:
+                return {"promoted": [], "already_in_catalog": [], "catalog": str(path)}
+
+        while True:
+            previous = catalog_text(path)
+            if previous is None:
+                raise ValueError(f"The catalog {path} does not exist.")
+            data = json.loads(previous)
+            nodes = checked_catalog(data)
+            promoted: list[dict[str, Any]] = []
+            already: list[int] = []
+            for row in rows:
+                node = nodes.get(row["domain"])
+                if node is None:
+                    raise ValueError(f"The catalog has no domain {row['domain']}.")
+                if row["alias"] in node.get("aliases", []):
+                    already.append(int(row["id"]))
+                    continue
+                reason = self.alias_conflict(
+                    nodes, row["domain"], frozenset(row["alias"].split())
                 )
-            if nodes is not None:
-                self.nodes = nodes
-            return {**row, "status": status}
+                if reason:
+                    raise ValueError(f"Reject this proposal: {reason}.")
+                node.setdefault("aliases", []).append(row["alias"])
+                promoted.append(row)
+
+            if promoted:
+                text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+                formatted = format_catalog(
+                    self.root, path, text, catalog_formatter_setting()
+                )
+                with catalog_write_lock(self.folder):
+                    if catalog_text(path) != previous:
+                        continue
+                    atomic(path.resolve(), formatted)
+            self._file_catalog_version = catalog_version(nodes)
+            self.nodes = self._merge_local_aliases(nodes)
+            return {
+                "promoted": promoted,
+                "already_in_catalog": already,
+                "catalog": str(path),
+            }
 
     def _families(self, ids: Iterable[str]) -> set[str]:
         """Return the family of each domain: its parent, or the domain without a parent."""

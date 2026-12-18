@@ -446,9 +446,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.records(digest, query))
         if parts == ["aliases"] and get:
             return self.send_json(HTTPStatus.OK, self.aliases(digest))
+        if parts == ["aliases", "local"] and get:
+            return self.send_json(HTTPStatus.OK, self.local_aliases(digest))
         if parts == ["aliases", "decide"] and not get:
             return self.send_json(
                 HTTPStatus.OK, self.decide_aliases(digest, self.body())
+            )
+        if parts == ["aliases", "promote"] and not get:
+            return self.send_json(
+                HTTPStatus.OK, self.promote_aliases(digest, self.body())
             )
         if parts == ["timeline"] and get:
             with self.server.open_store(digest, vectors=False) as store:
@@ -947,6 +953,33 @@ class Handler(BaseHTTPRequestHandler):
     def aliases(self, digest: str) -> list[dict]:
         with self.server.open_store(digest, vectors=False) as store:
             return store.alias_proposals()
+
+    def local_aliases(self, digest: str) -> list[dict]:
+        with self.server.open_store(digest, vectors=False) as store:
+            return store.local_aliases()
+
+    def promote_aliases(self, digest: str, body: dict) -> dict[str, object]:
+        promote_all = body.get("all")
+        ids = body.get("ids")
+        if promote_all is True and "ids" not in body:
+            selected: list[int] | None = None
+        elif (
+            "all" not in body
+            and isinstance(ids, list)
+            and 1 <= len(ids) <= ALIAS_DECISIONS_MAX
+            and all(type(i) is int and i > 0 for i in ids)
+        ):
+            selected = [int(i) for i in dict.fromkeys(ids)]
+        else:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                f"Supply ids (1 to {ALIAS_DECISIONS_MAX} alias proposal IDs) or all: true.",
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            try:
+                return dict(store.promote_aliases(selected))
+            except ValueError as exc:
+                raise HTTPProblem(HTTPStatus.BAD_REQUEST, str(exc)) from exc
 
     def decide_aliases(self, digest: str, body: dict) -> list[dict]:
         ids, accept = body.get("ids"), body.get("accept")

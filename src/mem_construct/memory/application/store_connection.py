@@ -140,19 +140,43 @@ class StoreConnection:
                     )
                     self.db.execute("PRAGMA user_version=1")
 
-        self.nodes = catalog(self.root)
-        migrate_record_scope_catalogs(self.db, catalog_version(self.nodes))
+        disk_nodes = catalog(self.root)
+        self._file_catalog_version = catalog_version(disk_nodes)
+        self.nodes = self._merge_local_aliases(disk_nodes)
+        migrate_record_scope_catalogs(self.db, self._file_catalog_version)
         self._note_judged_catalog()
         if vectors:
             self._open_vectors()
             self.index_vectors()
+
+    def _merge_local_aliases(
+        self, disk_nodes: dict[str, dict[str, Any]]
+    ) -> dict[str, dict[str, Any]]:
+        """Return catalog nodes merged with locally accepted aliases from SQLite."""
+        merged: dict[str, dict[str, Any]] = {
+            key: {**node, "aliases": list(node["aliases"])}
+            if "aliases" in node
+            else dict(node)
+            for key, node in disk_nodes.items()
+        }
+        rows = self.db.execute(
+            "SELECT domain,alias FROM alias_proposals WHERE status='accepted' ORDER BY id"
+        ).fetchall()
+        for row in rows:
+            node = merged.get(row["domain"])
+            if node is None:
+                continue
+            aliases = node.setdefault("aliases", [])
+            if row["alias"] not in aliases:
+                aliases.append(row["alias"])
+        return merged
 
     def _note_judged_catalog(self) -> None:
         """Keep the judged version of the current catalog.
 
         The first call also reads the committed catalogs, so earlier alias edits flag no record.
         """
-        version = catalog_version(self.nodes)
+        version = self._file_catalog_version
         judged = judged_catalog_version(self.nodes)
         known = {}
         if not has_judged_catalogs(self.db):

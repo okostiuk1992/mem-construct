@@ -269,8 +269,13 @@ def build_parser() -> argparse.ArgumentParser:
         "aliases",
         description="Review the aliases that agents proposed for catalog domains.",
     )
-    p.add_argument("action", choices=("list", "accept", "reject"))
+    p.add_argument("action", choices=("list", "accept", "reject", "local", "promote"))
     p.add_argument("proposals", type=int, nargs="*")
+    p.add_argument(
+        "--all",
+        action="store_true",
+        help="Promote all local accepted aliases not yet in the catalog file.",
+    )
 
     p = sub.add_parser(
         "catalog-check",
@@ -1148,10 +1153,25 @@ def domain_health_result(
 
 def run_aliases(c: StoreCommand) -> object:
     a = c.args
-    if a.action == "list":
-        if a.proposals:
-            c.parser.error("aliases list takes no proposal IDs.")
-        return c.store.alias_proposals()
+    if a.action in ("list", "local"):
+        if a.proposals or a.all:
+            c.parser.error(f"aliases {a.action} takes no proposal IDs or --all.")
+        return (
+            c.store.alias_proposals()
+            if a.action == "list"
+            else c.store.local_aliases()
+        )
+    if a.action == "promote":
+        if a.all and a.proposals:
+            c.parser.error("Use --all without proposal IDs.")
+        if not a.all and not a.proposals:
+            c.parser.error("aliases promote needs proposal IDs or --all.")
+        try:
+            return c.store.promote_aliases(None if a.all else a.proposals)
+        except ValueError as exc:
+            c.parser.exit(1, f"mem-construct aliases: {exc}\n")
+    if a.all:
+        c.parser.error(f"aliases {a.action} does not accept --all.")
     if not a.proposals:
         c.parser.error(f"aliases {a.action} needs proposal IDs.")
     try:

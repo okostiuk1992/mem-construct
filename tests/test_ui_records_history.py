@@ -829,6 +829,7 @@ loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 parseHash=()=>({view:"aliases",digest:"project"});
 projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
+  if(path==="aliases/local"){return [];}
   return options.body.ids.map(id=>{
     if(id===3){return {id,error:"The alias names another domain."};}
     pending=pending.filter(p=>p.id!==id);

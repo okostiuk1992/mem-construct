@@ -244,6 +244,27 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         commit_file(self.root, "refund/core.py", "def f():\n    return 2\n", "touch refund")
         self.assertIn("4 saved checks ran", reminder(self.s))
 
+    def test_domain_health_apply_succeeds_with_local_accepted_aliases(self) -> None:
+        self.s.propose_aliases("old", "r", ["credit note"])
+        proposal_id = self.s.alias_proposals()[0]["id"]
+        self.s.decide_alias(proposal_id, True)
+
+        preview = json.loads(self.cli("domain-health", "--background", "s").stdout)
+        applied = json.loads(
+            self.cli(
+                "domain-health",
+                "--background",
+                "s",
+                "--apply",
+                preview["preview_token"],
+            ).stdout
+        )
+        self.assertEqual(applied["applied"], {"s": "background"})
+        # Local accepted alias stays active in Store after domain-health --apply.
+        reopened = Store(self.root, vectors=False)
+        self.addCleanup(reopened.close)
+        self.assertIn("credit note", reopened.nodes["r"]["aliases"])
+
 
 if __name__ == "__main__":
     unittest.main()

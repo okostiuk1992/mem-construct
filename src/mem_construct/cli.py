@@ -429,7 +429,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     sync = sub.add_parser(
-        "sync", help="Exchange team memories through origin/main."
+        "sync", help="Exchange team memories through origin's default branch."
     ).add_subparsers(dest="direction", required=True)
     pull = sync.add_parser("pull")
     pull.add_argument("--dry-run", action="store_true")

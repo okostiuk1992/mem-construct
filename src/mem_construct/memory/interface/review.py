@@ -32,6 +32,8 @@ from mem_construct.memory.domain.records import (
     VERIFIABLE_STATUSES,
     check_command_paths,
 )
+from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES, TEAM_FILE
+from mem_construct.memory.interface.team import team_file
 from mem_construct.workspace.infrastructure.project import committed_changed_files
 
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
@@ -316,6 +318,12 @@ def reminder(store: Store) -> str:
     if waiting:
         parts.append(f"{waiting} source reviews wait for a decision (mem-construct ui)")
 
+    team_updates = pending_team_changes(store)
+    if team_updates:
+        parts.append(
+            f"{team_updates} team memory changes to review (mem-construct sync pull)"
+        )
+
     old = len(stale_checks(store))
 
     if old:
@@ -324,6 +332,28 @@ def reminder(store: Store) -> str:
         )
 
     return "mem-construct: " + "; ".join(parts) if parts else ""
+
+
+def pending_team_changes(store: Store) -> int:
+    """Return unapplied team memory changes in local .memory/team.jsonl without network calls."""
+    memory_dir = store.root / ".memory"
+    path = store.root / TEAM_FILE
+    if memory_dir.is_symlink() or path.is_symlink() or not path.is_file():
+        return 0
+    try:
+        if path.stat().st_size > MAX_TEAM_BYTES:
+            return 0
+        data = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return 0
+    if not data.strip():
+        return 0
+    try:
+        changes = team_file(data)
+        plan = store.preview_team(changes)
+    except ValueError:
+        return 0
+    return sum(item["status"] != "unchanged" for item in plan["items"])
 
 
 def stale_checks(store: Store) -> list[dict[str, Any]]:

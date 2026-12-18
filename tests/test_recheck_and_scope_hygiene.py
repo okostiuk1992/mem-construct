@@ -287,6 +287,47 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         doc_ok = json.loads(self.cli("doctor").stdout)
         self.assertEqual(doc_ok["warnings"], [])
 
+    def test_sync_supports_master_default_branch_and_remind_notices(self) -> None:
+        remote = self.base / "origin.git"
+        subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+        git(remote, "symbolic-ref", "HEAD", "refs/heads/master")
+
+        author = self.base / "author"
+        git(self.base, "clone", "-q", str(remote), str(author))
+        (author / ".memory").mkdir()
+        (author / ".memory/domains.json").write_text(
+            (self.root / ".memory/domains.json").read_text()
+        )
+        commit_file(author, ".memory/domains.json", (author / ".memory/domains.json").read_text(), "init")
+        git(author, "branch", "-M", "master")
+        git(author, "push", "-q", "-u", "origin", "master")
+
+        author_store = Store(author)
+        self.addCleanup(author_store.close)
+        author_store.start("t1", "refund")
+        mid = author_store.submit("t1", "Refunds round down.", "Seen.", ["r"])["id"]
+        author_store.edit(mid, "verify", "Confirmed.")
+        pushed = json.loads(
+            self.cli("sync", "push", "--direct", cwd=author).stdout
+        )
+        self.assertIn("origin/master.", pushed["message"])
+
+        teammate = self.base / "teammate"
+        git(self.base, "clone", "-q", str(remote), str(teammate))
+        mate_store = Store(teammate)
+        self.addCleanup(mate_store.close)
+        self.assertIn(
+            "1 team memory changes to review (mem-construct sync pull)",
+            reminder(mate_store),
+        )
+        dry = json.loads(
+            self.cli("sync", "pull", "--dry-run", cwd=teammate).stdout
+        )
+        self.assertEqual(dry["items"][0]["status"], "new")
+        pulled = json.loads(self.cli("sync", "pull", cwd=teammate).stdout)
+        self.assertEqual(len(pulled["imported"]), 1)
+        self.assertNotIn("team memory changes", reminder(mate_store))
+
 
 if __name__ == "__main__":
     unittest.main()

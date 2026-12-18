@@ -38,9 +38,69 @@ def _git(
         raise ValueError(f"Git {args[0]} timed out.") from exc
     if result.returncode:
         raise ValueError(
-            f"Git {args[0]} failed. Check origin/main, your credentials, and the repository configuration."
+            f"Git {args[0]} failed. Check origin, your credentials, and the repository configuration."
         )
     return result.stdout.decode("utf-8")
+
+
+_REMOTE_BRANCH_RE = re.compile(r"[a-zA-Z0-9._/-]{1,120}")
+
+
+def remote_default_branch(root: Path) -> tuple[str, str]:
+    """Return (branch_name, commit_sha) of origin's default branch (HEAD, main, or master)."""
+    output = _git(
+        root,
+        "ls-remote",
+        "--symref",
+        "origin",
+        "HEAD",
+        "refs/heads/main",
+        "refs/heads/master",
+    )
+    symref: str | None = None
+    refs: dict[str, str] = {}
+    for line in output.splitlines():
+        if line.startswith("ref: refs/heads/") and line.endswith("\tHEAD"):
+            symref = line.removeprefix("ref: refs/heads/").partition("\t")[0]
+            continue
+        parts = line.split("\t", 1)
+        if len(parts) == 2 and parts[1].startswith("refs/heads/"):
+            refs[parts[1].removeprefix("refs/heads/")] = parts[0]
+
+    branch: str | None = None
+    ref: str | None = None
+    if symref and symref in refs:
+        branch, ref = symref, refs[symref]
+    elif symref:
+        if (
+            not _REMOTE_BRANCH_RE.fullmatch(symref)
+            or symref.startswith("-")
+            or ".." in symref
+        ):
+            raise ValueError("Git returned an invalid default branch name.")
+        branch = symref
+        ref = _git(
+            root, "ls-remote", "--exit-code", "origin", f"refs/heads/{symref}"
+        ).split()[0]
+    else:
+        for candidate in ("main", "master"):
+            if candidate in refs:
+                branch, ref = candidate, refs[candidate]
+                break
+
+    if not branch or not ref:
+        raise ValueError(
+            "Git could not find origin's default branch. Check origin/HEAD, main, or master."
+        )
+    if (
+        not _REMOTE_BRANCH_RE.fullmatch(branch)
+        or branch.startswith("-")
+        or ".." in branch
+    ):
+        raise ValueError("Git returned an invalid default branch name.")
+    if not re.fullmatch("[0-9a-f]{40,64}", ref):
+        raise ValueError("Git returned an invalid commit ID.")
+    return branch, ref
 
 
 def team_branch(root: Path) -> str:
@@ -55,11 +115,7 @@ def snapshot(root: Path, local: bool = False) -> Snapshot:
                 "Commit or move the existing changes to the team file first."
             )
     else:
-        ref = _git(
-            root, "ls-remote", "--exit-code", "origin", "refs/heads/main"
-        ).split()[0]
-        if not re.fullmatch("[0-9a-f]{40,64}", ref):
-            raise ValueError("Git returned an invalid commit ID.")
+        _, ref = remote_default_branch(root)
         _git(
             root,
             "fetch",
@@ -127,10 +183,11 @@ def publish_team(
         root, "remote", "get-url", "--all", "--push", "origin"
     ).splitlines():
         raise ValueError("Use one matching fetch and push URL for origin.")
+    default_branch, _ = remote_default_branch(root)
     if direct:
         if branch:
             raise ValueError("Omit the branch for a direct push.")
-        branch = "main"
+        branch = default_branch
     else:
         branch = branch or "memc/sync-" + secrets.token_hex(6)
         if not re.fullmatch(r"memc/sync-[a-zA-Z0-9_-]{1,80}", branch):
@@ -160,12 +217,12 @@ def publish_team(
             "Share verified project memories",
         ).strip()
     if not _git(
-        root, "ls-remote", "--exit-code", "origin", "refs/heads/main"
+        root, "ls-remote", "--exit-code", "origin", f"refs/heads/{default_branch}"
     ).startswith(base + "\t"):
         raise ValueError("The remote branch changed. Preview the team file again.")
     _git(root, "push", "--no-follow-tags", "origin", f"{commit}:refs/heads/{branch}")
     if direct:
-        return f"Published {commit[:12]} to origin/main."
+        return f"Published {commit[:12]} to origin/{default_branch}."
     repo = re.fullmatch(
         r"(?:https://|ssh://git@|git@)([a-zA-Z0-9.-]+)[:/]([a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+)",
         origin.removesuffix(".git"),
@@ -180,7 +237,7 @@ def publish_team(
                 "--draft",
                 *target,
                 "--base",
-                "main",
+                default_branch,
                 "--head",
                 branch,
                 "--title",

@@ -2702,6 +2702,15 @@ function recordDomainIssue(record) {
   return record.scopes_catalog_changed ? "changed" : null;
 }
 
+// One memory gets the same judge check as the run for a catalog change above the list.
+function domainCheck(record) {
+  const job = revalidationJob();
+  const reason = recordDomainIssue(record) === "missing"
+    ? "A domain of this memory was removed from the catalog." : "The domain catalog changed after this memory was saved.";
+  return h("div", { class: "actions" }, h("button", { type: "button", disabled: Boolean(job && !job.finished),
+    onclick: () => startRevalidation([record]) }, `Check domains with ${state.judge}`), h("span", { class: "muted" }, reason));
+}
+
 function needsDomainCheck(record) {
   return recordDomainIssue(record) && !record.domain_review;
 }
@@ -3124,7 +3133,8 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
     record.status === "contradicted" ? h("p", { class: "callout" }, "Recall is suspended. Review the decision in History. Enter fresh proof to resume recall.") : null,
     (active && flagged) || record.status === "contradicted" ? verifyAgain(record, post, changed) : null,
     active && !record.source_removed ? h("div", { class: "actions" }, button(`Get a second opinion from ${state.judge}`, "",
-      () => recordAssistanceDialog(record, null, { reload }))) : null);
+      () => recordAssistanceDialog(record, null, { reload }))) : null,
+    active && needsDomainCheck(record) ? domainCheck(record) : null);
 
   const history = h("section", { "aria-label": "History" },
     facts([

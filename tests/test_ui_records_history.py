@@ -390,6 +390,30 @@ assert.deepEqual(calls,[0,...Array.from({length:22},(_,i)=>i+2)]);
 assert.ok(!retry());
 """)
 
+    def test_memory_detail_checks_the_domains_of_one_memory(self) -> None:
+        self.run_frontend(r"""
+const calls=[];context.calls=calls;
+vm.runInContext(`
+document.getElementById=()=>null;
+state.digest="d";state.judge="Codex";state.catalog={domains:[]};
+api=async(path)=>{calls.push(path);return {review:{status:"agrees",suggestions:[]}};};
+projectApi=(path,options)=>api("projects/d/"+path,options);
+`,context);
+const record={id:7,text:"Claim.",status:"active",record_version:"v7",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true};
+const check=value=>nodes(context.recordDetail(value,()=>{})).find(n=>n.tag==="button"&&/^Check domains/.test(text(n).trim()));
+const button=check(record);
+assert.equal(text(button).trim(),"Check domains with Codex");
+assert.match(text(context.recordDetail(record,()=>{})),/The domain catalog changed after this memory was saved/);
+assert.match(text(context.recordDetail({...record,missing_domains:["gone"]},()=>{})),/A domain of this memory was removed/);
+await button.attrs.onclick();
+assert.deepEqual(calls,["projects/d/records/7/domains/revalidate"]);
+// A current catalog, a saved review, and an archived memory need no button.
+for(const value of [{scopes_catalog_changed:false},{domain_review:{status:"failed"}},{status:"forgotten"}]){assert.equal(check({...record,...value}),undefined);}
+// Another run blocks a second one.
+vm.runInContext('state.revalidation={digest:"d",finished:false,steps:new Map()}',context);
+assert.equal(check(record).attrs.disabled,true);
+""")
+
     def test_records_page_revalidates_records_with_domain_issues(self) -> None:
         self.run_frontend(r"""
 const calls=[];context.calls=calls;

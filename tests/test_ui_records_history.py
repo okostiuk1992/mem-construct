@@ -1270,15 +1270,23 @@ const bare=context.candidateCard({...record,proposed_example:null},()=>{},()=>{}
 await assert.rejects(button(bare,"Approve").attrs.onclick({}),/This rule needs an example/);
 assert.equal(context.edited.id,7);
 
+// An active memory without a saved check offers its suggestion.
+assert.match(text(context.recordDetail({...record,status:"active"},()=>{})),/memc check 7 -- make test/);
 const active=context.recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{});
-assert.match(text(active),/memc check 7 -- make test/);
 assert.match(text(active),/memc recheck 7/);
 assert.match(text(active),/make old/);
-// A suggested check that repeats the saved check is not shown twice.
-const failed=context.recordDetail({...record,status:"active",saved_check:["make","test"],check_failed:true,proof:"Passed."},()=>{});
-assert.doesNotMatch(text(failed),/memc check 7/);
+assert.doesNotMatch(text(active),/memc check 7|Suggested check/);
+// The agent task names the saved check, not the suggestion that it replaced.
+const task=context.agentTask({...record,status:"active",saved_check:["make","old"]});
+assert.ok(task.includes("## Saved check\nmake old"));
+assert.ok(!task.includes("## Suggested check"));
+// A saved check replaces the suggestion, also when the commands differ.
+const failed=context.recordDetail({...record,status:"active",saved_check:["make","fixed"],check_failed:true,proof:"Passed."},()=>{});
+assert.doesNotMatch(text(failed),/memc check 7 -- make test|Suggested check/);
+assert.match(text(failed),/make fixed/);
 assert.match(text(failed),/Proof before the failure/);
 assert.match(text(failed),/memc recheck 7.*A pass ends the warning/s);
+assert.match(text(failed),/If the test moved, run memc check 7 -- COMMAND/);
 """)
 
     def test_accept_recommendation_saves_the_evidence_of_the_judge_as_proof(

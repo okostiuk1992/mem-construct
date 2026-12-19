@@ -2050,7 +2050,7 @@ assert.equal(context.domainName("r"), "Refunds");
 const evidence = context.verificationEvidence({...record, proof: "Owner checked boundary cases.", saved_check: ["test"], saved_check_revision: "abc123"});
 assert.match(text(evidence), /Owner checked boundary cases/);
 assert.match(text(evidence), /abc123/);
-assert.match(text(evidence), /earlier success/);
+assert.match(text(evidence), /passed at revision abc123.*for a current result|for a current result.*passed at revision abc123/s);
 assert.doesNotMatch(text(evidence), /Last checked/);
 """
         result = subprocess.run(

@@ -1051,7 +1051,17 @@ const title=value=>text(nodes(row(value)).find(n=>n.attrs.class==="record-claim"
 assert.equal(title("Save the file. Then close it."),"Save the file.");
 assert.equal(title("Applies when the cache expires. Refresh the cache."),"Refresh the cache.");
 assert.equal(title("Applies when the cache expires."),"Applies when the cache expires.");
-assert.match(text(row("Save the file.")),/1 recall\s+Show details/);
+assert.match(text(row("Save the file.")),/1 recall\s+Review failed check/);
+const reviewed=text(context.recordTable([{...sample,text:"Save the file.",check_reviewed:true}],()=>{}));
+assert.match(reviewed,/1 recall\s+Show details/);
+// A failed check opens the Verification tab. A reviewed one opens the Summary.
+context.document.getElementById=()=>null;
+for(const [extra,tab] of [[{},1],[{check_reviewed:true},0]]){
+  vm.runInContext("state.openRecord=null",context);
+  const table=context.recordTable([{...sample,...extra,text:"Save the file."}],()=>{});
+  nodes(table).find(n=>n.tag==="button"&&n.attrs.class==="quiet row-expand").attrs.onclick({stopPropagation(){}});
+  assert.equal(vm.runInContext("state.openRecord.tab",context),tab);
+}
 assert.doesNotMatch(text(row("Save the file.")),/Active/);
 assert.match(text(row("Save the file.")),/Pinned\s+Check failed/);
 """)
@@ -1239,6 +1249,12 @@ assert.equal(context.edited.id,7);
 const active=context.recordDetail({...record,status:"active",saved_check:["make","old"]},()=>{});
 assert.match(text(active),/memc check 7 -- make test/);
 assert.match(text(active),/memc recheck 7/);
+assert.match(text(active),/make old/);
+// A suggested check that repeats the saved check is not shown twice.
+const failed=context.recordDetail({...record,status:"active",saved_check:["make","test"],check_failed:true,proof:"Passed."},()=>{});
+assert.doesNotMatch(text(failed),/memc check 7/);
+assert.match(text(failed),/Proof before the failure/);
+assert.match(text(failed),/memc recheck 7.*A pass ends the warning/s);
 """)
 
     def test_accept_recommendation_saves_the_evidence_of_the_judge_as_proof(

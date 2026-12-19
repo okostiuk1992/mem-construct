@@ -2721,8 +2721,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
   for (const record of records) {
     const isOpen = state.openRecord?.id === record.id;
     const { lead, condition } = splitClaim(record.text);
-    const verify = attention && !domainReasons.some(([id]) => id === state.attentionReason)
-      && (openSourceReview(record) || openCheckFailure(record) || record.status === "contradicted");
+    // Outside Needs attention, a failed check also opens the Verification tab, where its actions are.
+    const failedCheck = !attention && record.status === "active" && openCheckFailure(record);
+    const verify = failedCheck || (attention && !domainReasons.some(([id]) => id === state.attentionReason)
+      && (openSourceReview(record) || openCheckFailure(record) || record.status === "contradicted"));
     const toggle = () => {
       state.openRecord = isOpen ? null : { id: record.id, tab: verify ? 1 : 0 };
       paint();
@@ -2750,7 +2752,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
             ? !verify ? "Review domains" : record.investigation_open ? "Resume investigation" : record.proposal_ready ? "Review recommendation"
               : record.earlier_investigation ? "Investigate again"
               : record.status === "contradicted" ? "Review contradiction" : "Review failed check"
-            : "Show details"))),
+            : failedCheck ? "Review failed check" : "Show details"))),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
@@ -2786,21 +2788,35 @@ function memoryConnections(record, records) {
     h("ul", { class: "plain-list" }, related.map(other => h("li", {}, recordReference(other.id, other.text))))) : null;
 }
 
+// The check row holds the recheck command, so a failed check shows its next step first.
+function checkFact(record) {
+  const label = automatedCheckLabel(record);
+  if (record.status !== "active" || !record.saved_check) { return label; }
+  return h("div", {}, label, terminalCommand(`memc recheck ${record.id}`),
+    h("p", { class: "muted" }, openCheckFailure(record)
+      ? "Run the command in a terminal in this project. A pass ends the warning. You can also verify the claim yourself below."
+      : "Run the command in a terminal in this project for a current result."));
+}
+
+function sameCommand(first, second) {
+  return JSON.stringify(first) === JSON.stringify(second);
+}
+
 function verificationEvidence(record) {
   const active = record.status === "active";
+  const suggested = hasSuggestedCommand(record) && !sameCommand(record.proposed_check, record.saved_check);
   return facts([
     ["Validity", validityLabel(record)],
     active || record.status === "contradicted" ? ["Source evidence", sourceFreshness(record)] : null,
-    ["Check", automatedCheckLabel(record)],
-    record.status === "candidate" ? null : ["Proof", record.proof || "No verification proof is recorded."],
+    ["Check", checkFact(record)],
+    record.status === "candidate" ? null
+      : [openCheckFailure(record) ? "Proof before the failure" : "Proof", record.proof || "No verification proof is recorded."],
     record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
-    hasSuggestedCommand(record) ? ["Suggested check", active ? terminalCommand(checkCommand(record, record.proposed_check)) : commandList(record.proposed_check)] : null,
+    suggested ? ["Suggested check", active ? terminalCommand(checkCommand(record, record.proposed_check)) : commandList(record.proposed_check)] : null,
     record.example ? ["Verified example", record.example] : null,
-    record.saved_check ? ["Successful check", h("div", {}, commandList(record.saved_check),
+    record.saved_check ? ["Successful check", h("div", {}, h("code", { class: "command" }, shellLine(record.saved_check)),
       h("p", { class: "muted" }, record.saved_check_revision
-        ? `The successful check was recorded at revision ${record.saved_check_revision}.` : "The successful check has no recorded revision."),
-      active ? terminalCommand(`memc recheck ${record.id}`) : null,
-      h("p", { class: "muted" }, "This records an earlier success. Run the command in a terminal in this project for a current result."))] : null,
+        ? `This check passed at revision ${record.saved_check_revision}.` : "This check passed at an unrecorded revision."))] : null,
   ]);
 }
 

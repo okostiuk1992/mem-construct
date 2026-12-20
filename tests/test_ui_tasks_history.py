@@ -171,16 +171,18 @@ assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
 const page=vm.runInContext(`
 const project={digest:"p",name:"Repo",root:"/p",available:true,records:{candidate:0,active:2},pending_aliases:0,changed:1};
 state.projects=[project];
-const reviews=[["domains",1],["check",2],["source",3],["candidate",4]].map(([review,id])=>({id,review,text:"Claim "+id,created:null}));
+const reviews=[["domains",1],["check",2],["source",3],["candidate",4],["contradicted",5],["removed_domain",6],["domain_check_failed",7]].map(([review,id])=>({id,review,text:"Claim "+id,created:null}));
 projectsView(new Map([["p",{aliases:[],tasks:[],reviews}]]))`,context);
 const byId=id=>nodes(page).find(n=>n.attrs.id===id);
 // The project needs review, and its badge opens Needs attention.
 assert.match(text(page),/Needs review/);
-assert.match(text(byId("filter-open")),/3.*1 project/);
+assert.match(text(byId("filter-open")),/6.*1 project/);
 assert.ok(nodes(page).some(n=>n.attrs.href==="#/p/records?attention=1"));
 // The queue filter keeps every open review in the inbox, and leaves the candidate out.
 byId("filter-open").attrs.onclick();
-assert.equal(nodes(page).filter(n=>n.attrs["data-queue-link"]).length,3);
+assert.equal(nodes(page).filter(n=>n.attrs["data-queue-link"]).length,6);
+// A reason without a verification tab opens the memory.
+assert.ok(nodes(page).some(n=>n.attrs.href==="#/p/records?record=5&from=inbox"));
 // A feed that did not load makes no claim about the project.
 const failed=vm.runInContext('projectList.queue=null;projectsView(new Map([["p",{error:"Store locked."}]]))',context);
 assert.match(text(failed),/Reviews unknown/);

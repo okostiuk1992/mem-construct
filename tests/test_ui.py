@@ -1686,7 +1686,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             return [(r["id"], r["review"]) for r in reviews]
 
         self.s.save_record_domain_review(memory, version, None, "Judge down.")
-        self.assertEqual(queued(), [])
+        self.assertEqual(queued(), [(memory, "domain_check_failed")])
         self.s.save_record_domain_review(
             memory, version, [{"id": "r", "reason": "Refunds."}]
         )
@@ -1711,6 +1711,31 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         data["domains"][0]["description"] = "Another purpose."
         path.write_text(json.dumps(data))
         self.assertEqual(queued(), [])
+
+    def test_every_reason_of_needs_attention_reaches_the_overview(self) -> None:
+        failed = self.record("Ship in one box.", "s")
+        removed = self.record("Refund in five days.", "r")
+        contradicted = self.record("Bill on the first day.", "s")
+        with self.s.db:
+            self.s.db.execute(
+                "UPDATE memories SET status='contradicted' WHERE id=?", (contradicted,)
+            )
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["domains"] = [d for d in data["domains"] if d["id"] != "r"]
+        path.write_text(json.dumps(data))
+        with closing(Store(self.root, vectors=False)) as store:
+            version = store.current_catalog_version()
+            store.save_record_domain_review(failed, version, None, "Judge down.")
+        reviews = self.api("GET", "dashboard").json()["reviews"]
+        self.assertEqual(
+            sorted((r["id"], r["review"]) for r in reviews),
+            [
+                (failed, "domain_check_failed"),
+                (removed, "removed_domain"),
+                (contradicted, "contradicted"),
+            ],
+        )
 
     def test_an_agreement_counts_after_an_alias_edit_during_the_check(self) -> None:
         memory = self.candidate()

@@ -2629,17 +2629,30 @@ class RecordStore(SourceLineStore):
             )
         ]
 
-    def open_domain_suggestions(self) -> list[int]:
-        """List the active records whose judge domains differ for the current catalog."""
+    def open_domain_reviews(self, status: str) -> list[int]:
+        """List the active records with a judge domain review of this status for the current catalog.
+
+        'differs' is a domain suggestion. 'failed' is a judge check that gave no answer.
+        """
         versions = sorted(self.equivalent_catalog_versions())
         return [
             row[0]
             for row in self.db.execute(
                 """SELECT m.id FROM memories m JOIN record_domain_reviews r ON r.memory=m.id
-                WHERE m.status='active' AND r.status='differs'
+                WHERE m.status='active' AND r.status=?
                 AND r.catalog_version IN (SELECT value FROM json_each(?)) ORDER BY m.id""",
-                (json.dumps(versions),),
+                (status, json.dumps(versions)),
             )
+        ]
+
+    def records_with_removed_domains(self) -> list[int]:
+        """List the active records that name a domain that the catalog no longer has."""
+        return [
+            row["id"]
+            for row in self.db.execute(
+                "SELECT id,scopes FROM memories WHERE status='active' ORDER BY id"
+            )
+            if missing_domains(self.nodes, json.loads(row["scopes"]))
         ]
 
     def contradict_disproved_check(

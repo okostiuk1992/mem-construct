@@ -76,8 +76,17 @@ class OverviewTask(TypedDict):
     started: str | None
 
 
-# What waits for the user: a candidate, or a check, domain or source review of an active row.
-ReviewKind = Literal["candidate", "check", "domains", "source"]
+# What waits for the user: a candidate, a contradicted memory, or a review of an active memory.
+# These are the reasons of Needs attention.
+ReviewKind = Literal[
+    "candidate",
+    "contradicted",
+    "check",
+    "domains",
+    "domain_check_failed",
+    "removed_domain",
+    "source",
+]
 
 
 class OverviewReview(TypedDict):
@@ -131,8 +140,14 @@ class EvidenceStore(SummaryStore):
 
         A check or domain review is dated by its judge verdict, so a new review of an old memory is new.
         """
-        check_reviews = set(self.open_check_reviews())
-        domain_reviews = set(self.open_domain_suggestions())
+        # The order decides the kind of a memory with several reviews.
+        active: dict[ReviewKind, set[int]] = {
+            "check": set(self.open_check_reviews()),
+            "domains": set(self.open_domain_reviews("differs")),
+            "domain_check_failed": set(self.open_domain_reviews("failed")),
+            "removed_domain": set(self.records_with_removed_domains()),
+            "source": set(self.open_source_reviews()),
+        }
         rows = self.db.execute(
             f"""SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created,
             datetime(v.checked,'unixepoch') AS check_opened,
@@ -140,26 +155,27 @@ class EvidenceStore(SummaryStore):
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR
-                 (m.status='active' AND action='verified'))
+                 (m.status='active' AND action='verified') OR
+                 (m.status='contradicted' AND action='contradicted'))
                 ORDER BY seq DESC LIMIT 1)
             LEFT JOIN check_verdicts v ON v.seq=(SELECT max(seq) FROM memory_activity
                 WHERE memory=m.id AND action IN ({CHECK_RUN_ACTIONS}))
             LEFT JOIN record_domain_reviews r ON r.memory=m.id
-            WHERE m.status='candidate' OR (m.status='active' AND
+            WHERE m.status IN ('candidate','contradicted') OR (m.status='active' AND
                 m.id IN (SELECT value FROM json_each(?)))""",
             (
                 PRODUCED_MEMORY_PREVIEW + 1,
-                json.dumps(
-                    [*self.open_source_reviews(), *check_reviews, *domain_reviews]
-                ),
+                json.dumps(sorted(set().union(*active.values()))),
             ),
         )
         reviews = []
         for row in rows:
-            review = _review_kind(
-                row["status"], row["id"], check_reviews, domain_reviews
-            )
-            opened = {"check": row["check_opened"], "domains": row["domains_opened"]}
+            review = _review_kind(row["status"], row["id"], active)
+            opened = {
+                "check": row["check_opened"],
+                "domains": row["domains_opened"],
+                "domain_check_failed": row["domains_opened"],
+            }
             reviews.append(
                 OverviewReview(
                     id=row["id"],
@@ -438,13 +454,9 @@ class EvidenceStore(SummaryStore):
 
 
 def _review_kind(
-    status: str, memory: int, check_reviews: set[int], domain_reviews: set[int]
+    status: str, memory: int, active: dict[ReviewKind, set[int]]
 ) -> ReviewKind:
-    """Name the review of an overview row. A check review comes before a domain review."""
-    if status == "candidate":
-        return "candidate"
-    if memory in check_reviews:
-        return "check"
-    if memory in domain_reviews:
-        return "domains"
-    return "source"
+    """Name the review of an overview row. The first kind of an active memory in active wins."""
+    if status in ("candidate", "contradicted"):
+        return cast(ReviewKind, status)
+    return next(kind for kind, memories in active.items() if memory in memories)

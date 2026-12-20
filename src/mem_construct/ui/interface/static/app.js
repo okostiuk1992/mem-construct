@@ -856,7 +856,7 @@ function workCount(project, view, n, kind, label) {
 const projectQueues = [
   { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
     count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
-  // Check, domain and source reviews of active memories. The Overview feed of the project counts them.
+  // The memories of Needs attention. The Overview feed of the project counts them.
   { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-review",
     count: p => p.open_reviews || 0, icon: "M12 3l9 16H3zM12 10v4M12 17h.1" },
   { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
@@ -947,8 +947,8 @@ function repairProject(p) {
 }
 
 const VISIBLE_REVIEWS = 6;
-// The inbox rows that the "Open reviews" queue counts.
-const OPEN_REVIEW_KINDS = ["check", "domains", "source"];
+// The inbox rows that the "Open reviews" queue counts: the reasons of Needs attention.
+const OPEN_REVIEW_KINDS = ["contradicted", "check", "domains", "domain_check_failed", "removed_domain", "source"];
 let inboxGroup = "Priority";
 let inboxRoutes = [];
 // The queue keeps the decided routes, so their pages keep "Next item". The queue skips them.
@@ -997,13 +997,15 @@ function overviewPanels(projects, feeds, scoped, filter) {
     };
     for (const r of data.reviews) {
       if (r.review === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else if (r.review === "domains") { add("domains", "records?record=" + r.id, r.text, r.created); }
-      else { add(r.review, verificationPath(r), r.text, r.created); }
+      else if (["check", "source"].includes(r.review)) { add(r.review, verificationPath(r), r.text, r.created); }
+      else { add(r.review, "records?record=" + r.id, r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { check: "Check review", domains: "Domain suggestion", source: "Source review", review: "Memory review", aliases: "Alias" };
+  const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
+    domain_check_failed: "Domain check failed", removed_domain: "Removed domain", source: "Source review",
+    review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1020,7 +1022,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], ["check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
+        tag(names[item.kind], ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
         h("small", { class: "muted" }, item.day));

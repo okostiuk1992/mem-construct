@@ -4906,8 +4906,9 @@ async function domainsView() {
   const isCurrent = () => state.digest === digest && state.view === "aliases";
   const page = { digest, hash, linked,
     stillShown: () => section.isConnected && parseHash().view === "aliases" && parseHash().digest === digest };
-  function busy(message) {
-    controls.inert = true;
+  // A preview locks the whole page. An analysis locks only its tab, so the user can work on the other tabs.
+  function busy(message, lockTabs = true) {
+    controls.inert = lockTabs;
     content.inert = true;
     status.replaceChildren(spinner(), message);
   }
@@ -4920,7 +4921,7 @@ async function domainsView() {
   analyze.onclick = () => act(analyze, async () => {
     if (domainRuns.has(digest)) { return; }
     domainRuns.add(digest);
-    busy(judge + " is reviewing domain matches…");
+    busy(judge + " is reviewing domain matches…", false);
     try {
       const result = await projectApi("catalog/domains/analyze", { body: { recent, agent: judge } }, digest);
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
@@ -4933,7 +4934,13 @@ async function domainsView() {
     } finally {
       domainRuns.delete(digest);
     }
-    if (isCurrent()) { await render("#domain-analyze"); }
+    // A repaint would drop the selections of another tab. So the page repaints when the user opens Recommendations.
+    if (section.isConnected && shown !== "Recommendations") {
+      analysisReady = true;
+      say("The domain analysis is ready on Recommendations.");
+    } else if (isCurrent()) {
+      await render("#domain-analyze");
+    }
   });
 
   function request(operation, changes) {
@@ -5046,11 +5053,11 @@ async function domainsView() {
     return parts;
   }
 
-  const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
+  const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async created => {
     if (!isCurrent()) { return; }
     choosePageTab("aliases", domainViews, digest, "All domains", entry);
     await render("#new-domain");
-    if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
+    if (isCurrent()) { say(`Added ${created.name} to the project catalog.`); }
   }) }, "+ New domain");
 
   // The counts are read for each paint, because a dismissed recommendation leaves the report.
@@ -5062,7 +5069,12 @@ async function domainsView() {
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
   ];
   let shown;
+  let analysisReady = false;
   function show(view) {
+    if (view === "Recommendations" && analysisReady) {
+      render("#domain-analyze");
+      return;
+    }
     const views = domainsTabs();
     const aliasTab = ALIAS_TABS.includes(view);
     aliasNote.hidden = !aliasTab;
@@ -5074,7 +5086,7 @@ async function domainsView() {
     shown = view;
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
     // A running analysis locks only its own tab. Its status shows there.
-    content.inert = running && view === "Recommendations";
+    content.inert = domainRuns.has(digest) && view === "Recommendations";
   }
   status.replaceChildren(...reviewStatus());
   show(history.state?.aliasesTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
@@ -5239,6 +5251,9 @@ async function metricsView() {
   return section;
 }
 
+// The memories that the user left out of a source review, by project, commit and memory.
+const excludedSources = new Set();
+
 // The source reviews that wait for the user, grouped by the commit that removed their lines.
 function sourceGroups(records, digest, limit) {
   const groups = new Map();
@@ -5252,8 +5267,14 @@ function sourceGroups(records, digest, limit) {
   if (!groups.size) { return null; }
   const cards = [];
   for (const [commit, items] of groups) {
-    const boxes = items.map((record, index) => h("input", { type: "checkbox", checked: index < limit,
-      "aria-label": "Include memory #" + record.id, onchange: update }));
+    // A memory that the user left out stays out after a repaint.
+    const key = record => digest + ":" + commit + ":" + record.id;
+    const boxes = items.map((record, index) => h("input", { type: "checkbox",
+      checked: index < limit && !excludedSources.has(key(record)), "aria-label": "Include memory #" + record.id,
+      onchange: () => {
+        if (boxes[index].checked) { excludedSources.delete(key(record)); } else { excludedSources.add(key(record)); }
+        update();
+      } }));
     const preview = h("button", { type: "button", class: "primary", onclick: event =>
       act(event.currentTarget, () => reviewCommit(digest, commit, selected())) });
     const selected = () => items.filter((_, index) => boxes[index].checked);
@@ -5473,8 +5494,14 @@ async function healthView() {
   const similar = proposals.filter(r => r.possible_duplicate);
   // A domain decision follows the rule of Needs attention. A catalog change alone is a signal.
   const domainDecision = r => recordDomainIssue(r) === "missing" || hasDomainSuggestion(r) || codexFailed(r);
-  const outdated = records.filter(r => ["active", "candidate"].includes(r.status) && domainDecision(r));
+  // Needs attention holds active memories. A candidate with a domain decision waits in Candidates.
+  const outdated = active.filter(domainDecision);
+  const candidateDomains = proposals.filter(domainDecision);
   const catalogChanged = records.filter(r => recordDomainIssue(r) === "changed" && !domainDecision(r));
+  // A tab counts each memory once, also when it is in several groups.
+  const distinct = (...groups) => new Set(groups.flat().map(r => r.id)).size;
+  const quietFailures = failed.filter(r => !openCheckReview(r));
+  const quietSources = changed.filter(r => !openSourceReview(r));
   const neverRecalled = active.filter(r => !r.deliveries);
   const unchecked = active.filter(r => !r.saved_check);
 
@@ -5504,28 +5531,27 @@ async function healthView() {
       check), evidence];
   };
   const views = [
-    ["To fix", verdicts.length + sourceReviews.length + contradicted.length, () => [
+    ["To fix", distinct(verdicts, sourceReviews, contradicted), () => [
       healthGroup("Check verdicts", verdicts, "The judge sorted these failed checks. Decide on each verdict.",
         r => [verification(r, "Review verdict"), verdictTag(r.check_verdict),
           r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
       sourceGroups(sourceReviews, digest, limit),
       healthGroup("Contradicted", contradicted, "Recall stays suspended until you verify the memory again.",
         r => verification(r, "Review decision"))]],
-    ["Candidates", changedCandidates.length + similar.length + competing.length, () => [
+    ["Candidates", distinct(changedCandidates, similar, competing, candidateDomains), () => [
       healthGroup("Candidates with changed sources", changedCandidates, "Review the evidence before you approve a candidate.", review),
+      healthGroup("Candidate domains", candidateDomains, "Check the domains before you approve a candidate.", review),
       healthGroup("Similar memories", similar, "Compare each candidate with the similar active memory.", review),
       healthGroup("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
         r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
     ["Domains", outdated.length, () => [
-      healthGroup("Outdated domains", outdated, "Select Edit to update the domains.",
-        r => r.status === "candidate" ? review(r) : link(r, "Review domains"))]],
-    ["Signals", failed.length - verdicts.length + changed.length - sourceReviews.length + catalogChanged.length
-      + neverRecalled.length + unchecked.length, () => [
-      healthGroup("Failed checks", failed.filter(r => !openCheckReview(r)),
+      healthGroup("Outdated domains", outdated, "Select Edit to update the domains.", r => link(r, "Review domains"))]],
+    ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
+      healthGroup("Failed checks", quietFailures,
         "Agents get a warning. Run each command in a terminal in this project.",
         r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
           r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
-      healthGroup("Changed sources", changed.filter(r => !openSourceReview(r)),
+      healthGroup("Changed sources", quietSources,
         "Agents get a warning. An agent proposes a fix the next time it recalls the memory.",
         r => verification(r, "Review claim")),
       healthGroup("Catalog changed", catalogChanged,

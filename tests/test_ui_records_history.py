@@ -187,7 +187,8 @@ assert.match(text(await context.healthView()),/memc recheck 2/);
 // A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
 let health=await context.healthView();
 let tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
-assert.match(text(tabs),/To fix\s*0[^]*Candidates\s*0[^]*Domains\s*0[^]*Signals\s*2[^]*Evidence files/);
+assert.match(text(tabs),/To fix\s*0[^]*Candidates\s*0[^]*Domains\s*0[^]*Signals\s*1[^]*Evidence files/);
+// The memory is in two Signals groups, and the tab counts it once.
 // A tab shows only the groups with memories.
 assert.match(text(health),/Failed checks[^]*Never recalled/);
 assert.doesNotMatch(text(health),/Changed sources|Contradicted|Check verdicts/);
@@ -198,10 +199,18 @@ context.projectApi=async path=>path==="health"?{records:[decided],source_batch_m
 vm.runInContext("healthViews.clear()",context);
 health=await context.healthView();
 tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
-assert.match(text(tabs),/To fix\s*2/);
+assert.match(text(tabs),/To fix\s*1/);
 assert.match(text(health),/Check verdicts[^]*memc recheck 2[^]*Source reviews/);
 // Only a source review offers the review of its recommendations.
 assert.match(text(health),/Review recommendations \(1\)/);
+// A memory that the user left out of a source review stays out after a repaint.
+const include=nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2");
+include.checked=false;
+include.attrs.onchange();
+health=await context.healthView();
+assert.equal(nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2").checked,false);
+vm.runInContext("excludedSources.clear()",context);
+tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
 assert.match(text(health),/Check evidence files/);
 assert.doesNotMatch(text(health),/Failed checks/);

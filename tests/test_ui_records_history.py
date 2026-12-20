@@ -829,6 +829,18 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.writes[1])),
 assert.match(text(context.page),/Audit/);
 """)
 
+    def test_a_check_review_reaches_needs_attention_and_the_overview(self) -> None:
+        self.run_frontend(r"""
+const record={id:3,kind:"rule",scopes:"[]",status:"active",deliveries:0,text:"Ship in one box.",check_failed:true,check_review_open:true};
+assert.ok(context.needsAttention(record));
+assert.ok(!context.needsAttention({...record,check_review_open:false}));
+vm.runInContext('state.recordTab="attention"',context);
+assert.match(text(context.recordTable([record],()=>{})),/Review check verdict/);
+const project={digest:"p",name:"P",root:"/p",records:{active:1}};
+const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[{id:3,status:"active",text:"Claim.",created:null,check_review:true}]}]]);
+assert.match(text(context.overviewPanels([project],feeds,true,null)),/Check review/);
+""")
+
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:
         self.run_frontend(r"""
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
@@ -1300,6 +1312,15 @@ assert.match(coded,/Judge verdict.*why it failed/s);
 const judged=text(context.recordDetail({...record,status:"active",saved_check:["make","fixed"],check_failed:true,check_exit_code:4,
   check_verdict:{verdict:"broken",reason:"The test moved.",command:["pytest","t.py::new"],checked:1}},()=>{}));
 assert.match(judged,/Check broken\s+The test moved\..*memc check 7 -- pytest t\.py::new.*Ask Codex again/s);
+// A disproved verdict that waits for the user offers Contradict.
+const disproved={...record,status:"active",saved_check:["make","fixed"],check_failed:true,check_exit_code:1,check_review_open:true,
+  check_verdict:{verdict:"disproved",reason:"The total is 3.",command:null,checked:1}};
+const writes=[];
+vm.runInContext("projectApi=async(path,options)=>{globalThis.lastWrite=[path,options.body];return {};}",context);
+const decision=context.recordDetail(disproved,()=>writes.push("reload"));
+assert.match(text(decision),/Claim disproved\s+The total is 3\..*Contradict suspends recall/s);
+await nodes(decision).find(n=>n.tag==="button"&&text(n).trim()==="Contradict").attrs.onclick({currentTarget:{disabled:false,replaceChildren(){}}});
+assert.equal(context.lastWrite[0],"records/7/check/contradict");
 // An older failure has no output for the judge.
 assert.doesNotMatch(text(failed),/Judge verdict/);
 assert.match(text(failed),/If the test moved, run memc check 7 -- COMMAND/);

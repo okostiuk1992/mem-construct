@@ -18,7 +18,7 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from mem_construct.agents.application.review_sources import propose_source_review
 from test_store import ProjectFixture
-from mem_construct.memory.domain.records import RecordChangedError
+from mem_construct.memory.domain.records import CheckVerdict, RecordChangedError
 from mem_construct.memory.interface.review import reminder
 
 from mem_construct.agents.application.suggest_task_domains import (
@@ -1829,6 +1829,48 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertIsNone(self.stored_record(memory)["check_verdict"])
         self.s.record_recheck(memory, PASS, version, exit_code=0)
         self.assertEqual(self.api("POST", path, {}).status, 400)
+
+    def test_a_check_verdict_that_needs_a_decision_reaches_the_user(self) -> None:
+        memory = self.record("Ship in one box.", "s")
+        self.s.save_check(memory, PASS)
+        version = self.s.inspect(memory)["record_version"]
+
+        def judge(verdict: str, command: list[str] | None = None) -> None:
+            self.s.record_recheck(memory, PASS, version, exit_code=1, output="E")
+            seq = self.s.latest_check_failure(memory)["seq"]
+            answer = CheckVerdict(
+                verdict=verdict, reason="Read.", command=command, checked=1.0
+            )
+            self.s.save_check_verdict(memory, seq, answer)
+
+        def queued() -> tuple[bool, list[bool]]:
+            (summary,) = self.api("GET", "attention").json()["records"]
+            reviews = self.api("GET", "dashboard").json()["reviews"]
+            return summary["check_review_open"], [r["check_review"] for r in reviews]
+
+        for verdict, command in (("environment", None), ("broken", None)):
+            judge(verdict, command)
+            self.assertEqual(queued(), (False, []), verdict)
+        judge("broken", ["pytest", "t.py::new"])
+        self.assertEqual(queued(), (True, [True]))
+        refused = self.api(
+            "POST", f"records/{memory}/check/contradict", {"record_version": version}
+        )
+        self.assertEqual(refused.status, 400)
+        # A passing run ends the review.
+        self.s.record_recheck(memory, PASS, version, exit_code=0)
+        self.assertEqual(queued(), (False, []))
+
+        judge("disproved")
+        self.assertEqual(queued(), (True, [True]))
+        contradicted = self.api(
+            "POST", f"records/{memory}/check/contradict", {"record_version": version}
+        )
+        self.assertEqual(contradicted.status, 200, contradicted.body)
+        self.assertEqual(contradicted.json()["status"], "contradicted")
+        history = self.s.record_review_history(memory)[-1]
+        self.assertEqual((history["event"], history["reason"]), ("contradict", "Read."))
+        self.assertIn("Exit code: 1", history["evidence"])
 
     def test_record_revalidation_keeps_results_until_a_decision(self):
         memory = self.candidate()

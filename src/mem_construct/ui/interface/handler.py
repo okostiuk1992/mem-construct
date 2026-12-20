@@ -355,6 +355,7 @@ class Handler(BaseHTTPRequestHandler):
                             "earlier_investigation": bool(
                                 r.get("earlier_investigation")
                             ),
+                            "check_review_open": r["check_review_open"],
                             "missing_domains": r["missing_domains"],
                             "scopes_catalog_changed": r["scopes_catalog_changed"],
                             "domain_review": {
@@ -637,6 +638,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == ["check", "sort"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.sort_check_failure(digest, memory)
+                )
+            if action == ["check", "contradict"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.contradict_disproved_check(digest, memory)
                 )
             if action == ["domains", "keep"] and not get:
                 return self.send_json(
@@ -936,6 +941,14 @@ class Handler(BaseHTTPRequestHandler):
             )
         with self.server.open_store(digest, vectors=False) as store:
             store.save_check_verdict(memory, failure["seq"], verdict)
+            return find_record(store, memory)
+
+    def contradict_disproved_check(self, digest: str, memory: int) -> dict[str, object]:
+        version = self.body().get("record_version")
+        if not isinstance(version, str) or not version:
+            raise ValueError("Supply the reviewed record version.")
+        with self.server.open_store(digest, vectors=True) as store:
+            store.contradict_disproved_check(memory, version)
             return find_record(store, memory)
 
     def keep_record_scopes(self, digest: str, memory: int) -> dict[str, object]:

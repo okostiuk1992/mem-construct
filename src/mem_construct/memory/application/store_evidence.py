@@ -80,6 +80,8 @@ class OverviewReview(TypedDict):
     status: str
     text: str
     created: str | None
+    # An active row is a check review or a source review.
+    check_review: bool
 
 
 FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
@@ -123,6 +125,7 @@ class EvidenceStore(SummaryStore):
 
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories."""
+        check_reviews = set(self.open_check_reviews())
         rows = self.db.execute(
             """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
@@ -133,7 +136,10 @@ class EvidenceStore(SummaryStore):
             WHERE m.status='candidate' OR (m.status='active' AND
                 m.id IN (SELECT value FROM json_each(?)))
             ORDER BY a.created,m.id""",
-            (PRODUCED_MEMORY_PREVIEW + 1, json.dumps(self.open_source_reviews())),
+            (
+                PRODUCED_MEMORY_PREVIEW + 1,
+                json.dumps([*self.open_source_reviews(), *check_reviews]),
+            ),
         )
         return [
             OverviewReview(
@@ -141,6 +147,7 @@ class EvidenceStore(SummaryStore):
                 status=row["status"],
                 text=record_preview(row["text"]),
                 created=row["created"],
+                check_review=row["id"] in check_reviews,
             )
             for row in rows
         ]

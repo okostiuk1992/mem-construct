@@ -989,12 +989,12 @@ function overviewPanels(projects, feeds, scoped, filter) {
     };
     for (const r of data.reviews) {
       if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else { add("source", verificationPath(r), r.text, r.created); }
+      else { add(r.check_review ? "check" : "source", verificationPath(r), r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { source: "Source review", review: "Memory review", aliases: "Alias" };
+  const names = { check: "Check review", source: "Source review", review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1011,7 +1011,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], item.kind === "source" ? "forgotten" : "candidate"),
+        tag(names[item.kind], ["check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
         h("small", { class: "muted" }, item.day));
@@ -1219,6 +1219,7 @@ const domainReasons = [
 ];
 const attentionReasons = [
   ["source", "Source reviews", openSourceReview],
+  ["check", "Check reviews", openCheckReview],
   ["contradicted", "Contradicted", record => record.status === "contradicted"],
   ...domainReasons,
 ];
@@ -1226,6 +1227,11 @@ const attentionReasons = [
 // A changed source only warns agents. The user decides on a recommendation or a saved investigation.
 function openSourceReview(record) {
   return Boolean(record.proposal_ready || record.investigation_open || record.earlier_investigation);
+}
+
+// A judge verdict reaches the user when it disproves the claim or proposes a corrected check.
+function openCheckReview(record) {
+  return Boolean(record.check_review_open);
 }
 
 // A failed check only warns agents. A later proof finishes its review.
@@ -1238,7 +1244,7 @@ function needsAttention(record) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(openSourceReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
+  return Boolean(openSourceReview(record) || openCheckReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
     || codexFailed(record));
 }
 
@@ -2726,7 +2732,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
     const { lead, condition } = splitClaim(record.text);
     // A failed check also opens the Verification tab, where its output is.
     const verify = attention ? !domainReasons.some(([id]) => id === state.attentionReason)
-      && (openSourceReview(record) || record.status === "contradicted")
+      && (openSourceReview(record) || openCheckReview(record) || record.status === "contradicted")
       : record.status === "active" && openCheckFailure(record);
     const toggle = () => {
       state.openRecord = isOpen ? null : { id: record.id, tab: verify ? 1 : 0 };
@@ -2754,6 +2760,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
           detailButton("record", record.id, isOpen, toggle, attention
             ? !verify ? "Review domains" : record.investigation_open ? "Resume investigation" : record.proposal_ready ? "Review recommendation"
               : record.earlier_investigation ? "Investigate again"
+              : openCheckReview(record) ? "Review check verdict"
               : "Review contradiction"
             : "Show details"))),
       h("td", { "data-label": "Domains" }, domainTags(record),
@@ -2767,6 +2774,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
         record.investigation_open ? tag("Investigation saved", "candidate") : null,
         record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,
         record.proposal_ready ? tag("Recommendation ready", "active") : null,
+        openCheckReview(record) ? tag("Verdict ready", "active") : null,
         (attention || isCurrentRecord(record)) && domainReasons.map(([, label, matches]) =>
           matches(record) && tag(label, "candidate")))));
     row.addEventListener("click", toggle);
@@ -2832,10 +2840,19 @@ function checkVerdictFact(record, reload) {
       "The judge reads the claim, the command, its output and the repository. It sorts the failure as a broken check, "
         + "an environment problem or a disproved claim."));
   }
+  // Contradict suspends recall. Verify again keeps the memory when the verdict is wrong.
+  const contradict = openCheckReview(record) && verdict.verdict === "disproved"
+    ? h("button", { type: "button", class: "danger", onclick: (event) => act(event.currentTarget, async () => {
+      await projectApi(`records/${record.id}/check/contradict`, { body: { record_version: record.record_version } });
+      reload();
+    }) }, "Contradict") : null;
   return h("div", {}, tag(CHECK_VERDICT_LABELS[verdict.verdict], verdict.verdict === "disproved" ? "forgotten" : "candidate"),
     " ", verdict.reason,
     verdict.command ? terminalCommand(`memc check ${record.id} -- ${shellLine(verdict.command)}`) : null,
-    h("div", { class: "actions" }, ask));
+    h("div", { class: "actions" }, contradict, ask),
+    openCheckReview(record) ? h("p", { class: "muted" }, verdict.command
+      ? "Run the command in a terminal in this project. A pass saves the check and ends the review."
+      : "Contradict suspends recall. If the claim still holds, verify it again below.") : null);
 }
 
 function verificationEvidence(record, reload) {

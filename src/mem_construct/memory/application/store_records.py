@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shlex
 import time
 import sqlite3
 from collections.abc import Iterable, Mapping
@@ -949,6 +950,7 @@ class RecordStore(SourceLineStore):
         proposals = {
             row[0] for row in self.db.execute("SELECT memory FROM source_proposals")
         }
+        check_reviews = set(self.open_check_reviews())
         equivalent = self.equivalent_catalog_versions()
         source_lines = self.all_source_lines()
         for row in self.db.execute(
@@ -1026,6 +1028,7 @@ class RecordStore(SourceLineStore):
                 if verdict["name"]
                 else None
             )
+            record["check_review_open"] = record["id"] in check_reviews
             # A saved check replaces the failure, so the saved command is the failed command.
             record["check_outdated"] = bool(
                 record["check_failed"]
@@ -2416,6 +2419,68 @@ class RecordStore(SourceLineStore):
                     verdict["reason"],
                     json.dumps(verdict["command"]) if verdict["command"] else None,
                     verdict["checked"],
+                ),
+            )
+
+    def open_check_reviews(self) -> list[int]:
+        """List the active records with a check verdict that waits for the user.
+
+        A failed check alone only warns agents. A new proof finishes the review.
+        """
+        return [
+            row[0]
+            for row in self.db.execute(
+                f"""SELECT m.id FROM memories m JOIN check_verdicts v ON v.seq=(
+                SELECT max(seq) FROM memory_activity WHERE memory=m.id
+                AND action IN ({CHECK_RUN_ACTIONS}))
+                WHERE m.status='active'
+                AND (v.verdict='disproved' OR (v.verdict='broken' AND v.command IS NOT NULL))
+                AND NOT EXISTS(SELECT 1 FROM memory_activity w
+                WHERE w.memory=m.id AND w.action='verified' AND w.seq>v.seq)
+                ORDER BY m.id"""
+            )
+        ]
+
+    def contradict_disproved_check(self, memory: int, expected_version: str) -> None:
+        """Suspend recall of an active record after the judge disproved it with its check."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            record = self._find_record(memory)
+            if not record or record["status"] != "active":
+                raise ValueError(f"Record {memory} is not active.")
+            if record["record_version"] != expected_version:
+                raise RecordChangedError(
+                    "The memory changed. Review its current version."
+                )
+            failure = self.latest_check_failure(memory)
+            # A new proof after the failure finishes the review.
+            if failure is None or memory not in self.open_check_reviews():
+                raise ValueError(
+                    "No open judge verdict disproves the latest check run."
+                )
+            verdict = self.db.execute(
+                "SELECT verdict,reason FROM check_verdicts WHERE seq=?",
+                (failure["seq"],),
+            ).fetchone()
+            if verdict["verdict"] != "disproved":
+                raise ValueError(
+                    "No open judge verdict disproves the latest check run."
+                )
+            self._retire_record(memory, True)
+            evidence = (
+                f"Failed check: {shlex.join(failure['command'])}\n"
+                f"Exit code: {failure['exit_code']}\n{failure['output']}"
+            )
+            self.db.execute(
+                """INSERT INTO record_review_history(memory,event,reason,evidence,record_version,record_snapshot)
+                VALUES(?,?,?,?,?,?)""",
+                (
+                    memory,
+                    "contradict",
+                    verdict["reason"],
+                    evidence,
+                    expected_version,
+                    json.dumps(_record_snapshot(record)),
                 ),
             )
 

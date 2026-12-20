@@ -133,8 +133,6 @@ NO_DISPROVING_VERDICT = "No open judge verdict disproves the latest check run."
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
 # An automatic domain check judges at most this many memories after a catalog change.
 CATALOG_CHECK_LIMIT = 10
-# The nearest memories that the vector search reads for each changed domain. The KNN limit.
-CATALOG_NEIGHBORS = 4096
 # Edits of the catalog often come in a series. The automatic check waits for the last one.
 CATALOG_QUIET_SECONDS = 300
 
@@ -1032,7 +1030,7 @@ class RecordStore(SourceLineStore):
     def _domain_similarity(
         self, keys: list[str]
     ) -> dict[tuple[str, int], float] | None:
-        """Return the similarity of each domain to the memories near it, or None without a worker."""
+        """Return the similarity of each domain to every memory vector, or None without a worker."""
         similarity: dict[tuple[str, int], float] = {}
         for start in range(0, len(keys), EMBED_BATCH):
             batch = keys[start : start + EMBED_BATCH]
@@ -1040,9 +1038,10 @@ class RecordStore(SourceLineStore):
             if vectors is None:
                 return None
             for key, vector in zip(batch, vectors):
+                # A full scan has no neighbor limit, so no memory far down the list is missed.
                 for memory, distance in self.db.execute(
-                    "SELECT memory,distance FROM vectors WHERE embedding MATCH ? AND k=?",
-                    (pack(vector), CATALOG_NEIGHBORS),
+                    "SELECT memory,vec_distance_cosine(embedding,?) FROM vectors",
+                    (pack(vector),),
                 ):
                     similarity[key, memory] = 1 - distance
         return similarity

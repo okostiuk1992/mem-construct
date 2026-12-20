@@ -741,6 +741,13 @@ class CatalogCheckTests(Repositories):
         (self.root / ".memory/domains.json").touch()
         self.assertGreater(store.check_catalog_change(True)["wait"], 0)
 
+    def test_a_changed_domain_is_compared_with_every_memory(self) -> None:
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        vectors = store.db.execute("SELECT count(*) FROM vectors").fetchone()[0]
+        similarity = store._domain_similarity(["f"])
+        assert similarity is not None
+        self.assertEqual(len(similarity), vectors)
+
     def test_a_review_of_an_earlier_catalog_does_not_block_the_check(self) -> None:
         version = self.store.current_catalog_version()
         self.store.save_record_domain_review(

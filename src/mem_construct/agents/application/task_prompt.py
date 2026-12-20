@@ -8,6 +8,8 @@ from mem_construct.memory.domain.tasks import TASK_SUMMARY_MAX_CHARS
 JUDGE_PROMPT_MAX_CHARS = 120_000
 COMMITS_MAX_CHARS = 8000
 QUERY_MAX_CHARS = 4000
+# The length of each record field that a judge prompt quotes.
+RECORD_FIELD_MAX_CHARS = 4000
 TASK_LABELS_MAX_CHARS = 2000
 MILESTONES_MAX_CHARS = 12_000
 MILESTONES_MAX_COUNT = 20

@@ -44,8 +44,10 @@ def describe_check_failure(command: list[str], exit_code: int | None) -> str:
     return f"Check failed with exit code {exit_code}"
 
 
-# How the judge reads a failed check. "failed" means that the judge gave no valid answer.
+# How the judge reads a failed check.
 CHECK_VERDICTS = ("broken", "environment", "disproved")
+# The verdict when the judge gave no valid answer.
+CHECK_VERDICT_FAILED = "failed"
 CHECK_VERDICT_REASON_MAX_CHARS = 500
 
 
@@ -59,6 +61,8 @@ class CheckFailure(TypedDict):
 
 
 class CheckVerdict(TypedDict):
+    """The judge's reading of one failed check run."""
+
     verdict: str
     reason: str
     # A corrected check command, only for a broken check.

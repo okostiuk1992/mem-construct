@@ -2816,10 +2816,17 @@ const CHECK_VERDICT_LABELS = {
 // The judge sorts a failed run that kept its output. Only the user acts on its verdict.
 function checkVerdictFact(record, reload) {
   const verdict = record.check_verdict;
-  const ask = h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
-    await projectApi(`records/${record.id}/check/sort`, { body: {} });
-    reload();
-  }) }, verdict ? `Ask ${state.judge} again` : `Ask ${state.judge} why it failed`);
+  const label = verdict ? `Ask ${state.judge} again` : `Ask ${state.judge} why it failed`;
+  // The judge can read for minutes, so the button shows the progress.
+  const ask = h("button", { type: "button", onclick: async (event) => {
+    const button = event.currentTarget;
+    button.replaceChildren(spinner(), ` ${state.judge} is reading the failure…`);
+    await act(button, async () => {
+      await projectApi(`records/${record.id}/check/sort`, { body: {} });
+      reload();
+    });
+    button.replaceChildren(label);
+  } }, label);
   if (!verdict) {
     return h("div", {}, h("div", { class: "actions" }, ask), h("p", { class: "muted" },
       "The judge reads the claim, the command, its output and the repository. It sorts the failure as a broken check, "

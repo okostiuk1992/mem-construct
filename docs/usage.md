@@ -549,10 +549,11 @@ A removed line or a failed check leaves the memory active. Agents receive a warn
 They must verify the claim against current evidence before using it. A retry evaluates the warnings again.
 A restored line clears its source warning. A successful check clears the check warning.
 A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
-On **Verification**, select **Ask JUDGE why it failed** to sort a failed check that kept its output.
+On **Verification**, select **Ask JUDGE why it failed** to sort a failed check that kept its exit code.
 The judge reads the claim, the command, the output, and the repository at the current commit.
 It answers **Check broken**, **Environment problem**, or **Claim disproved**, with one reason.
 For a broken check, it can propose the corrected command as a `memc check` command. A later run of the check needs a new verdict.
+When the judge cannot read the repository, it answers **Environment problem**. When it gives no valid answer, the UI shows **No verdict** and **Ask JUDGE again**.
 Open **Verification** on an active memory or open the review card of a candidate.
 The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.

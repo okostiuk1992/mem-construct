@@ -36,6 +36,7 @@ from mem_construct.memory.domain.records import (
     KINDS,
     STATUSES,
     VERIFIABLE_STATUSES,
+    CHECK_VERDICT_FAILED,
     RecordChangedError,
     CheckVerdict,
     RecordImprovement,
@@ -928,10 +929,13 @@ class Handler(BaseHTTPRequestHandler):
             verdict = sort_check_failure(judge, repository, record, failure)
         except RuntimeError as exc:
             verdict = CheckVerdict(
-                verdict="failed", reason=str(exc), command=None, checked=time.time()
+                verdict=CHECK_VERDICT_FAILED,
+                reason=str(exc),
+                command=None,
+                checked=time.time(),
             )
         with self.server.open_store(digest, vectors=False) as store:
-            store.save_check_verdict(failure["seq"], verdict)
+            store.save_check_verdict(memory, failure["seq"], verdict)
             return find_record(store, memory)
 
     def keep_record_scopes(self, digest: str, memory: int) -> dict[str, object]:

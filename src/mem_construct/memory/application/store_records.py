@@ -99,6 +99,12 @@ RECORD_SNAPSHOT_FIELDS = frozenset(
 
 # The columns of a record domain check in the records query, without the review_ prefix.
 REVIEW_COLUMNS = ("status", "suggestions", "error", "checked", "catalog")
+# The activities of a check run or a check change. The latest one is the current state of the check.
+CHECK_RUN_ACTIONS = "'check failed','check saved','check passed'"
+LATEST_CHECK_RUN = (
+    "SELECT max(seq) FROM memory_activity WHERE memory=? "
+    f"AND action IN ({CHECK_RUN_ACTIONS})"
+)
 # The columns of a check verdict in the records query, without the verdict_ prefix.
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
 
@@ -324,10 +330,10 @@ class RecordStore(SourceLineStore):
         failed = {
             row[0]: describe_check_failure(json.loads(row[1] or "[]"), row[2])
             for row in self.db.execute(
-                """SELECT j.value,k.command,e.exit_code
+                f"""SELECT j.value,k.command,e.exit_code
                 FROM json_each(?) j JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=j.value
-                AND action IN ('check failed','check saved','check passed')
+                AND action IN ({CHECK_RUN_ACTIONS})
                 ORDER BY seq DESC LIMIT 1)
                 LEFT JOIN checks k ON k.memory=j.value
                 LEFT JOIN check_failures e ON e.seq=a.seq WHERE a.action='check failed'""",
@@ -947,11 +953,11 @@ class RecordStore(SourceLineStore):
         source_lines = self.all_source_lines()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
-            """WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
+            f"""WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
             FROM events e, json_each(e.records) j GROUP BY j.value),
             activity AS (SELECT memory,max(seq) AS last_update,
             max(CASE WHEN action IN ('verified','check saved','check passed') THEN seq END) AS last_verified,
-            max(CASE WHEN action IN ('check failed','check saved','check passed') THEN seq END) AS last_check
+            max(CASE WHEN action IN ({CHECK_RUN_ACTIONS}) THEN seq END) AS last_check
             FROM memory_activity GROUP BY memory)
             SELECT m.*, n.note AS user_note, x.proposed AS proposed_example, x.verified AS example,
             c.command AS proposed_check, k.command AS saved_check,
@@ -2379,10 +2385,9 @@ class RecordStore(SourceLineStore):
     def latest_check_failure(self, memory: int) -> CheckFailure | None:
         """Read the latest run of the saved check when it failed."""
         row = self.db.execute(
-            """SELECT f.seq,k.command,f.exit_code,f.output FROM check_failures f
+            f"""SELECT f.seq,k.command,f.exit_code,f.output FROM check_failures f
             JOIN memory_activity a ON a.seq=f.seq JOIN checks k ON k.memory=a.memory
-            WHERE f.seq=(SELECT max(seq) FROM memory_activity WHERE memory=?
-            AND action IN ('check failed','check saved','check passed'))""",
+            WHERE f.seq=({LATEST_CHECK_RUN})""",
             (memory,),
         ).fetchone()
         if row is None:
@@ -2394,9 +2399,14 @@ class RecordStore(SourceLineStore):
             output=row["output"],
         )
 
-    def save_check_verdict(self, seq: int, verdict: CheckVerdict) -> None:
-        """Keep the judge's reading of one failed check run. A later run has its own."""
+    def save_check_verdict(self, memory: int, seq: int, verdict: CheckVerdict) -> None:
+        """Keep the judge's reading of the latest failed check run of a memory."""
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute(LATEST_CHECK_RUN, (memory,)).fetchone()[0] != seq:
+                raise ValueError(
+                    "A newer run of the check replaced this failure. Ask again."
+                )
             self.db.execute(
                 """INSERT OR REPLACE INTO check_verdicts(seq,verdict,reason,command,checked)
                 VALUES(?,?,?,?,?)""",

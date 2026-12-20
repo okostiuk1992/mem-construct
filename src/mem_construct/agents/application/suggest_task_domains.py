@@ -4,7 +4,11 @@ import json
 from collections import Counter
 from typing import Any, NotRequired, TypedDict
 
-from mem_construct.agents.application.task_prompt import bounded_text, judge_prompt
+from mem_construct.agents.application.task_prompt import (
+    RECORD_FIELD_MAX_CHARS,
+    bounded_text,
+    judge_prompt,
+)
 from mem_construct.agents.infrastructure.domain_suggestions import (
     INSTRUCTIONS,
     RECORD_INSTRUCTIONS,
@@ -28,7 +32,6 @@ from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
 COMPACT_DESCRIPTION_MAX_CHARS = 120
-RECORD_FIELD_MAX_CHARS = 4000
 MIN_SHARED_MATCHES = 2
 MODERATE_MATCH_COUNT = 5
 HIGH_MATCH_COUNT = 10

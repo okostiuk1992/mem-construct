@@ -1802,8 +1802,30 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(
             self.stored_record(memory)["check_verdict"]["reason"], "Codex timed out."
         )
+        # A saved check runs in every worktree, so a machine-bound command is dropped.
+        local = ["pytest", str(self.root / "t.py")]
+        kept = sort({"verdict": "broken", "reason": "Moved.", "command": local})
+        self.assertEqual((kept["verdict"], kept["command"]), ("broken", None))
+        self.assertIn("non-portable argument", kept["reason"])
+
         # A later run of the check has no verdict yet.
         self.s.record_recheck(memory, PASS, version, exit_code=1, output="boom")
+        self.assertIsNone(self.stored_record(memory)["check_verdict"])
+
+        # A run that ends while the judge reads replaces the judged failure.
+        def rerun(*_: object) -> str:
+            # The server thread needs its own store connection.
+            with closing(Store(self.root)) as store:
+                store.record_recheck(memory, PASS, version, exit_code=1, output="again")
+            return json.dumps(
+                {"verdict": "environment", "reason": "Flaky.", "command": None}
+            )
+
+        target = "mem_construct.agents.infrastructure.check_verdict.run_agent"
+        with patch(target, side_effect=rerun):
+            replaced = self.api("POST", path, {})
+        self.assertEqual(replaced.status, 400)
+        self.assertIn("newer run", replaced.json()["error"])
         self.assertIsNone(self.stored_record(memory)["check_verdict"])
         self.s.record_recheck(memory, PASS, version, exit_code=0)
         self.assertEqual(self.api("POST", path, {}).status, 400)

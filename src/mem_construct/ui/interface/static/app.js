@@ -3940,10 +3940,11 @@ async function startRevalidation(items, retry = false) {
     try {
       ({ review } = await api(`projects/${digest}/records/${item.id}/domains/revalidate`, { body: {} }));
     } catch (error) {
-      // The store keeps no result of a refused request, so the run keeps it for the row and for a retry.
       review = { status: "failed", suggestions: [], error: error.message };
-      job.refused.set(item.id, { version: item.record_version, review });
     }
+    // The store keeps no refused request, and no failure beside a waiting difference.
+    // So the run keeps each failure for the row and for a retry.
+    if (review.status === "failed") { job.refused.set(item.id, { version: item.record_version, review }); }
     result = { id: item.id, version: item.record_version, review };
     job.steps.delete(item.id);
     job.done++;
@@ -4715,11 +4716,11 @@ const domainWindows = new Map();
 const domainViews = new Map();
 
 // Choose a tab of the Domains page. The project keeps it for the next visit.
-// The shown entry also keeps it, so a repaint keeps it, and the link stays for the inbox.
-// A run that ends after the user left the page changes only the next visit.
-function chooseDomainsTab(digest, label) {
+// The entry of the page also keeps it, so a repaint keeps it, and the link stays for the inbox.
+// A run that ends after the user opened another entry changes only the next visit.
+function chooseDomainsTab(digest, label, entry) {
   domainViews.set(digest, label);
-  if (state.view === "aliases" && state.digest === digest) {
+  if (location.hash === entry && state.view === "aliases" && state.digest === digest) {
     history.replaceState({ ...history.state, domainsTab: label }, "");
   }
 }
@@ -4909,7 +4910,7 @@ async function domainsView() {
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
-      chooseDomainsTab(digest, "Recommendations");
+      chooseDomainsTab(digest, "Recommendations", hash);
     } catch (error) {
       if (section.isConnected) { failed(error); return; }
       if (isCurrent()) { say(error.message, true); }
@@ -4941,7 +4942,7 @@ async function domainsView() {
       content.inert = true;
       try {
         await request("apply", changes);
-        chooseDomainsTab(digest, "All domains");
+        chooseDomainsTab(digest, "All domains", hash);
         if (state.digest === digest) { state.catalog = null; }
         if (isCurrent()) {
           await render("#domain-analyze");
@@ -5028,7 +5029,7 @@ async function domainsView() {
 
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
     if (!isCurrent()) { return; }
-    chooseDomainsTab(digest, "All domains");
+    chooseDomainsTab(digest, "All domains", hash);
     await render("#new-domain");
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
@@ -5048,7 +5049,7 @@ async function domainsView() {
     aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
       onclick: () => {
-        chooseDomainsTab(digest, label);
+        chooseDomainsTab(digest, label, hash);
         show(label);
         tabs.querySelector('[aria-pressed="true"]')?.focus();
       } }, label, count !== undefined && tag(String(count), ALIAS_TABS.includes(label) && count ? "to-approve" : ""))));
@@ -5599,7 +5600,14 @@ async function openSearch() {
     status.textContent = matches.length > 40 ? "Showing the first 40 matches. Refine your search." : counted(matches.length, "match", "matches");
     results.replaceChildren(...matches.slice(0, 40).map(([kind, title, href]) =>
       typeof href === "function" ? h("button", { onclick: () => { close(); href(); } }, title) :
-      h("a", { href, onclick: close }, tag(kind), h("span", {}, title))));
+      h("a", { href, onclick: () => {
+        close();
+        // The link of the shown entry fires no hashchange. A fresh paint then opens what it names.
+        if (href === location.hash) {
+          history.replaceState(null, "");
+          render("h1");
+        }
+      } }, tag(kind), h("span", {}, title))));
   }
   input.addEventListener("input", show);
   dialog.addEventListener("keydown", event => {

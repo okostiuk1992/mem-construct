@@ -974,6 +974,15 @@ assert.equal(first("tab=health","Proposals",true),"Recommendations");
 assert.equal(first("tab=health","Alias overlaps",false),"Alias overlaps");
 assert.equal(first("alias=4","All domains",false),"Proposals");
 assert.equal(first("tab=promote","All domains",false),"To promote");
+// A run that ends after the user opened another entry changes only the next visit.
+vm.runInContext('history.state=null;location.hash="#/p/aliases?alias=2";chooseDomainsTab("p","Recommendations","#/p/aliases")',context);
+assert.equal(context.history.state,null);
+assert.equal(vm.runInContext('domainViews.get("p")',context),"Recommendations");
+// A failure that the store keeps no copy of stays in the run for its row and a retry.
+vm.runInContext('api=async()=>({review:{status:"failed",suggestions:[],error:"Down."}})',context);
+await context.startRevalidation([{id:5,record_version:"v5"}]);
+assert.equal(vm.runInContext('revalidationJob().refused.get(5).review.error',context),"Down.");
+vm.runInContext('state.revalidation=null;domainViews.clear()',context);
 // The alias card of the Overview names aliases that are not shared yet.
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];

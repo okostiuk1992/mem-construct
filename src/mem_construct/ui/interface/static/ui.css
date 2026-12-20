@@ -81,6 +81,7 @@ code { overflow-wrap: anywhere; }
   font: 600 0.75rem/18px var(--body); background: var(--kind); color: var(--kind-ink);
 }
 .count.to-approve, [data-count="aliases"] { --kind: var(--to-approve); --kind-ink: var(--to-approve-ink); }
+.count.to-resolve { --kind: var(--del); --kind-ink: var(--paper); }
 .count.zero { background: transparent; color: var(--muted); font-weight: 400; }
 @media (max-width: 520px) {
   .header-controls { width: 100%; gap: 12px; }
@@ -546,6 +547,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   text-align: left; padding: 19px 21px; background: var(--sheet); border-radius: 13px;
 }
 .queue-card.to-approve { --tone: var(--theirs); --wash: var(--theirs-soft); }
+.queue-card.to-resolve { --tone: var(--del); --wash: var(--del-soft); }
 .queue-card:is([aria-pressed=true], :not(:disabled):hover) { border-color: var(--tone); }
 .queue-card[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--tone); background: var(--wash); }
 .queue-symbol { display: grid; place-items: center; width: 42px; height: 42px; background: var(--wash); color: var(--tone); border-radius: 11px; grid-row: span 2; }

@@ -91,6 +91,8 @@ class Project(TypedDict):
     pending_verdicts: int
     linked_sessions: bool
     changed: float
+    # The memories in Needs attention. The UI server counts them. None means not counted.
+    open_reviews: int | None
 
 
 def last_change(folder: Path) -> float:
@@ -124,6 +126,7 @@ def describe_project(folder: Path) -> Project:
         pending_verdicts=0,
         linked_sessions=False,
         changed=0.0,
+        open_reviews=None,
     )
 
     try:

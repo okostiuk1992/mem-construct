@@ -720,7 +720,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.open_reviews, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -857,7 +857,7 @@ const projectQueues = [
   { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
     count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
   // The memories of Needs attention. The Overview feed of the project counts them.
-  { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-review",
+  { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-resolve",
     count: p => p.open_reviews || 0, icon: "M12 3l9 16H3zM12 10v4M12 17h.1" },
   { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
     count: p => p.pending_aliases, icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }

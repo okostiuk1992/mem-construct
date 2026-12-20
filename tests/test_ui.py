@@ -1712,6 +1712,23 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         path.write_text(json.dumps(data))
         self.assertEqual(queued(), [])
 
+    def test_the_project_list_counts_open_reviews_for_the_tray(self) -> None:
+        def listed() -> int | None:
+            (row,) = self.request("GET", "api/projects").json()
+            return row["open_reviews"]
+
+        memory = self.record("Ship in one box.", "s")
+        self.assertEqual(listed(), 0)
+        version = self.s.current_catalog_version()
+        self.s.save_record_domain_review(
+            memory, version, [{"id": "r", "reason": "Refunds."}]
+        )
+        # The count follows a store change.
+        self.assertEqual(listed(), 1)
+        # Without a store change, the list reuses the count and opens no store.
+        with patch.object(Store, "overview_reviews", side_effect=AssertionError):
+            self.assertEqual(listed(), 1)
+
     def test_every_reason_of_needs_attention_reaches_the_overview(self) -> None:
         failed = self.record("Ship in one box.", "s")
         removed = self.record("Refund in five days.", "r")

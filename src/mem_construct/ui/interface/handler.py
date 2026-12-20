@@ -699,6 +699,10 @@ class Handler(BaseHTTPRequestHandler):
             project["linked_sessions"] = project["available"] and bool(
                 self.server.companion.project(project["digest"]).get("sessions")
             )
+            if project["available"]:
+                project["open_reviews"] = self.server.count_open_reviews(
+                    project["digest"], project["changed"]
+                )
         return projects
 
     def catalog(self, digest: str) -> dict:

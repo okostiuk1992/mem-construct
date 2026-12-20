@@ -7,6 +7,7 @@ names another server. The server never runs the check of a record.
 
 import os
 import secrets
+import sqlite3
 import threading
 import time
 import webbrowser
@@ -44,6 +45,8 @@ from mem_construct.ui.interface.pending import (
 )
 
 CONFIRMATIONS_MAX = 64
+# The oldest open review count that the project list shows.
+OPEN_REVIEWS_SECONDS = 60
 # The stdin watcher reads and drops at most this many bytes at a time.
 STDIN_READ_SIZE = 4096
 
@@ -76,6 +79,8 @@ class UIServer(ThreadingHTTPServer):
         self.pending_summaries: dict[str, PendingSummary] = {}
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
+        # The open review count of each project: the store change and the count time it belongs to.
+        self.open_review_counts: dict[str, tuple[float, float, int | None]] = {}
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -83,6 +88,27 @@ class UIServer(ThreadingHTTPServer):
     def url(self, digest: str | None = None) -> str:
         page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
         return page + (f"#/{digest}/overview" if digest else "")
+
+    def count_open_reviews(self, digest: str, changed: float) -> int | None:
+        """Count the memories in Needs attention of a project, or None when its store fails.
+
+        Each poll of the project list asks. A count stays until the store changes, or until
+        OPEN_REVIEWS_SECONDS pass, because a commit or a catalog edit writes no store.
+        """
+        cached = self.open_review_counts.get(digest)
+        now = time.monotonic()
+        if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:
+            return cached[2]
+        try:
+            with self.open_store(digest, vectors=False) as store:
+                count = sum(
+                    review["review"] != "candidate"
+                    for review in store.overview_reviews()
+                )
+        except (HTTPProblem, sqlite3.Error):
+            count = None
+        self.open_review_counts[digest] = (changed, now, count)
+        return count
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

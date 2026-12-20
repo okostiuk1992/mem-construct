@@ -4738,6 +4738,8 @@ function choosePageTab(page, remembered, digest, label, entry) {
 }
 
 const domainRuns = new Set();
+// The Domains page on the screen. An analysis that ends after a repaint reports to it.
+let shownDomainsPage = null;
 
 function lastDomainReport(digest) {
   if (!domainReports.has(digest) && typeof window !== "undefined") {
@@ -4922,25 +4924,37 @@ async function domainsView() {
     if (domainRuns.has(digest)) { return; }
     domainRuns.add(digest);
     busy(judge + " is reviewing domain matches…", false);
+    // The report belongs to this window, so the window stays while the judge reads it.
+    windowSize.disabled = true;
+    let error = null;
     try {
       const result = await projectApi("catalog/domains/analyze", { body: { recent, agent: judge } }, digest);
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
-      choosePageTab("aliases", domainViews, digest, "Recommendations", entry);
-    } catch (error) {
-      if (section.isConnected) { failed(error); return; }
-      if (isCurrent()) { say(error.message, true); }
+    } catch (caught) {
+      error = caught;
     } finally {
       domainRuns.delete(digest);
+      windowSize.disabled = false;
+    }
+    // Another action can repaint the page meanwhile. The Domains page shown now takes the result.
+    const page = shownDomainsPage?.digest === digest && shownDomainsPage.section.isConnected ? shownDomainsPage : null;
+    if (error && page?.section === section && shown === "Recommendations") { failed(error); return; }
+    if (error) {
+      if (isCurrent()) { say(error.message, true); }
+      // The Recommendations tab then shows its state again, without the spinner of the run.
+      if (page?.tab() === "Recommendations") { await render("#domain-analyze"); } else { page?.markReady(); }
+      return;
     }
     // A repaint would drop the selections of another tab. So the page repaints when the user opens Recommendations.
-    if (section.isConnected && shown !== "Recommendations") {
-      analysisReady = true;
+    if (page && page.tab() !== "Recommendations") {
+      page.markReady();
       say("The domain analysis is ready on Recommendations.");
-    } else if (isCurrent()) {
-      await render("#domain-analyze");
+      return;
     }
+    choosePageTab("aliases", domainViews, digest, "Recommendations", entry);
+    if (isCurrent()) { await render("#domain-analyze"); }
   });
 
   function request(operation, changes) {
@@ -5070,6 +5084,7 @@ async function domainsView() {
   ];
   let shown;
   let analysisReady = false;
+  shownDomainsPage = { digest, section, tab: () => shown, markReady: () => { analysisReady = true; } };
   function show(view) {
     if (view === "Recommendations" && analysisReady) {
       render("#domain-analyze");
@@ -5251,8 +5266,11 @@ async function metricsView() {
   return section;
 }
 
-// The memories that the user left out of a source review, by project, commit and memory.
-const excludedSources = new Set();
+// The choices of the user in source reviews, by project, commit and memory. A memory without a choice
+// uses the batch limit.
+const sourceChoices = new Map();
+
+const sourceChoiceKey = (digest, commit, memory) => digest + ":" + commit + ":" + memory;
 
 // The source reviews that wait for the user, grouped by the commit that removed their lines.
 function sourceGroups(records, digest, limit) {
@@ -5267,12 +5285,12 @@ function sourceGroups(records, digest, limit) {
   if (!groups.size) { return null; }
   const cards = [];
   for (const [commit, items] of groups) {
-    // A memory that the user left out stays out after a repaint.
-    const key = record => digest + ":" + commit + ":" + record.id;
+    // A choice of the user stays after a repaint.
+    const key = record => sourceChoiceKey(digest, commit, record.id);
     const boxes = items.map((record, index) => h("input", { type: "checkbox",
-      checked: index < limit && !excludedSources.has(key(record)), "aria-label": "Include memory #" + record.id,
+      checked: sourceChoices.get(key(record)) ?? index < limit, "aria-label": "Include memory #" + record.id,
       onchange: () => {
-        if (boxes[index].checked) { excludedSources.delete(key(record)); } else { excludedSources.add(key(record)); }
+        sourceChoices.set(key(record), boxes[index].checked);
         update();
       } }));
     const preview = h("button", { type: "button", class: "primary", onclick: event =>
@@ -5489,6 +5507,12 @@ async function healthView() {
   const verdicts = failed.filter(openCheckReview);
   const changed = active.filter(r => r.source_removed);
   const sourceReviews = changed.filter(openSourceReview);
+  // A choice for a finished source review has no checkbox anymore, so it goes.
+  const reviewKeys = new Set(sourceReviews.flatMap(r => r.source_lines
+    .filter(line => line.state === "removed").map(line => sourceChoiceKey(digest, line.commit, r.id))));
+  for (const key of sourceChoices.keys()) {
+    if (key.startsWith(digest + ":") && !reviewKeys.has(key)) { sourceChoices.delete(key); }
+  }
   const contradicted = records.filter(r => r.status === "contradicted");
   const changedCandidates = proposals.filter(r => r.source_removed);
   const similar = proposals.filter(r => r.possible_duplicate);

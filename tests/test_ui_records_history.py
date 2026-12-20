@@ -209,7 +209,7 @@ include.checked=false;
 include.attrs.onchange();
 health=await context.healthView();
 assert.equal(nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2").checked,false);
-vm.runInContext("excludedSources.clear()",context);
+vm.runInContext("sourceChoices.clear()",context);
 tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
 assert.match(text(health),/Check evidence files/);

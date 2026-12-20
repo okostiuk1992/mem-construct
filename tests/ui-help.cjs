@@ -702,7 +702,7 @@ test('A commit review applies only the decisions the user selected', async t => 
     const commit = 'a'.repeat(40);
     const line = { path: 'rules.md', line: 'Round down.', state: 'removed', commit };
     const records = [1, 2, 3].map(id => ({
-      id, status: 'active', text: 'Refund rule ' + id, source_removed: true, source_lines: [line, line],
+      id, status: 'active', text: 'Refund rule ' + id, source_removed: true, source_lines: [line, line], proposal_ready: true,
     }));
     records[0].drafts = [{ id: 87, text: 'Previous draft.', evidence: 'Old evidence.' }];
     window.requests = [];
@@ -721,7 +721,7 @@ test('A commit review applies only the decisions the user selected', async t => 
     };
     document.body.append(h('main', {}, await healthView()));
   });
-  const button = page.getByRole('button', { name: 'Review by commit (3)' });
+  const button = page.getByRole('button', { name: 'Review recommendations (3)' });
   assert.equal(await button.count(), 1);
   for (const width of [1280, 720, 390, 320]) {
     await page.setViewportSize({ width, height: 800 });

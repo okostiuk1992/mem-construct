@@ -172,7 +172,10 @@ assert.deepEqual(Array.from(picker.values()),["other-tab"]);
         self.run_frontend(r"""
 const record={id:1,status:"active",check_failed:true,source_removed:true,source_lines:[{state:"removed",commit:"abc123"}]};
 context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
-const links=nodes(await context.healthView()).filter(n=>n.tag==="a");
+const signals=await context.healthView();
+// A changed source without a proposal waits for an agent, so it offers no review request.
+assert.doesNotMatch(text(signals),/Review recommendations/);
+const links=nodes(signals).filter(n=>n.tag==="a");
 for (const label of ["Review proof","Review claim"]) {
   const link=links.find(n=>text(n).trim()===label);
   assert.equal(link.attrs.href,"#/project/records?record=1&tab=verification");
@@ -181,6 +184,27 @@ for (const label of ["Review proof","Review claim"]) {
 const failedCheck={id:2,status:"active",check_failed:true,saved_check:["make","test"]};
 context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6}:[failedCheck];
 assert.match(text(await context.healthView()),/memc recheck 2/);
+// A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
+let health=await context.healthView();
+let tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
+assert.match(text(tabs),/To fix\s*0[^]*Candidates\s*0[^]*Domains\s*0[^]*Signals\s*2[^]*Evidence files/);
+// A tab shows only the groups with memories.
+assert.match(text(health),/Failed checks[^]*Never recalled/);
+assert.doesNotMatch(text(health),/Changed sources|Contradicted|Check verdicts/);
+// A verdict that waits for the user, and an open source review, are work to fix.
+const decided={...failedCheck,check_verdict:"disproved",check_review_open:true,source_removed:true,proposal_ready:true,
+  source_lines:[{state:"removed",commit:"abc123"}]};
+context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6}:[decided];
+vm.runInContext("healthViews.clear()",context);
+health=await context.healthView();
+tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
+assert.match(text(tabs),/To fix\s*2/);
+assert.match(text(health),/Check verdicts[^]*Source reviews/);
+// Only a source review offers the review of its recommendations.
+assert.match(text(health),/Review recommendations \(1\)/);
+nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
+assert.match(text(health),/Check evidence files/);
+assert.doesNotMatch(text(health),/Failed checks/);
 context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
 context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
 context.loadCatalog=async()=>({domains:[],kinds:[]});
@@ -197,7 +221,10 @@ context.projectApi=async()=>({records:[
   {id:2,status:"candidate",scopes_catalog_changed:true},
 ],source_batch_max:6});
 const page=await context.healthView();
-const group=nodes(page).find(n=>n.tag==="details"&&text(n).includes("Outdated domains"));
+// Without other work, the page opens the Domains tab.
+const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
+assert.match(text(pressed),/Domains\s*2/);
+const group=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Outdated domains"));
 assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),
   ["#/project/records?record=1","#/project/review?record=2"]);
 """)
@@ -943,8 +970,8 @@ assert.match(text(page),/2 memories have a domain decision/);
 assert.match(text(page),/Select proposals to accept or reject/);
 // The alias tabs explain aliases. The catalog tabs show the analysis instead.
 const note=pattern=>nodes(page).find(n=>n.tag==="p"&&pattern.test(text(n)));
-const taskWindow=()=>nodes(page).find(n=>n.attrs.class==="actions domain-window");
-assert.deepEqual([note(/An alias connects/).hidden,taskWindow().hidden],[false,true]);
+const taskWindow=()=>nodes(page).some(n=>n.attrs["aria-label"]==="Recent tasks");
+assert.deepEqual([note(/An alias connects/).hidden,taskWindow()],[false,false]);
 const bar=()=>nodes(page).find(n=>n.attrs.class==="domain-bar actions");
 assert.equal(bar().hidden,true);
 const box=nodes(page).find(n=>n.attrs.id==="alias-1");
@@ -958,16 +985,22 @@ tab("To promote").attrs.onclick();
 assert.match(text(page),/apply only on this machine[^]*domains\.json[^]*chairs[^]*desk[^]*Promote to catalog/);
 tab("All domains").attrs.onclick();
 assert.match(text(page),/New domain/);
-assert.deepEqual([note(/An alias connects/).hidden,taskWindow().hidden],[true,false]);
+// All domains sets its lookup columns with the task window.
+assert.deepEqual([note(/An alias connects/).hidden,taskWindow()],[true,true]);
+assert.match(text(page),/Lookups in the last[^]*10 tasks[^]*0 tasks, all of this project/);
 // Only the Recommendations tab offers the analysis.
 const analyzeShown=()=>nodes(page).some(n=>n.tag==="button"&&/Analyze with/.test(text(n)));
 assert.ok(!analyzeShown());
 tab("Recommendations").attrs.onclick();
-assert.ok(analyzeShown());
+assert.ok(analyzeShown()&&taskWindow());
+tab("Alias overlaps").attrs.onclick();
+// Alias overlaps read the catalog only, so the task window is not there.
+assert.ok(!taskWindow());
+tab("Recommendations").attrs.onclick();
 assert.match(text(page),/Analysis sends only catalog details[^]*No analysis for this task window yet/);
 tab("All domains").attrs.onclick();
 // A repaint keeps the chosen tab of the history entry, and the link stays for the inbox.
-assert.equal(context.history.state.domainsTab,"All domains");
+assert.equal(context.history.state.aliasesTab,"All domains");
 const linkHash=context.location.hash;
 vm.runInContext("domainViews.clear()",context);
 assert.match(text(await context.domainsView()),/New domain/);
@@ -986,7 +1019,7 @@ assert.equal(first("tab=health","Alias overlaps",false),"Alias overlaps");
 assert.equal(first("alias=4","All domains",false),"Proposals");
 assert.equal(first("tab=promote","All domains",false),"To promote");
 // A run that ends after the user opened another entry changes only the next visit.
-vm.runInContext('history.state=null;location.hash="#/p/aliases?alias=2";chooseDomainsTab("p","Recommendations","#/p/aliases")',context);
+vm.runInContext('history.state=null;location.hash="#/p/aliases?alias=2";choosePageTab("aliases",domainViews,"p","Recommendations","#/p/aliases")',context);
 assert.equal(context.history.state,null);
 assert.equal(vm.runInContext('domainViews.get("p")',context),"Recommendations");
 // A failure that the store keeps no copy of stays in the run for its row and a retry.

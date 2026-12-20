@@ -271,6 +271,8 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .row-expand { padding: 2px 7px; color: var(--ours); font-size: 0.85rem; }
 .alias-list .alias-table :is(th, td):first-child { width: 2.5rem; }
 .domain-health .alias-list { display: grid; gap: 12px; }
+.health-center .domain-content { display: grid; gap: 24px; }
+.health-group { display: grid; gap: 8px; }
 .alias-table td, .alias-table code, .metric-details td { overflow-wrap: anywhere; }
 .alias-table input { accent-color: var(--ours); }
 @media (max-width: 700px) {
@@ -988,7 +990,7 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .domain-reason, .domain-impact { display: grid; align-content: start; gap: 8px; }
 .domain-health .card-head { align-items: center; }
 .domain-health select { width: auto; }
-.domain-window { font-size: .85rem; color: var(--muted); }
+.domain-window { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; color: var(--muted); }
 .domain-window select { font-size: .85rem; padding: 4px 8px; }
 .domain-health .domain-warning { color: var(--gate); background: var(--gate-soft); padding: 10px 12px; border-radius: 8px; max-width: none; }
 .domain-warning:empty { display: none; }

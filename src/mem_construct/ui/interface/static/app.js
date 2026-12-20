@@ -4715,15 +4715,22 @@ const domainReports = new Map();
 const domainWindows = new Map();
 const domainViews = new Map();
 
-// Choose a tab of the Domains page. The project keeps it for the next visit.
+// The tab buttons of a page with tabs. An action tab with work shows its count in color.
+function tabButtons(views, view, actionTabs, choose) {
+  return views.map(([label, count]) => h("button", { "aria-pressed": String(view === label), onclick: () => choose(label) },
+    label, count !== undefined && tag(String(count), actionTabs.includes(label) && count ? "to-approve" : "")));
+}
+
+// Choose a tab of a page with tabs. The project keeps it for the next visit.
 // The entry of the page also keeps it, so a repaint keeps it, and the link stays for the inbox.
-// A run that ends after the user opened another entry changes only the next visit.
-function chooseDomainsTab(digest, label, entry) {
-  domainViews.set(digest, label);
-  if (location.hash === entry && state.view === "aliases" && state.digest === digest) {
-    history.replaceState({ ...history.state, domainsTab: label }, "");
+// An action that ends after the user opened another entry changes only the next visit.
+function choosePageTab(page, remembered, digest, label, entry) {
+  remembered.set(digest, label);
+  if (location.hash === entry && state.view === page && state.digest === digest) {
+    history.replaceState({ ...history.state, [page + "Tab"]: label }, "");
   }
 }
+
 const domainRuns = new Set();
 
 function lastDomainReport(digest) {
@@ -4758,10 +4765,10 @@ function domainSummary(digest, catalog, background) {
     h("a", { href: "#/" + digest + "/aliases?tab=health" }, "Review domain health →"));
 }
 
-function domainHistory(usage, catalog, digest, newDomain) {
+function domainHistory(usage, catalog, digest, actions) {
   const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
   return h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), newDomain),
+    h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), actions),
     h("p", { class: "muted" }, "Each first lookup counts for every domain it included. A delivery means the lookup returned at least one memory."),
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
       h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col" }, label)))),
@@ -4872,17 +4879,19 @@ async function domainsView() {
   const windowSize = h("select", { id: "domain-window", "aria-label": "Recent tasks", disabled: running, onchange: () => {
     domainWindows.set(digest, Number(windowSize.value));
     render("#domain-window");
-  } }, [10, 50, 200].map(n => h("option", { value: n, selected: n === recent }, "Last " + n + " tasks")));
+  } }, [10, 50, 200].map(n => h("option", { value: n, selected: n === recent }, n + " tasks")));
   const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
     "Analyze with " + judge);
   const status = h("div", { role: "status", class: "actions muted" });
   const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains views" });
   const content = h("section", { class: "domain-content" });
-  // The task window sets the numbers of the catalog tabs. The alias tabs show what an alias is.
-  const taskWindow = h("div", { class: "actions domain-window" }, windowSize, status);
   const aliasNote = h("p", { class: "muted" },
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain.");
-  const controls = h("section", {}, h("h1", {}, "Domains"), aliasNote, domainDecisions(feed, digest), taskWindow, tabs);
+  const controls = h("section", {}, h("h1", {}, "Domains"), aliasNote, domainDecisions(feed, digest), tabs);
+  // The task window sets what the judge reads and the lookup columns of All domains. Alias overlaps read the catalog only.
+  // A project with fewer tasks than the window names its count.
+  const windowControl = lead => h("label", { class: "domain-window" }, lead, " ", windowSize,
+    local.tasks < recent ? " (" + counted(local.tasks, "task", "tasks") + ", all of this project)" : "");
   section.append(controls, h("div", { class: "alias-outcome" }), content);
 
   const isCurrent = () => state.digest === digest && state.view === "aliases";
@@ -4908,7 +4917,7 @@ async function domainsView() {
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
-      chooseDomainsTab(digest, "Recommendations", hash);
+      choosePageTab("aliases", domainViews, digest, "Recommendations", hash);
     } catch (error) {
       if (section.isConnected) { failed(error); return; }
       if (isCurrent()) { say(error.message, true); }
@@ -4940,7 +4949,7 @@ async function domainsView() {
       content.inert = true;
       try {
         await request("apply", changes);
-        chooseDomainsTab(digest, "All domains", hash);
+        choosePageTab("aliases", domainViews, digest, "All domains", hash);
         if (state.digest === digest) { state.catalog = null; }
         if (isCurrent()) {
           await render("#domain-analyze");
@@ -4967,14 +4976,15 @@ async function domainsView() {
   }
 
   // The analysis runs only for this tab, so its button is here.
-  const analysisHead = () => h("div", { class: "card-head" },
-    h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + "."), analyze);
+  const analysisHead = () => [h("div", { class: "card-head" },
+    h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + "."),
+    h("div", { class: "actions" }, windowControl("Analyze the last"), analyze)), status];
   function recommendations() {
     if (!report) {
-      return h("section", {}, analysisHead(), empty("No analysis for this task window yet."));
+      return h("section", {}, ...analysisHead(), empty("No analysis for this task window yet."));
     }
-    if (!report.suggestions.length) { return h("section", {}, analysisHead(), empty("No recommendations remain for this review.")); }
-    const list = h("section", {}, analysisHead());
+    if (!report.suggestions.length) { return h("section", {}, ...analysisHead(), empty("No recommendations remain for this review.")); }
+    const list = h("section", {}, ...analysisHead());
     const count = h("strong", { role: "status" });
     const preview = h("button", { class: "primary" }, "Preview changes →");
     const bar = h("div", { class: "domain-bar actions" }, count, preview);
@@ -5019,8 +5029,7 @@ async function domainsView() {
 
   function reviewStatus() {
     if (running) { return [spinner(), judge + " is reviewing domain matches…"]; }
-    const parts = [counted(local.tasks, "recent task", "recent tasks") + " · " +
-      counted(catalog.domains.filter(d => d.background).length, "background domain", "background domains")];
+    const parts = [counted(catalog.domains.filter(d => d.background).length, "background domain", "background domains")];
     if (report) { parts.push(" · Last review by " + report.judge + " · " + new Date(report.date).toLocaleString()); }
     if (stale) {
       parts.push(h("p", { class: "domain-warning" }, "This report is out of date. Run the analysis again before changing priorities."));
@@ -5030,7 +5039,7 @@ async function domainsView() {
 
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
     if (!isCurrent()) { return; }
-    chooseDomainsTab(digest, "All domains", hash);
+    choosePageTab("aliases", domainViews, digest, "All domains", hash);
     await render("#new-domain");
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
@@ -5040,24 +5049,22 @@ async function domainsView() {
     ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
-    ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, newDomain)]],
+    ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain))]],
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
   ];
   function show(view) {
     const views = domainsTabs();
     const aliasTab = ALIAS_TABS.includes(view);
-    taskWindow.hidden = aliasTab;
     aliasNote.hidden = !aliasTab;
-    tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
-      onclick: () => {
-        chooseDomainsTab(digest, label, hash);
-        show(label);
-        tabs.querySelector('[aria-pressed="true"]')?.focus();
-      } }, label, count !== undefined && tag(String(count), ALIAS_TABS.includes(label) && count ? "to-approve" : ""))));
+    tabs.replaceChildren(...tabButtons(views, view, ALIAS_TABS, label => {
+      choosePageTab("aliases", domainViews, digest, label, hash);
+      show(label);
+      tabs.querySelector('[aria-pressed="true"]')?.focus();
+    }));
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
   }
   status.replaceChildren(...reviewStatus());
-  show(history.state?.domainsTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
+  show(history.state?.aliasesTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
   if (running) { content.inert = true; }
   return section;
 }
@@ -5220,6 +5227,7 @@ async function metricsView() {
   return section;
 }
 
+// The source reviews that wait for the user, grouped by the commit that removed their lines.
 function sourceGroups(records, digest, limit) {
   const groups = new Map();
   for (const record of records) {
@@ -5229,6 +5237,7 @@ function sourceGroups(records, digest, limit) {
       groups.get(commit).push(record);
     }
   }
+  if (!groups.size) { return null; }
   const cards = [];
   for (const [commit, items] of groups) {
     const boxes = items.map((record, index) => h("input", { type: "checkbox", checked: index < limit,
@@ -5239,7 +5248,7 @@ function sourceGroups(records, digest, limit) {
     function update() {
       const count = selected().length;
       preview.disabled = !count || count > limit;
-      preview.textContent = "Review by commit (" + count + ")";
+      preview.textContent = "Review recommendations (" + count + ")";
     }
     update();
     cards.push(h("section", { class: "result" },
@@ -5250,11 +5259,10 @@ function sourceGroups(records, digest, limit) {
         h("a", { href: "#/" + digest + "/" + verificationPath(record) }, "Review claim"))),
       h("div", { class: "actions" }, preview, items.length > limit ? "Select up to " + limit + " memories." : null)));
   }
-  return h("details", { class: "section-disclosure", open: records.length > 0 },
-    h("summary", {}, "Changed sources ", tag(String(records.length))),
-    h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, "Agents receive a warning when they recall these memories. Review related changes in one request."),
-      cards.length ? cards : "No matching memories."));
+  return h("section", { class: "health-group" },
+    h("h2", {}, "Source reviews", " ", tag(String(records.length))),
+    h("p", { class: "muted" }, "An agent proposed a fix, or an investigation is open. Review the memories of one commit in one request."),
+    cards);
 }
 
 const sourceActions = {
@@ -5426,57 +5434,112 @@ async function reviewCommit(digest, commit, records, { draftId = null, fresh = f
   }
 }
 
+// The tabs of the Health center that ask for a decision, with the rule of Needs attention.
+// Signals only warn agents, and evidence files are a check that the user starts.
+const HEALTH_ACTION_TABS = ["To fix", "Candidates", "Domains"];
+// The tab of the Health center that the user chose last, for each project.
+const healthViews = new Map();
+
 async function healthView() {
+  const hash = location.hash;
   const digest = state.digest;
   const { records, source_batch_max: limit } = await projectApi("health");
   if (state.digest !== digest) return h("section");
   const active = records.filter(r => r.status === "active");
   const proposals = records.filter(r => r.status === "candidate");
-  const section = h("section", { class: "reading-column" }, h("h1", {}, "Health center"),
-    h("p", { class: "muted" }, "Review these signals before changing a memory. A failed check leaves the memory active."));
   const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
   const verification = (r, label) => h("a", { href: "#/" + digest + "/" + verificationPath(r) }, label);
   const review = r => h("a", { href: "#/" + digest + "/review?record=" + r.id }, "Compare and review");
-  function group(title, items, hint, action) {
-    return h("details", { class: "section-disclosure", open: items.length > 0 && ["Failed checks", "Contradicted"].includes(title) },
-      h("summary", {}, title, " ", tag(String(items.length))),
-      h("div", { class: "disclosure-body" }, h("p", { class: "muted" }, hint),
-        items.length ? items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
-          h("div", { class: "actions" }, action(r)))) : "No matching memories."));
-  }
   const competing = proposals.filter(r => r.revision_of &&
     proposals.some(other => other !== r && other.revision_of === r.revision_of));
-  const evidence = h("div", { role: "status" });
+  const failed = active.filter(openCheckFailure);
+  const verdicts = failed.filter(openCheckReview);
+  const changed = active.filter(r => r.source_removed);
+  const sourceReviews = changed.filter(openSourceReview);
+  const contradicted = records.filter(r => r.status === "contradicted");
+  const changedCandidates = proposals.filter(r => r.source_removed);
+  const similar = proposals.filter(r => r.possible_duplicate);
+  const outdated = records.filter(r => recordDomainIssue(r) || hasDomainSuggestion(r));
+  const neverRecalled = active.filter(r => !r.deliveries);
+  const unchecked = active.filter(r => !r.saved_check);
+
+  const section = h("section", { class: "domain-health health-center" });
+  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Health center views" });
+  const content = h("section", { class: "domain-content" });
   section.append(
-    group("Failed checks", active.filter(openCheckFailure), "Run each command in a terminal in this project.",
-      r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
-        openCheckReview(r) ? tag("Verdict ready", "active") : null,
-        r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
-    sourceGroups(active.filter(r => r.source_removed), digest, limit),
-    group("Contradicted", records.filter(r => r.status === "contradicted"),
-      "Recall stays suspended until you verify the memory again.", r => verification(r, "Review decision")),
-    group("Candidates with changed sources", proposals.filter(r => r.source_removed),
-      "Review the evidence before you approve a candidate.", review),
-    group("Similar memories", proposals.filter(r => r.possible_duplicate), "Compare each candidate with the similar active memory.", review),
-    group("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
-      r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)]),
-    group("Outdated domains", records.filter(r => recordDomainIssue(r) || hasDomainSuggestion(r)),
-      "Select Edit to update the domains.", r => r.status === "candidate" ? review(r) : link(r, "Review domains")),
-    group("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.", r => link(r, "Review relevance")),
-    group("No automated check", active.filter(r => !r.saved_check), "Run the command in this repository with your test arguments. A passing test saves the check.",
-      r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),
-    h("h2", {}, "Evidence files"),
-    h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit. A change suggests a review."),
-    h("button", { onclick: event => act(event.currentTarget, async () => {
+    h("section", {}, h("h1", {}, "Health center"),
+      h("p", { class: "muted" }, "Review these signals before changing a memory. A failed check leaves the memory active."),
+      tabs),
+    content,
+    h("p", { class: "muted" }, "To compare incoming and local revisions, preview a Git or JSONL import on ",
+      h("a", { href: "#/" + digest + "/sharing" }, "Team sharing"), "."));
+
+  const evidenceFiles = () => {
+    const evidence = h("div", { role: "status" });
+    const check = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
       const data = await projectApi("evidence", undefined, digest);
       if (!section.isConnected) return;
-      evidence.replaceChildren(group("Changed evidence", active.filter(r => data.changed[r.id]),
-        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")]),
+      evidence.replaceChildren(healthGroup("Changed evidence", active.filter(r => data.changed[r.id]),
+        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")])
+        || h("p", { class: "muted" }, "No evidence file changed."),
         data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
-    }) }, "Check evidence files"), evidence,
-    h("h2", {}, "Team conflicts"), h("p", {}, "Preview a Git or JSONL import to compare incoming and local revisions."),
-    h("a", { href: "#/" + digest + "/sharing" }, "Open team sharing"));
+    }) }, "Check evidence files");
+    return [h("div", { class: "card-head" },
+      h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit. A change suggests a review."),
+      check), evidence];
+  };
+  const views = [
+    ["To fix", verdicts.length + sourceReviews.length + contradicted.length, () => [
+      healthGroup("Check verdicts", verdicts, "The judge sorted these failed checks. Decide on each verdict.",
+        r => [verification(r, "Review verdict"), verdictTag(r.check_verdict)]),
+      sourceGroups(sourceReviews, digest, limit),
+      healthGroup("Contradicted", contradicted, "Recall stays suspended until you verify the memory again.",
+        r => verification(r, "Review decision"))]],
+    ["Candidates", changedCandidates.length + similar.length + competing.length, () => [
+      healthGroup("Candidates with changed sources", changedCandidates, "Review the evidence before you approve a candidate.", review),
+      healthGroup("Similar memories", similar, "Compare each candidate with the similar active memory.", review),
+      healthGroup("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
+        r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
+    ["Domains", outdated.length, () => [
+      healthGroup("Outdated domains", outdated, "Select Edit to update the domains.",
+        r => r.status === "candidate" ? review(r) : link(r, "Review domains"))]],
+    ["Signals", failed.length - verdicts.length + changed.length - sourceReviews.length + neverRecalled.length + unchecked.length, () => [
+      healthGroup("Failed checks", failed.filter(r => !openCheckReview(r)),
+        "Agents get a warning. Run each command in a terminal in this project.",
+        r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
+          r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
+      healthGroup("Changed sources", changed.filter(r => !openSourceReview(r)),
+        "Agents get a warning. An agent proposes a fix the next time it recalls the memory.",
+        r => verification(r, "Review claim")),
+      healthGroup("Never recalled", neverRecalled, "Review the wording and domains. A new memory may still be useful.",
+        r => link(r, "Review relevance")),
+      healthGroup("No automated check", unchecked, "Run the command in this repository with your test arguments. A passing test saves the check.",
+        r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")])]],
+    ["Evidence files", undefined, evidenceFiles],
+  ];
+  function show(view) {
+    tabs.replaceChildren(...tabButtons(views, view, HEALTH_ACTION_TABS, label => {
+      choosePageTab("health", healthViews, digest, label, hash);
+      show(label);
+      tabs.querySelector('[aria-pressed="true"]')?.focus();
+    }));
+    const groups = views.find(([label]) => label === view)[2]().filter(Boolean);
+    content.replaceChildren(...(groups.length ? groups : [empty("Nothing to review here.")]));
+  }
+  // The page opens the tab of this entry, then the tab the user chose last, then the first tab with work.
+  show(history.state?.healthTab || healthViews.get(digest)
+    || views.find(([label, count]) => HEALTH_ACTION_TABS.includes(label) && count)?.[0] || "Signals");
   return section;
+}
+
+// One group of the Health center: a heading with its count, a hint, and its memories. An empty group shows nothing.
+function healthGroup(title, items, hint, action) {
+  if (!items.length) { return null; }
+  return h("section", { class: "health-group" },
+    h("h2", {}, title, " ", tag(String(items.length))),
+    h("p", { class: "muted" }, hint),
+    items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
+      h("div", { class: "actions" }, action(r)))));
 }
 
 function recallView() {

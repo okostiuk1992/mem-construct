@@ -622,11 +622,13 @@ Team exports do not include source lines. A memory without source lines gets no 
 
 ### Review changes by commit
 
-Open **Health center**. Expand **Changed sources**. Each group lists active memories that cite lines removed by the same commit.
+Open **Health center**. The **Signals** tab lists **Changed sources**. An agent that recalls such a memory compares it with the code and proposes a fix.
+A memory with a recommendation or an open investigation moves to **Source reviews** on the **To fix** tab.
+Each group of **Source reviews** lists active memories that cite lines removed by the same commit.
 A memory can appear under several commits. Review unrelated candidates separately.
 
 1. Select up to six memories in one group.
-2. Select **Review by commit**.
+2. Select **Review recommendations**.
 3. Inspect the exact request for sensitive information. The request includes claims, proof, checks, Git changes and selected repository excerpts.
    The judge can also read other committed files, except private paths.
 4. Select **Send request** to ask the configured judge for one assessment of the group.
@@ -650,7 +652,7 @@ MemConstruct keeps current lines from excluded paths in the proposed replacement
 If the combined list exceeds five lines, MemConstruct marks only that memory for investigation.
 **History** shows the approved decision, the verification procedure and the previous and replacement source lines.
 If the commit or a selected memory changes, prepare another review.
-The **Contradicted** group in **Health center** lists suspended memories. Editing their sources does not resume recall.
+The **Contradicted** group on the **To fix** tab of **Health center** lists suspended memories. Editing their sources does not resume recall.
 
 ### Run saved checks
 

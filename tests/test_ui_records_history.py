@@ -1295,6 +1295,13 @@ assert.doesNotMatch(text(failed),/exited with code|End of the failed output/);
 const coded=text(context.recordDetail({...record,status:"active",saved_check:["make","fixed"],check_failed:true,check_exit_code:2,check_output:"FAILED t.py::test_total\n"},()=>{}));
 assert.match(coded,/exited with code 2\. Run the command.*A pass ends the warning/s);
 assert.match(coded,/End of the failed output.*FAILED t\.py::test_total/s);
+// The judge sorts a failure that kept its output.
+assert.match(coded,/Judge verdict.*why it failed/s);
+const judged=text(context.recordDetail({...record,status:"active",saved_check:["make","fixed"],check_failed:true,check_exit_code:4,
+  check_verdict:{verdict:"broken",reason:"The test moved.",command:["pytest","t.py::new"],checked:1}},()=>{}));
+assert.match(judged,/Check broken\s+The test moved\..*memc check 7 -- pytest t\.py::new.*Ask Codex again/s);
+// An older failure has no output for the judge.
+assert.doesNotMatch(text(failed),/Judge verdict/);
 assert.match(text(failed),/If the test moved, run memc check 7 -- COMMAND/);
 // An outdated check explains the usage error and how to replace the command.
 const outdated=text(context.recordDetail({...record,status:"active",saved_check:["pytest","t.py::gone"],check_failed:true,check_outdated:true,check_exit_code:4},()=>{}));

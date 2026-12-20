@@ -37,6 +37,8 @@ from mem_construct.memory.domain.records import (
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
+    CheckFailure,
+    CheckVerdict,
     describe_check_failure,
     is_check_out_of_date,
     check_shared_record,
@@ -97,6 +99,8 @@ RECORD_SNAPSHOT_FIELDS = frozenset(
 
 # The columns of a record domain check in the records query, without the review_ prefix.
 REVIEW_COLUMNS = ("status", "suggestions", "error", "checked", "catalog")
+# The columns of a check verdict in the records query, without the verdict_ prefix.
+VERDICT_COLUMNS = ("name", "reason", "command", "checked")
 
 
 def _decode_proposed_check(record: dict) -> None:
@@ -958,11 +962,14 @@ class RecordStore(SourceLineStore):
             coalesce(d.n, 0) AS deliveries,d.last_recall,ld.created AS last_recalled,a.last_update,a.last_verified,
             coalesce(last.action='check failed',0) AS check_failed,coalesce(a.last_check,0) AS last_check,
             e.exit_code AS check_exit_code,e.output AS check_output,
+            cv.verdict AS verdict_name,cv.reason AS verdict_reason,
+            cv.command AS verdict_command,cv.checked AS verdict_checked,
             EXISTS(SELECT 1 FROM team_heads th WHERE th.memory=m.id AND th.digest IS NOT NULL) AS shared
             FROM memories m
             LEFT JOIN activity a ON a.memory=m.id
             LEFT JOIN memory_activity last ON last.seq=a.last_check
             LEFT JOIN check_failures e ON e.seq=a.last_check
+            LEFT JOIN check_verdicts cv ON cv.seq=a.last_check
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
             LEFT JOIN recall_notes n ON n.memory=m.id
@@ -1001,6 +1008,17 @@ class RecordStore(SourceLineStore):
             last_check = record.pop("last_check")
             record["check_reviewed"] = bool(
                 record["check_failed"] and (record["last_verified"] or 0) > last_check
+            )
+            verdict = {key: record.pop(f"verdict_{key}") for key in VERDICT_COLUMNS}
+            record["check_verdict"] = (
+                CheckVerdict(
+                    verdict=verdict["name"],
+                    reason=verdict["reason"],
+                    command=json.loads(verdict["command"] or "null"),
+                    checked=verdict["checked"],
+                )
+                if verdict["name"]
+                else None
             )
             # A saved check replaces the failure, so the saved command is the failed command.
             record["check_outdated"] = bool(
@@ -2357,6 +2375,39 @@ class RecordStore(SourceLineStore):
                             SECRET.sub("[redacted]", output),
                         ),
                     )
+
+    def latest_check_failure(self, memory: int) -> CheckFailure | None:
+        """Read the latest run of the saved check when it failed."""
+        row = self.db.execute(
+            """SELECT f.seq,k.command,f.exit_code,f.output FROM check_failures f
+            JOIN memory_activity a ON a.seq=f.seq JOIN checks k ON k.memory=a.memory
+            WHERE f.seq=(SELECT max(seq) FROM memory_activity WHERE memory=?
+            AND action IN ('check failed','check saved','check passed'))""",
+            (memory,),
+        ).fetchone()
+        if row is None:
+            return None
+        return CheckFailure(
+            seq=row["seq"],
+            command=json.loads(row["command"]),
+            exit_code=row["exit_code"],
+            output=row["output"],
+        )
+
+    def save_check_verdict(self, seq: int, verdict: CheckVerdict) -> None:
+        """Keep the judge's reading of one failed check run. A later run has its own."""
+        with self.db:
+            self.db.execute(
+                """INSERT OR REPLACE INTO check_verdicts(seq,verdict,reason,command,checked)
+                VALUES(?,?,?,?,?)""",
+                (
+                    seq,
+                    verdict["verdict"],
+                    verdict["reason"],
+                    json.dumps(verdict["command"]) if verdict["command"] else None,
+                    verdict["checked"],
+                ),
+            )
 
     def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
         rows = self.db.execute(

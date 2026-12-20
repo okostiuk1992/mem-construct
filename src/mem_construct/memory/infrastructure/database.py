@@ -179,6 +179,11 @@ CREATE INDEX IF NOT EXISTS activity_memory ON memory_activity(memory,action);
 CREATE TABLE IF NOT EXISTS check_failures(
  seq INTEGER PRIMARY KEY REFERENCES memory_activity(seq) ON DELETE CASCADE,
  exit_code INTEGER NOT NULL, output TEXT NOT NULL);
+-- The judge's reading of a failed check. 'failed' means that the judge gave no valid answer.
+CREATE TABLE IF NOT EXISTS check_verdicts(
+ seq INTEGER PRIMARY KEY REFERENCES check_failures(seq) ON DELETE CASCADE,
+ verdict TEXT NOT NULL CHECK(verdict IN ('broken','environment','disproved','failed')),
+ reason TEXT NOT NULL, command TEXT, checked REAL NOT NULL);
 CREATE TRIGGER IF NOT EXISTS check_saved AFTER INSERT ON checks BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.memory,'check saved');
 END;

@@ -236,7 +236,7 @@ def serve(project: str) -> None:
 
     @server.tool(structured_output=False, annotations=read)
     def review_stale() -> str:
-        """List active memory IDs with a failed check, a removed source line or a domain catalog that changed for the judge. check_outdated means pytest reported a usage error, often a test ID that it did not find. check_exit_code is the exit code of the latest failed check, negative for a signal, or null for an older failure. check_output is the end of its output. Verify each claim before changing it."""
+        """List active memory IDs with a failed check, a removed source line or a domain catalog that changed for the judge. check_outdated means pytest reported a usage error, often a test ID that it did not find. check_exit_code is the exit code of the latest failed check, negative for a signal, or null for an older failure. check_output is the end of its output. check_verdict is the judge's reading of that failure: broken, environment, disproved, or failed. Verify each claim before changing it."""
         with closing(existing_store()) as store:
             return compact_json(
                 [
@@ -246,6 +246,7 @@ def serve(project: str) -> None:
                         "check_outdated": row["check_outdated"],
                         "check_exit_code": row["check_exit_code"],
                         "check_output": row["check_output"],
+                        "check_verdict": row["check_verdict"],
                         "catalog_changed": row["scopes_catalog_changed"],
                         "source_lines": [
                             line

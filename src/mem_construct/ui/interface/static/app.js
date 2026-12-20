@@ -2809,12 +2809,35 @@ function checkFact(record) {
       : null);
 }
 
-function verificationEvidence(record) {
+const CHECK_VERDICT_LABELS = {
+  broken: "Check broken", environment: "Environment problem", disproved: "Claim disproved", failed: "No verdict",
+};
+
+// The judge sorts a failed run that kept its output. Only the user acts on its verdict.
+function checkVerdictFact(record, reload) {
+  const verdict = record.check_verdict;
+  const ask = h("button", { type: "button", onclick: (event) => act(event.currentTarget, async () => {
+    await projectApi(`records/${record.id}/check/sort`, { body: {} });
+    reload();
+  }) }, verdict ? `Ask ${state.judge} again` : `Ask ${state.judge} why it failed`);
+  if (!verdict) {
+    return h("div", {}, h("div", { class: "actions" }, ask), h("p", { class: "muted" },
+      "The judge reads the claim, the command, its output and the repository. It sorts the failure as a broken check, "
+        + "an environment problem or a disproved claim."));
+  }
+  return h("div", {}, tag(CHECK_VERDICT_LABELS[verdict.verdict], verdict.verdict === "disproved" ? "forgotten" : "candidate"),
+    " ", verdict.reason,
+    verdict.command ? terminalCommand(`memc check ${record.id} -- ${shellLine(verdict.command)}`) : null,
+    h("div", { class: "actions" }, ask));
+}
+
+function verificationEvidence(record, reload) {
   const active = record.status === "active";
   return facts([
     ["Validity", validityLabel(record)],
     active || record.status === "contradicted" ? ["Source evidence", sourceFreshness(record)] : null,
     ["Check", checkFact(record)],
+    active && openCheckFailure(record) && record.check_exit_code != null ? ["Judge verdict", checkVerdictFact(record, reload)] : null,
     record.status === "candidate" ? null
       : [openCheckFailure(record) ? "Proof before the failure" : "Proof", record.proof || "No verification proof is recorded."],
     record.manual_check ? ["Manual verification", inlineCode(record.manual_check)] : null,
@@ -3125,7 +3148,7 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
   const sources = sourceLines(record, reload, changes =>
     recordAssistanceDialog(record, () => { reload(); return false; }, { reload, sources: changes }));
   const verification = h("section", { "aria-label": "Verification" },
-    verificationEvidence(record),
+    verificationEvidence(record, reload),
     sources.node,
     record.status === "contradicted" ? h("p", { class: "callout" }, "Recall is suspended. Review the decision in History. Enter fresh proof to resume recall.") : null,
     (active && flagged) || record.status === "contradicted" ? verifyAgain(record, post, changed) : null,
@@ -5284,7 +5307,8 @@ async function healthView() {
   const evidence = h("div", { role: "status" });
   section.append(
     group("Failed checks", active.filter(openCheckFailure), "Run each command in a terminal in this project.",
-      r => [verification(r, "Review proof"), r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
+      r => [verification(r, "Review proof"), r.check_verdict ? tag(CHECK_VERDICT_LABELS[r.check_verdict.verdict], "candidate") : null,
+        r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
     sourceGroups(active.filter(r => r.source_removed), digest, limit),
     group("Contradicted", records.filter(r => r.status === "contradicted"),
       "Recall stays suspended until you verify the memory again.", r => verification(r, "Review decision")),

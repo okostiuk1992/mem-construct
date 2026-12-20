@@ -1755,6 +1755,59 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         commit_catalog("Change a description.")
         self.assertTrue(reopened()["scopes_catalog_changed"])
 
+    def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:
+        memory = self.record("Ship in one box.", "s")
+        self.s.save_check(memory, PASS)
+        version = self.s.inspect(memory)["record_version"]
+        path = f"records/{memory}/check/sort"
+        # Nothing failed, so nothing waits for the judge.
+        self.assertEqual(self.api("POST", path, {}).status, 400)
+        self.s.record_recheck(
+            memory, PASS, version, exit_code=4, output="ERROR: not found: t.py::box"
+        )
+
+        def sort(answer: object) -> dict:
+            target = "mem_construct.agents.infrastructure.check_verdict.run_agent"
+            with patch(target) as codex:
+                if isinstance(answer, Exception):
+                    codex.side_effect = answer
+                else:
+                    codex.return_value = json.dumps(answer)
+                reply = self.api("POST", path, {})
+            self.assertEqual(reply.status, 200, reply.body)
+            if not isinstance(answer, Exception):
+                prompt = codex.call_args.args[1]
+                self.assertIn("Ship in one box.", prompt)
+                self.assertIn("not found: t.py::box", prompt)
+                # The judge can read the repository at the current commit.
+                self.assertEqual(codex.call_args.args[3].commit, self.s.head())
+            return reply.json()["check_verdict"]
+
+        moved = ["pytest", "t.py::test_box[one]"]
+        broken = sort(
+            {"verdict": "broken", "reason": "The test moved.", "command": moved}
+        )
+        self.assertEqual(
+            (broken["verdict"], broken["reason"], broken["command"]),
+            ("broken", "The test moved.", moved),
+        )
+        # An invalid answer is kept as a failed verdict, so the user can ask again.
+        for answer in (
+            {"verdict": "disproved", "reason": "No.", "command": moved},
+            {"verdict": "unknown", "reason": "No.", "command": None},
+            {"verdict": "broken", "reason": "", "command": None},
+            RuntimeError("Codex timed out."),
+        ):
+            self.assertEqual(sort(answer)["verdict"], "failed", answer)
+        self.assertEqual(
+            self.stored_record(memory)["check_verdict"]["reason"], "Codex timed out."
+        )
+        # A later run of the check has no verdict yet.
+        self.s.record_recheck(memory, PASS, version, exit_code=1, output="boom")
+        self.assertIsNone(self.stored_record(memory)["check_verdict"])
+        self.s.record_recheck(memory, PASS, version, exit_code=0)
+        self.assertEqual(self.api("POST", path, {}).status, 400)
+
     def test_record_revalidation_keeps_results_until_a_decision(self):
         memory = self.candidate()
         self.api(

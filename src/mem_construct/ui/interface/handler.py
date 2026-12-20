@@ -37,6 +37,7 @@ from mem_construct.memory.domain.records import (
     STATUSES,
     VERIFIABLE_STATUSES,
     RecordChangedError,
+    CheckVerdict,
     RecordImprovement,
     checked_arguments,
 )
@@ -66,6 +67,7 @@ from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
 )
+from mem_construct.agents.application.sort_check_failure import sort_check_failure
 from mem_construct.agents.application.review_sources import (
     SOURCE_BATCH_MAX,
     prepare_source_batch,
@@ -631,6 +633,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.revalidate_record_domains(digest, memory)
                 )
+            if action == ["check", "sort"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.sort_check_failure(digest, memory)
+                )
             if action == ["domains", "keep"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.keep_record_scopes(digest, memory)
@@ -908,6 +914,25 @@ class Handler(BaseHTTPRequestHandler):
                     memory, version, suggestions, error
                 )
             }
+
+    def sort_check_failure(self, digest: str, memory: int) -> dict[str, object]:
+        """Ask the judge why the saved check failed, and keep its verdict on that run."""
+        with self.server.open_store(digest, vectors=False) as store:
+            record = find_record(store, memory)
+            failure = store.latest_check_failure(memory)
+            repository = RepositoryAccess(store.root, store.head())
+            judge = judge_agent_setting()
+        if record["status"] != "active" or failure is None:
+            raise ValueError("The latest check of this active memory did not fail.")
+        try:
+            verdict = sort_check_failure(judge, repository, record, failure)
+        except RuntimeError as exc:
+            verdict = CheckVerdict(
+                verdict="failed", reason=str(exc), command=None, checked=time.time()
+            )
+        with self.server.open_store(digest, vectors=False) as store:
+            store.save_check_verdict(failure["seq"], verdict)
+            return find_record(store, memory)
 
     def keep_record_scopes(self, digest: str, memory: int) -> dict[str, object]:
         with self.server.open_store(digest, vectors=False) as store:

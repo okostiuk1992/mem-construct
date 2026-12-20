@@ -2,7 +2,7 @@
 
 import json
 import re
-from typing import Any, TypedDict, cast
+from typing import Any, Literal, TypedDict, cast
 
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
@@ -80,8 +80,8 @@ class OverviewReview(TypedDict):
     status: str
     text: str
     created: str | None
-    # An active row is a check review or a source review.
-    check_review: bool
+    # What waits for the user: a candidate, or a check, domain or source review of an active row.
+    review: Literal["candidate", "check", "domains", "source"]
 
 
 FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
@@ -126,6 +126,7 @@ class EvidenceStore(SummaryStore):
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories."""
         check_reviews = set(self.open_check_reviews())
+        domain_reviews = set(self.open_domain_suggestions())
         rows = self.db.execute(
             """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
@@ -138,7 +139,9 @@ class EvidenceStore(SummaryStore):
             ORDER BY a.created,m.id""",
             (
                 PRODUCED_MEMORY_PREVIEW + 1,
-                json.dumps([*self.open_source_reviews(), *check_reviews]),
+                json.dumps(
+                    [*self.open_source_reviews(), *check_reviews, *domain_reviews]
+                ),
             ),
         )
         return [
@@ -147,7 +150,7 @@ class EvidenceStore(SummaryStore):
                 status=row["status"],
                 text=record_preview(row["text"]),
                 created=row["created"],
-                check_review=row["id"] in check_reviews,
+                review=_review_kind(row, check_reviews, domain_reviews),
             )
             for row in rows
         ]
@@ -417,3 +420,16 @@ class EvidenceStore(SummaryStore):
             "start_head": self._task_start_head(task),
             "worktree_root": str(self._task_worktree(task)) if task else str(self.root),
         }
+
+
+def _review_kind(
+    row: Any, check_reviews: set[int], domain_reviews: set[int]
+) -> Literal["candidate", "check", "domains", "source"]:
+    """Name the review of an overview row. A check review comes before a domain review."""
+    if row["status"] == "candidate":
+        return "candidate"
+    if row["id"] in check_reviews:
+        return "check"
+    if row["id"] in domain_reviews:
+        return "domains"
+    return "source"

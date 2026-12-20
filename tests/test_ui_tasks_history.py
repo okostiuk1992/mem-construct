@@ -47,7 +47,7 @@ assert.match(text(page),/Include hidden/);
 
     def test_inbox_scopes_and_advances_review_links(self) -> None:
         self.run_frontend(r"""
-vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1,active:0},pending_aliases:0}));projectApi=async(path,options,digest)=>({reviews:[{status:"candidate",id:4,text:digest}],tasks:[{id:"task / 1",title:"Recent work"}],aliases:[]})',context);
+vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1,active:0},pending_aliases:0}));projectApi=async(path,options,digest)=>({reviews:[{status:"candidate",review:"candidate",id:4,text:digest}],tasks:[{id:"task / 1",title:"Recent work"}],aliases:[]})',context);
 vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
 const page=await context.dashboardView();
 assert.match(text(page), /Needs attention/);
@@ -89,7 +89,7 @@ state.workspace.display={hidden:{hidden:true}};
 globalThis.reads=[];
 projectApi=async(path,options,digest)=>{
   reads.push(digest);
-  return {reviews:[{id:1,status:"candidate",text:digest+" claim"}],tasks:[],aliases:[]};
+  return {reviews:[{id:1,status:"candidate",review:"candidate",text:digest+" claim"}],tasks:[],aliases:[]};
 };
 `,context);
 const page=await context.dashboardView();

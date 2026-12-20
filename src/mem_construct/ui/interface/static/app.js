@@ -988,13 +988,14 @@ function overviewPanels(projects, feeds, scoped, filter) {
       items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: inboxRoute(project.digest, path) });
     };
     for (const r of data.reviews) {
-      if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else { add(r.check_review ? "check" : "source", verificationPath(r), r.text, r.created); }
+      if (r.review === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
+      else if (r.review === "domains") { add("domains", "records?record=" + r.id, r.text, r.created); }
+      else { add(r.review, verificationPath(r), r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { check: "Check review", source: "Source review", review: "Memory review", aliases: "Alias" };
+  const names = { check: "Check review", domains: "Domain suggestion", source: "Source review", review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));

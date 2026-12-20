@@ -1676,6 +1676,27 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
                 self.api("POST", f"records/{memory}/domains/keep", {})
                 self.assertFalse(self.stored_record(memory)["scopes_catalog_changed"])
 
+    def test_a_domain_suggestion_reaches_the_overview(self) -> None:
+        memory = self.record("Ship in one box.", "s")
+        version = self.s.current_catalog_version()
+        path = self.root / ".memory/domains.json"
+
+        def queued() -> list[tuple[int, str]]:
+            reviews = self.api("GET", "dashboard").json()["reviews"]
+            return [(r["id"], r["review"]) for r in reviews]
+
+        self.s.save_record_domain_review(memory, version, None, "Judge down.")
+        self.assertEqual(queued(), [])
+        self.s.save_record_domain_review(
+            memory, version, [{"id": "r", "reason": "Refunds."}]
+        )
+        self.assertEqual(queued(), [(memory, "domains")])
+        # A review of an earlier catalog does not wait for the user.
+        data = json.loads(path.read_text())
+        data["domains"][0]["description"] = "Another purpose."
+        path.write_text(json.dumps(data))
+        self.assertEqual(queued(), [])
+
     def test_an_agreement_counts_after_an_alias_edit_during_the_check(self) -> None:
         memory = self.candidate()
         path = self.root / ".memory/domains.json"
@@ -1862,7 +1883,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         def queued() -> tuple[bool, list[bool]]:
             (summary,) = self.api("GET", "attention").json()["records"]
             reviews = self.api("GET", "dashboard").json()["reviews"]
-            return summary["check_review_open"], [r["check_review"] for r in reviews]
+            return summary["check_review_open"], [r["review"] == "check" for r in reviews]
 
         for verdict, command in (
             ("environment", None),

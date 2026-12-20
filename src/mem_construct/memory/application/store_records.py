@@ -2598,6 +2598,19 @@ class RecordStore(SourceLineStore):
             )
         ]
 
+    def open_domain_suggestions(self) -> list[int]:
+        """List the active records whose judge domains differ for the current catalog."""
+        versions = sorted(self.equivalent_catalog_versions())
+        return [
+            row[0]
+            for row in self.db.execute(
+                """SELECT m.id FROM memories m JOIN record_domain_reviews r ON r.memory=m.id
+                WHERE m.status='active' AND r.status='differs'
+                AND r.catalog_version IN (SELECT value FROM json_each(?)) ORDER BY m.id""",
+                (json.dumps(versions),),
+            )
+        ]
+
     def contradict_disproved_check(
         self, memory: int, expected_version: str, verdict_checked: float
     ) -> None:

@@ -845,8 +845,13 @@ assert.ok(!context.needsAttention({...record,check_review_open:false}));
 vm.runInContext('state.recordTab="attention"',context);
 assert.match(text(context.recordTable([record],()=>{})),/Review check verdict/);
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
-const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[{id:3,status:"active",text:"Claim.",created:null,check_review:true}]}]]);
+const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[{id:3,status:"active",text:"Claim.",created:null,review:"check"}]}]]);
 assert.match(text(context.overviewPanels([project],feeds,true,null)),/Check review/);
+// A domain suggestion opens the memory, where its suggestion waits.
+feeds.get("p").reviews[0].review="domains";
+const panel=context.overviewPanels([project],feeds,true,null);
+assert.match(text(panel),/Domain suggestion/);
+assert.ok(nodes(panel).some(n=>n.attrs.href==="#/p/records?record=3&from=inbox"));
 """)
 
     def test_a_catalog_change_starts_the_judge_on_the_picked_memories(self) -> None:
@@ -877,7 +882,7 @@ assert.equal(context.bodies.length,2);
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:
         self.run_frontend(r"""
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
-const review={id:1,status:"active",text:"Claim.",created:null};
+const review={id:1,status:"active",text:"Claim.",created:null,review:"source"};
 const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
   review,{...review,id:2}]}]]);
 const all=context.overviewPanels([project],feeds,true,null);

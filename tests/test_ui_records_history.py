@@ -874,11 +874,13 @@ await run();
 assert.equal(reloads,1);
 assert.equal(context.started.length,1);
 // A catalog that changed recently makes the page ask again once it is quiet.
-vm.runInContext('globalThis.timers=[];setTimeout=(fn,ms)=>timers.push([fn,ms]);reply={ids:[],cleared:0,wait:41.5}',context);
+vm.runInContext('globalThis.timers=[];globalThis.renders=[];setTimeout=(fn,ms)=>timers.push([fn,ms]);render=(...args)=>renders.push(args);reply={ids:[],cleared:0,wait:41.5}',context);
 await run();
 assert.equal(context.timers[0][1],42000);
+// The timer repaints the shown page of the project, whichever render it is now.
+vm.runInContext("state.renderCount+=1",context);
 context.timers[0][0]();
-assert.equal(reloads,2);
+assert.deepEqual(JSON.parse(JSON.stringify(context.renders)),[[null,true]]);
 // A filtered list could hide a picked memory, so the check waits.
 vm.runInContext('state.filters.q="refund"',context);
 await run();
@@ -889,7 +891,7 @@ projectApi=async(path,options,digest)=>{bodies.push(digest);state.digest="second
 await run();
 assert.equal(context.bodies.at(-1),"first");
 assert.equal(context.started.length,1);
-assert.equal(reloads,2);
+assert.equal(reloads,1);
 """)
 
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:
@@ -917,8 +919,7 @@ loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
-  dashboard:{reviews:[{id:5,review:"removed_domain"},{id:6,review:"check"},{id:7,review:"domains"}],
-    aliases:[],tasks:[],unshared_aliases:2},
+  dashboard:{reviews:[],aliases:[],tasks:[],unshared_aliases:2,domain_decisions:2},
 })[path];
 `,context);
 const page=await context.aliasesView();
@@ -932,6 +933,13 @@ const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",a
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];
 projectsView(new Map([["p",{aliases:[],tasks:[],reviews:[],unshared_aliases:2}]]))`,context);
 assert.match(text(nodes(overview).find(n=>n.attrs.id==="filter-aliases")),/2 aliases not shared/);
+// A feed that did not load makes the number unknown, not zero.
+const failed=vm.runInContext(`projectsView(new Map([["p",{error:"Store locked."}]]))`,context);
+assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some projects did not load/);
+// A summary that did not load keeps the alias controls.
+vm.runInContext(`const listing=projectApi;projectApi=async(path)=>{if(path==="dashboard"){throw new Error("Git failed.");}return listing(path);};`,context);
+const partial=await context.aliasesView();
+assert.match(text(partial),/could not be counted\. Git failed\.[^]*Not in the shared catalog \(2\)/);
 """)
 
     def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:

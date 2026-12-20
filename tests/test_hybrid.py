@@ -758,6 +758,52 @@ class CatalogCheckTests(Repositories):
             self.assertEqual(store.settle_catalog_change(), ([], 1, False))
         self.assertEqual(self.outdated(), {self.bill})
 
+    def test_an_affected_memory_that_changes_is_not_picked(self) -> None:
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        similarity = store._domain_similarity
+
+        def edit_meanwhile(keys: list[str]) -> object:
+            # The user confirms the domains of the shipment rule meanwhile.
+            with store.db:
+                store._stamp_record_scopes(self.ship)
+            return similarity(keys)
+
+        with patch.object(store, "_domain_similarity", edit_meanwhile):
+            self.assertEqual(store.settle_catalog_change(), ([], 1, False))
+
+    def test_a_stopped_judge_run_is_claimed_again_later(self) -> None:
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        self.assertEqual(store.check_catalog_change(True)["ids"], [self.ship])
+
+        def age_claim() -> None:
+            with store.db:
+                store.db.execute("UPDATE catalog_checks SET judged=judged-1000")
+
+        # A fresh claim belongs to a run that may still go on.
+        self.assertEqual(store.check_catalog_change(True)["ids"], [])
+        age_claim()
+        # The page closed before the judge read the memory.
+        self.assertEqual(store.check_catalog_change(True)["ids"], [self.ship])
+        self.assertEqual(store.check_catalog_change(False)["ids"], [])
+        # A judge answer finishes the memory.
+        store.save_record_domain_review(
+            self.ship, store.current_catalog_version(), None, "Judge down."
+        )
+        age_claim()
+        self.assertEqual(store.check_catalog_change(True)["ids"], [])
+
+    def test_a_domain_decision_counts_beside_a_check_review(self) -> None:
+        store = self.store
+        store.save_record_domain_review(
+            self.bill, store.current_catalog_version(), [{"id": "s", "reason": "Ship."}]
+        )
+        with patch.object(type(store), "open_check_reviews", return_value=[self.bill]):
+            self.assertEqual(store.count_domain_decisions(), 1)
+            kinds = {r["id"]: r["review"] for r in store.overview_reviews()}
+            self.assertEqual(kinds[self.bill], "check")
+
     def test_a_changed_domain_is_compared_with_every_memory(self) -> None:
         store = self.change_catalog({"id": "f", "name": "Freight"})
         vectors = store.db.execute("SELECT count(*) FROM vectors").fetchone()[0]

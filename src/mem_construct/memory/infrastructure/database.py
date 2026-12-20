@@ -190,9 +190,13 @@ CREATE TABLE IF NOT EXISTS check_failures(
     + """;
 -- The domains of each catalog version that a store opened with.
 CREATE TABLE IF NOT EXISTS catalog_nodes(catalog_version TEXT PRIMARY KEY, nodes TEXT NOT NULL);
--- The judged catalog versions whose change is settled. judged is 1 after the automatic judge run.
+-- The judged catalog versions whose change is settled. judged is 0 without a judge run,
+-- or the time of the latest claim of the automatic judge run.
 CREATE TABLE IF NOT EXISTS catalog_checks(
  judged_version TEXT PRIMARY KEY, judged INTEGER NOT NULL);
+-- The memories that the automatic judge run of a catalog version picked.
+CREATE TABLE IF NOT EXISTS catalog_check_claims(judged_version TEXT NOT NULL,
+ memory INTEGER NOT NULL, PRIMARY KEY(judged_version, memory));
 CREATE TRIGGER IF NOT EXISTS check_saved AFTER INSERT ON checks BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.memory,'check saved');
 END;

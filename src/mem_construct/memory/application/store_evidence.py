@@ -135,6 +135,16 @@ class EvidenceStore(SummaryStore):
             for row in rows
         ]
 
+    def count_domain_decisions(self) -> int:
+        """Count the active memories with a domain decision, whatever other review they have."""
+        return len(
+            {
+                *self.open_domain_reviews("differs"),
+                *self.open_domain_reviews("failed"),
+                *self.records_with_removed_domains(),
+            }
+        )
+
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories.
 

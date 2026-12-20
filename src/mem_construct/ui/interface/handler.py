@@ -471,6 +471,7 @@ class Handler(BaseHTTPRequestHandler):
                     "aliases": store.alias_proposals(),
                     # Accepted aliases that apply only here until a promotion shares them.
                     "unshared_aliases": len(store.local_aliases()),
+                    "domain_decisions": store.count_domain_decisions(),
                     "tasks": store.overview_tasks(),
                 }
             return self.send_json(HTTPStatus.OK, dashboard)

@@ -135,6 +135,8 @@ VERDICT_COLUMNS = ("name", "reason", "command", "checked")
 CATALOG_CHECK_LIMIT = 10
 # Edits of the catalog often come in a series. The automatic check waits for the last one.
 CATALOG_QUIET_SECONDS = 300
+# A judge run of 10 memories ends within this time. A claim this old belongs to a run that stopped.
+CATALOG_CLAIM_SECONDS = 900
 
 
 # The active memories with the catalog stamp, the domain review and the vector that a
@@ -929,7 +931,9 @@ class RecordStore(SourceLineStore):
         """Settle a catalog change once the catalog file stays unchanged.
 
         Each judged catalog version is settled once. With judge, the result also names the
-        nearest affected memories for one automatic judge run of that version.
+        nearest affected memories for one automatic judge run of that version. A run that
+        stops early, for example when the page closes, is claimed again after
+        CATALOG_CLAIM_SECONDS with the memories that the judge did not finish.
         A missing worker leaves the version open for a later call.
         """
         try:
@@ -943,25 +947,70 @@ class RecordStore(SourceLineStore):
         row = self.db.execute(
             "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
         ).fetchone()
-        if row and (row[0] or not judge):
+        if row and row[0]:
+            return CatalogCheck(
+                ids=self._reclaim_catalog_check(version) if judge else [],
+                cleared=0,
+                wait=0,
+            )
+        if row and not judge:
             return CatalogCheck(ids=[], cleared=0, wait=0)
         ranked, cleared, complete = self.settle_catalog_change()
         if not complete:
             return CatalogCheck(ids=[], cleared=cleared, wait=0)
         # Another request can settle the same version meanwhile. Only one claims its judge run.
+        ids = ranked[:CATALOG_CHECK_LIMIT] if judge else []
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute(
                 "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
             ).fetchone()
-            claimed = judge and not (row and row[0])
+            if row and row[0]:
+                ids = []
             self.db.execute(
                 """INSERT INTO catalog_checks VALUES(?,?) ON CONFLICT(judged_version)
                 DO UPDATE SET judged=max(judged,excluded.judged)""",
-                (version, judge),
+                (version, time.time() if judge else 0),
             )
-        ids = ranked[:CATALOG_CHECK_LIMIT] if claimed else []
+            self.db.executemany(
+                "INSERT OR IGNORE INTO catalog_check_claims VALUES(?,?)",
+                [(version, memory) for memory in ids],
+            )
         return CatalogCheck(ids=ids, cleared=cleared, wait=0)
+
+    def _reclaim_catalog_check(self, version: str) -> list[int]:
+        """Claim again the picked memories that the judge did not finish, once the claim is old.
+
+        A finished memory has a domain review of the current catalog, or its flag is gone.
+        """
+        equivalent = self.equivalent_catalog_versions()
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            (claimed_at,) = self.db.execute(
+                "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
+            ).fetchone()
+            if time.time() - claimed_at < CATALOG_CLAIM_SECONDS:
+                return []
+            claims = {
+                row[0]
+                for row in self.db.execute(
+                    "SELECT memory FROM catalog_check_claims WHERE judged_version=?",
+                    (version,),
+                )
+            }
+            ids = [
+                row["id"]
+                for row in self.db.execute(OUTDATED_CANDIDATES)
+                if row["id"] in claims
+                and row["catalog_version"] not in equivalent
+                and row["reviewed"] not in equivalent
+            ]
+            if ids:
+                self.db.execute(
+                    "UPDATE catalog_checks SET judged=? WHERE judged_version=?",
+                    (time.time(), version),
+                )
+        return ids
 
     def settle_catalog_change(self) -> tuple[list[int], int, bool]:
         """Clear the catalog flag of each memory that a catalog change cannot affect.
@@ -1007,17 +1056,19 @@ class RecordStore(SourceLineStore):
 
         # A memory can change or leave while the domains are embedded. Its decision then waits.
         decided = {row["id"]: _settled_state(row) for row in outdated}
-        clear = set(unaffected)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            current = [
+            unchanged = {
                 row["id"]
                 for row in self.db.execute(OUTDATED_CANDIDATES)
-                if row["id"] in clear and decided[row["id"]] == _settled_state(row)
-            ]
+                if row["id"] in decided and decided[row["id"]] == _settled_state(row)
+            }
+            current = [memory for memory in unaffected if memory in unchanged]
             for memory in current:
                 self._stamp_record_scopes(memory)
-        return ranked, len(current), complete and len(current) == len(unaffected)
+        affected = [memory for memory in ranked if memory in unchanged]
+        complete = complete and len(unchanged) == len(decided)
+        return affected, len(current), complete
 
     def _earlier_catalogs(self, versions: set[str]) -> dict[str, dict[str, Any]]:
         """Read the domains of earlier catalog versions from the store, then from Git."""

@@ -962,8 +962,11 @@ const overviewCards = [
 
 // A card names the projects with work. The alias card also names aliases that are not shared yet.
 function queueMeta(queue, projects, waiting, count, scope) {
-  const unshared = queue.id === "aliases" ? projects.reduce((n, p) => n + (p.unshared_aliases || 0), 0) : 0;
-  const note = unshared ? counted(unshared, "alias", "aliases") + " not shared" : "";
+  const aliases = queue.id === "aliases";
+  const unshared = aliases ? projects.reduce((n, p) => n + (p.unshared_aliases || 0), 0) : 0;
+  const unknown = aliases && projects.some(p => p.unshared_aliases === null);
+  const note = [unshared && counted(unshared, "alias", "aliases") + " not shared",
+    unknown && "some projects did not load"].filter(Boolean).join(" · ");
   if (scope) { return note ? "View list · " + note : "View list"; }
   if (count) { return "In " + counted(waiting.length, "project", "projects") + (note ? " · " + note : ""); }
   return note || "Nothing pending";
@@ -1141,7 +1144,8 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     // A feed that did not load leaves the count unknown, so the project is not "All clear".
     const reviews = feeds.get(p.digest)?.reviews;
     p.open_reviews = reviews ? reviews.filter(r => OPEN_REVIEW_KINDS.includes(r.review)).length : null;
-    p.unshared_aliases = feeds.get(p.digest)?.unshared_aliases || 0;
+    // A feed that did not load leaves the number unknown.
+    p.unshared_aliases = reviews ? feeds.get(p.digest).unshared_aliases : null;
   }
   if (!scope && !projects.length) { projectList.queue = null; }
   const panels = h("div", { class: "dashboard-content" });
@@ -3273,12 +3277,12 @@ async function aliasesView() {
     projectApi("aliases"),
     projectApi("aliases/local"),
     loadCatalog(),
-    projectApi("dashboard"),
+    // The summary is extra. The alias controls work without it.
+    projectApi("dashboard").catch(error => ({ error: error.message })),
   ]);
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Domains & aliases"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
-  const domainIssues = feed.reviews.filter(r => DOMAIN_REVIEW_KINDS.includes(r.review)).length;
-  section.append(domainWorkSummary(proposals.length, localAliases.length, domainIssues));
+  section.append(domainWorkSummary(proposals.length, localAliases.length, feed));
   section.append(helpSection(`Project domains (${catalog.domains.length})`,
     h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
       domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
@@ -3405,11 +3409,8 @@ async function aliasesView() {
   return section;
 }
 
-// The overview kinds of a domain decision on a memory.
-const DOMAIN_REVIEW_KINDS = ["domains", "domain_check_failed", "removed_domain"];
-
 // What waits for the user on this page, and the domain decisions on the Memories page.
-function domainWorkSummary(proposals, unshared, domainIssues) {
+function domainWorkSummary(proposals, unshared, feed) {
   // The alias lists are below on this page. The memory decisions are on the Memories page.
   const item = (n, label, kind, href = null) => h("li", {},
     h("span", { class: `count ${kind}${n ? "" : " zero"}` }, String(n)), " ",
@@ -3417,7 +3418,9 @@ function domainWorkSummary(proposals, unshared, domainIssues) {
   return h("ul", { class: "work-summary", "aria-label": "Work on domains and aliases" },
     item(proposals, "Alias proposals to accept or reject", "to-approve"),
     item(unshared, "Accepted aliases not in the shared catalog", "to-approve"),
-    item(domainIssues, "Memories with a domain decision", "to-resolve", "#/" + state.digest + "/records?attention=1"));
+    feed.error
+      ? h("li", { class: "muted", role: "alert" }, "Memories with a domain decision could not be counted. " + feed.error)
+      : item(feed.domain_decisions, "Memories with a domain decision", "to-resolve", "#/" + state.digest + "/records?attention=1"));
 }
 
 // Tasks.
@@ -3820,8 +3823,6 @@ async function autoCheckDomains(rows, reload) {
   const digest = state.digest;
   if (catalogCheckRunning === digest || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
   catalogCheckRunning = digest;
-  // The page and the project of the request. The user can leave both while it runs.
-  const page = state.renderCount;
   clearTimeout(catalogCheckTimer);
   try {
     const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} }, digest);
@@ -3829,8 +3830,8 @@ async function autoCheckDomains(rows, reload) {
     if (state.digest !== digest) { return; }
     const targets = rows.filter(row => ids.includes(row.id));
     if (wait > 0) {
-      // The catalog changed recently. The page asks again once it is quiet.
-      catalogCheckTimer = setTimeout(() => { if (state.renderCount === page) { reload(); } }, Math.ceil(wait) * 1000);
+      // The catalog changed recently. The shown page of the project asks again once it is quiet.
+      catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
     } else if (targets.length) {
       await startRevalidation(targets);
     } else if (cleared) {

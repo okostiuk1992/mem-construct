@@ -965,8 +965,12 @@ class RecordStore(SourceLineStore):
             row = self.db.execute(
                 "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
             ).fetchone()
-            if row and row[0]:
-                ids = []
+            # A memory that left the queue after the settle is not claimed.
+            ids = (
+                []
+                if row and row[0]
+                else self._still_outdated(ids, self.equivalent_catalog_versions())
+            )
             self.db.execute(
                 """INSERT INTO catalog_checks VALUES(?,?) ON CONFLICT(judged_version)
                 DO UPDATE SET judged=max(judged,excluded.judged)""",
@@ -998,19 +1002,23 @@ class RecordStore(SourceLineStore):
                     (version,),
                 )
             }
-            ids = [
-                row["id"]
-                for row in self.db.execute(OUTDATED_CANDIDATES)
-                if row["id"] in claims
-                and row["catalog_version"] not in equivalent
-                and row["reviewed"] not in equivalent
-            ]
+            ids = self._still_outdated(sorted(claims), equivalent)
             if ids:
                 self.db.execute(
                     "UPDATE catalog_checks SET judged=? WHERE judged_version=?",
                     (time.time(), version),
                 )
         return ids
+
+    def _still_outdated(self, ids: Iterable[int], equivalent: set[str]) -> list[int]:
+        """Keep the memories that still wait for a check of the current catalog, in order."""
+        waiting = {
+            row["id"]
+            for row in self.db.execute(OUTDATED_CANDIDATES)
+            if row["catalog_version"] not in equivalent
+            and row["reviewed"] not in equivalent
+        }
+        return [memory for memory in ids if memory in waiting]
 
     def settle_catalog_change(self) -> tuple[list[int], int, bool]:
         """Clear the catalog flag of each memory that a catalog change cannot affect.

@@ -214,7 +214,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let uncounted = available.filter { $0.open_reviews_error != nil }
         if !uncounted.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Open reviews could not be counted", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "Open reviews and aliases could not be counted", action: nil, keyEquivalent: "")
             for project in uncounted {
                 let entry = action(project.name ?? project.digest.prefix(12).description, #selector(openProject(_:)))
                 entry.toolTip = project.open_reviews_error

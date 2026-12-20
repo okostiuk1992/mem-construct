@@ -785,9 +785,7 @@ class Handler(BaseHTTPRequestHandler):
     def domain_judge(body: dict) -> JudgeAgent:
         judge = judge_agent_setting()
         if "agent" in body and body["agent"] != judge.name:
-            raise ValueError(
-                "The judge changed. Reload Domain Health and analyze again."
-            )
+            raise ValueError("The judge changed. Reload Domains and analyze again.")
         return judge
 
     def analyze_domain_skew(self, digest: str, body: dict) -> dict[str, object]:
@@ -1042,8 +1040,9 @@ class Handler(BaseHTTPRequestHandler):
                 promoted = dict(store.promote_aliases(selected))
             except ValueError as exc:
                 raise HTTPProblem(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-        # A promotion writes the catalog file and no store, so the cached counts are old.
-        self.server.project_work_counts.pop(digest, None)
+            # A promotion writes the catalog file and no store, so the cached counts are
+            # old. Clear them under the store lock, so an older count cannot return.
+            self.server.project_work_counts.pop(digest, None)
         return promoted
 
     def decide_aliases(self, digest: str, body: dict) -> list[dict]:

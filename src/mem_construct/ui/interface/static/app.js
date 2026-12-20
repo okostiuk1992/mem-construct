@@ -1024,7 +1024,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     if (data.unshared_aliases) {
-      add("unshared", "aliases", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
+      add("unshared", "aliases?tab=promote", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
     }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
@@ -5021,7 +5021,8 @@ async function domainsView() {
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
 
-  const views = [
+  // The counts are read for each paint, because a dismissed recommendation leaves the report.
+  const domainsTabs = () => [
     ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
@@ -5029,28 +5030,33 @@ async function domainsView() {
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
   ];
   function show(view) {
+    const views = domainsTabs();
     const aliasTab = ALIAS_TABS.includes(view);
     analysis.hidden = analysisNote.hidden = status.hidden = aliasTab;
     aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
       onclick: () => {
         domainViews.set(digest, label);
+        // A chosen tab replaces the tab of a link, so a repaint keeps it.
+        if (location.hash.includes("?")) { history.replaceState(null, "", "#/" + digest + "/aliases"); }
         show(label);
         tabs.querySelector('[aria-pressed="true"]')?.focus();
       } }, label, count !== undefined && tag(String(count), ALIAS_TABS.includes(label) && count ? "to-approve" : ""))));
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
   }
   status.replaceChildren(...reviewStatus());
-  show(firstDomainsTab(views, params, linked, domainViews.get(digest), report && !stale));
+  show(firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
   if (running) { content.inert = true; }
   return section;
 }
 
-// A link to a proposal opens the proposals. A link with tab=health opens the catalog tabs.
+// A link to a proposal opens the proposals, and tab=promote opens the aliases to promote.
+// A link with tab=health opens the catalog tabs.
 // Otherwise the page opens the tab the user chose last, then the first alias tab with work.
 function firstDomainsTab(views, params, linked, remembered, currentReport) {
   const catalogTab = currentReport ? "Recommendations" : "All domains";
   if (linked) { return "Proposals"; }
+  if (params.get("tab") === "promote") { return "To promote"; }
   if (params.get("tab") === "health") { return remembered && !ALIAS_TABS.includes(remembered) ? remembered : catalogTab; }
   return remembered || views.find(([label, count]) => ALIAS_TABS.includes(label) && count)?.[0] || catalogTab;
 }
@@ -5611,7 +5617,7 @@ async function openSearch() {
       choices.push(["Task", taskTitle(task, task.id),
         `#/${digest}/tasks?task=${encodeURIComponent(task.id)}`, [task.id, task.first_query].join(" ")]);
     }
-    for (const alias of aliases) { choices.push(["Alias", alias.alias, `#/${digest}/aliases`, alias.domain]); }
+    for (const alias of aliases) { choices.push(["Alias", alias.alias, `#/${digest}/${aliasPath(alias.id)}`, alias.domain]); }
     show();
   } catch (error) { status.textContent = error.message; }
 }

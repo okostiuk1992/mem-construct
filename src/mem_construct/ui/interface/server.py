@@ -120,6 +120,19 @@ class UIServer(ThreadingHTTPServer):
                     if review["review"] != "candidate"
                 ]
                 unshared = len(store.local_aliases())
+                # The version changes when a review changes, also when the count stays.
+                version = hashlib.sha256(
+                    json.dumps(
+                        [[r["id"], r["review"], r["created"]] for r in reviews]
+                    ).encode()
+                ).hexdigest()[:16]
+                # Keep the counts under the store lock. A promotion then cannot clear
+                # the cache before older counts fill it.
+                self.project_work_counts[digest] = (
+                    changed,
+                    now,
+                    (len(reviews), version, unshared),
+                )
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -132,15 +145,6 @@ class UIServer(ThreadingHTTPServer):
         ) as exc:
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
-        # The version changes when a review changes, also when the count stays.
-        version = hashlib.sha256(
-            json.dumps([[r["id"], r["review"], r["created"]] for r in reviews]).encode()
-        ).hexdigest()[:16]
-        self.project_work_counts[digest] = (
-            changed,
-            now,
-            (len(reviews), version, unshared),
-        )
         project["open_reviews"], project["open_reviews_version"] = len(reviews), version
         project["unshared_aliases"] = unshared
 

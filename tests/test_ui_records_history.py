@@ -962,6 +962,7 @@ assert.equal(first("",undefined,false),"Proposals");
 assert.equal(first("tab=health","Proposals",true),"Recommendations");
 assert.equal(first("tab=health","Alias overlaps",false),"Alias overlaps");
 assert.equal(first("alias=4","All domains",false),"Proposals");
+assert.equal(first("tab=promote","All domains",false),"To promote");
 // The alias card of the Overview names aliases that are not shared yet.
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];
@@ -971,6 +972,8 @@ assert.match(text(aliasCard),/Aliases\s*2[^]*2 aliases not shared/);
 // A filter by the alias card lists the aliases to promote.
 aliasCard.attrs.onclick();
 assert.match(text(overview),/Alias to promote[^]*2 accepted aliases not in the shared catalog/);
+// The row opens the aliases to promote.
+assert.ok(nodes(overview).some(n=>n.attrs.href==="#/p/aliases?tab=promote&from=inbox"));
 // A feed that did not load makes the number unknown, not zero.
 const failed=vm.runInContext(`projectsView(new Map([["p",{error:"Store locked."}]]))`,context);
 assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some projects did not load/);

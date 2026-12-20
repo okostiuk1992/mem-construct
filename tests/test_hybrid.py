@@ -772,6 +772,23 @@ class CatalogCheckTests(Repositories):
         with patch.object(store, "_domain_similarity", edit_meanwhile):
             self.assertEqual(store.settle_catalog_change(), ([], 1, False))
 
+    def test_a_memory_confirmed_after_the_settle_is_not_claimed(self) -> None:
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        settle = store.settle_catalog_change
+
+        def confirm_after_settle() -> tuple[list[int], int, bool]:
+            result = settle()
+            # The user confirms the domains of the shipment rule before the claim.
+            with store.db:
+                store._stamp_record_scopes(self.ship)
+            return result
+
+        with patch.object(store, "settle_catalog_change", confirm_after_settle):
+            self.assertEqual(store.check_catalog_change(True)["ids"], [])
+        rows = store.db.execute("SELECT count(*) FROM catalog_check_claims")
+        self.assertEqual(rows.fetchone()[0], 0)
+
     def test_a_stopped_judge_run_is_claimed_again_later(self) -> None:
         freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
         store = self.change_catalog(freight)

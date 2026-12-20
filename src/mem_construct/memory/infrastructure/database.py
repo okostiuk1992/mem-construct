@@ -227,11 +227,10 @@ VECTOR_SCHEMA = (
 class StoreSummary(TypedDict):
     by_status: dict[str, int]
     pending_aliases: int
-    failed_checks: int
 
 
 def store_summary(folder: Path) -> StoreSummary:
-    """Count records by status, failed checks, and pending alias proposals.
+    """Count records by status and pending alias proposals.
 
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
@@ -239,7 +238,6 @@ def store_summary(folder: Path) -> StoreSummary:
     summary = StoreSummary(
         by_status={s: 0 for s in STATUSES},
         pending_aliases=0,
-        failed_checks=0,
     )
 
     path = folder / STORE_FILE
@@ -257,13 +255,6 @@ def store_summary(folder: Path) -> StoreSummary:
                 "SELECT status,count(*) FROM memories GROUP BY status"
             ):
                 summary["by_status"][status] = n
-        if {"memories", "memory_activity"} <= tables:
-            summary["failed_checks"] = (
-                db.execute("""SELECT count(*) FROM memories m WHERE status='active'
-                AND (SELECT action FROM memory_activity WHERE memory=m.id
-                AND action IN ('check failed','check saved','check passed','verified')
-                ORDER BY seq DESC LIMIT 1)='check failed'""").fetchone()[0]
-            )
         if "alias_proposals" in tables:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"

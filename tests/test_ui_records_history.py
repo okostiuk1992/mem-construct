@@ -829,23 +829,23 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.writes[1])),
 assert.match(text(context.page),/Audit/);
 """)
 
-    def test_a_failed_check_keeps_its_place_beside_a_changed_source(self) -> None:
+    def test_the_overview_names_an_active_memory_a_source_review(self) -> None:
         self.run_frontend(r"""
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
 const review={id:1,status:"active",text:"Claim.",created:null};
 const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
   {...review,check_failed:true,source_removed:true},{...review,id:2,check_failed:false,source_removed:true}]}]]);
 const all=context.overviewPanels([project],feeds,true,null);
-assert.match(text(all),/Failed check/);
+// A failed check alone never reaches the overview, so the label names the source review.
+assert.doesNotMatch(text(all),/Failed check/);
 assert.match(text(all),/Source review/);
 const links=nodes(all).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
 assert.deepEqual(links,["#/p/records?record=1&tab=verification&from=inbox","#/p/records?record=2&tab=verification&from=inbox"]);
 context.location.hash=links[0];
 assert.equal(context.advanceInbox(links[0]),true);
 assert.equal(context.location.hash,links[1]);
-const failed=nodes(context.overviewPanels([project],feeds,true,{id:"failed"})).filter(n=>n.attrs?.class==="inbox-row");
-assert.equal(failed.length,1);
-assert.match(failed[0].attrs.href,/record=1&/);
+const sources=nodes(context.overviewPanels([project],feeds,true,{id:"source"})).filter(n=>n.attrs?.class==="inbox-row");
+assert.equal(sources.length,2);
 """)
 
     def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:
@@ -1080,7 +1080,8 @@ const title=value=>text(nodes(row(value)).find(n=>n.attrs.class==="record-claim"
 assert.equal(title("Save the file. Then close it."),"Save the file.");
 assert.equal(title("Applies when the cache expires. Refresh the cache."),"Refresh the cache.");
 assert.equal(title("Applies when the cache expires."),"Applies when the cache expires.");
-assert.match(text(row("Save the file.")),/1 recall\s+Review failed check/);
+// A failed check alone is no review for the user.
+assert.match(text(row("Save the file.")),/1 recall\s+Show details/);
 const reviewed=text(context.recordTable([{...sample,text:"Save the file.",check_reviewed:true}],()=>{}));
 assert.match(reviewed,/1 recall\s+Show details/);
 // A failed check opens the Verification tab. A reviewed one opens the Summary.

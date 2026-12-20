@@ -474,7 +474,7 @@ let attentionRefresh = 0;
 let attentionKey = "";
 let attentionCount = 0;
 async function refreshAttention(project, force = false) {
-  const key = JSON.stringify([project.digest, project.changed, project.records, project.failed_checks]);
+  const key = JSON.stringify([project.digest, project.changed, project.records]);
   if (state.attentionProject !== project.digest) {
     attentionCount = 0;
     attentionVersion = "";
@@ -720,7 +720,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.failed_checks, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -868,15 +868,11 @@ function projectHealth(p) {
   if (p.problem) {
     return h("span", { class: "project-health problem", title: p.problem }, "Store issue");
   }
-  if (p.failed_checks) {
-    return h("a", { class: "project-health problem", href: "#/" + p.digest + "/records?health=failed" },
-      counted(p.failed_checks, "failed check", "failed checks"));
-  }
   if (projectQueues.some(queue => queue.count(p))) {
     return h("span", { class: "project-health pending" }, "Needs review");
   }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No pending reviews, alias proposals or failed memory checks." }, "All clear")
+    title: "No pending reviews or alias proposals." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -952,8 +948,6 @@ const decidedRoutes = new Set();
 let overviewReturn = "#/overview";
 const overviewCards = [
   projectQueues[0],
-  { id: "failed", name: "Failed checks", path: "records?health=failed", kind: "failed",
-    count: p => p.failed_checks || 0, icon: "M12 3 2 21h20ZM12 10v4m0 3v1" },
   projectQueues[1],
   { id: "active", name: "Active memories", path: "records?health=active", kind: "verified",
     count: p => p.records.active, icon: "M3 12l6 6L21 5" }
@@ -996,12 +990,12 @@ function overviewPanels(projects, feeds, scoped, filter) {
     };
     for (const r of data.reviews) {
       if (r.status === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
-      else { add(r.check_failed ? "failed" : "source", verificationPath(r), r.text, r.created); }
+      else { add("source", verificationPath(r), r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
-  const names = { failed: "Failed check", source: "Source review", review: "Memory review", aliases: "Alias" };
+  const names = { source: "Source review", review: "Memory review", aliases: "Alias" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1018,7 +1012,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], ["failed", "source"].includes(item.kind) ? "forgotten" : "candidate"),
+        tag(names[item.kind], item.kind === "source" ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
         h("small", { class: "muted" }, item.day));
@@ -1161,7 +1155,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
   } }, projectList.hidden ? "Hide hidden projects" : "Include hidden");
   const recency = p => (state.workspace.recent || []).indexOf(p.digest);
   const opened = p => recency(p) === -1 ? Infinity : recency(p);
-  const total = p => (p.failed_checks || 0) + projectQueues.reduce((n, queue) => n + queue.count(p), 0);
+  const total = p => projectQueues.reduce((n, queue) => n + queue.count(p), 0);
   const order = {
     opened: (a, b) => opened(a) - opened(b) || b.changed - a.changed,
     recent: (a, b) => b.changed - a.changed,
@@ -1226,7 +1220,6 @@ const domainReasons = [
 ];
 const attentionReasons = [
   ["source", "Source reviews", openSourceReview],
-  ["failed", "Check failed", openCheckFailure],
   ["contradicted", "Contradicted", record => record.status === "contradicted"],
   ...domainReasons,
 ];
@@ -1236,7 +1229,7 @@ function openSourceReview(record) {
   return Boolean(record.proposal_ready || record.investigation_open || record.earlier_investigation);
 }
 
-// A later proof finishes the review of a failed check.
+// A failed check only warns agents. A later proof finishes its review.
 function openCheckFailure(record) {
   return Boolean(record.check_failed && !record.check_reviewed);
 }
@@ -1246,7 +1239,7 @@ function needsAttention(record) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(openCheckFailure(record) || openSourceReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
+  return Boolean(openSourceReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
     || codexFailed(record));
 }
 
@@ -2732,10 +2725,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
   for (const record of records) {
     const isOpen = state.openRecord?.id === record.id;
     const { lead, condition } = splitClaim(record.text);
-    // Outside Needs attention, a failed check also opens the Verification tab, where its actions are.
-    const failedCheck = !attention && record.status === "active" && openCheckFailure(record);
-    const verify = failedCheck || (attention && !domainReasons.some(([id]) => id === state.attentionReason)
-      && (openSourceReview(record) || openCheckFailure(record) || record.status === "contradicted"));
+    // A failed check also opens the Verification tab, where its output is.
+    const verify = attention ? !domainReasons.some(([id]) => id === state.attentionReason)
+      && (openSourceReview(record) || record.status === "contradicted")
+      : record.status === "active" && openCheckFailure(record);
     const toggle = () => {
       state.openRecord = isOpen ? null : { id: record.id, tab: verify ? 1 : 0 };
       paint();
@@ -2762,15 +2755,15 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
           detailButton("record", record.id, isOpen, toggle, attention
             ? !verify ? "Review domains" : record.investigation_open ? "Resume investigation" : record.proposal_ready ? "Review recommendation"
               : record.earlier_investigation ? "Investigate again"
-              : record.status === "contradicted" ? "Review contradiction" : "Review failed check"
-            : failedCheck ? "Review failed check" : "Show details"))),
+              : "Review contradiction"
+            : "Show details"))),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
       h("td", { "data-label": attention ? "Reason" : "Status" }, h("span", { class: "tags" },
         state.recordTab === "active" || (attention && record.status === "active") ? null : tag(recordStatusLabel(record.status), record.status),
         record.pinned ? tag("Pinned", "pinned") : null,
-        (attention ? openCheckFailure(record) : record.check_failed) ? tag(automatedCheckLabel(record), "forgotten") : null,
+        record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
         record.source_removed ? tag("Source changed", "candidate") : null,
         record.investigation_open ? tag("Investigation saved", "candidate") : null,
         record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,

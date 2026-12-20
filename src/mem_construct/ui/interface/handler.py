@@ -352,8 +352,6 @@ class Handler(BaseHTTPRequestHandler):
                             "earlier_investigation": bool(
                                 r.get("earlier_investigation")
                             ),
-                            "check_failed": r["check_failed"],
-                            "check_reviewed": r["check_reviewed"],
                             "missing_domains": r["missing_domains"],
                             "scopes_catalog_changed": r["scopes_catalog_changed"],
                             "domain_review": {

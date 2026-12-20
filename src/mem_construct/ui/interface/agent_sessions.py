@@ -306,11 +306,6 @@ class Companion:
                             project["records"]["candidate"],
                             "review",
                         ),
-                        (
-                            "Failed memory checks",
-                            project["failed_checks"],
-                            "records?health=failed",
-                        ),
                     )
                     if count
                 ],

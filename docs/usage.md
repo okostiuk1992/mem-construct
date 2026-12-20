@@ -110,7 +110,7 @@ memc ui
 
 The menu bar app opens **Overview** across visible projects by default.
 Inside a repository with a store, `memc ui` opens **Overview** for that repository.
-**Overview** shows pending reviews, failed checks, alias proposals and recent tasks.
+**Overview** shows pending reviews, alias proposals and recent tasks.
 Select a count to filter the projects and pending items. Select it again to clear the filter.
 Use the project selector to open the same overview for one repository.
 Within a project, each count opens the corresponding list.
@@ -546,6 +546,7 @@ A moved file or a reworded line causes a flag, even if the claim is still correc
 
 **Verification** shows the validity of the claim separately from its source lines and last check.
 A removed line or a failed check leaves the memory active. Agents receive a warning with the memory ID in `evidence_warnings`.
+A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
 They must verify the claim against current evidence before using it. A retry evaluates the warnings again.
 A restored line clears its source warning. A successful check clears the check warning.
 Open **Verification** on an active memory or open the review card of a candidate.
@@ -553,7 +554,7 @@ The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.
 It excludes private paths from this search. A suggested replacement can change the meaning of the claim.
 
-The **Memories** badge counts each active memory with a source decision, failed check, or domain issue once.
+The **Memories** badge counts each active memory with a source decision or a domain issue once.
 A failed domain check also counts.
 It also counts contradicted memories. Open **Needs attention** to filter by reason. The view lists the reasons with memories and the selected reason.
 A memory can have several reasons. **To review** lists candidates separately.
@@ -575,7 +576,7 @@ It cannot read uncommitted files, private paths such as dotfiles, or files outsi
 It cannot change files or run tests. You approve its recommendation in the dialog.
 A revision also replaces the claim and the example.
 To save your own proof instead, expand **I checked this myself** and select **Save my proof**. The claim and example stay unchanged, and agents still receive a warning. Use **Verify against code** if the claim is wrong.
-A new proof also closes a saved recommendation or investigation. A failed check leaves **Needs attention** after **Verify again**.
+A new proof also closes a saved recommendation or investigation. After **Verify again**, the Health center no longer lists a failed check.
 For a candidate, select **Review source change**. The assessment stays in the dialog.
 
 If the result is **Investigate further**, MemConstruct saves the findings locally. The source warning stays open.

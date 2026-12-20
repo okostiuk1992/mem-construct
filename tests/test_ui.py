@@ -19,7 +19,6 @@ from test_judge import FAKE_CODEX
 from mem_construct.agents.application.review_sources import propose_source_review
 from test_store import ProjectFixture
 from mem_construct.memory.domain.records import RecordChangedError
-from mem_construct.memory.infrastructure.database import store_summary
 from mem_construct.memory.interface.review import reminder
 
 from mem_construct.agents.application.suggest_task_domains import (
@@ -1935,7 +1934,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.api("GET", "overview").json()["capture"]["submitted"], 1)
         self.assertEqual(self.api("GET", "overview").json()["capture"]["skipped"], 0)
 
-    def test_a_failed_recheck_shows_until_a_check_passes(self):
+    def test_a_failed_recheck_warns_without_a_project_badge(self):
         memory = self.record("Ship in one box.", "s")
         self.s.save_check(memory, PASS)
         version = self.s.inspect(memory)["record_version"]
@@ -1944,14 +1943,10 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
         events = self.api("GET", "overview").json()["activity"]
         self.assertEqual(events[0]["action"], "check failed")
-        self.assertEqual(
-            self.request("GET", "api/projects").json()[0]["failed_checks"], 1
-        )
+        # A failed check alone waits for no decision of the user.
+        self.assertNotIn("failed_checks", self.request("GET", "api/projects").json()[0])
         self.s.save_check(memory, PASS)
         self.assertFalse(self.api("GET", "records").json()[0]["check_failed"])
-        self.assertEqual(
-            self.request("GET", "api/projects").json()[0]["failed_checks"], 0
-        )
 
     def test_active_record_revision_creates_a_candidate_before_replacement(self):
         source = self.record("Original active claim.", "r")
@@ -2140,14 +2135,11 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.s.update_task_summary("new", self.refund_summary(), None)
         self.s.dismiss_task("old", True)
         data = self.api("GET", "dashboard").json()
-        self.assertEqual({r["id"] for r in data["reviews"]}, {active, pending})
+        # A failed check alone stays out of the overview.
+        self.assertEqual([r["id"] for r in data["reviews"]], [pending])
         self.assertNotIn("proof", data["reviews"][0])
         self.assertEqual(data["aliases"][0]["alias"], "parcel post")
         self.assertEqual([t["title"] for t in data["tasks"]], ["Fix the refund export"])
-        self.s.record_recheck(active, PASS, version, exit_code=0)
-        self.assertEqual(
-            [r["id"] for r in self.api("GET", "dashboard").json()["reviews"]], [pending]
-        )
 
     def test_alias_proposals_accept_and_reject_many(self):
         self.s.propose_aliases("old", "s", ["parcel post", "freight"])
@@ -3528,8 +3520,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.s.save_check(memory, PASS)
         version = self.s.inspect(memory)["record_version"]
         self.s.record_recheck(memory, PASS, version, exit_code=1)
-        (review,) = self.api("GET", "dashboard").json()["reviews"]
-        self.assertEqual((review["id"], review["check_failed"]), (memory, True))
+        self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])
         for previous in (None, "none"):
             body = {"lines": [], "previous": previous}
             self.assertEqual(self.api("POST", path, body).status, 400)
@@ -4021,27 +4012,26 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
     def test_a_proof_after_a_failed_check_closes_that_failure(self) -> None:
         memory = self.record("Refunds round down.", "r")
 
-        def state() -> tuple[bool, bool, int]:
+        def state() -> tuple[bool, bool]:
             record = self.stored_record(memory)
-            count = store_summary(self.s.folder)["failed_checks"]
-            return bool(record["check_failed"]), record["check_reviewed"], count
+            return bool(record["check_failed"]), record["check_reviewed"]
 
         with self.s.db:
             self.s.db.execute(
                 "INSERT INTO memory_activity(memory,action) VALUES(?,'check failed')",
                 (memory,),
             )
-        self.assertEqual(state(), (True, False, 1))
+        self.assertEqual(state(), (True, False))
         body = {"proof": "The test was wrong.", "expect": "active"}
         body["example"] = "1.5 gives 1."
         self.assertEqual(self.api("POST", f"records/{memory}/verify", body).status, 200)
-        self.assertEqual(state(), (True, True, 0))
+        self.assertEqual(state(), (True, True))
         with self.s.db:
             self.s.db.execute(
                 "INSERT INTO memory_activity(memory,action) VALUES(?,'check failed')",
                 (memory,),
             )
-        self.assertEqual(state(), (True, False, 1))
+        self.assertEqual(state(), (True, False))
 
     def test_a_review_corrects_a_wrong_example_of_an_unchanged_claim(self) -> None:
         ids, request, new = self.changed_group(1)

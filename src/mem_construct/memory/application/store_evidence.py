@@ -80,7 +80,6 @@ class OverviewReview(TypedDict):
     status: str
     text: str
     created: str | None
-    check_failed: bool
 
 
 FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
@@ -125,15 +124,14 @@ class EvidenceStore(SummaryStore):
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories."""
         rows = self.db.execute(
-            """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created,
-            coalesce(a.action='check failed',0) AS check_failed
+            """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR
                  (m.status='active' AND action IN ('check failed','check saved','check passed','verified')))
                 ORDER BY seq DESC LIMIT 1)
             WHERE m.status='candidate' OR (m.status='active' AND
-                (a.action='check failed' OR m.id IN (SELECT value FROM json_each(?))))
+                m.id IN (SELECT value FROM json_each(?)))
             ORDER BY a.created,m.id""",
             (PRODUCED_MEMORY_PREVIEW + 1, json.dumps(self.open_source_reviews())),
         )
@@ -143,7 +141,6 @@ class EvidenceStore(SummaryStore):
                 status=row["status"],
                 text=record_preview(row["text"]),
                 created=row["created"],
-                check_failed=bool(row["check_failed"]),
             )
             for row in rows
         ]

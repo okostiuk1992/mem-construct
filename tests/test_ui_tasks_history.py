@@ -84,7 +84,7 @@ assert.equal(count("Tasks with automatic candidates"),1);
         self.run_frontend(r"""
 vm.runInContext(`
 state.projects=["a","b","hidden","offline"].map(digest=>({digest,name:digest,available:digest!=="offline",
-  root:"/"+digest,records:{active:1,candidate:1},failed_checks:digest==="b"?1:0,pending_aliases:0}));
+  root:"/"+digest,records:{active:1,candidate:1},pending_aliases:0}));
 state.workspace.display={hidden:{hidden:true}};
 globalThis.reads=[];
 projectApi=async(path,options,digest)=>{
@@ -95,13 +95,14 @@ projectApi=async(path,options,digest)=>{
 const page=await context.dashboardView();
 assert.equal(context.reads.join(","),"a,b");
 assert.match(text(page), /a claim/);
-nodes(page).find(n=>n.attrs.id==="filter-failed").attrs.onclick();
+assert.ok(!nodes(page).some(n=>n.attrs.id==="filter-failed"));
+nodes(page).find(n=>n.attrs.id==="filter-aliases").attrs.onclick();
 assert.doesNotMatch(text(page), /a claim/);
 vm.runInContext('state.view="overview";state.digest="b";projectDetails=async()=>h("section");reads=[];',context);
 const scoped=await context.dashboardView();
 assert.equal(context.reads.join(","),"b");
 assert.match(text(scoped), /b claim/);
-assert.ok(nodes(scoped).some(n=>n.attrs.href==="#/b/records?health=failed"));
+assert.ok(!nodes(scoped).some(n=>n.attrs.href==="#/b/records?health=failed"));
 const link=nodes(scoped).find(n=>n.attrs["data-queue-link"]);
 context.location.hash=link.attrs.href;
 assert.equal(context.advanceInbox(link.attrs.href),true);
@@ -173,7 +174,7 @@ const page=vm.runInContext(`
 const first={name:"Zulu",digest:"one",root:"/Users/sam/work/Zulu",changed:23,available:true,
  records:{candidate:2,active:7},pending_aliases:0};
 state.projects=[first,{...first,name:"Alpha",digest:"two",root:"/srv/alpha",changed:8,
- records:{candidate:0,active:2},pending_aliases:3,failed_checks:1,linked_sessions:true},
+ records:{candidate:0,active:2},pending_aliases:3,linked_sessions:true},
  {...first,available:false,digest:"off",name:null,problem:"Missing folder",linked_sessions:true}];
 projectsView()`,context);
 const byId=id=>nodes(page).find(n=>n.attrs.id===id);
@@ -188,7 +189,7 @@ find.attrs.oninput();
 assert.doesNotMatch(text(page),/No projects match/);
 byId("clear-projects").attrs.onclick();
 assert.ok(links().includes("api/projects/two/sessions/open"));
-assert.ok(links().includes("#/two/records?health=failed"));
+assert.ok(!links().includes("#/two/records?health=failed"));
 assert.ok(links().includes("#/one/activity"));
 assert.ok(!links().some(href=>href.includes("off/")));
 assert.match(text(byId("filter-review")),/2.*1 project/);

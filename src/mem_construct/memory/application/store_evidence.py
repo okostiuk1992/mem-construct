@@ -17,6 +17,7 @@ from mem_construct.memory.domain.tasks import (
 from mem_construct.memory.infrastructure.database import DISMISSED_TASKS
 from mem_construct.memory.application.store_tasks import query_preview, query_title
 from mem_construct.memory.application.store_records import (
+    CHECK_RUN_ACTIONS,
     PRODUCED_MEMORY_PREVIEW,
     _record_snapshot,
     record_preview,
@@ -126,19 +127,26 @@ class EvidenceStore(SummaryStore):
         ]
 
     def overview_reviews(self) -> list[OverviewReview]:
-        """List open reviews without loading proofs, notes or review histories."""
+        """List open reviews without loading proofs, notes or review histories.
+
+        A check or domain review is dated by its judge verdict, so a new review of an old memory is new.
+        """
         check_reviews = set(self.open_check_reviews())
         domain_reviews = set(self.open_domain_suggestions())
         rows = self.db.execute(
-            """SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created
+            f"""SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created,
+            datetime(v.checked,'unixepoch') AS check_opened,
+            datetime(r.checked,'unixepoch') AS domains_opened
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR
                  (m.status='active' AND action='verified'))
                 ORDER BY seq DESC LIMIT 1)
+            LEFT JOIN check_verdicts v ON v.seq=(SELECT max(seq) FROM memory_activity
+                WHERE memory=m.id AND action IN ({CHECK_RUN_ACTIONS}))
+            LEFT JOIN record_domain_reviews r ON r.memory=m.id
             WHERE m.status='candidate' OR (m.status='active' AND
-                m.id IN (SELECT value FROM json_each(?)))
-            ORDER BY a.created,m.id""",
+                m.id IN (SELECT value FROM json_each(?)))""",
             (
                 PRODUCED_MEMORY_PREVIEW + 1,
                 json.dumps(
@@ -146,17 +154,21 @@ class EvidenceStore(SummaryStore):
                 ),
             ),
         )
-        return [
-            OverviewReview(
-                id=row["id"],
-                text=record_preview(row["text"]),
-                created=row["created"],
-                review=_review_kind(
-                    row["status"], row["id"], check_reviews, domain_reviews
-                ),
+        reviews = []
+        for row in rows:
+            review = _review_kind(
+                row["status"], row["id"], check_reviews, domain_reviews
             )
-            for row in rows
-        ]
+            opened = {"check": row["check_opened"], "domains": row["domains_opened"]}
+            reviews.append(
+                OverviewReview(
+                    id=row["id"],
+                    text=record_preview(row["text"]),
+                    created=opened.get(review) or row["created"],
+                    review=review,
+                )
+            )
+        return sorted(reviews, key=lambda r: (r["created"] or "", r["id"]))
 
     def review_commits(self, task: str) -> list[str]:
         """List recent commit subjects between the task start and its recorded review."""

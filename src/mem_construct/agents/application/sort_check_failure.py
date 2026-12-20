@@ -12,6 +12,7 @@ from mem_construct.agents.application.task_prompt import (
 from mem_construct.agents.infrastructure.check_verdict import judge_check_failure
 from mem_construct.agents.infrastructure.judge import RepositoryAccess
 from mem_construct.memory.domain.records import CheckFailure, CheckVerdict
+from mem_construct.memory.domain.sharing import SECRET
 from mem_construct.workspace.infrastructure.project import non_portable_check_argument
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
@@ -47,7 +48,8 @@ def sort_check_failure(
         if isinstance(record.get(key), str)
     }
     evidence.update(
-        command=shlex.join(failure["command"]),
+        # The saved command goes to the judge, so a secret in it stays here.
+        command=SECRET.sub("[redacted]", shlex.join(failure["command"])),
         exit_code=str(failure["exit_code"]),
         output=failure["output"],
     )

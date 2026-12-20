@@ -2,7 +2,9 @@
 
 import os
 import re
+import select
 import subprocess
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -14,6 +16,9 @@ OUTPUT_LINE_CHARS = 200
 # Bytes kept while the command runs. The margin keeps whole lines after the cut.
 OUTPUT_BUFFER_BYTES = 16 * OUTPUT_TAIL_CHARS
 READ_BYTES = 65536
+POLL_SECONDS = 0.1
+# The time that output of a background process can still arrive after the check exits.
+DRAIN_SECONDS = 1.0
 # Terminal color and cursor codes. The UI would show them as text.
 TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -23,34 +28,55 @@ def run_saved_check(
 ) -> tuple[int, str]:
     """Run a saved check and pass its output to echo. Return its exit code and the end of its output."""
     kept = bytearray()
+    trimmed = False
     # Unbuffered Python output keeps stdout and stderr in the order of the writes.
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
     with subprocess.Popen(
         command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
     ) as process:
         assert process.stdout is not None
+        fd = process.stdout.fileno()
+        exited_at = None
         try:
-            while chunk := os.read(process.stdout.fileno(), READ_BYTES):
+            # A background process of the check can keep the pipe open after the check exits.
+            while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
+                if exited_at is None and process.poll() is not None:
+                    exited_at = time.monotonic()
+                if not select.select([fd], [], [], POLL_SECONDS)[0]:
+                    continue
+                chunk = os.read(fd, READ_BYTES)
+                if not chunk:
+                    break
                 echo(chunk)
                 kept += chunk
-                del kept[:-OUTPUT_BUFFER_BYTES]
+                if len(kept) > OUTPUT_BUFFER_BYTES:
+                    del kept[:-OUTPUT_BUFFER_BYTES]
+                    trimmed = True
+            process.wait()
         except BaseException:
             process.kill()
             raise
-    return process.returncode, output_tail(kept.decode(errors="replace"))
+    return process.returncode, output_tail(
+        kept.decode(errors="replace"), partial_start=trimmed
+    )
 
 
-def output_tail(text: str) -> str:
-    """Keep the last lines as a terminal shows them, without color codes."""
+def output_tail(text: str, *, partial_start: bool = False) -> str:
+    """Keep the last whole lines as a terminal shows them, without color codes.
+
+    A cut line could keep a secret value without its name, so the tail starts at a whole line.
+    """
+    lines = TERMINAL_CODES.sub("", text).rstrip("\n").split("\n")
+    if partial_start:
+        lines = lines[1:]
     # A carriage return rewrites the line, as a progress bar does.
-    lines = [
-        line.rstrip("\r").rsplit("\r", 1)[-1]
-        for line in TERMINAL_CODES.sub("", text).rstrip("\n").split("\n")
-    ]
+    lines = [line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines]
     kept = [
         line
         if len(line) <= OUTPUT_LINE_CHARS
         else f"{line[:OUTPUT_LINE_CHARS]}… [{len(line) - OUTPUT_LINE_CHARS} characters cut]"
         for line in lines[-OUTPUT_TAIL_LINES:]
     ]
-    return "\n".join(kept)[-OUTPUT_TAIL_CHARS:]
+    while len(kept) > 1 and len("\n".join(kept)) > OUTPUT_TAIL_CHARS:
+        kept.pop(0)
+    return "\n".join(kept)

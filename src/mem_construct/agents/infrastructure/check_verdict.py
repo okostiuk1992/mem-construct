@@ -34,13 +34,9 @@ def judge_check_failure(
         reply = json.loads(run_agent(judge, prompt, SCHEMA, repository))
     except json.JSONDecodeError:
         raise RuntimeError("The judge did not return a valid check verdict.") from None
-    if not isinstance(reply, dict):
+    if not isinstance(reply, dict) or reply.keys() != set(SCHEMA["required"]):
         raise RuntimeError("The judge did not return a check verdict.")
-    verdict, reason, command = (
-        reply.get("verdict"),
-        reply.get("reason"),
-        reply.get("command"),
-    )
+    verdict, reason, command = reply["verdict"], reply["reason"], reply["command"]
     if verdict not in CHECK_VERDICTS:
         raise RuntimeError("The judge returned an unknown check verdict.")
     if (

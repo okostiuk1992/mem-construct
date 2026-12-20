@@ -47,6 +47,7 @@ from mem_construct.memory.domain.records import (
     RecordChangedError,
     VERIFIABLE_STATUSES,
     CHECK_COMMAND_VERDICTS,
+    CHECK_VERDICT_FAILED,
     OutdatedMemory,
     rank_affected_memories,
     CheckFailure,
@@ -143,8 +144,8 @@ class CatalogCheck(TypedDict):
     ids: list[int]
     # The memories whose catalog flag the change no longer needs.
     cleared: int
-    # The catalog changed recently, so the check waits.
-    waiting: bool
+    # The seconds until the catalog counts as quiet, or 0 when the check did not wait.
+    wait: float
 
 
 def _decode_proposed_check(record: dict) -> None:
@@ -920,24 +921,33 @@ class RecordStore(SourceLineStore):
         try:
             changed_at = self.catalog_path().stat().st_mtime
         except FileNotFoundError:
-            return CatalogCheck(ids=[], cleared=0, waiting=True)
-        if time.time() - changed_at < CATALOG_QUIET_SECONDS:
-            return CatalogCheck(ids=[], cleared=0, waiting=True)
+            return CatalogCheck(ids=[], cleared=0, wait=0)
+        wait = changed_at + CATALOG_QUIET_SECONDS - time.time()
+        if wait > 0:
+            return CatalogCheck(ids=[], cleared=0, wait=wait)
         version = judged_catalog_version(self.nodes)
         row = self.db.execute(
             "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
         ).fetchone()
         if row and (row[0] or not judge):
-            return CatalogCheck(ids=[], cleared=0, waiting=False)
+            return CatalogCheck(ids=[], cleared=0, wait=0)
         ranked, cleared, complete = self.settle_catalog_change()
         if not complete:
-            return CatalogCheck(ids=[], cleared=cleared, waiting=False)
+            return CatalogCheck(ids=[], cleared=cleared, wait=0)
+        # Another request can settle the same version meanwhile. Only one claims its judge run.
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
+            ).fetchone()
+            claimed = judge and not (row and row[0])
             self.db.execute(
-                "INSERT OR REPLACE INTO catalog_checks VALUES(?,?)", (version, judge)
+                """INSERT INTO catalog_checks VALUES(?,?) ON CONFLICT(judged_version)
+                DO UPDATE SET judged=max(judged,excluded.judged)""",
+                (version, judge),
             )
-        ids = ranked[:CATALOG_CHECK_LIMIT] if judge else []
-        return CatalogCheck(ids=ids, cleared=cleared, waiting=False)
+        ids = ranked[:CATALOG_CHECK_LIMIT] if claimed else []
+        return CatalogCheck(ids=ids, cleared=cleared, wait=0)
 
     def settle_catalog_change(self) -> tuple[list[int], int, bool]:
         """Clear the catalog flag of each memory that a catalog change cannot affect.
@@ -947,15 +957,18 @@ class RecordStore(SourceLineStore):
         and whether every memory was decided.
         """
         equivalent = self.equivalent_catalog_versions()
+        # A review of the current catalog waits for the user. A review of an earlier one is stale.
         outdated = [
             row
             for row in self.db.execute(
-                """SELECT m.id,m.scopes,s.catalog_version FROM memories m
+                """SELECT m.id,m.scopes,s.catalog_version,r.catalog_version AS reviewed
+                FROM memories m
                 LEFT JOIN record_scope_catalogs s ON s.memory=m.id
                 LEFT JOIN record_domain_reviews r ON r.memory=m.id
-                WHERE m.status='active' AND r.memory IS NULL"""
+                WHERE m.status='active'"""
             )
             if row["catalog_version"] not in equivalent
+            and row["reviewed"] not in equivalent
         ]
         if not outdated:
             return [], 0, True
@@ -2563,14 +2576,33 @@ class RecordStore(SourceLineStore):
             output=row["output"],
         )
 
-    def save_check_verdict(self, memory: int, seq: int, verdict: CheckVerdict) -> None:
-        """Keep the judge's reading of the latest failed check run of a memory."""
+    def save_check_verdict(
+        self,
+        memory: int,
+        seq: int,
+        verdict: CheckVerdict,
+        previous_checked: float | None = None,
+    ) -> None:
+        """Keep the judge's reading of the latest failed check run of a memory.
+
+        previous_checked names the verdict that was stored when the judge started.
+        """
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             if self.db.execute(LATEST_CHECK_RUN, (memory,)).fetchone()[0] != seq:
                 raise ValueError(
                     "A newer run of the check replaced this failure. Ask again."
                 )
+            # A judge run that failed keeps a verdict that another request saved meanwhile.
+            stored = self.db.execute(
+                "SELECT checked FROM check_verdicts WHERE seq=?", (seq,)
+            ).fetchone()
+            if (
+                verdict["verdict"] == CHECK_VERDICT_FAILED
+                and stored
+                and stored[0] != previous_checked
+            ):
+                return
             self.db.execute(
                 """INSERT OR REPLACE INTO check_verdicts(seq,verdict,reason,command,checked)
                 VALUES(?,?,?,?,?)""",

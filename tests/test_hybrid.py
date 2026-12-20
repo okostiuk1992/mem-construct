@@ -709,30 +709,45 @@ class CatalogCheckTests(Repositories):
         self.assertEqual(store.settle_catalog_change(), ([], 0, False))
         self.assertEqual(
             store.check_catalog_change(True),
-            {"ids": [], "cleared": 0, "waiting": False},
+            {"ids": [], "cleared": 0, "wait": 0},
         )
         self.assertEqual(self.outdated(), {self.ship, self.bill})
         self.worker.available = True
         # The new domain is near the shipment rule only.
         self.assertEqual(
             store.check_catalog_change(True),
-            {"ids": [self.ship], "cleared": 1, "waiting": False},
+            {"ids": [self.ship], "cleared": 1, "wait": 0},
         )
         self.assertEqual(self.outdated(), {self.ship})
         # The judge gets the nearest memories once for each catalog version.
         self.assertEqual(
             store.check_catalog_change(True),
-            {"ids": [], "cleared": 0, "waiting": False},
+            {"ids": [], "cleared": 0, "wait": 0},
         )
 
     def test_without_the_judge_a_change_only_clears_flags(self) -> None:
         store = self.change_catalog({"id": "f", "name": "Freight"})
         self.assertEqual(
             store.check_catalog_change(False),
-            {"ids": [], "cleared": 2, "waiting": False},
+            {"ids": [], "cleared": 2, "wait": 0},
         )
+        # A later judge run still claims the version once.
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        self.assertEqual(store.check_catalog_change(True)["ids"], [self.ship])
+        # A request without the judge does not reopen the version.
+        store.check_catalog_change(False)
+        self.assertEqual(store.check_catalog_change(True)["ids"], [])
         (self.root / ".memory/domains.json").touch()
-        self.assertTrue(store.check_catalog_change(True)["waiting"])
+        self.assertGreater(store.check_catalog_change(True)["wait"], 0)
+
+    def test_a_review_of_an_earlier_catalog_does_not_block_the_check(self) -> None:
+        version = self.store.current_catalog_version()
+        self.store.save_record_domain_review(
+            self.bill, version, [{"id": "s", "reason": "Shipping."}]
+        )
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        self.assertEqual(store.settle_catalog_change(), ([], 2, True))
 
     def test_an_unknown_earlier_catalog_affects_a_memory(self) -> None:
         with self.store.db:

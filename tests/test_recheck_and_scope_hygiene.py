@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -181,6 +182,11 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertLessEqual(
             len(output_tail(("y" * 300 + "\n") * 30)), OUTPUT_TAIL_CHARS
         )
+        # The tail starts at a whole line, so a cut never keeps a secret without its name.
+        lines = [f"line {n} token=secret{n}" + "z" * 150 for n in range(20)]
+        tail = output_tail("\n".join(lines)).split("\n")
+        self.assertEqual(tail, lines[-len(tail) :])
+        self.assertEqual(output_tail("ret123\nnext", partial_start=True), "next")
         commit_file(self.root, "app.py", "x = 1\n", "init")
         chunks: list[bytes] = []
         code, tail = run_saved_check(
@@ -195,6 +201,20 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertEqual(
             (code, tail, b"".join(chunks)), (3, "bad \ufffd", b"bad \xff")
         )
+
+    def test_a_background_process_does_not_hold_the_check(self) -> None:
+        # The child keeps the inherited output pipe open long after the check exits.
+        script = (
+            "import subprocess, sys; "
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+            "print('started'); sys.exit(1)"
+        )
+        started = time.monotonic()
+        code, tail = run_saved_check(
+            [sys.executable, "-c", script], self.root, lambda _: None
+        )
+        self.assertEqual((code, tail), (1, "started"))
+        self.assertLess(time.monotonic() - started, 10)
 
     def test_an_older_verdict_table_accepts_the_unrelated_verdict(self) -> None:
         commit_file(self.root, "app.py", "x = 1\n", "init")

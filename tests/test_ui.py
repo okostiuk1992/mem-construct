@@ -1691,6 +1691,13 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             memory, version, [{"id": "r", "reason": "Refunds."}]
         )
         self.assertEqual(queued(), [(memory, "domains")])
+        # The review is dated by the judge check, not by the older verification.
+        (row,) = self.api("GET", "dashboard").json()["reviews"]
+        checked = self.stored_record(memory)["domain_review"]["checked"]
+        self.assertEqual(
+            row["created"],
+            time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(int(checked))),
+        )
         # A check review comes first, and the memory appears once.
         with patch.object(Store, "open_check_reviews", return_value=[memory]):
             self.assertEqual(queued(), [(memory, "check")])
@@ -1787,14 +1794,13 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
     def test_the_automatic_domain_check_waits_for_a_quiet_catalog(self) -> None:
         catalog = self.root / ".memory/domains.json"
         catalog.write_text(catalog.read_text())
-        self.assertEqual(
-            self.api("POST", "catalog/auto-check", {}).json(),
-            {"ids": [], "cleared": 0, "waiting": True},
-        )
+        # The reply names the seconds until the catalog counts as quiet.
+        wait = self.api("POST", "catalog/auto-check", {}).json()["wait"]
+        self.assertTrue(290 < wait <= 300, wait)
         os.utime(catalog, (time.time() - 600, time.time() - 600))
         self.assertEqual(
             self.api("POST", "catalog/auto-check", {}).json(),
-            {"ids": [], "cleared": 0, "waiting": False},
+            {"ids": [], "cleared": 0, "wait": 0},
         )
         saved = self.api("POST", "preferences", {"autoDomainCheck": "off"})
         self.assertEqual(saved.json()["autoDomainCheck"], "off")
@@ -1840,6 +1846,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             {"verdict": "disproved", "reason": "No.", "command": moved},
             {"verdict": "unknown", "reason": "No.", "command": None},
             {"verdict": "broken", "reason": "", "command": None},
+            # The schema requires every field and no other.
+            {"verdict": "disproved", "reason": "No."},
+            {"verdict": "environment", "reason": "No.", "command": None, "x": 1},
             RuntimeError("Codex timed out."),
         ):
             self.assertEqual(sort(answer)["verdict"], "failed", answer)
@@ -1851,6 +1860,32 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         kept = sort({"verdict": "broken", "reason": "Moved.", "command": local})
         self.assertEqual((kept["verdict"], kept["command"]), ("broken", None))
         self.assertIn("non-portable argument", kept["reason"])
+
+        # A judge failure keeps a verdict that another request saved meanwhile.
+        seq = self.s.latest_check_failure(memory)["seq"]
+        started = self.stored_record(memory)["check_verdict"]["checked"]
+        newer = CheckVerdict(verdict="disproved", reason="Read.", command=None, checked=9.0)
+        self.s.save_check_verdict(memory, seq, newer, started)
+        late = CheckVerdict(verdict="failed", reason="Timed out.", command=None, checked=10.0)
+        self.s.save_check_verdict(memory, seq, late, started)
+        self.assertEqual(self.stored_record(memory)["check_verdict"]["verdict"], "disproved")
+        # A request that saw the newer verdict records its own failure.
+        self.s.save_check_verdict(memory, seq, late, 9.0)
+        self.assertEqual(self.stored_record(memory)["check_verdict"]["verdict"], "failed")
+
+        # A secret in the saved command stays out of the prompt.
+        secret = [*PASS, "--token=abc123secret"]
+        self.s.save_check(memory, secret)
+        self.s.record_recheck(memory, secret, version, exit_code=1, output="boom")
+        with patch(
+            "mem_construct.agents.infrastructure.check_verdict.run_agent",
+            return_value=json.dumps(
+                {"verdict": "environment", "reason": "Tools.", "command": None}
+            ),
+        ) as codex:
+            self.api("POST", path, {})
+        self.assertNotIn("abc123secret", codex.call_args.args[1])
+        self.s.save_check(memory, PASS)
 
         # A later run of the check has no verdict yet.
         self.s.record_recheck(memory, PASS, version, exit_code=1, output="boom")

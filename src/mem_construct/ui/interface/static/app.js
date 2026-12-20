@@ -3781,15 +3781,21 @@ function selectionExport(selected) {
 // After a catalog change, the server clears the flag of each memory that the change cannot affect.
 // The judge then checks the affected memories nearest to the changed domains.
 let catalogCheckRunning = false;
+let catalogCheckTimer;
 async function autoCheckDomains(rows, reload) {
   const job = revalidationJob();
   // A filtered list could hide a picked memory. The server picks once for each catalog version.
   if (catalogCheckRunning || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
   catalogCheckRunning = true;
   try {
-    const { ids, cleared } = await projectApi("catalog/auto-check", { body: {} });
+    const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} });
     const targets = rows.filter(row => ids.includes(row.id));
-    if (targets.length) {
+    if (wait > 0) {
+      // The catalog changed recently. The page asks again once it is quiet.
+      const page = state.renderCount;
+      clearTimeout(catalogCheckTimer);
+      catalogCheckTimer = setTimeout(() => { if (state.renderCount === page) { reload(); } }, Math.ceil(wait) * 1000);
+    } else if (targets.length) {
       await startRevalidation(targets);
     } else if (cleared) {
       reload();

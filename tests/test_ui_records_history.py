@@ -859,7 +859,7 @@ assert.ok(nodes(panel).some(n=>n.attrs.href==="#/p/records?record=3&from=inbox")
 vm.runInContext(`
 globalThis.started=[];globalThis.bodies=[];
 startRevalidation=async(rows)=>{started.push(rows.map(row=>row.id));};
-globalThis.reply={ids:[2],cleared:0,waiting:false};
+globalThis.reply={ids:[2],cleared:0,wait:0};
 projectApi=async(path,options)=>{bodies.push(options.body);return reply;};
 `,context);
 const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
@@ -869,14 +869,20 @@ const run=()=>context.autoCheckDomains(rows,()=>reloads++);
 await run();
 assert.deepEqual(JSON.parse(JSON.stringify(context.started)),[[2]]);
 // Cleared flags make the page read the records again.
-vm.runInContext('reply={ids:[],cleared:1,waiting:false}',context);
+vm.runInContext('reply={ids:[],cleared:1,wait:0}',context);
 await run();
 assert.equal(reloads,1);
 assert.equal(context.started.length,1);
+// A catalog that changed recently makes the page ask again once it is quiet.
+vm.runInContext('globalThis.timers=[];setTimeout=(fn,ms)=>timers.push([fn,ms]);reply={ids:[],cleared:0,wait:41.5}',context);
+await run();
+assert.equal(context.timers[0][1],42000);
+context.timers[0][0]();
+assert.equal(reloads,2);
 // A filtered list could hide a picked memory, so the check waits.
 vm.runInContext('state.filters.q="refund"',context);
 await run();
-assert.equal(context.bodies.length,2);
+assert.equal(context.bodies.length,3);
 """)
 
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:

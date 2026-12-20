@@ -936,6 +936,7 @@ class Handler(BaseHTTPRequestHandler):
             failure = store.latest_check_failure(memory)
             repository = RepositoryAccess(store.root, store.head())
             judge = judge_agent_setting()
+        previous = record["check_verdict"]
         if record["status"] != "active" or failure is None:
             raise ValueError("The latest check of this active memory did not fail.")
         try:
@@ -948,7 +949,12 @@ class Handler(BaseHTTPRequestHandler):
                 checked=time.time(),
             )
         with self.server.open_store(digest, vectors=False) as store:
-            store.save_check_verdict(memory, failure["seq"], verdict)
+            store.save_check_verdict(
+                memory,
+                failure["seq"],
+                verdict,
+                previous["checked"] if previous else None,
+            )
             return find_record(store, memory)
 
     def contradict_disproved_check(self, digest: str, memory: int) -> dict[str, object]:

@@ -171,6 +171,11 @@ for (const label of ["Review proof","Review claim"]) {
   const link=links.find(n=>text(n).trim()===label);
   assert.equal(link.attrs.href,"#/project/records?record=1&tab=verification");
 }
+// A failed check with a saved command offers its recheck.
+const failedCheck={id:2,status:"active",check_failed:true,saved_check:["make","test"]};
+context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6}:[failedCheck];
+assert.match(text(await context.healthView()),/memc recheck 2/);
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
 context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
 context.loadCatalog=async()=>({domains:[],kinds:[]});
 const view=await context.recordsView(1);
@@ -1286,7 +1291,17 @@ assert.doesNotMatch(text(failed),/memc check 7 -- make test|Suggested check/);
 assert.match(text(failed),/make fixed/);
 assert.match(text(failed),/Proof before the failure/);
 assert.match(text(failed),/memc recheck 7.*A pass ends the warning/s);
+// A failure saved before exit codes names no code.
+assert.doesNotMatch(text(failed),/exited with code|End of the failed output/);
+const coded=text(context.recordDetail({...record,status:"active",saved_check:["make","fixed"],check_failed:true,check_exit_code:2,check_output:"FAILED t.py::test_total\n"},()=>{}));
+assert.match(coded,/exited with code 2\. Run the command.*A pass ends the warning/s);
+assert.match(coded,/End of the failed output.*FAILED t\.py::test_total/s);
 assert.match(text(failed),/If the test moved, run memc check 7 -- COMMAND/);
+// An outdated check explains the usage error and how to replace the command.
+const outdated=text(context.recordDetail({...record,status:"active",saved_check:["pytest","t.py::gone"],check_failed:true,check_outdated:true,check_exit_code:4},()=>{}));
+assert.match(outdated,/Check out of date/);
+assert.match(outdated,/memc recheck 7.*exited with code 4\. Pytest reported a usage error.*run memc check 7 -- COMMAND/s);
+assert.doesNotMatch(outdated,/A pass ends the warning/);
 """)
 
     def test_accept_recommendation_saves_the_evidence_of_the_judge_as_proof(

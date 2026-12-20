@@ -281,7 +281,7 @@ Select **Show details** to open the memory tabs.
 - **History** shows past reviews, domain IDs, the submission revision, and the last recall time.
 
 The UI does not run checks. Your terminal has the tools and the settings that a check needs.
-An active record with a suggested check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command.
+An active record with a suggested check and no saved check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command. A saved check replaces the suggested check.
 For a candidate, **Check with agent** copies a task that contains the suggested check.
 Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
 When `memc check` passes, a candidate becomes active. An active record keeps its proof, and the store saves the command.
@@ -637,6 +637,11 @@ The **Contradicted** group in **Health center** lists suspended memories. Editin
 Review the stored command and the working directory before you run it. Maintain requires separate approval for each check.
 Without IDs or `--stale`, `memc recheck` runs all stored checks for active records.
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
+The store keeps the exit code and the last 20 output lines, at most 2,000 characters, of each failed check.
+The UI shows both. The agent warning shows the exit code, and `review_stale` also returns the output.
+The store replaces secrets such as tokens and passwords with `[redacted]`. It keeps only the output of the latest failure.
+When pytest exits with status 4, it reported a usage error, for example a test ID that it did not find. The result shows `"outdated": true`, and the UI shows **Check out of date**.
+Agents still receive the memory with a warning. Replace the check with `memc check ID -- COMMAND` and the current test ID.
 Investigate the cause before deciding whether to forget or replace a record.
 
 ## Maintain context for a long task

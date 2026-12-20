@@ -141,6 +141,7 @@ Stop after the report unless the user explicitly approves specific actions.
   Passing rechecks run each unique command once and refresh `saved_check_revision`.
   If the check changes, request a new review.
   A failed recheck records the result and leaves verification unchanged.
+  An outdated recheck (pytest status 4) reported a usage error, often a test ID that pytest did not find. Find the current test ID and ask the user to save it with `memc check`.
 - After approved edits, repeat the same catalog checks or inspect the affected IDs. Report any regressions and remaining uncertainty.
 
 ### Apply approved priorities

@@ -198,6 +198,7 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .section-disclosure { border-block-start: 1px solid var(--rule); padding-block-start: 10px; }
 .actions .spacer { flex: 1 1 0; }
 code.command { background: var(--sheet); border: 1px solid var(--rule); padding: 3px 8px; border-radius: 4px; white-space: pre-wrap; }
+.check-output { display: block; margin-top: 6px; max-height: 18em; overflow: auto; }
 @media (max-width: 560px) {
   .facts { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .facts dd { margin-bottom: 8px; }

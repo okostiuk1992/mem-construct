@@ -1939,7 +1939,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         memory = self.record("Ship in one box.", "s")
         self.s.save_check(memory, PASS)
         version = self.s.inspect(memory)["record_version"]
-        self.s.record_recheck(memory, PASS, version, False)
+        self.s.record_recheck(memory, PASS, version, exit_code=1)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
         self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
         events = self.api("GET", "overview").json()["activity"]
@@ -2135,7 +2135,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.s.edit(active, "verify", "Confirmed.")
         self.s.save_check(active, PASS)
         version = self.s.inspect(active)["record_version"]
-        self.s.record_recheck(active, PASS, version, False)
+        self.s.record_recheck(active, PASS, version, exit_code=1)
         self.s.propose_aliases("old", "s", ["parcel post"])
         self.s.update_task_summary("new", self.refund_summary(), None)
         self.s.dismiss_task("old", True)
@@ -2144,7 +2144,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertNotIn("proof", data["reviews"][0])
         self.assertEqual(data["aliases"][0]["alias"], "parcel post")
         self.assertEqual([t["title"] for t in data["tasks"]], ["Fix the refund export"])
-        self.s.record_recheck(active, PASS, version, True)
+        self.s.record_recheck(active, PASS, version, exit_code=0)
         self.assertEqual(
             [r["id"] for r in self.api("GET", "dashboard").json()["reviews"]], [pending]
         )
@@ -3527,7 +3527,7 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])
         self.s.save_check(memory, PASS)
         version = self.s.inspect(memory)["record_version"]
-        self.s.record_recheck(memory, PASS, version, False)
+        self.s.record_recheck(memory, PASS, version, exit_code=1)
         (review,) = self.api("GET", "dashboard").json()["reviews"]
         self.assertEqual((review["id"], review["check_failed"]), (memory, True))
         for previous in (None, "none"):

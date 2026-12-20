@@ -175,6 +175,10 @@ CREATE TABLE IF NOT EXISTS memory_activity(
  seq INTEGER PRIMARY KEY, memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  action TEXT NOT NULL, created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS activity_memory ON memory_activity(memory,action);
+-- The exit code and the end of the output of a 'check failed' activity.
+CREATE TABLE IF NOT EXISTS check_failures(
+ seq INTEGER PRIMARY KEY REFERENCES memory_activity(seq) ON DELETE CASCADE,
+ exit_code INTEGER NOT NULL, output TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS check_saved AFTER INSERT ON checks BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.memory,'check saved');
 END;

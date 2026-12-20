@@ -14,6 +14,36 @@ from typing import Any, NotRequired, TypedDict
 from mem_construct.memory.domain.source_lines import SourceLine
 
 
+# Pytest exits with this code when it cannot find a test that the command names.
+PYTEST_USAGE_ERROR = 4
+PYTEST_PROGRAMS = frozenset({"pytest", "py.test"})
+# An argument after one of these names the program that runs, as in `poetry run pytest`.
+RUNNER_ARGUMENTS = frozenset({"run", "-m"})
+
+
+def is_check_out_of_date(command: list[str], exit_code: int) -> bool:
+    """Tell whether a failed check no longer runs its test, so it proves nothing about the claim."""
+    if exit_code != PYTEST_USAGE_ERROR:
+        return False
+    for index, part in enumerate(command):
+        names_program = index == 0 or command[index - 1] in RUNNER_ARGUMENTS
+        if names_program and part.rsplit("/", 1)[-1] in PYTEST_PROGRAMS:
+            return True
+    return False
+
+
+def describe_check_failure(command: list[str], exit_code: int | None) -> str:
+    """Name the result of a failed check. A failure before exit codes were saved has no code."""
+    if exit_code is None:
+        return "Check failed"
+    # A negative code is the signal that stopped the command.
+    if exit_code < 0:
+        return f"Check stopped by signal {-exit_code}"
+    if is_check_out_of_date(command, exit_code):
+        return f"Check out of date (pytest exit code {exit_code})"
+    return f"Check failed with exit code {exit_code}"
+
+
 class RecordChangedError(ValueError):
     """The candidate no longer matches the content that the user reviewed."""
 

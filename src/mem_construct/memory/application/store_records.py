@@ -37,6 +37,8 @@ from mem_construct.memory.domain.records import (
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
+    describe_check_failure,
+    is_check_out_of_date,
     check_shared_record,
     check_submission,
     checked_arguments,
@@ -50,6 +52,7 @@ from mem_construct.memory.domain.records import (
 from mem_construct.memory.domain.sources import (
     check_source,
 )
+from mem_construct.memory.domain.sharing import SECRET
 from mem_construct.memory.application.store_connection import (
     MAX_COSINE_DISTANCE,
     pack,
@@ -313,13 +316,17 @@ class RecordStore(SourceLineStore):
     def _warnings(
         self, memories: list[int], sources: dict[int, list[SourceLineStatus]]
     ) -> dict[str, str]:
+        # The reason of each memory whose latest check failed.
         failed = {
-            row[0]
+            row[0]: describe_check_failure(json.loads(row[1] or "[]"), row[2])
             for row in self.db.execute(
-                """SELECT value FROM json_each(?) WHERE (
-                SELECT action FROM memory_activity WHERE memory=value
+                """SELECT j.value,k.command,e.exit_code
+                FROM json_each(?) j JOIN memory_activity a ON a.seq=(
+                SELECT seq FROM memory_activity WHERE memory=j.value
                 AND action IN ('check failed','check saved','check passed')
-                ORDER BY seq DESC LIMIT 1)='check failed'""",
+                ORDER BY seq DESC LIMIT 1)
+                LEFT JOIN checks k ON k.memory=j.value
+                LEFT JOIN check_failures e ON e.seq=a.seq WHERE a.action='check failed'""",
                 (json.dumps(memories),),
             )
         }
@@ -329,7 +336,7 @@ class RecordStore(SourceLineStore):
             if removed_source(sources.get(memory, [])):
                 reasons.append("Source changed")
             if memory in failed:
-                reasons.append("Check failed")
+                reasons.append(failed[memory])
             if reasons:
                 warnings[str(memory)] = ". ".join(reasons) + "."
         return warnings
@@ -950,10 +957,12 @@ class RecordStore(SourceLineStore):
             dr.catalog_version AS review_catalog,
             coalesce(d.n, 0) AS deliveries,d.last_recall,ld.created AS last_recalled,a.last_update,a.last_verified,
             coalesce(last.action='check failed',0) AS check_failed,coalesce(a.last_check,0) AS last_check,
+            e.exit_code AS check_exit_code,e.output AS check_output,
             EXISTS(SELECT 1 FROM team_heads th WHERE th.memory=m.id AND th.digest IS NOT NULL) AS shared
             FROM memories m
             LEFT JOIN activity a ON a.memory=m.id
             LEFT JOIN memory_activity last ON last.seq=a.last_check
+            LEFT JOIN check_failures e ON e.seq=a.last_check
             LEFT JOIN record_scope_catalogs s ON s.memory=m.id
             LEFT JOIN record_domain_reviews dr ON dr.memory=m.id
             LEFT JOIN recall_notes n ON n.memory=m.id
@@ -992,6 +1001,15 @@ class RecordStore(SourceLineStore):
             last_check = record.pop("last_check")
             record["check_reviewed"] = bool(
                 record["check_failed"] and (record["last_verified"] or 0) > last_check
+            )
+            # A saved check replaces the failure, so the saved command is the failed command.
+            record["check_outdated"] = bool(
+                record["check_failed"]
+                and record["saved_check"]
+                and record["check_exit_code"] is not None
+                and is_check_out_of_date(
+                    record["saved_check"], record["check_exit_code"]
+                )
             )
             if (
                 record["id"] in proposals
@@ -2292,11 +2310,13 @@ class RecordStore(SourceLineStore):
         memory: int,
         command: list[str],
         version: str,
-        passed: bool,
         *,
+        exit_code: int,
+        output: str = "",
         revision: str | None = None,
     ) -> None:
         """Keep a result only while the same active memory still uses the checked command."""
+        passed = exit_code == 0
         checked_revision = (
             revision if revision is not None else (self.head() if passed else None)
         )
@@ -2318,10 +2338,25 @@ class RecordStore(SourceLineStore):
                         "UPDATE checks SET revision=? WHERE memory=?",
                         (checked_revision, memory),
                     )
-                self.db.execute(
+                activity = self.db.execute(
                     "INSERT INTO memory_activity(memory,action) VALUES(?,?)",
                     (memory, "check passed" if passed else "check failed"),
                 )
+                if not passed:
+                    # Only the latest failure is shown, so earlier output is not kept.
+                    self.db.execute(
+                        """UPDATE check_failures SET output='' WHERE seq IN
+                        (SELECT seq FROM memory_activity WHERE memory=?)""",
+                        (memory,),
+                    )
+                    self.db.execute(
+                        "INSERT INTO check_failures(seq,exit_code,output) VALUES(?,?,?)",
+                        (
+                            activity.lastrowid,
+                            exit_code,
+                            SECRET.sub("[redacted]", output),
+                        ),
+                    )
 
     def stored_checks(self, memories: Iterable[int] = ()) -> list[dict[str, Any]]:
         rows = self.db.execute(

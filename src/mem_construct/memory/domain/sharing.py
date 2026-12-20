@@ -35,11 +35,17 @@ def encode_changes(changes: list[Change]) -> str:
     )
 
 
-PRIVATE = re.compile(
-    r"(?i)(?P<path>(?:/(?:Users|home|private|var/folders|tmp)/|[a-z]:[\\/]Users[\\/]|~/)[^\s,;]+)"
-    r"|(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"
+SECRET_PATTERN = (
+    r"(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"
     r"|(?:gh[pousr]_|github_pat_|sk-|AKIA)[\w-]{12,}|Bearer\s+\S+"
     r"|\b[a-z]+://[^/\s@]+@"
+)
+# Secrets only. Local paths stay, because they locate a failure in check output.
+SECRET = re.compile(SECRET_PATTERN, re.IGNORECASE)
+PRIVATE = re.compile(
+    r"(?P<path>(?:/(?:Users|home|private|var/folders|tmp)/|[a-z]:[\\/]Users[\\/]|~/)[^\s,;]+)|"
+    + SECRET_PATTERN,
+    re.IGNORECASE,
 )
 
 

@@ -128,11 +128,12 @@ class SourceLineTests(ProjectFixture):
         self.assertNotIn("evidence_warnings", before)
         self.write("{}")
         self.commit("Move the load rule")
-        self.s.record_recheck(memory, ["pytest"], version, False)
+        self.s.record_recheck(memory, ["pytest"], version, exit_code=1)
         result = lookup()
         self.assertEqual(result["records"], before["records"])
         self.assertEqual(
-            result["evidence_warnings"], {str(memory): "Source changed. Check failed."}
+            result["evidence_warnings"],
+            {str(memory): "Source changed. Check failed with exit code 1."},
         )
         self.assertIn("verify the claim", context(result))
         self.assertIn("evidence_warnings", context(result))
@@ -142,8 +143,16 @@ class SourceLineTests(ProjectFixture):
         )
         self.write(IDLE)
         self.commit("Restore the line")
-        self.assertEqual(lookup()["evidence_warnings"], {str(memory): "Check failed."})
-        self.s.record_recheck(memory, ["pytest"], version, True)
+        self.assertEqual(
+            lookup()["evidence_warnings"],
+            {str(memory): "Check failed with exit code 1."},
+        )
+        self.s.record_recheck(memory, ["pytest"], version, exit_code=4)
+        self.assertEqual(
+            lookup()["evidence_warnings"],
+            {str(memory): "Check out of date (pytest exit code 4)."},
+        )
+        self.s.record_recheck(memory, ["pytest"], version, exit_code=0)
         self.assertNotIn("evidence_warnings", lookup())
 
     def test_mixed_delivery_keeps_guidance_for_current_rules(self) -> None:

@@ -65,8 +65,12 @@ from mem_construct.workspace.infrastructure.project import (
     store_exists,
     store_folder,
 )
-from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
+from mem_construct.memory.domain.records import (
+    VERIFIABLE_STATUSES,
+    is_check_out_of_date,
+)
 from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.infrastructure.check_process import run_saved_check
 from mem_construct.memory.interface.exchange import format_record, parse_exchange
 from mem_construct.memory.domain.sharing import encode_changes
 from mem_construct.memory.infrastructure.team_git import (
@@ -989,6 +993,12 @@ def run_check_command(c: StoreCommand) -> object:
     return result
 
 
+def echo_check_output(chunk: bytes) -> None:
+    """Show check output at once. Stdout stays free for the JSON result."""
+    sys.stderr.buffer.write(chunk)
+    sys.stderr.buffer.flush()
+
+
 def run_recheck(c: StoreCommand) -> None:
     if c.args.stale and c.args.memory:
         c.parser.error("Use --stale without memory IDs.")
@@ -1027,22 +1037,23 @@ def run_recheck(c: StoreCommand) -> None:
         check["memory"]: store.inspect(check["memory"])["record_version"]
         for check in checks
     }
-    outcomes: dict[tuple[str, ...], int] = {}
+    outcomes: dict[tuple[str, ...], tuple[int, str]] = {}
     for check in checks:
         key = tuple(check["command"])
         if key not in outcomes:
-            outcomes[key] = subprocess.run(
-                check["command"], cwd=store.root, stdout=sys.stderr
-            ).returncode
+            outcomes[key] = run_saved_check(
+                check["command"], store.root, echo_check_output
+            )
 
     result = []
     for check in checks:
-        code = outcomes[tuple(check["command"])]
+        code, output = outcomes[tuple(check["command"])]
         store.record_recheck(
             check["memory"],
             check["command"],
             versions[check["memory"]],
-            code == 0,
+            exit_code=code,
+            output=output,
             revision=head,
         )
         result.append(
@@ -1052,6 +1063,7 @@ def run_recheck(c: StoreCommand) -> None:
                 "verified_revision": check["revision"],
                 "current_revision": head,
                 "passed": code == 0,
+                "outdated": is_check_out_of_date(check["command"], code),
                 "exit_code": code,
             }
         )

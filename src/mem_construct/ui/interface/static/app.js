@@ -2668,7 +2668,7 @@ async function recordsView(linkedRecord) {
 }
 
 function automatedCheckLabel(record) {
-  if (record.check_failed) { return "Check failed"; }
+  if (record.check_failed) { return record.check_outdated ? "Check out of date" : "Check failed"; }
   if (record.saved_check) { return "Previously passed"; }
   if (record.proof) { return "No saved check"; }
   if (record.manual_check) { return "Manual verification"; }
@@ -2803,11 +2803,18 @@ function memoryConnections(record, records) {
 function checkFact(record) {
   const label = automatedCheckLabel(record);
   if (record.status !== "active" || !record.saved_check) { return label; }
+  const next = `If the test moved, run memc check ${record.id} -- COMMAND with its current command. `
+    + "You can also verify the claim yourself below.";
+  // A failure saved before exit codes has no code. A negative code is a signal.
+  const code = record.check_exit_code;
+  const exited = code == null ? "" : code < 0 ? `A signal ${-code} stopped the command. ` : `The command exited with code ${code}. `;
   return h("div", {}, label, terminalCommand(`memc recheck ${record.id}`),
-    h("p", { class: "muted" }, openCheckFailure(record)
-      ? "Run the command in a terminal in this project. A pass ends the warning. If the test moved, run memc check "
-        + `${record.id} -- COMMAND with its current command. You can also verify the claim yourself below.`
-      : "Run the command in a terminal in this project for a current result."));
+    h("p", { class: "muted" }, !openCheckFailure(record) ? "Run the command in a terminal in this project for a current result."
+      : record.check_outdated ? `${exited}Pytest reported a usage error, for example a test ID that it did not find. The claim is not disproved. ${next}`
+      : `${exited}Run the command in a terminal in this project. A pass ends the warning. ${next}`),
+    openCheckFailure(record) && record.check_output
+      ? h("details", {}, h("summary", {}, "End of the failed output"), h("code", { class: "command check-output" }, record.check_output))
+      : null);
 }
 
 function verificationEvidence(record) {
@@ -5285,7 +5292,7 @@ async function healthView() {
   const evidence = h("div", { role: "status" });
   section.append(
     group("Failed checks", active.filter(openCheckFailure), "Run each command in a terminal in this project.",
-      r => [verification(r, "Review proof"), r.saved_check ? recheckCommand(r) : null]),
+      r => [verification(r, "Review proof"), r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
     sourceGroups(active.filter(r => r.source_removed), digest, limit),
     group("Contradicted", records.filter(r => r.status === "contradicted"),
       "Recall stays suspended until you verify the memory again.", r => verification(r, "Review decision")),

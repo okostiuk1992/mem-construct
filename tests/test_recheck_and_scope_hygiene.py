@@ -9,6 +9,15 @@ from test_store import ProjectFixture
 
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.infrastructure.check_process import (
+    OUTPUT_TAIL_CHARS,
+    output_tail,
+    run_saved_check,
+)
+from mem_construct.memory.domain.records import (
+    describe_check_failure,
+    is_check_out_of_date,
+)
 from mem_construct.memory.interface.review import OLD_CHECK_COMMITS, reminder
 
 
@@ -105,7 +114,127 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertEqual(res.returncode, 1)
         rows = json.loads(res.stdout)
         self.assertFalse(rows[0]["passed"])
+        self.assertFalse(rows[0]["outdated"])
         self.assertEqual(self.s.stored_checks([mid])[0]["revision"], old_rev)
+        record = next(r for r in self.s.records() if r["id"] == mid)
+        self.assertEqual(
+            (record["check_exit_code"], record["check_outdated"]), (1, False)
+        )
+        self.assertEqual(
+            self.s.evidence_warnings([mid]),
+            {str(mid): "Check failed with exit code 1."},
+        )
+        # A failure that an older version saved has no exit code.
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO memory_activity(memory,action) VALUES(?,'check failed')",
+                (mid,),
+            )
+        record = next(r for r in self.s.records() if r["id"] == mid)
+        self.assertEqual(
+            (record["check_exit_code"], record["check_outdated"]), (None, False)
+        )
+        self.assertEqual(self.s.evidence_warnings([mid]), {str(mid): "Check failed."})
+
+    def test_a_failed_recheck_keeps_the_end_of_its_output(self) -> None:
+        commit_file(self.root, "app.py", "x = 1\n", "init")
+        mid = self.record("Noisy failing rule.", "r")
+        # Stdout lines and a stderr traceback keep their order.
+        script = (
+            "for n in range(30): print(f'line {n}')\n"
+            "raise SystemExit('token=abc123 failed in tests/test_total.py')"
+        )
+        self.s.save_check(mid, [sys.executable, "-c", script])
+        res = self.cli("recheck", str(mid))
+        self.assertEqual(res.returncode, 1)
+        # The user still sees the whole output.
+        self.assertIn("line 0\n", res.stderr)
+        record = next(r for r in self.s.records() if r["id"] == mid)
+        self.assertEqual(record["check_exit_code"], 1)
+        expected = [f"line {n}" for n in range(11, 30)]
+        expected.append("[redacted] failed in tests/test_total.py")
+        self.assertEqual(record["check_output"], "\n".join(expected))
+        # A later failure keeps only its own output.
+        self.assertEqual(self.cli("recheck", str(mid)).returncode, 1)
+        self.assertEqual(
+            [
+                row[0]
+                for row in self.s.db.execute(
+                    "SELECT output FROM check_failures ORDER BY seq"
+                )
+            ],
+            ["", "\n".join(expected)],
+        )
+
+    def test_the_output_tail_shows_the_lines_as_a_terminal_does(self) -> None:
+        self.assertEqual(
+            output_tail("\x1b[31mred\x1b[0m\r\n10%\r50%\r100%\nlast"),
+            "red\n100%\nlast",
+        )
+        self.assertEqual(len(output_tail("x" * 5000)), OUTPUT_TAIL_CHARS)
+        commit_file(self.root, "app.py", "x = 1\n", "init")
+        chunks: list[bytes] = []
+        code, tail = run_saved_check(
+            [
+                sys.executable,
+                "-c",
+                "import sys; sys.stdout.buffer.write(b'bad \\xff'); sys.exit(3)",
+            ],
+            self.root,
+            chunks.append,
+        )
+        self.assertEqual(
+            (code, tail, b"".join(chunks)), (3, "bad \ufffd", b"bad \xff")
+        )
+
+    def test_a_signal_names_the_failure(self) -> None:
+        self.assertEqual(
+            describe_check_failure(["make", "test"], -15),
+            "Check stopped by signal 15",
+        )
+
+    def test_a_missing_pytest_test_makes_the_check_out_of_date(self) -> None:
+        commit_file(self.root, "app.py", "x = 1\n", "init")
+        script = self.root / "tools/pytest"
+        script.parent.mkdir()
+        script.write_text("#!/bin/sh\nexit 4\n")
+        script.chmod(0o755)
+        mid = self.record("Moved test rule.", "r")
+        self.s.save_check(mid, ["./tools/pytest", "t.py::test[gone]"])
+        res = self.cli("recheck", str(mid))
+        self.assertEqual(res.returncode, 1)
+        row = json.loads(res.stdout)[0]
+        self.assertEqual(
+            (row["passed"], row["outdated"], row["exit_code"]), (False, True, 4)
+        )
+        record = next(r for r in self.s.records() if r["id"] == mid)
+        self.assertTrue(record["check_failed"])
+        self.assertEqual(
+            (record["check_exit_code"], record["check_outdated"]), (4, True)
+        )
+        # A pass of the same check ends both states.
+        script.write_text("#!/bin/sh\nexit 0\n")
+        self.assertEqual(self.cli("recheck", str(mid)).returncode, 0)
+        record = next(r for r in self.s.records() if r["id"] == mid)
+        self.assertFalse(record["check_failed"])
+        self.assertEqual(
+            (record["check_exit_code"], record["check_outdated"]), (None, False)
+        )
+
+    def test_only_pytest_usage_errors_make_a_check_out_of_date(self) -> None:
+        for command in (
+            ["poetry", "run", "pytest", "-q", "t.py::test[create]"],
+            ["python", "-m", "pytest", "t.py"],
+            [".venv/bin/pytest"],
+            ["py.test"],
+        ):
+            self.assertTrue(is_check_out_of_date(command, 4), command)
+        self.assertFalse(is_check_out_of_date(["poetry", "run", "pytest"], 1))
+        self.assertFalse(is_check_out_of_date(["poetry", "run", "pytest"], 0))
+        self.assertFalse(is_check_out_of_date(["make", "test"], 4))
+        self.assertFalse(
+            is_check_out_of_date(["python", "-m", "unittest", "pytest"], 4)
+        )
 
     def test_background_scopes_stripped_automatically_and_by_fix_flag(self) -> None:
         catalog_path = self.root / ".memory/domains.json"

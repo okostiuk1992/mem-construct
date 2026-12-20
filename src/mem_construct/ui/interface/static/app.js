@@ -4869,22 +4869,20 @@ async function domainsView() {
   const selected = new Map();
   const running = domainRuns.has(digest);
   const section = h("section", { class: "domain-health" });
-  const windowSize = h("select", { "aria-label": "Recent tasks", disabled: running, onchange: () => {
+  const windowSize = h("select", { id: "domain-window", "aria-label": "Recent tasks", disabled: running, onchange: () => {
     domainWindows.set(digest, Number(windowSize.value));
-    render("#domain-analyze");
+    render("#domain-window");
   } }, [10, 50, 200].map(n => h("option", { value: n, selected: n === recent }, "Last " + n + " tasks")));
   const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
     "Analyze with " + judge);
   const status = h("div", { role: "status", class: "actions muted" });
   const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains views" });
   const content = h("section", { class: "domain-content" });
-  // The analysis controls apply to the catalog tabs. The alias tabs show what an alias is.
-  const analysis = h("div", { class: "actions" }, windowSize, analyze);
-  const analysisNote = h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + ".");
+  // The task window sets the numbers of the catalog tabs. The alias tabs show what an alias is.
+  const taskWindow = h("div", { class: "actions domain-window" }, windowSize, status);
   const aliasNote = h("p", { class: "muted" },
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain.");
-  const toolbar = h("div", { class: "card-head" }, h("h1", {}, "Domains"), analysis);
-  const controls = h("section", {}, toolbar, analysisNote, aliasNote, domainDecisions(feed, digest), status, tabs);
+  const controls = h("section", {}, h("h1", {}, "Domains"), aliasNote, domainDecisions(feed, digest), taskWindow, tabs);
   section.append(controls, h("div", { class: "alias-outcome" }), content);
 
   const isCurrent = () => state.digest === digest && state.view === "aliases";
@@ -4968,12 +4966,15 @@ async function domainsView() {
     back.focus();
   }
 
+  // The analysis runs only for this tab, so its button is here.
+  const analysisHead = () => h("div", { class: "card-head" },
+    h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + "."), analyze);
   function recommendations() {
     if (!report) {
-      return empty("No analysis for this task window yet. Select Analyze with " + judge + " to review the catalog.");
+      return h("section", {}, analysisHead(), empty("No analysis for this task window yet."));
     }
-    if (!report.suggestions.length) { return empty("No recommendations remain for this review."); }
-    const list = h("section", {});
+    if (!report.suggestions.length) { return h("section", {}, analysisHead(), empty("No recommendations remain for this review.")); }
+    const list = h("section", {}, analysisHead());
     const count = h("strong", { role: "status" });
     const preview = h("button", { class: "primary" }, "Preview changes →");
     const bar = h("div", { class: "domain-bar actions" }, count, preview);
@@ -5045,7 +5046,7 @@ async function domainsView() {
   function show(view) {
     const views = domainsTabs();
     const aliasTab = ALIAS_TABS.includes(view);
-    analysis.hidden = analysisNote.hidden = status.hidden = aliasTab;
+    taskWindow.hidden = aliasTab;
     aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
       onclick: () => {

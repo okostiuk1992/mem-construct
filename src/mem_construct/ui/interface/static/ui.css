@@ -988,6 +988,8 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .domain-reason, .domain-impact { display: grid; align-content: start; gap: 8px; }
 .domain-health .card-head { align-items: center; }
 .domain-health select { width: auto; }
+.domain-window { font-size: .85rem; color: var(--muted); }
+.domain-window select { font-size: .85rem; padding: 4px 8px; }
 .domain-health .domain-warning { color: var(--gate); background: var(--gate-soft); padding: 10px 12px; border-radius: 8px; max-width: none; }
 .domain-warning:empty { display: none; }
 .domain-health .empty { background: var(--sheet); border: 1px dashed var(--rule); border-radius: 12px; }

@@ -60,6 +60,9 @@ assert.ok(!context.calls.some(path=>path.endsWith("/analyze")));
 button("Alias overlaps").attrs.onclick();
 page = await context.domainsView();
 assert.equal(button("Alias overlaps").attrs["aria-pressed"], "true");
+// The analysis is on the Recommendations tab only.
+assert.ok(!button("Analyze with Claude"));
+button("Recommendations").attrs.onclick();
 await button("Analyze with Claude").onclick();
 assert.equal(context.expectedAgent, "Claude");
 page = await context.domainsView();
@@ -940,7 +943,8 @@ assert.match(text(page),/2 memories have a domain decision/);
 assert.match(text(page),/Select proposals to accept or reject/);
 // The alias tabs explain aliases. The catalog tabs show the analysis instead.
 const note=pattern=>nodes(page).find(n=>n.tag==="p"&&pattern.test(text(n)));
-assert.deepEqual([note(/An alias connects/).hidden,note(/Analysis sends/).hidden],[false,true]);
+const taskWindow=()=>nodes(page).find(n=>n.attrs.class==="actions domain-window");
+assert.deepEqual([note(/An alias connects/).hidden,taskWindow().hidden],[false,true]);
 const bar=()=>nodes(page).find(n=>n.attrs.class==="domain-bar actions");
 assert.equal(bar().hidden,true);
 const box=nodes(page).find(n=>n.attrs.id==="alias-1");
@@ -954,7 +958,14 @@ tab("To promote").attrs.onclick();
 assert.match(text(page),/apply only on this machine[^]*domains\.json[^]*chairs[^]*desk[^]*Promote to catalog/);
 tab("All domains").attrs.onclick();
 assert.match(text(page),/New domain/);
-assert.deepEqual([note(/An alias connects/).hidden,note(/Analysis sends/).hidden],[true,false]);
+assert.deepEqual([note(/An alias connects/).hidden,taskWindow().hidden],[true,false]);
+// Only the Recommendations tab offers the analysis.
+const analyzeShown=()=>nodes(page).some(n=>n.tag==="button"&&/Analyze with/.test(text(n)));
+assert.ok(!analyzeShown());
+tab("Recommendations").attrs.onclick();
+assert.ok(analyzeShown());
+assert.match(text(page),/Analysis sends only catalog details[^]*No analysis for this task window yet/);
+tab("All domains").attrs.onclick();
 // A repaint keeps the chosen tab of the history entry, and the link stays for the inbox.
 assert.equal(context.history.state.domainsTab,"All domains");
 const linkHash=context.location.hash;

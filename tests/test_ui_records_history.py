@@ -119,7 +119,8 @@ assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""}});
+const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
+  history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
 h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){}},querySelector(){return null;},
@@ -863,7 +864,7 @@ assert.ok(nodes(panel).some(n=>n.attrs.href==="#/p/records?record=3&from=inbox")
 vm.runInContext(`
 globalThis.started=[];globalThis.bodies=[];
 startRevalidation=async(rows)=>{started.push(rows.map(row=>row.id));};
-globalThis.reply={ids:[2],cleared:0,wait:0};
+globalThis.reply={ids:[2,1],cleared:0,wait:0};
 projectApi=async(path,options)=>{bodies.push(options.body);return reply;};
 `,context);
 const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
@@ -871,7 +872,8 @@ let reloads=0;
 const run=()=>context.autoCheckDomains(rows,()=>reloads++);
 // The server reads the project preference and picks the memories for the judge.
 await run();
-assert.deepEqual(JSON.parse(JSON.stringify(context.started)),[[2]]);
+// The judge gets the memories in the order of the claim, the nearest first.
+assert.deepEqual(JSON.parse(JSON.stringify(context.started)),[[2,1]]);
 // Cleared flags make the page read the records again.
 vm.runInContext('reply={ids:[],cleared:1,wait:0}',context);
 await run();
@@ -919,6 +921,7 @@ assert.equal(sources.length,2);
         self.run_frontend(r"""
 vm.runInContext(`
 state.digest="p";
+state.view="aliases";
 loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
@@ -952,7 +955,15 @@ assert.match(text(page),/apply only on this machine[^]*domains\.json[^]*chairs[^
 tab("All domains").attrs.onclick();
 assert.match(text(page),/New domain/);
 assert.deepEqual([note(/An alias connects/).hidden,note(/Analysis sends/).hidden],[true,false]);
-// The page keeps the chosen tab. A link to Domain Health opens the catalog tabs.
+// A repaint keeps the chosen tab of the history entry, and the link stays for the inbox.
+assert.equal(context.history.state.domainsTab,"All domains");
+const linkHash=context.location.hash;
+vm.runInContext("domainViews.clear()",context);
+assert.match(text(await context.domainsView()),/New domain/);
+assert.equal(context.location.hash,linkHash);
+vm.runInContext('domainViews.set("p","All domains")',context);
+// A new entry, such as a link, has no chosen tab. The page then opens the tab the user chose last.
+context.history.state=null;
 assert.match(text(await context.domainsView()),/New domain/);
 vm.runInContext("domainViews.clear()",context);
 const views=[["Proposals",1],["To promote",0],["Recommendations",undefined],["All domains",3]];

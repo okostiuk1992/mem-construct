@@ -1010,11 +1010,16 @@ class RecordStore(SourceLineStore):
                 )
         return ids
 
-    def _still_outdated(self, ids: Iterable[int], equivalent: set[str]) -> list[int]:
+    def _still_outdated(self, ids: list[int], equivalent: set[str]) -> list[int]:
         """Keep the memories that still wait for a check of the current catalog, in order."""
+        if not ids:
+            return []
         waiting = {
             row["id"]
-            for row in self.db.execute(OUTDATED_CANDIDATES)
+            for row in self.db.execute(
+                OUTDATED_CANDIDATES + " AND m.id IN (SELECT value FROM json_each(?))",
+                (json.dumps(ids),),
+            )
             if row["catalog_version"] not in equivalent
             and row["reviewed"] not in equivalent
         }
@@ -1138,6 +1143,10 @@ class RecordStore(SourceLineStore):
             review = DomainReview(
                 status="failed", suggestions=suggestions or [], error=error, checked=now
             )
+            # A failed run returns its error, but keeps a difference of the current catalog
+            # that waits for the user, such as one that another run saved meanwhile.
+            if error is not None and self._waiting_domain_difference(memory):
+                return review
             if suggestions is not None:
                 review["status"] = domain_review_status(
                     json.loads(row["scopes"]),
@@ -1164,6 +1173,15 @@ class RecordStore(SourceLineStore):
             if checked_version in self.equivalent_catalog_versions():
                 self._stamp_record_scopes(memory)
         return review
+
+    def _waiting_domain_difference(self, memory: int) -> bool:
+        """Tell whether a judge difference of the current catalog waits for the user."""
+        row = self.db.execute(
+            """SELECT catalog_version FROM record_domain_reviews
+            WHERE memory=? AND status='differs'""",
+            (memory,),
+        ).fetchone()
+        return row is not None and row[0] in self.equivalent_catalog_versions()
 
     def keep_record_scopes(self, memory: int) -> None:
         """Keep the scopes of a record for the current catalog, and drop its judge check."""

@@ -811,6 +811,25 @@ class CatalogCheckTests(Repositories):
         age_claim()
         self.assertEqual(store.check_catalog_change(True)["ids"], [])
 
+    def test_a_failed_run_keeps_a_waiting_difference(self) -> None:
+        store = self.store
+        version = store.current_catalog_version()
+        store.save_record_domain_review(
+            self.bill, version, [{"id": "s", "reason": "Ship."}]
+        )
+        failed = store.save_record_domain_review(self.bill, version, None, "Down.")
+        self.assertEqual((failed["status"], failed["error"]), ("failed", "Down."))
+        kept = store.db.execute(
+            "SELECT status FROM record_domain_reviews WHERE memory=?", (self.bill,)
+        ).fetchone()[0]
+        self.assertEqual(kept, "differs")
+        # Without a waiting difference, the failure stays for the user.
+        store.save_record_domain_review(self.ship, version, None, "Down.")
+        kept = store.db.execute(
+            "SELECT status FROM record_domain_reviews WHERE memory=?", (self.ship,)
+        ).fetchone()[0]
+        self.assertEqual(kept, "failed")
+
     def test_a_domain_decision_counts_beside_a_check_review(self) -> None:
         store = self.store
         store.save_record_domain_review(

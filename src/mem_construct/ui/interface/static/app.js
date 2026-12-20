@@ -3801,7 +3801,9 @@ async function autoCheckDomains(rows, reload) {
     const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} }, digest);
     // The reply belongs to another project now.
     if (state.digest !== digest) { return; }
-    const targets = rows.filter(row => ids.includes(row.id));
+    // The judge gets the nearest memories first, in the order of the claim.
+    const shown = new Map(rows.map(row => [row.id, row]));
+    const targets = ids.map(id => shown.get(id)).filter(Boolean);
     if (wait > 0) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
@@ -4711,6 +4713,16 @@ function domainImpact(name, { tasks, skipped, current, background, changed, lost
 const domainReports = new Map();
 const domainWindows = new Map();
 const domainViews = new Map();
+
+// Choose a tab of the Domains page. The project keeps it for the next visit.
+// The shown entry also keeps it, so a repaint keeps it, and the link stays for the inbox.
+// A run that ends after the user left the page changes only the next visit.
+function chooseDomainsTab(digest, label) {
+  domainViews.set(digest, label);
+  if (state.view === "aliases" && state.digest === digest) {
+    history.replaceState({ ...history.state, domainsTab: label }, "");
+  }
+}
 const domainRuns = new Set();
 
 function lastDomainReport(digest) {
@@ -4897,7 +4909,7 @@ async function domainsView() {
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
-      domainViews.set(digest, "Recommendations");
+      chooseDomainsTab(digest, "Recommendations");
     } catch (error) {
       if (section.isConnected) { failed(error); return; }
       if (isCurrent()) { say(error.message, true); }
@@ -4929,7 +4941,7 @@ async function domainsView() {
       content.inert = true;
       try {
         await request("apply", changes);
-        domainViews.set(digest, "All domains");
+        chooseDomainsTab(digest, "All domains");
         if (state.digest === digest) { state.catalog = null; }
         if (isCurrent()) {
           await render("#domain-analyze");
@@ -5016,7 +5028,7 @@ async function domainsView() {
 
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
     if (!isCurrent()) { return; }
-    domainViews.set(digest, "All domains");
+    chooseDomainsTab(digest, "All domains");
     await render("#new-domain");
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
@@ -5036,16 +5048,14 @@ async function domainsView() {
     aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
       onclick: () => {
-        domainViews.set(digest, label);
-        // A chosen tab replaces the tab of a link, so a repaint keeps it.
-        if (location.hash.includes("?")) { history.replaceState(null, "", "#/" + digest + "/aliases"); }
+        chooseDomainsTab(digest, label);
         show(label);
         tabs.querySelector('[aria-pressed="true"]')?.focus();
       } }, label, count !== undefined && tag(String(count), ALIAS_TABS.includes(label) && count ? "to-approve" : ""))));
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
   }
   status.replaceChildren(...reviewStatus());
-  show(firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
+  show(history.state?.domainsTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
   if (running) { content.inert = true; }
   return section;
 }

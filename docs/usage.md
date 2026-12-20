@@ -232,7 +232,8 @@ Alias edits from before this version can still flag records when Git does not tr
 A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
-Open **Needs attention**. Select **Removed domain** or **Catalog changed** to filter the list.
+A catalog change alone does not reach **Needs attention**. On **Active**, select **Revalidate** to let the judge check the changed memories.
+Open **Needs attention**. Select **Removed domain** or **Domain suggestions** to filter the list. The reason row appears when at least two reasons have memories.
 Select **All reasons** to clear the reason. The other filters stay active. Changing the domains of a record clears its issue.
 Select **Revalidate** to check all shown active memories with domain issues.
 This action skips memories with pending suggestions or failed domain checks.

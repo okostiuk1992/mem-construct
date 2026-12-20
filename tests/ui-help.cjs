@@ -802,6 +802,7 @@ test('Needs attention counts each current case once and filters overlapping reas
     state.projects = [project];
     const records = [
       { status: 'active', source_removed: true, check_failed: true, proposal_ready: true },
+      // A catalog change alone needs no decision.
       { status: 'active', scopes_catalog_changed: true },
       { status: 'active', deliveries: 0 },
       { status: 'contradicted' },
@@ -822,14 +823,14 @@ test('Needs attention counts each current case once and filters overlapping reas
     };
   });
   const badge = page.locator('[data-count=attention]');
-  assert.equal(await badge.textContent(), '4');
-  assert.equal(await page.getByRole('link', { name: '4 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
-  await page.getByRole('button', { name: 'Needs attention (4)' }).click();
+  assert.equal(await badge.textContent(), '3');
+  assert.equal(await page.getByRole('link', { name: '3 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
+  await page.getByRole('button', { name: 'Needs attention (3)' }).click();
   const rows = page.locator('.memory-table tr.selectable');
-  assert.equal(await rows.count(), 4);
+  assert.equal(await rows.count(), 3);
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    for (const label of ['Check reviews', 'Contradicted', 'Catalog changed', 'Source reviews']) {
+    for (const label of ['Check reviews', 'Contradicted', 'Source reviews']) {
       await page.getByRole('button', { name: label + ' (1)' }).click();
       assert.equal(await rows.count(), 1);
     }

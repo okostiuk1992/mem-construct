@@ -1221,7 +1221,8 @@ const attentionReasons = [
   ["source", "Source reviews", openSourceReview],
   ["check", "Check reviews", openCheckReview],
   ["contradicted", "Contradicted", record => record.status === "contradicted"],
-  ...domainReasons,
+  // A catalog change alone needs no decision. The judge check finds the memories whose domains differ.
+  ...domainReasons.filter(([id]) => id !== "changed"),
 ];
 
 // A changed source only warns agents. The user decides on a recommendation or a saved investigation.
@@ -1244,8 +1245,8 @@ function needsAttention(record) {
 }
 
 function reviewSuggested(record) {
-  return Boolean(openSourceReview(record) || openCheckReview(record) || recordDomainIssue(record) || hasDomainSuggestion(record)
-    || codexFailed(record));
+  return Boolean(openSourceReview(record) || openCheckReview(record) || recordDomainIssue(record) === "missing"
+    || hasDomainSuggestion(record) || codexFailed(record));
 }
 
 const memoryHealth = [
@@ -2608,7 +2609,8 @@ async function recordsView(linkedRecord) {
       } }, `${label} (${found.length})`);
     }));
     const selected = options.find(([id]) => id === state.attentionReason)[2];
-    reasons.hidden = !rows.length && !state.attentionReason;
+    // One reason repeats All reasons, so the row appears from two reasons or while a reason is selected.
+    reasons.hidden = options.length < 3 && !state.attentionReason;
     return selected;
   }
 
@@ -3811,7 +3813,8 @@ function memoryToolbar(visible, selection, attention, review) {
   }
   if (selected.length) {
     toolbar.append(...selectionCheck(selected, selection), ...selectionExport(selected));
-  } else if (attention) {
+  } else if (attention || (state.recordTab === "active" && shown.some(needsDomainCheck))) {
+    // A catalog change stays out of Needs attention, so the Active tab offers its judge check.
     toolbar.append(...domainIssueActions(shown));
   } else if (state.filters.status) {
     toolbar.append(h("span", { class: "memory-count", role: "status" }, counted(visible.length, "memory", "memories")));

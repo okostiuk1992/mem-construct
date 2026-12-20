@@ -203,8 +203,10 @@ loadCatalog=async()=>({domains:[],kinds:[]});
 state.recordTab="attention";
 projectApi=async()=>[
   {id:1,status:"active",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
-  {id:2,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true},
-  {id:3,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:false},
+  {id:2,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true,
+   domain_review:{status:"differs",suggestions:[{id:"drink",reason:"Juice."}]}},
+  // A catalog change alone needs no decision.
+  {id:3,status:"active",scopes:'["food"]',missing_domains:[],scopes_catalog_changed:true},
   {id:4,status:"forgotten",scopes:'["gone"]',missing_domains:["gone"],scopes_catalog_changed:true},
 ];
 recordTable=(rows)=>{globalThis.rows=rows;return h("div");};
@@ -214,14 +216,14 @@ const reasons=nodes(view).find(n=>n.attrs["aria-label"]==="Attention reasons");
 vm.runInContext("document.getElementById=()=>null",context);
 const labels=()=>reasons.children.map(n=>text(n).trim());
 const choose=label=>reasons.children.find(n=>text(n).trim()===label).attrs.onclick();
-assert.deepEqual(labels(),["All reasons (2)","Removed domain (1)","Catalog changed (1)"]);
+assert.deepEqual(labels(),["All reasons (2)","Removed domain (1)","Domain suggestions (1)"]);
 assert.match(text(view),/Lookups for new domains cannot recall 1 memory/);
 assert.doesNotMatch(text(view),/Domain status/);
 assert.ok(nodes(view).find(n=>n.tag==="label"&&text(n).includes("Status")).hidden);
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2]);
 choose("Removed domain (1)");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
-choose("Catalog changed (1)");
+choose("Domain suggestions (1)");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
 assert.doesNotMatch(text(view),/Lookups for new domains/);
 vm.runInContext('globalThis.saved=projectApi;projectApi=async()=>[]',context);
@@ -229,15 +231,20 @@ const kind=nodes(view).find(n=>n.tag==="label"&&text(n).trim().startsWith("Kind"
 kind.listeners.change();
 await new Promise(resolve=>setImmediate(resolve));
 assert.equal(reasons.hidden,false);
-assert.deepEqual(labels(),["All reasons (0)","Catalog changed (0)"]);
+assert.deepEqual(labels(),["All reasons (0)","Domain suggestions (0)"]);
 choose("All reasons (0)");
 assert.equal(reasons.hidden,true);
 vm.runInContext('projectApi=saved',context);
 kind.listeners.change();
 await new Promise(resolve=>setImmediate(resolve));
-choose("Catalog changed (1)");
+choose("Domain suggestions (1)");
 choose("All reasons (2)");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[1,2]);
+// One reason repeats All reasons, so the row hides.
+vm.runInContext(`projectApi=async()=>[{id:1,status:"active",scopes:'["gone"]',missing_domains:["gone"]}]`,context);
+kind.listeners.change();
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(reasons.hidden,true);
 """)
 
     def test_a_contradicted_row_names_the_domain_reason_that_lists_it(self) -> None:
@@ -262,7 +269,7 @@ document.getElementById=()=>null;
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 projectApi=async()=>Array.from({length:79},(_,id)=>({
-  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',scopes_catalog_changed:id!==78,proposal_ready:id===78,
+  id,text:"Sample",kind:"rule",status:"active",scopes:'["a"]',missing_domains:id===78?[]:["a"],proposal_ready:id===78,
   domain_review:id===0?{status:"failed",error:"Timeout"}:null
 }));
 startRevalidation=(chosen)=>{globalThis.ids=chosen.map(row=>row.id);};
@@ -283,14 +290,15 @@ assert.match(text(view),/78 memories selected/);
 assert.ok(!button("Revalidate 77 memories"));
 button("Clear selection").attrs.onclick();
 select(78);select(1);
-button("Catalog changed (78)").attrs.onclick();
+button("Removed domain (78)").attrs.onclick();
 assert.ok(!box(78));
 assert.match(text(view),/1 memory selected/);
 button("Revalidate selected").attrs.onclick();
 assert.deepEqual(Array.from(context.ids),[1]);
 vm.runInContext('state.recordTab="active"',context);
 const active=await vm.runInContext("recordsView()",context);
-assert.ok(!nodes(active).some(n=>n.tag==="button"&&/^\s*Revalidate/.test(text(n))));
+// A catalog change stays out of Needs attention, so the Active tab offers the same check.
+assert.ok(nodes(active).some(n=>n.tag==="button"&&text(n).trim()==="Revalidate 77 memories"));
 """)
 
     def test_a_status_filter_shows_the_number_of_matching_memories(self) -> None:
@@ -344,7 +352,7 @@ vm.runInContext(`
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 const rows=Array.from({length:8},(_,id)=>({
-  id,text:"Sample",status:"active",scopes:'["a"]',scopes_catalog_changed:true
+  id,text:"Sample",status:"active",scopes:'["a"]',missing_domains:["a"]
 }));
 projectApi=async()=>rows;
 api=async path=>{
@@ -515,7 +523,7 @@ assert.doesNotMatch(text(open()),/Remove/);
 vm.runInContext(`
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
-globalThis.rows=[1,2].map(id=>({id,status:"active",scopes:'["a"]',record_version:"v1",scopes_catalog_changed:true}));
+globalThis.rows=[1,2].map(id=>({id,status:"active",scopes:'["a"]',record_version:"v1",missing_domains:["a"]}));
 projectApi=async()=>rows;
 globalThis.requests=[];
 api=path=>new Promise(resolve=>{requests.push(path);globalThis.finish=resolve;});
@@ -526,7 +534,7 @@ const run=button("Revalidate 2 memories").attrs.onclick();
 assert.match(text(view),/Codex checked 0 of 2: 0 agreed/);
 assert.match(text(view),/Waiting for Codex/);
 button("Stop").attrs.onclick();
-context.rows[0].scopes_catalog_changed=false;
+context.rows[0].missing_domains=[];
 context.finish({review:{status:"agrees"}});
 await run;
 assert.equal(context.requests.length,1);
@@ -535,11 +543,11 @@ assert.doesNotMatch(text(view),/Codex agrees/);
 vm.runInContext('state.recordTab="active"',context);
 assert.match(text(await context.recordsView()),/Codex agrees/);
 vm.runInContext('state.recordTab="attention"',context);
-context.rows[0].scopes_catalog_changed=true;
+context.rows[0].missing_domains=["a"];
 const updated=await context.recordsView();
 assert.doesNotMatch(text(updated),/Codex agrees/);
-assert.match(text(updated),/Catalog changed \(2\)/);
-context.rows[0].scopes_catalog_changed=false;
+assert.match(text(updated),/Removed domain \(2\)/);
+context.rows[0].missing_domains=[];
 context.rows[0].record_version="v2";
 assert.doesNotMatch(text(await context.recordsView()),/Codex agrees/);
 """)

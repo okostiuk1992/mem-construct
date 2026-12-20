@@ -135,7 +135,9 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
   On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
   If neither opens, MemConstruct copies the command. Run it in a terminal.
-- On **Domains & aliases**, the top list counts alias proposals, accepted aliases that are not in the shared catalog, and memories with a domain decision. Expand **Project domains** to see domain IDs. Select proposals to accept or reject them. Under **Not in the shared catalog**, promote accepted aliases to the catalog file. The **Alias proposals** card on **Overview** also names aliases that are not shared yet.
+- On **Domains**, the **Proposals** tab lists alias proposals. Select proposals to accept or reject them.
+- The **To promote** tab lists accepted aliases that are not in the shared catalog. Promote them to the catalog file, then commit the file.
+- The **Domains** badge in the sidebar and the **Aliases** card on **Overview** count both tabs. A line above the tabs links to the memories with a domain decision.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
   **Current coverage** always describes the current store.
@@ -466,7 +468,8 @@ If the token no longer matches, preview the changes again. Existing memories kee
 
 ### Review domains in the UI
 
-Open **Domain Health** in the project sidebar or select **Review domain health** on **Metrics**.
+Open **Domains** in the project sidebar, or select **Review domain health** on **Metrics**.
+The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
 

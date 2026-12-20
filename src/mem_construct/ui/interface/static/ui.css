@@ -212,6 +212,7 @@ code.command { background: var(--sheet); border: 1px solid var(--rule); padding:
 .tag.superseded { background: var(--theirs-soft); color: var(--theirs); }
 .tag.forgotten { background: var(--del-soft); color: var(--del); }
 .tag.pinned { background: var(--ours-soft); color: var(--ours); }
+.tag.to-approve { background: var(--theirs-soft); color: var(--theirs); border-color: transparent; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 @media (max-width: 760px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
@@ -269,7 +270,7 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .task-quick button, .domain-result { padding: 4px 8px; font-size: 0.85rem; }
 .row-expand { padding: 2px 7px; color: var(--ours); font-size: 0.85rem; }
 .alias-list .alias-table :is(th, td):first-child { width: 2.5rem; }
-.alias-page .domain-content { display: grid; gap: 12px; }
+.domain-health .alias-list { display: grid; gap: 12px; }
 .alias-table td, .alias-table code, .metric-details td { overflow-wrap: anywhere; }
 .alias-table input { accent-color: var(--ours); }
 @media (max-width: 700px) {

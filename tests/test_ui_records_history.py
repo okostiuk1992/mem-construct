@@ -33,7 +33,7 @@ assert.match(text(card()), /10 of 10/);
     def test_domain_health_reuses_reports_and_requires_a_preview(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
-state.view = "domain-health";
+state.view = "aliases";
 globalThis.calls = [];
 globalThis.window = {confirm: () => true};
 const impact = {tasks: 0, current: {matching_tasks: 0}, background: {matching_tasks: 0}};
@@ -42,6 +42,8 @@ projectApi = async (path, options) => {
   calls.push(path);
   if (path === "catalog") { return {version: "v1", domains: [{id: "app", name: "App"}]}; }
   if (path === "tasks") { return []; }
+  if (path === "aliases" || path === "aliases/local") { return []; }
+  if (path === "dashboard") { return {}; }
   if (path.endsWith("/health")) { return local; }
   if (path.endsWith("/priorities")) {
     if (options.body.operation === "preview") { return {impact}; }
@@ -51,16 +53,16 @@ projectApi = async (path, options) => {
   return {...local, labeled: 5, suggestions: [{action: "background", id: "app", name: "App", matched: 4, shared: 3, impact}]};
 };
 `, context);
-let page = await context.domainHealthView();
+let page = await context.domainsView();
 const button = label => nodes(page).find(n => n.tag === "button" && text(n).trim().startsWith(label));
 const check = () => nodes(page).find(n => n.attrs["aria-label"] === "Select App");
 assert.ok(!context.calls.some(path=>path.endsWith("/analyze")));
 button("Alias overlaps").attrs.onclick();
-page = await context.domainHealthView();
+page = await context.domainsView();
 assert.equal(button("Alias overlaps").attrs["aria-pressed"], "true");
 await button("Analyze with Claude").onclick();
 assert.equal(context.expectedAgent, "Claude");
-page = await context.domainHealthView();
+page = await context.domainsView();
 assert.equal(context.calls.filter(path=>path.endsWith("/analyze")).length, 1);
 check().checked = true;
 check().attrs.onchange();
@@ -76,11 +78,11 @@ assert.ok(!apply.disabled && !back.disabled);
 back.attrs.onclick();
 assert.ok(check().checked);
 vm.runInContext('local.sample = "s2"', context);
-page = await context.domainHealthView();
+page = await context.domainsView();
 assert.match(text(page), /out of date/);
 assert.ok(!check());
 vm.runInContext('state.digest = "other"', context);
-page = await context.domainHealthView();
+page = await context.domainsView();
 assert.doesNotMatch(text(page), /Last review by/);
 """)
 
@@ -800,13 +802,15 @@ assert.ok(editor.closed);
     ) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
-state.view="domain-health";
+state.view="aliases";
 globalThis.entries=[];
 globalThis.writes=[];
 globalThis.refreshes=0;
-render=async()=>{refreshes++;globalThis.page=await domainHealthView();};
+render=async()=>{refreshes++;globalThis.page=await domainsView();};
 projectApi=async(path,options,digest)=>{
   if(path==="catalog"){return {version:String(entries.length),domains:[...entries]};}
+  if(path==="aliases"||path==="aliases/local"){return [];}
+  if(path==="dashboard"){return {};}
   if(path==="catalog/domains/health"){
     return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}}};
   }
@@ -816,7 +820,7 @@ projectApi=async(path,options,digest)=>{
   return options.body;
 };
 `,context);
-const page=await context.domainHealthView();
+const page=await context.domainsView();
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
 button(page,"+ New domain").attrs.onclick();
 const dialog=context.dialog;
@@ -919,17 +923,21 @@ loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
+  "catalog/domains/health":{agent:"Codex",tasks:0,usage:{}},
   dashboard:{reviews:[],aliases:[],tasks:[],unshared_aliases:2,domain_decisions:2},
 })[path];
 `,context);
-const page=await context.aliasesView();
+const page=await context.domainsView();
 const tabs=nodes(page).find(n=>n.attrs.class==="domain-tabs");
-assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Domains\s*0/);
-// The memory decisions and Domain Health are on other pages.
-assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/domain-health","#/p/records?attention=1"]);
+assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
+// The memory decisions are on the Memories page.
+assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
 assert.match(text(page),/2 memories have a domain decision/);
-// The page opens the first tab with work. Its action bar shows only while rows are selected.
+// The page opens the first alias tab with work. Its action bar shows only while rows are selected.
 assert.match(text(page),/Select proposals to accept or reject/);
+// The alias tabs explain aliases. The catalog tabs show the analysis instead.
+const note=pattern=>nodes(page).find(n=>n.tag==="p"&&pattern.test(text(n)));
+assert.deepEqual([note(/An alias connects/).hidden,note(/Analysis sends/).hidden],[false,true]);
 const bar=()=>nodes(page).find(n=>n.attrs.class==="domain-bar actions");
 assert.equal(bar().hidden,true);
 const box=nodes(page).find(n=>n.attrs.id==="alias-1");
@@ -940,12 +948,20 @@ assert.match(text(bar()),/1 alias selected[^]*Accept selected[^]*Reject selected
 // The other tabs list the aliases to promote and the catalog domains.
 const tab=label=>nodes(tabs).find(n=>n.tag==="button"&&text(n).includes(label));
 tab("To promote").attrs.onclick();
-assert.match(text(page),/apply only on this machine[^]*chairs[^]*desk[^]*Promote to catalog/);
-tab("Domains").attrs.onclick();
-assert.match(text(page),/The catalog file is\s*domains\.json/);
-// The page keeps the chosen tab.
-assert.match(text(await context.aliasesView()),/The catalog file is\s*domains\.json/);
-vm.runInContext("aliasViews.clear()",context);
+assert.match(text(page),/apply only on this machine[^]*domains\.json[^]*chairs[^]*desk[^]*Promote to catalog/);
+tab("All domains").attrs.onclick();
+assert.match(text(page),/New domain/);
+assert.deepEqual([note(/An alias connects/).hidden,note(/Analysis sends/).hidden],[true,false]);
+// The page keeps the chosen tab. A link to Domain Health opens the catalog tabs.
+assert.match(text(await context.domainsView()),/New domain/);
+vm.runInContext("domainViews.clear()",context);
+const views=[["Proposals",1],["To promote",0],["Recommendations",undefined],["All domains",3]];
+const first=(query,remembered,current)=>context.firstDomainsTab(views,new URLSearchParams(query),
+  new URLSearchParams(query).get("alias"),remembered,current);
+assert.equal(first("",undefined,false),"Proposals");
+assert.equal(first("tab=health","Proposals",true),"Recommendations");
+assert.equal(first("tab=health","Alias overlaps",false),"Alias overlaps");
+assert.equal(first("alias=4","All domains",false),"Proposals");
 // The alias card of the Overview names aliases that are not shared yet.
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];
@@ -960,7 +976,7 @@ const failed=vm.runInContext(`projectsView(new Map([["p",{error:"Store locked."}
 assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some projects did not load/);
 // A summary that did not load keeps the alias controls.
 vm.runInContext(`const listing=projectApi;projectApi=async(path)=>{if(path==="dashboard"){throw new Error("Git failed.");}return listing(path);};`,context);
-const partial=await context.aliasesView();
+const partial=await context.domainsView();
 assert.match(text(partial),/could not be counted\. Git failed\.[^]*To promote\s*2/);
 """)
 
@@ -975,6 +991,7 @@ parseHash=()=>({view:"aliases",digest:"project"});
 projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
   if(path==="aliases/local"){return [];}
+  if(path==="catalog/domains/health"){return {agent:"Codex",tasks:0,usage:{}};}
   if(path==="dashboard"){return {reviews:[],aliases:[],tasks:[],unshared_aliases:0};}
   return options.body.ids.map(id=>{
     if(id===3){return {id,error:"The alias names another domain."};}
@@ -991,7 +1008,7 @@ const overview=nodes(context.overviewPanels([project,other],feeds,false,null));
 const links=overview.filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
 assert.equal(links.length,4);
 context.location.hash=links[0];
-const page=await context.aliasesView();
+const page=await context.domainsView();
 page.isConnected=true;
 const rows=nodes(page).find(n=>n.tag==="tbody").children;
 assert.deepEqual(rows.map(row=>text(row).trim().split(/\s{2,}/)[0]),["production logs","ship prod","dark mode"]);
@@ -1022,14 +1039,14 @@ context.location.hash=links[0];
 await decide([1],page);
 assert.equal(context.location.hash,links[2]);
 context.location.hash=links[0];
-assert.match(text(await context.aliasesView()),/no longer needs a decision[^]*dark mode/);
+assert.match(text(await context.domainsView()),/no longer needs a decision[^]*dark mode/);
 // The user goes back to alias 1 while the page of alias 2 saves its decision. Fresh data clears old decisions.
 vm.runInContext('state.view="projects";state.projects=[];',context);
 await context.dashboardView();
 assert.equal(vm.runInContext("decidedRoutes.size",context),0);
 context.pending=feeds.get("project").aliases;
 context.location.hash=links[1];
-const second=await context.aliasesView();
+const second=await context.domainsView();
 const save=context.projectApi;
 context.projectApi=(path,options)=>{
   if(options){context.location.hash=links[0];}

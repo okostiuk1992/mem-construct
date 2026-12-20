@@ -3,7 +3,7 @@
 "use strict";
 
 // "memories" opens the queue or the active memories. "review" and "records" are the two layouts of that page.
-const VIEWS = ["overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "domain-health", "sharing"];
+const VIEWS = ["overview", "health", "recall", "activity", "settings", "memories", "review", "records", "aliases", "tasks", "metrics", "sharing"];
 const ACCEPT_LABEL = "Approve";
 const CHECK_FORMAT_HINT = "Enter the executable and each argument as separate strings in a JSON array. Leave it empty to remove the check.";
 const ACCEPT_RECOMMENDATION_LABEL = "Accept recommendation";
@@ -582,6 +582,9 @@ async function render(focus, live = false) {
   const filters = JSON.stringify(state.filters);
   const openTask = state.openTask;
   if (["#/inbox", "#/projects"].includes(location.hash)) { history.replaceState(null, "", "#/overview"); }
+  // Domain Health is a part of the Domains page. Its earlier links open the catalog tabs.
+  const domainHealth = location.hash.match(/^#\/([0-9a-f]{64})\/domain-health(?:[?/]|$)/);
+  if (domainHealth) { history.replaceState(null, "", `#/${domainHealth[1]}/aliases?tab=health`); }
   const hash = location.hash;
   let painted = false;
   // A live render keeps the render number of the shown page, so the loads of that page stay valid.
@@ -752,7 +755,7 @@ function canRepaint() {
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
     && !$("#view .task-workspace :is(.task-recalled, .task-review, .task-history):not([hidden])")
     && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
-    && (state.view !== "domain-health" || !$("#view .domain-bar:not([hidden])"))
+    && (state.view !== "aliases" || !$("#view .domain-bar:not([hidden])"))
     && !$(`#view :is(.spinner, ${SELECTED_ROWS})`)
     && document.getSelection().isCollapsed && !document.querySelector("dialog[open]");
 }
@@ -3280,128 +3283,77 @@ function verifyAgain(record, post, changed) {
 
 // Alias proposals.
 
-async function aliasesView() {
-  const hash = location.hash;
-  const digest = state.digest;
-  const linked = new URLSearchParams(hash.split("?")[1]).get("alias");
-  const [proposals, localAliases, catalog, feed] = await Promise.all([
-    projectApi("aliases"),
-    projectApi("aliases/local"),
-    loadCatalog(),
-    // The memory decisions are extra. The alias controls work without them.
-    projectApi("dashboard").catch(error => ({ error: error.message })),
-  ]);
-  const section = h("section", { class: "domain-health alias-page" });
-  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains and aliases views" });
-  const content = h("section", { class: "domain-content" });
-  section.append(
-    h("section", {},
-      h("div", { class: "card-head" }, h("h1", {}, "Domains & aliases"),
-        h("a", { href: "#/" + digest + "/domain-health" }, "Domain Health →")),
-      h("p", { class: "muted" }, "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."),
-      domainDecisions(feed, digest),
-      tabs),
-    h("div", { class: "alias-outcome" }),
-    content);
-
-  // A saved decision repaints the page only while the user still looks at it. The repaint keeps the tab.
-  const stillShown = () => section.isConnected && parseHash().view === "aliases" && parseHash().digest === digest;
-
-  const proposalTable = () => {
-    const parts = [];
-    if (linked && !proposals.some(p => String(p.id) === linked)) {
-      parts.push(h("p", { class: "muted" }, "This alias no longer needs a decision."));
-    }
-    if (!proposals.length) {
-      return [...parts, empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain.")];
-    }
-    let busy = false;
-    const decide = (accept) => async (event) => {
-      const ids = table.selected();
-      if (busy || !ids.length) { return; }
-      busy = true;
-      table.update();
-      await act(event.currentTarget, async () => {
-        const results = await projectApi("aliases/decide", { body: { ids, accept } });
-        const failed = results.filter((r) => r.error);
-        const completed = results.length - failed.length;
-        for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
-        if (state.digest === digest) { state.catalog = null; }
-        if (!stillShown()) { return; }
-        if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) { return; }
-        await render("h1");
-        if (failed.length && state.digest === digest && state.view === "aliases") {
-          $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
-            failed.map((r) => h("li", {}, `Proposal ${r.id}: ${r.error}`))));
-        }
-        say(`${counted(completed, "proposal", "proposals")} ${accept ? "accepted" : "rejected"}.`
-          + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
-      });
-      busy = false;
-      table.update();
-    };
-    const table = aliasTable(proposals, "alias", "Select all alias proposals", linked, () => busy,
-      "Select proposals to accept or reject.", [
-        h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept selected"),
-        h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject selected")]);
-    return [...parts, table.node];
-  };
-
-  const promoteTable = () => {
-    if (!localAliases.length) {
-      return [empty("Every accepted alias is in the shared catalog.")];
-    }
-    let busy = false;
-    const promote = async (event) => {
-      const ids = table.selected();
-      if (busy || !ids.length) { return; }
-      busy = true;
-      table.update();
-      await act(event.currentTarget, async () => {
-        const res = await projectApi("aliases/promote", { body: { ids } });
-        if (state.digest === digest) { state.catalog = null; }
-        if (!stillShown()) { return; }
-        await render("h1");
-        const extra = res.already_in_catalog?.length ? ` ${res.already_in_catalog.length} already in catalog.` : "";
-        say(`${counted(res.promoted.length, "alias", "aliases")} promoted to catalog.${extra}`);
-      });
-      busy = false;
-      table.update();
-    };
-    const table = aliasTable(localAliases, "local-alias", "Select all local aliases", null, () => busy,
-      "These accepted aliases apply only on this machine. Promote them to write them to the catalog file, then commit it to share them.",
-      [h("button", { type: "button", class: "primary", onclick: promote }, "Promote to catalog")]);
-    return [table.node];
-  };
-
-  const domainList = () => [
-    h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
-      h("thead", {}, h("tr", {}, ["Domain", "ID", "Aliases"].map((t) => h("th", { scope: "col" }, t)))),
-      h("tbody", {}, catalog.domains.map(domain => h("tr", {},
-        h("td", {}, domain.name), h("td", {}, h("code", {}, domain.id)),
-        h("td", {}, domain.aliases?.length ? domain.aliases.join(", ") : h("span", { class: "muted" }, "None"))))))),
-    h("p", { class: "muted" }, "The catalog file is ", h("code", {}, catalog.catalog),
-      ". Domain Health shows how tasks use each domain."),
-  ];
-
-  const views = [["Proposals", proposals.length, proposalTable], ["To promote", localAliases.length, promoteTable],
-    ["Domains", catalog.domains.length, domainList]];
-  function show(view) {
-    tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
-      onclick: () => {
-        aliasViews.set(digest, label);
-        show(label);
-        tabs.querySelector('[aria-pressed="true"]')?.focus();
-      } }, label, tag(String(count)))));
-    content.replaceChildren(...views.find(([label]) => label === view)[2]());
+// The tab of alias proposals on the Domains page. A link to one proposal marks its row.
+function aliasProposalsTab(proposals, page) {
+  const { digest, hash, linked, stillShown } = page;
+  const parts = [];
+  if (linked && !proposals.some(p => String(p.id) === linked)) {
+    parts.push(h("p", { class: "muted" }, "This alias no longer needs a decision."));
   }
-  // A link to a proposal opens its list. Otherwise the page opens the chosen tab, or the first with work.
-  show(linked ? "Proposals" : aliasViews.get(digest) || views.find(([, count]) => count)?.[0] || "Domains");
-  return section;
+  if (!proposals.length) {
+    return [...parts, empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain.")];
+  }
+  let busy = false;
+  const decide = (accept) => async (event) => {
+    const ids = table.selected();
+    if (busy || !ids.length) { return; }
+    busy = true;
+    table.update();
+    await act(event.currentTarget, async () => {
+      const results = await projectApi("aliases/decide", { body: { ids, accept } });
+      const failed = results.filter((r) => r.error);
+      const completed = results.length - failed.length;
+      for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
+      if (state.digest === digest) { state.catalog = null; }
+      if (!stillShown()) { return; }
+      if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) { return; }
+      await render("h1");
+      if (failed.length && state.digest === digest && state.view === "aliases") {
+        $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
+          failed.map((r) => h("li", {}, `Proposal ${r.id}: ${r.error}`))));
+      }
+      say(`${counted(completed, "proposal", "proposals")} ${accept ? "accepted" : "rejected"}.`
+        + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
+    });
+    busy = false;
+    table.update();
+  };
+  const table = aliasTable(proposals, "alias", "Select all alias proposals", linked, () => busy,
+    "Select proposals to accept or reject.", [
+      h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept selected"),
+      h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject selected")]);
+  return [...parts, table.node];
 }
 
-// The tab of the Domains & aliases page that the user chose last, for each project.
-const aliasViews = new Map();
+// The tab of accepted aliases that only this machine applies.
+function aliasPromotionTab(localAliases, catalogFile, page) {
+  const { digest, stillShown } = page;
+  if (!localAliases.length) {
+    return [empty("Every accepted alias is in the shared catalog.")];
+  }
+  let busy = false;
+  const promote = async (event) => {
+    const ids = table.selected();
+    if (busy || !ids.length) { return; }
+    busy = true;
+    table.update();
+    await act(event.currentTarget, async () => {
+      const res = await projectApi("aliases/promote", { body: { ids } });
+      if (state.digest === digest) { state.catalog = null; }
+      if (!stillShown()) { return; }
+      await render("h1");
+      const extra = res.already_in_catalog?.length ? ` ${res.already_in_catalog.length} already in catalog.` : "";
+      say(`${counted(res.promoted.length, "alias", "aliases")} promoted to catalog.${extra}`);
+    });
+    busy = false;
+    table.update();
+  };
+  const table = aliasTable(localAliases, "local-alias", "Select all local aliases", null, () => busy,
+    h("span", {}, "These accepted aliases apply only on this machine. Promote them to write them to ",
+      h("code", {}, catalogFile), ", then commit the file to share them."),
+    [h("button", { type: "button", class: "primary", onclick: promote }, "Promote to catalog")]);
+  return [table.node];
+}
 
 // The memories with a domain decision are on the Memories page.
 function domainDecisions(feed, digest) {
@@ -4790,7 +4742,7 @@ function domainSummary(digest, catalog, background) {
   }
   return h("div", { class: "card-head" },
     h("div", {}, h("h2", {}, "Active memories by domain"), h("p", { class: "muted" }, summary.join(" · "))),
-    h("a", { href: "#/" + digest + "/domain-health" }, "Review domain health →"));
+    h("a", { href: "#/" + digest + "/aliases?tab=health" }, "Review domain health →"));
 }
 
 function domainHistory(usage, catalog, digest, newDomain) {
@@ -4810,11 +4762,10 @@ function domainHistory(usage, catalog, digest, newDomain) {
     h("p", { class: "muted" }, "Hidden matches count extra tasks that would match each background domain if only that domain had foreground priority."));
 }
 
-function overlapTable(overlaps, digest) {
+function overlapTable(overlaps) {
   if (!overlaps.length) { return empty("No names or aliases match unrelated domains."); }
   return h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases"),
-      h("a", { href: "#/" + digest + "/aliases" }, "Domains & aliases →")),
+    h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
     h("p", { class: "muted" }, "Each term below can match two unrelated domains. Check whether a more specific term would help."),
     h("div", { class: "table-wrap" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Term", "Domain", "Also matches"].map(label => h("th", { scope: "col" }, label)))),
@@ -4872,21 +4823,32 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
           evidence && h("p", {}, evidence), h("code", {}, id)),
         helpSection("What changes?",
           h("p", {}, explanation[action], impact ? " Existing memories keep their saved domains." : "")),
-        !impact && action !== "keep" && h("p", { class: "muted" }, "This change requires a manual catalog edit. ",
-          h("a", { href: "#/" + digest + "/aliases" }, "Domains & aliases →"))),
+        !impact && action !== "keep" && h("p", { class: "muted" }, "This change requires a manual catalog edit.")),
       impact && domainImpact(name, impact, background ? "Background" : "Foreground")),
     impact && affectedTasks(impact.examples, tasks, digest));
 }
 
-async function domainHealthView() {
+// The tabs of the Domains page that decide on aliases. The other tabs review the catalog with the judge.
+const ALIAS_TABS = ["Proposals", "To promote"];
+
+// The Domains page: alias decisions and the health of the domain catalog.
+async function domainsView() {
+  const hash = location.hash;
   const digest = state.digest;
+  const params = new URLSearchParams(hash.split("?")[1]);
+  const linked = params.get("alias");
   const saved = lastDomainReport(digest);
   const recent = domainWindows.get(digest) || saved?.recent || 50;
   const report = saved?.recent === recent ? saved : null;
-  const [catalog, local, rows] = await Promise.all([
+  const [catalog, local, rows, proposals, localAliases, feed] = await Promise.all([
     loadCatalog(true), projectApi("catalog/domains/health", { body: { recent } }, digest),
-    report?.suggestions.some(item => item.impact) ? projectApi("tasks") : []]);
-  if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload Domain Health."); }
+    report?.suggestions.some(item => item.impact) ? projectApi("tasks") : [],
+    projectApi("aliases"),
+    projectApi("aliases/local"),
+    // The memory decisions are extra. The page works without them.
+    projectApi("dashboard").catch(error => ({ error: error.message })),
+  ]);
+  if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload the page."); }
   const judge = local.agent;
   const tasks = new Map(rows.map(task => [task.id, task]));
   const stale = report && (report.version !== local.version || report.sample !== local.sample || report.judge !== judge);
@@ -4901,15 +4863,20 @@ async function domainHealthView() {
   const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
     "Analyze with " + judge);
   const status = h("div", { role: "status", class: "actions muted" });
-  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domain health views" });
+  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains views" });
   const content = h("section", { class: "domain-content" });
-  const toolbar = h("div", { class: "card-head" }, h("h1", {}, "Domain Health"), h("div", { class: "actions" }, windowSize, analyze));
-  const controls = h("section", {}, toolbar,
-    h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + "."),
-    status, tabs);
-  section.append(controls, content);
+  // The analysis controls apply to the catalog tabs. The alias tabs show what an alias is.
+  const analysis = h("div", { class: "actions" }, windowSize, analyze);
+  const analysisNote = h("p", { class: "muted" }, "Analysis sends only catalog details and aggregate counts to " + judge + ".");
+  const aliasNote = h("p", { class: "muted" },
+    "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain.");
+  const toolbar = h("div", { class: "card-head" }, h("h1", {}, "Domains"), analysis);
+  const controls = h("section", {}, toolbar, analysisNote, aliasNote, domainDecisions(feed, digest), status, tabs);
+  section.append(controls, h("div", { class: "alias-outcome" }), content);
 
-  const isCurrent = () => state.digest === digest && state.view === "domain-health";
+  const isCurrent = () => state.digest === digest && state.view === "aliases";
+  const page = { digest, hash, linked,
+    stillShown: () => section.isConnected && parseHash().view === "aliases" && parseHash().digest === digest };
   function busy(message) {
     controls.inert = true;
     content.inert = true;
@@ -4927,7 +4894,7 @@ async function domainHealthView() {
     busy(judge + " is reviewing domain matches…");
     try {
       const result = await projectApi("catalog/domains/analyze", { body: { recent, agent: judge } }, digest);
-      if (!result.sample) { throw new Error("Restart MemConstruct to use Domain Health."); }
+      if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
       domainViews.set(digest, "Recommendations");
@@ -5054,22 +5021,38 @@ async function domainHealthView() {
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
 
+  const views = [
+    ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
+    ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
+    ["Recommendations", report?.suggestions.length, () => [recommendations()]],
+    ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, newDomain)]],
+    ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
+  ];
   function show(view) {
-    const views = [["Recommendations", report?.suggestions.length], ["All domains", catalog.domains.length], ["Alias overlaps", overlaps.length]];
+    const aliasTab = ALIAS_TABS.includes(view);
+    analysis.hidden = analysisNote.hidden = status.hidden = aliasTab;
+    aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
       onclick: () => {
         domainViews.set(digest, label);
         show(label);
         tabs.querySelector('[aria-pressed="true"]')?.focus();
-      } }, label, count !== undefined && tag(String(count)))));
-    if (view === "All domains") { content.replaceChildren(domainHistory(local.usage, catalog, digest, newDomain)); }
-    else if (view === "Alias overlaps") { content.replaceChildren(overlapTable(overlaps, digest)); }
-    else { content.replaceChildren(recommendations()); }
+      } }, label, count !== undefined && tag(String(count), ALIAS_TABS.includes(label) && count ? "to-approve" : ""))));
+    content.replaceChildren(...views.find(([label]) => label === view)[2]());
   }
   status.replaceChildren(...reviewStatus());
-  show(domainViews.get(digest) || (report && !stale ? "Recommendations" : "All domains"));
+  show(firstDomainsTab(views, params, linked, domainViews.get(digest), report && !stale));
   if (running) { content.inert = true; }
   return section;
+}
+
+// A link to a proposal opens the proposals. A link with tab=health opens the catalog tabs.
+// Otherwise the page opens the tab the user chose last, then the first alias tab with work.
+function firstDomainsTab(views, params, linked, remembered, currentReport) {
+  const catalogTab = currentReport ? "Recommendations" : "All domains";
+  if (linked) { return "Proposals"; }
+  if (params.get("tab") === "health") { return remembered && !ALIAS_TABS.includes(remembered) ? remembered : catalogTab; }
+  return remembered || views.find(([label, count]) => ALIAS_TABS.includes(label) && count)?.[0] || catalogTab;
 }
 
 function metricCharts(events, memories, days, catalog) {
@@ -5642,10 +5625,9 @@ const RENDERERS = {
   settings: settingsView,
   review: reviewView,
   records: recordsView,
-  aliases: aliasesView,
+  aliases: domainsView,
   tasks: tasksView,
   metrics: metricsView,
-  "domain-health": domainHealthView,
   sharing: sharingView,
 };
 

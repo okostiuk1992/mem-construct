@@ -393,10 +393,9 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 |---|---|
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
 | Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
-| Domains & aliases | The pending alias proposals. Accept or reject one or more proposals at a time. |
+| [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | [Health center](docs/usage.md#review-changes-by-commit) | Review changed sources by commit. Approve individual recommendations and inspect memories with suspended recall. |
-| [Domain Health](docs/usage.md#maintain-the-catalog) | Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
 
 Use **All projects** to return to the workspace. See the [usage guide](docs/usage.md) for navigation and review shortcuts.

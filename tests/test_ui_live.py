@@ -157,7 +157,7 @@ delete found["#view tr.detail:not([hidden])"];
 found[SELECTED] = node("input");
 assert.equal(run("canRepaint()"), false, "rows are selected, or a spinner shows");
 delete found[SELECTED];
-run('state.view = "domain-health"');
+run('state.view = "aliases"');
 found["#view .domain-bar:not([hidden])"] = node("div");
 assert.equal(run("canRepaint()"), false, "an open priority preview keeps its selection");
 delete found["#view .domain-bar:not([hidden])"];

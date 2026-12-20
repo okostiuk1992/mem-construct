@@ -129,7 +129,7 @@ const chart=context.metricCharts(events,rows,"",{domains:[{id:"r"}]});
 const meters=nodes(chart).filter(n=>n.tag==="meter");
 assert.ok(meters.length>0&&meters.every(n=>n.attrs["aria-hidden"]==="true"));
 const links=nodes(chart).filter(n=>n.tag==="a").map(n=>n.attrs.href);
-assert.ok(links.some(link=>link.endsWith("/domain-health")));
+assert.ok(links.some(link=>link.endsWith("/aliases?tab=health")));
 assert.ok(!text(chart).includes("Analyze with"));
 assert.ok(links.some(link=>link.endsWith("health=active&domain=r")));
 assert.ok(links.some(link=>link.includes("memory=1&action=delivery")));

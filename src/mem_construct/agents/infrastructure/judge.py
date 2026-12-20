@@ -165,7 +165,11 @@ def antigravity_entries(event: dict) -> list[tuple[str, str]]:
         return entries
     if kind == "GENERIC" and isinstance(event.get("content"), str):
         text = antigravity_tool_text(event["content"])
-        return [("tool", "[tool result] " + clip(text, TOOL_TEXT_MAX_CHARS))] if text else []
+        return (
+            [("tool", "[tool result] " + clip(text, TOOL_TEXT_MAX_CHARS))]
+            if text
+            else []
+        )
     return []
 
 

@@ -1525,7 +1525,9 @@ class AliasProposalTests(RepositoryFixture):
                     self.assertNotEqual(attempt.returncode, 0)
                     self.assertIn("Cannot format", attempt.stderr)
                 self.assertEqual(self.catalog.read_bytes(), old)
-                self.assertEqual(self.cli(self.main, "aliases", "local").stdout, local_before)
+                self.assertEqual(
+                    self.cli(self.main, "aliases", "local").stdout, local_before
+                )
 
     def test_failed_formatter_does_not_publish_alias_in_the_store(self) -> None:
         original = self.catalog.read_bytes()

@@ -1221,9 +1221,7 @@ def run_aliases(c: StoreCommand) -> object:
         if a.proposals or a.all:
             c.parser.error(f"aliases {a.action} takes no proposal IDs or --all.")
         return (
-            c.store.alias_proposals()
-            if a.action == "list"
-            else c.store.local_aliases()
+            c.store.alias_proposals() if a.action == "list" else c.store.local_aliases()
         )
     if a.action == "promote":
         if a.all and a.proposals:
@@ -1241,7 +1239,9 @@ def run_aliases(c: StoreCommand) -> object:
                     "Use a repository catalog file inside the project for --pr."
                 )
             rel_path = path.resolve().relative_to(root).as_posix()
-            default_branch, base, previous = remote_file_snapshot(c.store.root, rel_path)
+            default_branch, base, previous = remote_file_snapshot(
+                c.store.root, rel_path
+            )
             updated, summary = c.store.prepare_catalog_promotion(previous, proposals)
             if not summary["promoted"]:
                 return {

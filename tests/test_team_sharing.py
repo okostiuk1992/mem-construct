@@ -386,7 +386,16 @@ class SharingTests(ProjectFixture):
             (self.root / ".memory/domains.json").read_text()
         )
         git(work, "add", ".memory/domains.json")
-        git(work, "-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "init")
+        git(
+            work,
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.org",
+            "commit",
+            "-qm",
+            "init",
+        )
         git(work, "branch", "-M", "master")
         git(work, "push", "-q", "-u", "origin", "master")
         git(work, "remote", "set-head", "origin", "master")

@@ -551,12 +551,20 @@ class StopHookInstallTests(RepositoryFixture):
         # An unknown event or a foreign PostToolUse entry is also refused and kept on uninstall.
         for foreign in (
             {
-                "PreInvocation": [{"command": "python -m mem_construct.cli hook --host antigravity"}],
-                "PreToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo other"}]}],
+                "PreInvocation": [
+                    {"command": "python -m mem_construct.cli hook --host antigravity"}
+                ],
+                "PreToolUse": [
+                    {"matcher": "run_command", "hooks": [{"command": "echo other"}]}
+                ],
             },
             {
-                "PreInvocation": [{"command": "python -m mem_construct.cli hook --host antigravity"}],
-                "PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "echo other"}]}],
+                "PreInvocation": [
+                    {"command": "python -m mem_construct.cli hook --host antigravity"}
+                ],
+                "PostToolUse": [
+                    {"matcher": "run_command", "hooks": [{"command": "echo other"}]}
+                ],
             },
         ):
             path.write_text(json.dumps({"mem-construct": foreign}))
@@ -794,7 +802,10 @@ class ChangeReviewTests(StopHookFixture):
                         "type": "PLANNER_RESPONSE",
                         "thinking": "Secret chain of thought",
                         "tool_calls": [
-                            {"name": "run_command", "args": {"CommandLine": "make test"}}
+                            {
+                                "name": "run_command",
+                                "args": {"CommandLine": "make test"},
+                            }
                         ],
                     },
                     {
@@ -865,9 +876,7 @@ class ChangeReviewTests(StopHookFixture):
                 "error": "exit status 1",
             },
         ):
-            self.assertEqual(
-                self.antigravity("PostToolUse", env=env, **extra), {}
-            )
+            self.assertEqual(self.antigravity("PostToolUse", env=env, **extra), {})
             self.assertIsNone(store.summary_draft("c1"))
 
         reply = self.antigravity(

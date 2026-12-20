@@ -300,7 +300,11 @@ _PR_WORKFLOW_RE = re.compile(r"(?m)^\s*pull_request\b")
 def ci_fast_path_warnings(root: Path) -> list[str]:
     """Warn when GitHub pull-request workflows lack a .memory/ fast path."""
     workflows = root / ".github/workflows"
-    if (root / ".github").is_symlink() or workflows.is_symlink() or not workflows.is_dir():
+    if (
+        (root / ".github").is_symlink()
+        or workflows.is_symlink()
+        or not workflows.is_dir()
+    ):
         return []
     try:
         entries = sorted(workflows.iterdir())

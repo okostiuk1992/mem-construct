@@ -49,7 +49,9 @@ def commit_file(root: Path, rel: str, content: str, message: str) -> str:
 
 
 class RecheckAndScopeHygieneTests(ProjectFixture):
-    def cli(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    def cli(
+        self, *args: str, cwd: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-m", "mem_construct.cli", *args],
             cwd=cwd or self.root,
@@ -198,9 +200,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
             self.root,
             chunks.append,
         )
-        self.assertEqual(
-            (code, tail, b"".join(chunks)), (3, "bad \ufffd", b"bad \xff")
-        )
+        self.assertEqual((code, tail, b"".join(chunks)), (3, "bad \ufffd", b"bad \xff"))
 
     def test_a_background_process_does_not_hold_the_check(self) -> None:
         # The child keeps the inherited output pipe open long after the check exits.
@@ -322,7 +322,8 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         # Simulate legacy record with background + foreground scope and fix via catalog-check --fix-scopes.
         with self.s.db:
             self.s.db.execute(
-                "UPDATE memories SET scopes=? WHERE id=?", (json.dumps(["ext", "r"]), m1)
+                "UPDATE memories SET scopes=? WHERE id=?",
+                (json.dumps(["ext", "r"]), m1),
             )
         fixed = json.loads(self.cli("catalog-check", "--fix-scopes").stdout)
         self.assertEqual(
@@ -379,7 +380,13 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
 
         # Allowed: sys.executable, relative path, /Applications/...
         self.s.save_check(mid, [sys.executable, "-c", "pass", "tests/test_a.py"])
-        self.s.save_check(mid, ["make", "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"])
+        self.s.save_check(
+            mid,
+            [
+                "make",
+                "CHROME=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            ],
+        )
 
         # Version-manager executable warns on stderr during `mem-construct check`.
         fake_bin = self.base / ".nvm/versions/node/v26.0.0/bin"
@@ -418,10 +425,15 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         # 21 unrelated commits: only unscoped fallback should be flagged.
         for i in range(OLD_CHECK_COMMITS + 1):
             commit_file(self.root, "docs/notes.txt", f"note {i}\n", f"docs {i}")
-        self.assertIn("1 saved checks ran 20+ commits ago (mem-construct recheck --stale)", reminder(self.s))
+        self.assertIn(
+            "1 saved checks ran 20+ commits ago (mem-construct recheck --stale)",
+            reminder(self.s),
+        )
 
         # Touching shipping/ship.py flags m_domain too (now 2: m_unscoped + m_domain).
-        commit_file(self.root, "shipping/ship.py", "def g():\n    return 3\n", "touch ship")
+        commit_file(
+            self.root, "shipping/ship.py", "def g():\n    return 3\n", "touch ship"
+        )
         self.assertIn("2 saved checks ran", reminder(self.s))
 
         # Touching tests/test_refund.py flags m_cmd (now 3).
@@ -429,7 +441,9 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertIn("3 saved checks ran", reminder(self.s))
 
         # Touching refund/core.py flags m_line (now 4).
-        commit_file(self.root, "refund/core.py", "def f():\n    return 2\n", "touch refund")
+        commit_file(
+            self.root, "refund/core.py", "def f():\n    return 2\n", "touch refund"
+        )
         self.assertIn("4 saved checks ran", reminder(self.s))
 
     def test_domain_health_apply_succeeds_with_local_accepted_aliases(self) -> None:
@@ -460,7 +474,9 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         doc = json.loads(self.cli("doctor").stdout)
         self.assertEqual(doc["warnings"], [])
 
-        (workflows / "ci.yml").write_text("on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n")
+        (workflows / "ci.yml").write_text(
+            "on:\n  pull_request:\njobs:\n  test:\n    runs-on: ubuntu-latest\n"
+        )
         doc_warn = json.loads(self.cli("doctor").stdout)
         self.assertEqual(len(doc_warn["warnings"]), 1)
         self.assertIn(".memory/ fast path", doc_warn["warnings"][0])
@@ -486,7 +502,12 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         (author / ".memory/domains.json").write_text(
             (self.root / ".memory/domains.json").read_text()
         )
-        commit_file(author, ".memory/domains.json", (author / ".memory/domains.json").read_text(), "init")
+        commit_file(
+            author,
+            ".memory/domains.json",
+            (author / ".memory/domains.json").read_text(),
+            "init",
+        )
         git(author, "branch", "-M", "master")
         git(author, "push", "-q", "-u", "origin", "master")
 
@@ -495,9 +516,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         author_store.start("t1", "refund")
         mid = author_store.submit("t1", "Refunds round down.", "Seen.", ["r"])["id"]
         author_store.edit(mid, "verify", "Confirmed.")
-        pushed = json.loads(
-            self.cli("sync", "push", "--direct", cwd=author).stdout
-        )
+        pushed = json.loads(self.cli("sync", "push", "--direct", cwd=author).stdout)
         self.assertIn("origin/master.", pushed["message"])
 
         teammate = self.base / "teammate"
@@ -508,9 +527,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
             "1 team memory changes to review (mem-construct sync pull)",
             reminder(mate_store),
         )
-        dry = json.loads(
-            self.cli("sync", "pull", "--dry-run", cwd=teammate).stdout
-        )
+        dry = json.loads(self.cli("sync", "pull", "--dry-run", cwd=teammate).stdout)
         self.assertEqual(dry["items"][0]["status"], "new")
         pulled = json.loads(self.cli("sync", "pull", cwd=teammate).stdout)
         self.assertEqual(len(pulled["imported"]), 1)
@@ -529,7 +546,9 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.s.save_check(m2, cmd)
         old_rev = self.s.head()
         for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(self.root, "refund/core.py", f"def f():\n    return {i}\n", f"c{i}")
+            commit_file(
+                self.root, "refund/core.py", f"def f():\n    return {i}\n", f"c{i}"
+            )
 
         dry = json.loads(self.cli("recheck", "--stale", "--dry-run").stdout)
         self.assertTrue(dry["dry_run"])
@@ -589,13 +608,22 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         # Working tree catalog stays untouched; remote branch holds the promoted alias.
         self.assertEqual((work / ".memory/domains.json").read_text(), catalog_text)
         self.assertEqual(git(work, "status", "--porcelain"), "")
-        remote_cat = json.loads(git(remote, "show", "memc/aliases-credit:.memory/domains.json"))
-        refund_aliases = next(d["aliases"] for d in remote_cat["domains"] if d["id"] == "r")
+        remote_cat = json.loads(
+            git(remote, "show", "memc/aliases-credit:.memory/domains.json")
+        )
+        refund_aliases = next(
+            d["aliases"] for d in remote_cat["domains"] if d["id"] == "r"
+        )
         self.assertIn("credit note", refund_aliases)
         self.assertNotIn("partial refund", refund_aliases)
 
         # Promote same ID again when remote already has it -> no-op without pushing.
-        git(remote, "update-ref", "refs/heads/master", git(remote, "rev-parse", "memc/aliases-credit"))
+        git(
+            remote,
+            "update-ref",
+            "refs/heads/master",
+            git(remote, "rev-parse", "memc/aliases-credit"),
+        )
         noop = json.loads(
             subprocess.run(
                 [

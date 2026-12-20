@@ -359,9 +359,7 @@ def host_specific_executable(command: list[str]) -> str | None:
     return None
 
 
-def committed_changed_files(
-    root: str | Path, start: str, head: str
-) -> set[str] | None:
+def committed_changed_files(root: str | Path, start: str, head: str) -> set[str] | None:
     """Return files changed between start and head, or None if unreachable."""
     if start in ("", "unborn") or head in ("", "unborn"):
         return None
@@ -369,4 +367,6 @@ def committed_changed_files(
         return set()
     if not is_ancestor(root, start, head):
         return None
-    return set(git_paths(root, "diff", "--name-only", "--no-renames", f"{start}..{head}"))
+    return set(
+        git_paths(root, "diff", "--name-only", "--no-renames", f"{start}..{head}")
+    )

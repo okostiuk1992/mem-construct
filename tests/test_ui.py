@@ -1731,7 +1731,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         # A failed count names its error, and the next poll counts again.
         self.s.save_record_domain_review(memory, version, None, "Judge down.")
         with patch.object(
-            Store, "overview_reviews", side_effect=subprocess.CalledProcessError(128, "git")
+            Store,
+            "overview_reviews",
+            side_effect=subprocess.CalledProcessError(128, "git"),
         ):
             (row,) = self.request("GET", "api/projects").json()
         self.assertEqual(row["open_reviews"], None)
@@ -1924,14 +1926,22 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         # A judge failure keeps a verdict that another request saved meanwhile.
         seq = self.s.latest_check_failure(memory)["seq"]
         started = self.stored_record(memory)["check_verdict"]["checked"]
-        newer = CheckVerdict(verdict="disproved", reason="Read.", command=None, checked=9.0)
+        newer = CheckVerdict(
+            verdict="disproved", reason="Read.", command=None, checked=9.0
+        )
         self.s.save_check_verdict(memory, seq, newer, started)
-        late = CheckVerdict(verdict="failed", reason="Timed out.", command=None, checked=10.0)
+        late = CheckVerdict(
+            verdict="failed", reason="Timed out.", command=None, checked=10.0
+        )
         self.s.save_check_verdict(memory, seq, late, started)
-        self.assertEqual(self.stored_record(memory)["check_verdict"]["verdict"], "disproved")
+        self.assertEqual(
+            self.stored_record(memory)["check_verdict"]["verdict"], "disproved"
+        )
         # A request that saw the newer verdict records its own failure.
         self.s.save_check_verdict(memory, seq, late, 9.0)
-        self.assertEqual(self.stored_record(memory)["check_verdict"]["verdict"], "failed")
+        self.assertEqual(
+            self.stored_record(memory)["check_verdict"]["verdict"], "failed"
+        )
 
         # A secret in the saved command stays out of the prompt.
         secret = [*PASS, "--token=abc123secret"]
@@ -1986,7 +1996,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         def queued() -> tuple[bool, list[bool]]:
             (summary,) = self.api("GET", "attention").json()["records"]
             reviews = self.api("GET", "dashboard").json()["reviews"]
-            return summary["check_review_open"], [r["review"] == "check" for r in reviews]
+            return summary["check_review_open"], [
+                r["review"] == "check" for r in reviews
+            ]
 
         for verdict, command in (
             ("environment", None),
@@ -2442,7 +2454,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         # Promoting writes selected local aliases to the catalog file.
         promoted = self.api("POST", "aliases/promote", {"ids": [ids[0]]})
         self.assertEqual(promoted.status, 200)
-        self.assertEqual([p["alias"] for p in promoted.json()["promoted"]], ["parcel post"])
+        self.assertEqual(
+            [p["alias"] for p in promoted.json()["promoted"]], ["parcel post"]
+        )
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
         shipping = next(d for d in catalog["domains"] if d["id"] == "s")
         self.assertEqual(shipping["aliases"], ["parcel post"])
@@ -2461,7 +2475,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             {"ids": [ids[2]]},
         ):
             self.assertEqual(
-                self.api("POST", "aliases/promote", bad_promote).status, 400, bad_promote
+                self.api("POST", "aliases/promote", bad_promote).status,
+                400,
+                bad_promote,
             )
 
         # A decided proposal is refused. The other decisions still apply.

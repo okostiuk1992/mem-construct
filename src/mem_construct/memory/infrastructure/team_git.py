@@ -222,7 +222,9 @@ def remote_file_snapshot(root: Path, rel_path: str) -> tuple[str, str, str]:
     )
     entry = _git(root, "ls-tree", commit, "--", rel_path)
     if not entry:
-        raise ValueError(f"The remote file {rel_path} does not exist on origin/{branch}.")
+        raise ValueError(
+            f"The remote file {rel_path} does not exist on origin/{branch}."
+        )
     if (
         not entry.startswith("100644 blob ")
         or int(_git(root, "cat-file", "-s", f"{commit}:{rel_path}")) > MAX_TEAM_BYTES

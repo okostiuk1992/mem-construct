@@ -749,7 +749,8 @@ class CatalogCheckTests(Repositories):
             # Another process replaces the vector of the billing rule.
             with store.db:
                 store.db.execute(
-                    "UPDATE vector_sources SET digest='new' WHERE memory=?", (self.bill,)
+                    "UPDATE vector_sources SET digest='new' WHERE memory=?",
+                    (self.bill,),
                 )
             return similarity(keys)
 

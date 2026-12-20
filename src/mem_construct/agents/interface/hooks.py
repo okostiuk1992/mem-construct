@@ -603,7 +603,11 @@ def antigravity_tool_request(request: dict) -> ToolRequest:
     tool_call = request.get("toolCall")
     if not isinstance(tool_call, dict):
         raise ValueError("The hook request needs a toolCall object.")
-    name, args, error = tool_call.get("name"), tool_call.get("args"), request.get("error")
+    name, args, error = (
+        tool_call.get("name"),
+        tool_call.get("args"),
+        request.get("error"),
+    )
     if not isinstance(name, str):
         raise ValueError("The hook request needs a toolCall name.")
     if not isinstance(args, dict):

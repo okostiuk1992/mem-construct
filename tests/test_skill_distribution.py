@@ -165,7 +165,9 @@ class DistributionTests(ProjectFixture):
         (folder / ".memc-sha256").write_text(json.dumps(stamp))
 
         doctor = json.loads(self.command("doctor"))
-        skill_notes = [w for w in doctor["warnings"] if "Outdated MemConstruct skills" in w]
+        skill_notes = [
+            w for w in doctor["warnings"] if "Outdated MemConstruct skills" in w
+        ]
         self.assertEqual(len(skill_notes), 1)
         self.assertIn("setup", skill_notes[0])
         self.assertIn("memc skills update", skill_notes[0])

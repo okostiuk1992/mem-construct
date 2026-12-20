@@ -75,13 +75,15 @@ class OverviewTask(TypedDict):
     started: str | None
 
 
+# What waits for the user: a candidate, or a check, domain or source review of an active row.
+ReviewKind = Literal["candidate", "check", "domains", "source"]
+
+
 class OverviewReview(TypedDict):
     id: int
-    status: str
     text: str
     created: str | None
-    # What waits for the user: a candidate, or a check, domain or source review of an active row.
-    review: Literal["candidate", "check", "domains", "source"]
+    review: ReviewKind
 
 
 FIRST_TASK_QUERY = """(SELECT json_extract(result,'$.query') FROM events
@@ -147,10 +149,11 @@ class EvidenceStore(SummaryStore):
         return [
             OverviewReview(
                 id=row["id"],
-                status=row["status"],
                 text=record_preview(row["text"]),
                 created=row["created"],
-                review=_review_kind(row, check_reviews, domain_reviews),
+                review=_review_kind(
+                    row["status"], row["id"], check_reviews, domain_reviews
+                ),
             )
             for row in rows
         ]
@@ -423,13 +426,13 @@ class EvidenceStore(SummaryStore):
 
 
 def _review_kind(
-    row: Any, check_reviews: set[int], domain_reviews: set[int]
-) -> Literal["candidate", "check", "domains", "source"]:
+    status: str, memory: int, check_reviews: set[int], domain_reviews: set[int]
+) -> ReviewKind:
     """Name the review of an overview row. A check review comes before a domain review."""
-    if row["status"] == "candidate":
+    if status == "candidate":
         return "candidate"
-    if row["id"] in check_reviews:
+    if memory in check_reviews:
         return "check"
-    if row["id"] in domain_reviews:
+    if memory in domain_reviews:
         return "domains"
     return "source"

@@ -1691,6 +1691,14 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             memory, version, [{"id": "r", "reason": "Refunds."}]
         )
         self.assertEqual(queued(), [(memory, "domains")])
+        # A check review comes first, and the memory appears once.
+        with patch.object(Store, "open_check_reviews", return_value=[memory]):
+            self.assertEqual(queued(), [(memory, "check")])
+        # An archived memory waits for no domain decision.
+        self.s.edit(memory, "forget")
+        self.assertEqual(queued(), [])
+        self.s.edit(memory, "restore", "The rule holds again.")
+        self.assertEqual(queued(), [(memory, "domains")])
         # A review of an earlier catalog does not wait for the user.
         data = json.loads(path.read_text())
         data["domains"][0]["description"] = "Another purpose."

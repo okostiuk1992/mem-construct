@@ -892,7 +892,7 @@ assert.deepEqual(links,["#/p/records?record=1&tab=verification&from=inbox","#/p/
 context.location.hash=links[0];
 assert.equal(context.advanceInbox(links[0]),true);
 assert.equal(context.location.hash,links[1]);
-const sources=nodes(context.overviewPanels([project],feeds,true,{id:"source"})).filter(n=>n.attrs?.class==="inbox-row");
+const sources=nodes(context.overviewPanels([project],feeds,true,{id:"open"})).filter(n=>n.attrs?.class==="inbox-row");
 assert.equal(sources.length,2);
 """)
 

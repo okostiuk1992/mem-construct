@@ -539,7 +539,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .projects-title:has(.sessions-help) { flex-direction: column; align-items: flex-start; gap: 6px; }
 .sessions-help summary { width: fit-content; }
 .sessions-help p { color: var(--muted); font-size: .83rem; }
-.project-queues { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.project-queues { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .queue-card {
   --tone: var(--gate); --wash: var(--gate-soft);
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 14px;

@@ -166,6 +166,27 @@ vm.runInContext('state.preferences={taskFilter:"dismissed"}; restoreView(parseHa
 assert.equal(vm.runInContext("state.taskFilter",context),"dismissed");
 """)
 
+    def test_open_reviews_reach_the_project_list(self) -> None:
+        self.run_frontend(r"""
+const page=vm.runInContext(`
+const project={digest:"p",name:"Repo",root:"/p",available:true,records:{candidate:0,active:2},pending_aliases:0,changed:1};
+state.projects=[project];
+const reviews=[["domains",1],["check",2],["source",3],["candidate",4]].map(([review,id])=>({id,review,text:"Claim "+id,created:null}));
+projectsView(new Map([["p",{aliases:[],tasks:[],reviews}]]))`,context);
+const byId=id=>nodes(page).find(n=>n.attrs.id===id);
+// The project needs review, and its badge opens Needs attention.
+assert.match(text(page),/Needs review/);
+assert.match(text(byId("filter-open")),/3.*1 project/);
+assert.ok(nodes(page).some(n=>n.attrs.href==="#/p/records?attention=1"));
+// The queue filter keeps every open review in the inbox, and leaves the candidate out.
+byId("filter-open").attrs.onclick();
+assert.equal(nodes(page).filter(n=>n.attrs["data-queue-link"]).length,3);
+// A feed that did not load makes no claim about the project.
+const failed=vm.runInContext('projectList.queue=null;projectsView(new Map([["p",{error:"Store locked."}]]))',context);
+assert.match(text(failed),/Reviews unknown/);
+assert.doesNotMatch(text(failed),/All clear/);
+""")
+
     def test_project_dashboard_filters_and_links_only_available_projects(self) -> None:
         self.run_frontend(r"""
 const page=vm.runInContext(`

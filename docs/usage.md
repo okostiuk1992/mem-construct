@@ -110,7 +110,7 @@ memc ui
 
 The menu bar app opens **Overview** across visible projects by default.
 Inside a repository with a store, `memc ui` opens **Overview** for that repository.
-**Overview** shows pending reviews, alias proposals and recent tasks.
+**Overview** shows pending reviews, alias proposals and recent tasks. **Open reviews** counts the active memories with a check review, a domain suggestion or a source review. A memory with two reviews counts once. A project with an open review shows **Needs review**. **Needs attention** also lists contradicted memories, removed domains and failed domain checks.
 Select a count to filter the projects and pending items. Select it again to clear the filter.
 Use the project selector to open the same overview for one repository.
 Within a project, each count opens the corresponding list.

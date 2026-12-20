@@ -856,6 +856,9 @@ function workCount(project, view, n, kind, label) {
 const projectQueues = [
   { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
     count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
+  // Check, domain and source reviews of active memories. The Overview feed of the project counts them.
+  { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-review",
+    count: p => p.open_reviews || 0, icon: "M12 3l9 16H3zM12 10v4M12 17h.1" },
   { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
     count: p => p.pending_aliases, icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
 ];
@@ -871,8 +874,11 @@ function projectHealth(p) {
   if (projectQueues.some(queue => queue.count(p))) {
     return h("span", { class: "project-health pending" }, "Needs review");
   }
+  if (p.open_reviews === null) {
+    return h("span", { class: "project-health", title: "The reviews of this project did not load." }, "Reviews unknown");
+  }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No pending reviews or alias proposals." }, "All clear")
+    title: "No memory reviews, open reviews or alias proposals." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -941,6 +947,8 @@ function repairProject(p) {
 }
 
 const VISIBLE_REVIEWS = 6;
+// The inbox rows that the "Open reviews" queue counts.
+const OPEN_REVIEW_KINDS = ["check", "domains", "source"];
 let inboxGroup = "Priority";
 let inboxRoutes = [];
 // The queue keeps the decided routes, so their pages keep "Next item". The queue skips them.
@@ -984,7 +992,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     }
     const root = "#/" + project.digest + "/";
     const add = (kind, path, title, created) => {
-      if (filter && filter.id !== kind) { return; }
+      if (filter && filter.id !== (OPEN_REVIEW_KINDS.includes(kind) ? "open" : kind)) { return; }
       items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: inboxRoute(project.digest, path) });
     };
     for (const r of data.reviews) {
@@ -1118,6 +1126,11 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     return section;
   }
 
+  for (const p of projects) {
+    // A feed that did not load leaves the count unknown, so the project is not "All clear".
+    const reviews = feeds.get(p.digest)?.reviews;
+    p.open_reviews = reviews ? reviews.filter(r => OPEN_REVIEW_KINDS.includes(r.review)).length : null;
+  }
   if (!scope && !projects.length) { projectList.queue = null; }
   const panels = h("div", { class: "dashboard-content" });
   const cards = overviewCards.map(queue => {

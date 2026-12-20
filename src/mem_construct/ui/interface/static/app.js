@@ -4721,12 +4721,18 @@ function tabButtons(views, view, actionTabs, choose) {
     label, count !== undefined && tag(String(count), actionTabs.includes(label) && count ? "to-approve" : "")));
 }
 
+// The token of the shown history entry. Two entries with the same link get different tokens.
+function historyEntry() {
+  if (!history.state?.entry) { history.replaceState({ ...history.state, entry: Date.now() + "-" + Math.random() }, ""); }
+  return history.state.entry;
+}
+
 // Choose a tab of a page with tabs. The project keeps it for the next visit.
 // The entry of the page also keeps it, so a repaint keeps it, and the link stays for the inbox.
 // An action that ends after the user opened another entry changes only the next visit.
 function choosePageTab(page, remembered, digest, label, entry) {
   remembered.set(digest, label);
-  if (location.hash === entry && state.view === page && state.digest === digest) {
+  if (history.state?.entry === entry && state.view === page && state.digest === digest) {
     history.replaceState({ ...history.state, [page + "Tab"]: label }, "");
   }
 }
@@ -4854,6 +4860,7 @@ const ALIAS_TABS = ["Proposals", "To promote"];
 // The Domains page: alias decisions and the health of the domain catalog.
 async function domainsView() {
   const hash = location.hash;
+  const entry = historyEntry();
   const digest = state.digest;
   const params = new URLSearchParams(hash.split("?")[1]);
   const linked = params.get("alias");
@@ -4878,6 +4885,8 @@ async function domainsView() {
   const section = h("section", { class: "domain-health" });
   const windowSize = h("select", { id: "domain-window", "aria-label": "Recent tasks", disabled: running, onchange: () => {
     domainWindows.set(digest, Number(windowSize.value));
+    // A new window keeps the shown tab, also when the saved report no longer matches.
+    choosePageTab("aliases", domainViews, digest, shown, entry);
     render("#domain-window");
   } }, [10, 50, 200].map(n => h("option", { value: n, selected: n === recent }, n + " tasks")));
   const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
@@ -4917,7 +4926,7 @@ async function domainsView() {
       if (!result.sample) { throw new Error("Restart MemConstruct to analyze domains."); }
       rememberDomainReport(digest, { version: result.version, sample: result.sample, suggestions: result.suggestions,
         labeled: result.labeled, recent, judge: result.agent, date: Date.now() });
-      choosePageTab("aliases", domainViews, digest, "Recommendations", hash);
+      choosePageTab("aliases", domainViews, digest, "Recommendations", entry);
     } catch (error) {
       if (section.isConnected) { failed(error); return; }
       if (isCurrent()) { say(error.message, true); }
@@ -4949,7 +4958,7 @@ async function domainsView() {
       content.inert = true;
       try {
         await request("apply", changes);
-        choosePageTab("aliases", domainViews, digest, "All domains", hash);
+        choosePageTab("aliases", domainViews, digest, "All domains", entry);
         if (state.digest === digest) { state.catalog = null; }
         if (isCurrent()) {
           await render("#domain-analyze");
@@ -5039,7 +5048,7 @@ async function domainsView() {
 
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async entry => {
     if (!isCurrent()) { return; }
-    choosePageTab("aliases", domainViews, digest, "All domains", hash);
+    choosePageTab("aliases", domainViews, digest, "All domains", entry);
     await render("#new-domain");
     if (isCurrent()) { say(`Added ${entry.name} to the project catalog.`); }
   }) }, "+ New domain");
@@ -5052,20 +5061,23 @@ async function domainsView() {
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain))]],
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
   ];
+  let shown;
   function show(view) {
     const views = domainsTabs();
     const aliasTab = ALIAS_TABS.includes(view);
     aliasNote.hidden = !aliasTab;
     tabs.replaceChildren(...tabButtons(views, view, ALIAS_TABS, label => {
-      choosePageTab("aliases", domainViews, digest, label, hash);
+      choosePageTab("aliases", domainViews, digest, label, entry);
       show(label);
       tabs.querySelector('[aria-pressed="true"]')?.focus();
     }));
+    shown = view;
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
+    // A running analysis locks only its own tab. Its status shows there.
+    content.inert = running && view === "Recommendations";
   }
   status.replaceChildren(...reviewStatus());
   show(history.state?.aliasesTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
-  if (running) { content.inert = true; }
   return section;
 }
 
@@ -5441,7 +5453,7 @@ const HEALTH_ACTION_TABS = ["To fix", "Candidates", "Domains"];
 const healthViews = new Map();
 
 async function healthView() {
-  const hash = location.hash;
+  const entry = historyEntry();
   const digest = state.digest;
   const { records, source_batch_max: limit } = await projectApi("health");
   if (state.digest !== digest) return h("section");
@@ -5459,7 +5471,10 @@ async function healthView() {
   const contradicted = records.filter(r => r.status === "contradicted");
   const changedCandidates = proposals.filter(r => r.source_removed);
   const similar = proposals.filter(r => r.possible_duplicate);
-  const outdated = records.filter(r => recordDomainIssue(r) || hasDomainSuggestion(r));
+  // A domain decision follows the rule of Needs attention. A catalog change alone is a signal.
+  const domainDecision = r => recordDomainIssue(r) === "missing" || hasDomainSuggestion(r) || codexFailed(r);
+  const outdated = records.filter(r => ["active", "candidate"].includes(r.status) && domainDecision(r));
+  const catalogChanged = records.filter(r => recordDomainIssue(r) === "changed" && !domainDecision(r));
   const neverRecalled = active.filter(r => !r.deliveries);
   const unchecked = active.filter(r => !r.saved_check);
 
@@ -5481,7 +5496,7 @@ async function healthView() {
       if (!section.isConnected) return;
       evidence.replaceChildren(healthGroup("Changed evidence", active.filter(r => data.changed[r.id]),
         "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")])
-        || h("p", { class: "muted" }, "No evidence file changed."),
+        || h("p", { class: "muted" }, data.unknown.length ? "No change was found in the files that could be compared." : "No evidence file changed."),
         data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
     }) }, "Check evidence files");
     return [h("div", { class: "card-head" },
@@ -5491,7 +5506,8 @@ async function healthView() {
   const views = [
     ["To fix", verdicts.length + sourceReviews.length + contradicted.length, () => [
       healthGroup("Check verdicts", verdicts, "The judge sorted these failed checks. Decide on each verdict.",
-        r => [verification(r, "Review verdict"), verdictTag(r.check_verdict)]),
+        r => [verification(r, "Review verdict"), verdictTag(r.check_verdict),
+          r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
       sourceGroups(sourceReviews, digest, limit),
       healthGroup("Contradicted", contradicted, "Recall stays suspended until you verify the memory again.",
         r => verification(r, "Review decision"))]],
@@ -5503,7 +5519,8 @@ async function healthView() {
     ["Domains", outdated.length, () => [
       healthGroup("Outdated domains", outdated, "Select Edit to update the domains.",
         r => r.status === "candidate" ? review(r) : link(r, "Review domains"))]],
-    ["Signals", failed.length - verdicts.length + changed.length - sourceReviews.length + neverRecalled.length + unchecked.length, () => [
+    ["Signals", failed.length - verdicts.length + changed.length - sourceReviews.length + catalogChanged.length
+      + neverRecalled.length + unchecked.length, () => [
       healthGroup("Failed checks", failed.filter(r => !openCheckReview(r)),
         "Agents get a warning. Run each command in a terminal in this project.",
         r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
@@ -5511,20 +5528,28 @@ async function healthView() {
       healthGroup("Changed sources", changed.filter(r => !openSourceReview(r)),
         "Agents get a warning. An agent proposes a fix the next time it recalls the memory.",
         r => verification(r, "Review claim")),
+      healthGroup("Catalog changed", catalogChanged,
+        "The catalog changed near these domains. The automatic check flags a memory only when a decision waits.",
+        r => r.status === "candidate" ? review(r) : link(r, "Review domains")),
       healthGroup("Never recalled", neverRecalled, "Review the wording and domains. A new memory may still be useful.",
         r => link(r, "Review relevance")),
       healthGroup("No automated check", unchecked, "Run the command in this repository with your test arguments. A passing test saves the check.",
         r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")])]],
     ["Evidence files", undefined, evidenceFiles],
   ];
+  const built = new Map();
   function show(view) {
     tabs.replaceChildren(...tabButtons(views, view, HEALTH_ACTION_TABS, label => {
-      choosePageTab("health", healthViews, digest, label, hash);
+      choosePageTab("health", healthViews, digest, label, entry);
       show(label);
       tabs.querySelector('[aria-pressed="true"]')?.focus();
     }));
-    const groups = views.find(([label]) => label === view)[2]().filter(Boolean);
-    content.replaceChildren(...(groups.length ? groups : [empty("Nothing to review here.")]));
+    // A tab is built once, so a selection and an evidence result stay when the user comes back.
+    if (!built.has(view)) {
+      const groups = views.find(([label]) => label === view)[2]().filter(Boolean);
+      built.set(view, groups.length ? groups : [empty("Nothing to review here.")]);
+    }
+    content.replaceChildren(...built.get(view));
   }
   // The page opens the tab of this entry, then the tab the user chose last, then the first tab with work.
   show(history.state?.healthTab || healthViews.get(digest)

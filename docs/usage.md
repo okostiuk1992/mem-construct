@@ -628,8 +628,8 @@ Each group of **Source reviews** lists active memories that cite lines removed b
 A memory can appear under several commits. Review unrelated candidates separately.
 
 1. Select up to six memories in one group.
-2. Select **Review recommendations**.
-3. Inspect the exact request for sensitive information. The request includes claims, proof, checks, Git changes and selected repository excerpts.
+2. Select **Review recommendations**. When every selected memory has a saved recommendation, the assessment opens directly. Go to step 5.
+3. Otherwise, inspect the exact request for sensitive information. The request includes claims, proof, checks, Git changes and selected repository excerpts.
    The judge can also read other committed files, except private paths.
 4. Select **Send request** to ask the configured judge for one assessment of the group.
 5. Compare each recommendation with the current requirement, implementation and tests. The judge cannot run tests.

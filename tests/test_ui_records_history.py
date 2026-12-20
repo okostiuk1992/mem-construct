@@ -199,7 +199,7 @@ vm.runInContext("healthViews.clear()",context);
 health=await context.healthView();
 tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
 assert.match(text(tabs),/To fix\s*2/);
-assert.match(text(health),/Check verdicts[^]*Source reviews/);
+assert.match(text(health),/Check verdicts[^]*memc recheck 2[^]*Source reviews/);
 // Only a source review offers the review of its recommendations.
 assert.match(text(health),/Review recommendations \(1\)/);
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
@@ -221,12 +221,20 @@ context.projectApi=async()=>({records:[
   {id:2,status:"candidate",scopes_catalog_changed:true},
 ],source_batch_max:6});
 const page=await context.healthView();
-// Without other work, the page opens the Domains tab.
+// A removed domain waits for a decision, as in Needs attention. A catalog change alone is a signal.
 const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
-assert.match(text(pressed),/Domains\s*2/);
+assert.match(text(pressed),/Domains\s*1/);
 const group=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Outdated domains"));
-assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),
-  ["#/project/records?record=1","#/project/review?record=2"]);
+assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/project/records?record=1"]);
+nodes(page).find(n=>n.tag==="button"&&text(n).includes("Signals")).attrs.onclick();
+const changed=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed"));
+assert.deepEqual(nodes(changed).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/project/review?record=2"]);
+// A tab is built once, so it keeps what the user changed in it.
+const back=nodes(page).find(n=>n.tag==="button"&&text(n).includes("Domains"));
+const before=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed"));
+back.attrs.onclick();
+nodes(page).find(n=>n.tag==="button"&&text(n).includes("Signals")).attrs.onclick();
+assert.equal(nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed")),before);
 """)
 
     def test_attention_reasons_filter_domain_issues_without_empty_reasons(self) -> None:
@@ -1010,6 +1018,11 @@ vm.runInContext('domainViews.set("p","All domains")',context);
 context.history.state=null;
 assert.match(text(await context.domainsView()),/New domain/);
 vm.runInContext("domainViews.clear()",context);
+// A running analysis locks only the Recommendations tab.
+vm.runInContext('history.state=null;domainRuns.add("p")',context);
+const busyPage=await context.domainsView();
+assert.equal(Boolean(nodes(busyPage).find(n=>n.attrs.class==="domain-content").inert),false);
+vm.runInContext('domainRuns.clear()',context);
 const views=[["Proposals",1],["To promote",0],["Recommendations",undefined],["All domains",3]];
 const first=(query,remembered,current)=>context.firstDomainsTab(views,new URLSearchParams(query),
   new URLSearchParams(query).get("alias"),remembered,current);

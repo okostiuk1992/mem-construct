@@ -46,6 +46,12 @@ END;
 """
 
 
+# The judge's reading of a failed check. 'failed' means that the judge gave no valid answer.
+CHECK_VERDICTS_SCHEMA = """CREATE TABLE IF NOT EXISTS check_verdicts(
+ seq INTEGER PRIMARY KEY REFERENCES check_failures(seq) ON DELETE CASCADE,
+ verdict TEXT NOT NULL
+ CHECK(verdict IN ('broken','unrelated','environment','disproved','failed')),
+ reason TEXT NOT NULL, command TEXT, checked REAL NOT NULL)"""
 SCHEMA = (
     """
 CREATE TABLE IF NOT EXISTS schema_checks(id INTEGER PRIMARY KEY, cookie INTEGER NOT NULL);
@@ -179,11 +185,9 @@ CREATE INDEX IF NOT EXISTS activity_memory ON memory_activity(memory,action);
 CREATE TABLE IF NOT EXISTS check_failures(
  seq INTEGER PRIMARY KEY REFERENCES memory_activity(seq) ON DELETE CASCADE,
  exit_code INTEGER NOT NULL, output TEXT NOT NULL);
--- The judge's reading of a failed check. 'failed' means that the judge gave no valid answer.
-CREATE TABLE IF NOT EXISTS check_verdicts(
- seq INTEGER PRIMARY KEY REFERENCES check_failures(seq) ON DELETE CASCADE,
- verdict TEXT NOT NULL CHECK(verdict IN ('broken','environment','disproved','failed')),
- reason TEXT NOT NULL, command TEXT, checked REAL NOT NULL);
+"""
+    + CHECK_VERDICTS_SCHEMA
+    + """;
 CREATE TRIGGER IF NOT EXISTS check_saved AFTER INSERT ON checks BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.memory,'check saved');
 END;
@@ -577,6 +581,24 @@ def migrate_record_duplicates(db: sqlite3.Connection) -> None:
             FROM record_duplicates_old"""
         )
         db.execute("DROP TABLE record_duplicates_old")
+
+
+def migrate_check_verdicts(db: sqlite3.Connection) -> None:
+    """Allow the unrelated verdict in a check_verdicts table that one version made without it."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        (sql,) = db.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='check_verdicts'"
+        ).fetchone()
+        if "'unrelated'" in sql:
+            return
+        db.execute("ALTER TABLE check_verdicts RENAME TO check_verdicts_old")
+        db.execute(CHECK_VERDICTS_SCHEMA)
+        db.execute(
+            """INSERT INTO check_verdicts SELECT seq,verdict,reason,command,checked
+            FROM check_verdicts_old"""
+        )
+        db.execute("DROP TABLE check_verdicts_old")
 
 
 def migrate_record_ids(db: sqlite3.Connection) -> None:

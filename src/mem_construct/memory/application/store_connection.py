@@ -35,6 +35,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_review_versions,
     migrate_record_revisions,
     migrate_memory_activity,
+    migrate_check_verdicts,
     migrate_record_duplicates,
     migrate_record_ids,
     note_judged_catalogs,
@@ -75,7 +76,7 @@ def pack(vector: list[float]) -> bytes:
 
 
 # Increment this generation when the cached migration steps change.
-MIGRATION_GENERATION = 4
+MIGRATION_GENERATION = 5
 
 
 class StoreConnection:
@@ -122,6 +123,7 @@ class StoreConnection:
             migrate_record_revisions(self.db)
             migrate_memory_activity(self.db)
             migrate_record_duplicates(self.db)
+            migrate_check_verdicts(self.db)
             # Cache only a stable schema. Retry after concurrent DDL or a migration.
             with self.db:
                 self.db.execute(

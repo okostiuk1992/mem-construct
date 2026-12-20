@@ -9,6 +9,8 @@ from pathlib import Path
 # The end of a failed check output that the store keeps, so the user can see why it failed.
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_CHARS = 2000
+# A longer line keeps its start, where a test runner names the file and the test.
+OUTPUT_LINE_CHARS = 200
 # Bytes kept while the command runs. The margin keeps whole lines after the cut.
 OUTPUT_BUFFER_BYTES = 16 * OUTPUT_TAIL_CHARS
 READ_BYTES = 65536
@@ -40,9 +42,15 @@ def run_saved_check(
 
 def output_tail(text: str) -> str:
     """Keep the last lines as a terminal shows them, without color codes."""
+    # A carriage return rewrites the line, as a progress bar does.
     lines = [
-        # A carriage return rewrites the line, as a progress bar does.
         line.rstrip("\r").rsplit("\r", 1)[-1]
         for line in TERMINAL_CODES.sub("", text).rstrip("\n").split("\n")
     ]
-    return "\n".join(lines[-OUTPUT_TAIL_LINES:])[-OUTPUT_TAIL_CHARS:]
+    kept = [
+        line
+        if len(line) <= OUTPUT_LINE_CHARS
+        else f"{line[:OUTPUT_LINE_CHARS]}… [{len(line) - OUTPUT_LINE_CHARS} characters cut]"
+        for line in lines[-OUTPUT_TAIL_LINES:]
+    ]
+    return "\n".join(kept)[-OUTPUT_TAIL_CHARS:]

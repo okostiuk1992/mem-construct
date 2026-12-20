@@ -45,7 +45,9 @@ def describe_check_failure(command: list[str], exit_code: int | None) -> str:
 
 
 # How the judge reads a failed check.
-CHECK_VERDICTS = ("broken", "environment", "disproved")
+CHECK_VERDICTS = ("broken", "unrelated", "environment", "disproved")
+# The verdicts that can propose a corrected or narrower check command.
+CHECK_COMMAND_VERDICTS = ("broken", "unrelated")
 # The verdict when the judge gave no valid answer.
 CHECK_VERDICT_FAILED = "failed"
 CHECK_VERDICT_REASON_MAX_CHARS = 500
@@ -65,7 +67,7 @@ class CheckVerdict(TypedDict):
 
     verdict: str
     reason: str
-    # A corrected check command, only for a broken check.
+    # A corrected or narrower check command, only for a broken check or an unrelated failure.
     command: list[str] | None
     checked: float
 

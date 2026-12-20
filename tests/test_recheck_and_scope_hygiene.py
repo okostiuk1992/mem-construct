@@ -15,6 +15,7 @@ from mem_construct.memory.infrastructure.check_process import (
     run_saved_check,
 )
 from mem_construct.memory.domain.records import (
+    CheckVerdict,
     describe_check_failure,
     is_check_out_of_date,
 )
@@ -171,7 +172,15 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
             output_tail("\x1b[31mred\x1b[0m\r\n10%\r50%\r100%\nlast"),
             "red\n100%\nlast",
         )
-        self.assertEqual(len(output_tail("x" * 5000)), OUTPUT_TAIL_CHARS)
+        # A huge line keeps its start, so the failing test stays in the tail.
+        huge = "FAILED t.py::test_box - " + "x" * 50_000
+        self.assertEqual(
+            output_tail(huge + "\nmake: *** [test] Error 1"),
+            f"{huge[:200]}… [{len(huge) - 200} characters cut]\nmake: *** [test] Error 1",
+        )
+        self.assertLessEqual(
+            len(output_tail(("y" * 300 + "\n") * 30)), OUTPUT_TAIL_CHARS
+        )
         commit_file(self.root, "app.py", "x = 1\n", "init")
         chunks: list[bytes] = []
         code, tail = run_saved_check(
@@ -186,6 +195,35 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertEqual(
             (code, tail, b"".join(chunks)), (3, "bad \ufffd", b"bad \xff")
         )
+
+    def test_an_older_verdict_table_accepts_the_unrelated_verdict(self) -> None:
+        commit_file(self.root, "app.py", "x = 1\n", "init")
+        mid = self.record("Box rule.", "r")
+        self.s.save_check(mid, ["make", "test"])
+        version = self.s.inspect(mid)["record_version"]
+        self.s.record_recheck(mid, ["make", "test"], version, exit_code=2)
+        with self.s.db:
+            self.s.db.execute("DROP TABLE check_verdicts")
+            self.s.db.execute(
+                """CREATE TABLE check_verdicts(
+                seq INTEGER PRIMARY KEY REFERENCES check_failures(seq) ON DELETE CASCADE,
+                verdict TEXT NOT NULL
+                CHECK(verdict IN ('broken','environment','disproved','failed')),
+                reason TEXT NOT NULL, command TEXT, checked REAL NOT NULL)"""
+            )
+            self.s.db.execute(
+                "INSERT INTO check_verdicts SELECT seq,'environment','Old.',NULL,1 "
+                "FROM check_failures"
+            )
+        self.s.close()
+        self.s = Store(self.root)
+        (row,) = self.s.db.execute("SELECT verdict,reason FROM check_verdicts")
+        self.assertEqual(tuple(row), ("environment", "Old."))
+        seq = self.s.latest_check_failure(mid)["seq"]
+        unrelated = CheckVerdict(
+            verdict="unrelated", reason="New.", command=None, checked=2
+        )
+        self.s.save_check_verdict(mid, seq, unrelated)
 
     def test_a_signal_names_the_failure(self) -> None:
         self.assertEqual(

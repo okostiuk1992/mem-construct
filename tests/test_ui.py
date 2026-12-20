@@ -1833,9 +1833,10 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
     def test_a_check_verdict_that_needs_a_decision_reaches_the_user(self) -> None:
         memory = self.record("Ship in one box.", "s")
         self.s.save_check(memory, PASS)
-        version = self.s.inspect(memory)["record_version"]
+        path = f"records/{memory}/check/contradict"
 
         def judge(verdict: str, command: list[str] | None = None) -> None:
+            version = self.s.inspect(memory)["record_version"]
             self.s.record_recheck(memory, PASS, version, exit_code=1, output="E")
             seq = self.s.latest_check_failure(memory)["seq"]
             answer = CheckVerdict(
@@ -1848,29 +1849,45 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             reviews = self.api("GET", "dashboard").json()["reviews"]
             return summary["check_review_open"], [r["check_review"] for r in reviews]
 
-        for verdict, command in (("environment", None), ("broken", None)):
+        for verdict, command in (
+            ("environment", None),
+            ("broken", None),
+            ("unrelated", None),
+            ("failed", None),
+        ):
             judge(verdict, command)
             self.assertEqual(queued(), (False, []), verdict)
-        judge("broken", ["pytest", "t.py::new"])
-        self.assertEqual(queued(), (True, [True]))
-        refused = self.api(
-            "POST", f"records/{memory}/check/contradict", {"record_version": version}
-        )
-        self.assertEqual(refused.status, 400)
+        for verdict in ("broken", "unrelated"):
+            judge(verdict, ["pytest", "t.py::new"])
+            self.assertEqual(queued(), (True, [True]), verdict)
+        version = self.s.inspect(memory)["record_version"]
+        body = {"record_version": version, "verdict_checked": 1.0}
+        self.assertEqual(self.api("POST", path, body).status, 400)
         # A passing run ends the review.
         self.s.record_recheck(memory, PASS, version, exit_code=0)
         self.assertEqual(queued(), (False, []))
-
+        # A new proof ends the review too.
         judge("disproved")
         self.assertEqual(queued(), (True, [True]))
+        self.s.edit(memory, "verify", "The box rule still holds.")
+        self.assertEqual(queued(), (False, []))
+
+        judge("disproved")
+        version = self.s.inspect(memory)["record_version"]
+        # The user read an earlier verdict.
+        stale = self.api(
+            "POST", path, {"record_version": version, "verdict_checked": 0.5}
+        )
+        self.assertEqual(stale.json()["code"], "record_changed")
         contradicted = self.api(
-            "POST", f"records/{memory}/check/contradict", {"record_version": version}
+            "POST", path, {"record_version": version, "verdict_checked": 1.0}
         )
         self.assertEqual(contradicted.status, 200, contradicted.body)
         self.assertEqual(contradicted.json()["status"], "contradicted")
         history = self.s.record_review_history(memory)[-1]
         self.assertEqual((history["event"], history["reason"]), ("contradict", "Read."))
         self.assertIn("Exit code: 1", history["evidence"])
+        self.assertEqual(self.s.open_check_reviews(), [])
 
     def test_record_revalidation_keeps_results_until_a_decision(self):
         memory = self.candidate()

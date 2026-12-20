@@ -551,9 +551,10 @@ A restored line clears its source warning. A successful check clears the check w
 A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
 On **Verification**, select **Ask JUDGE why it failed** to sort a failed check that kept its exit code.
 The judge reads the claim, the command, the output, and the repository at the current commit.
-It answers **Check broken**, **Environment problem**, or **Claim disproved**, with one reason.
-For a broken check, it can propose the corrected command as a `memc check` command. A later run of the check needs a new verdict.
-A verdict of **Claim disproved**, or **Check broken** with a corrected command, reaches **Needs attention** and the Overview as a check review.
+It answers **Check broken**, **Unrelated failure**, **Environment problem**, or **Claim disproved**, with one reason.
+An unrelated failure is a failed test that does not cover the claim.
+For a broken check or an unrelated failure, it can propose a corrected or narrower command as a `memc check` command. A later run of the check needs a new verdict.
+A verdict of **Claim disproved**, or a verdict with a proposed command, reaches **Needs attention** and the Overview as a check review.
 **Contradict** suspends recall of a disproved memory. A new proof or a passing check ends the review.
 When the judge cannot read the repository, it answers **Environment problem**. When it gives no valid answer, the UI shows **No verdict** and **Ask JUDGE again**.
 Open **Verification** on an active memory or open the review card of a candidate.

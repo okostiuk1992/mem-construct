@@ -38,6 +38,7 @@ from mem_construct.memory.domain.records import (
     RecordSnapshot,
     RecordChangedError,
     VERIFIABLE_STATUSES,
+    CHECK_COMMAND_VERDICTS,
     CheckFailure,
     CheckVerdict,
     describe_check_failure,
@@ -106,6 +107,14 @@ LATEST_CHECK_RUN = (
     "SELECT max(seq) FROM memory_activity WHERE memory=? "
     f"AND action IN ({CHECK_RUN_ACTIONS})"
 )
+# A verdict that waits for the user: a disproved claim, or a check that the judge corrected.
+# A later proof ends the review. The alias v names check_verdicts and m names memories.
+COMMAND_VERDICTS_SQL = ",".join(f"'{verdict}'" for verdict in CHECK_COMMAND_VERDICTS)
+OPEN_CHECK_REVIEW = f"""(v.verdict='disproved'
+OR (v.verdict IN ({COMMAND_VERDICTS_SQL}) AND v.command IS NOT NULL))
+AND NOT EXISTS(SELECT 1 FROM memory_activity w
+WHERE w.memory=m.id AND w.action='verified' AND w.seq>v.seq)"""
+NO_DISPROVING_VERDICT = "No open judge verdict disproves the latest check run."
 # The columns of a check verdict in the records query, without the verdict_ prefix.
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
 
@@ -2433,16 +2442,17 @@ class RecordStore(SourceLineStore):
                 f"""SELECT m.id FROM memories m JOIN check_verdicts v ON v.seq=(
                 SELECT max(seq) FROM memory_activity WHERE memory=m.id
                 AND action IN ({CHECK_RUN_ACTIONS}))
-                WHERE m.status='active'
-                AND (v.verdict='disproved' OR (v.verdict='broken' AND v.command IS NOT NULL))
-                AND NOT EXISTS(SELECT 1 FROM memory_activity w
-                WHERE w.memory=m.id AND w.action='verified' AND w.seq>v.seq)
-                ORDER BY m.id"""
+                WHERE m.status='active' AND {OPEN_CHECK_REVIEW} ORDER BY m.id"""
             )
         ]
 
-    def contradict_disproved_check(self, memory: int, expected_version: str) -> None:
-        """Suspend recall of an active record after the judge disproved it with its check."""
+    def contradict_disproved_check(
+        self, memory: int, expected_version: str, verdict_checked: float
+    ) -> None:
+        """Suspend recall of an active record after the judge disproved it with its check.
+
+        verdict_checked names the verdict that the user read. A newer verdict refuses the change.
+        """
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             record = self._find_record(memory)
@@ -2453,18 +2463,18 @@ class RecordStore(SourceLineStore):
                     "The memory changed. Review its current version."
                 )
             failure = self.latest_check_failure(memory)
-            # A new proof after the failure finishes the review.
-            if failure is None or memory not in self.open_check_reviews():
-                raise ValueError(
-                    "No open judge verdict disproves the latest check run."
-                )
+            if failure is None:
+                raise ValueError(NO_DISPROVING_VERDICT)
             verdict = self.db.execute(
-                "SELECT verdict,reason FROM check_verdicts WHERE seq=?",
-                (failure["seq"],),
+                f"""SELECT v.verdict,v.reason,v.checked FROM check_verdicts v
+                JOIN memories m ON m.id=? WHERE v.seq=? AND {OPEN_CHECK_REVIEW}""",
+                (memory, failure["seq"]),
             ).fetchone()
-            if verdict["verdict"] != "disproved":
-                raise ValueError(
-                    "No open judge verdict disproves the latest check run."
+            if verdict is None or verdict["verdict"] != "disproved":
+                raise ValueError(NO_DISPROVING_VERDICT)
+            if verdict["checked"] != verdict_checked:
+                raise RecordChangedError(
+                    "The judge gave a newer verdict. Review it before you contradict."
                 )
             self._retire_record(memory, True)
             evidence = (

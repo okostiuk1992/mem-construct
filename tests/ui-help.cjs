@@ -811,6 +811,7 @@ test('Needs attention counts each current case once and filters overlapping reas
       { status: 'active', check_failed: true, check_reviewed: true },
       // A failed check alone needs no decision of the user.
       { status: 'active', check_failed: true },
+      { status: 'active', check_failed: true, check_review_open: true },
     ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', ...item }));
     projectApi = async path => path.startsWith('attention') ? { records, version: 'one' } : path === 'preferences' ? {} : records;
     document.body.append(h('a', { 'data-count': 'attention' }), await recordsView());
@@ -821,14 +822,14 @@ test('Needs attention counts each current case once and filters overlapping reas
     };
   });
   const badge = page.locator('[data-count=attention]');
-  assert.equal(await badge.textContent(), '3');
-  assert.equal(await page.getByRole('link', { name: '3 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
-  await page.getByRole('button', { name: 'Needs attention (3)' }).click();
+  assert.equal(await badge.textContent(), '4');
+  assert.equal(await page.getByRole('link', { name: '4 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
+  await page.getByRole('button', { name: 'Needs attention (4)' }).click();
   const rows = page.locator('.memory-table tr.selectable');
-  assert.equal(await rows.count(), 3);
+  assert.equal(await rows.count(), 4);
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    for (const label of ['Contradicted', 'Catalog changed', 'Source reviews']) {
+    for (const label of ['Check reviews', 'Contradicted', 'Catalog changed', 'Source reviews']) {
       await page.getByRole('button', { name: label + ' (1)' }).click();
       assert.equal(await rows.count(), 1);
     }

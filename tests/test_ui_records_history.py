@@ -1321,6 +1321,8 @@ const decision=context.recordDetail(disproved,()=>writes.push("reload"));
 assert.match(text(decision),/Claim disproved\s+The total is 3\..*Contradict suspends recall/s);
 await nodes(decision).find(n=>n.tag==="button"&&text(n).trim()==="Contradict").attrs.onclick({currentTarget:{disabled:false,replaceChildren(){}}});
 assert.equal(context.lastWrite[0],"records/7/check/contradict");
+assert.equal(context.lastWrite[1].verdict_checked,1);
+assert.deepEqual(writes,["reload"]);
 // An older failure has no output for the judge.
 assert.doesNotMatch(text(failed),/Judge verdict/);
 assert.match(text(failed),/If the test moved, run memc check 7 -- COMMAND/);

@@ -5,6 +5,7 @@ from typing import Any
 
 from mem_construct.agents.infrastructure.judge import RepositoryAccess, run_agent
 from mem_construct.memory.domain.records import (
+    CHECK_COMMAND_VERDICTS,
     CHECK_VERDICT_REASON_MAX_CHARS,
     CHECK_VERDICTS,
     checked_command,
@@ -51,9 +52,9 @@ def judge_check_failure(
         )
     if command is None:
         return verdict, reason.strip(), None
-    if verdict != "broken":
+    if verdict not in CHECK_COMMAND_VERDICTS:
         raise RuntimeError(
-            "The judge proposed a command for a check that is not broken."
+            "The judge proposed a command for a check that is not broken or unrelated."
         )
     try:
         return verdict, reason.strip(), checked_command(command)

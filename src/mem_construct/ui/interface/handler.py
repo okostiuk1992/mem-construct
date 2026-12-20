@@ -944,11 +944,14 @@ class Handler(BaseHTTPRequestHandler):
             return find_record(store, memory)
 
     def contradict_disproved_check(self, digest: str, memory: int) -> dict[str, object]:
-        version = self.body().get("record_version")
+        body = self.body()
+        version, checked = body.get("record_version"), body.get("verdict_checked")
         if not isinstance(version, str) or not version:
             raise ValueError("Supply the reviewed record version.")
+        if isinstance(checked, bool) or not isinstance(checked, (int, float)):
+            raise ValueError("Supply the time of the reviewed judge verdict.")
         with self.server.open_store(digest, vectors=True) as store:
-            store.contradict_disproved_check(memory, version)
+            store.contradict_disproved_check(memory, version, float(checked))
             return find_record(store, memory)
 
     def keep_record_scopes(self, digest: str, memory: int) -> dict[str, object]:

@@ -2818,8 +2818,13 @@ function checkFact(record) {
 }
 
 const CHECK_VERDICT_LABELS = {
-  broken: "Check broken", environment: "Environment problem", disproved: "Claim disproved", failed: "No verdict",
+  broken: "Check broken", unrelated: "Unrelated failure", environment: "Environment problem", disproved: "Claim disproved",
+  failed: "No verdict",
 };
+
+function verdictTag(verdict) {
+  return tag(CHECK_VERDICT_LABELS[verdict.verdict], verdict.verdict === "disproved" ? "forgotten" : "candidate");
+}
 
 // The judge sorts a failed run that kept its output. Only the user acts on its verdict.
 function checkVerdictFact(record, reload) {
@@ -2838,16 +2843,16 @@ function checkVerdictFact(record, reload) {
   if (!verdict) {
     return h("div", {}, h("div", { class: "actions" }, ask), h("p", { class: "muted" },
       "The judge reads the claim, the command, its output and the repository. It sorts the failure as a broken check, "
-        + "an environment problem or a disproved claim."));
+        + "an unrelated failure, an environment problem or a disproved claim."));
   }
   // Contradict suspends recall. Verify again keeps the memory when the verdict is wrong.
   const contradict = openCheckReview(record) && verdict.verdict === "disproved"
     ? h("button", { type: "button", class: "danger", onclick: (event) => act(event.currentTarget, async () => {
-      await projectApi(`records/${record.id}/check/contradict`, { body: { record_version: record.record_version } });
+      await projectApi(`records/${record.id}/check/contradict`,
+        { body: { record_version: record.record_version, verdict_checked: verdict.checked } });
       reload();
     }) }, "Contradict") : null;
-  return h("div", {}, tag(CHECK_VERDICT_LABELS[verdict.verdict], verdict.verdict === "disproved" ? "forgotten" : "candidate"),
-    " ", verdict.reason,
+  return h("div", {}, verdictTag(verdict), " ", verdict.reason,
     verdict.command ? terminalCommand(`memc check ${record.id} -- ${shellLine(verdict.command)}`) : null,
     h("div", { class: "actions" }, contradict, ask),
     openCheckReview(record) ? h("p", { class: "muted" }, verdict.command
@@ -5331,7 +5336,8 @@ async function healthView() {
   const evidence = h("div", { role: "status" });
   section.append(
     group("Failed checks", active.filter(openCheckFailure), "Run each command in a terminal in this project.",
-      r => [verification(r, "Review proof"), r.check_verdict ? tag(CHECK_VERDICT_LABELS[r.check_verdict.verdict], "candidate") : null,
+      r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
+        openCheckReview(r) ? tag("Verdict ready", "active") : null,
         r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
     sourceGroups(active.filter(r => r.source_removed), digest, limit),
     group("Contradicted", records.filter(r => r.status === "contradicted"),

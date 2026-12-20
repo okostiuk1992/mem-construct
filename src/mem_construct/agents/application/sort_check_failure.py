@@ -22,9 +22,13 @@ If these tools are missing or do not respond, choose environment and say so in r
 Choose broken when the command no longer runs the intended test.
 Examples are a renamed or moved test, a changed parametrized test ID, a wrong path or a removed make target.
 For broken, give the corrected command as separate arguments when the repository shows it. Otherwise use null.
+Choose unrelated when a test that does not cover this claim failed and no failure concerns the claim.
+Name that test in reason. Give a command that runs only the tests of this claim when the repository shows it.
+Otherwise use null.
 Choose environment when the machine or a dependency caused the failure.
-Examples are a missing program, a network error, a timeout, a port in use or a flaky test.
-Choose disproved only when the test ran and its result contradicts the claim. Cite the failing assertion.
+Examples are a missing program, a network error, a timeout or a port in use.
+Choose disproved only when a test that covers this claim ran and its result contradicts the claim.
+Cite the failing assertion.
 A failed check alone does not disprove a requirement. Compare the claim and its example with the current code and tests.
 Use null for the command of environment and disproved.
 Give one short reason that names the evidence."""

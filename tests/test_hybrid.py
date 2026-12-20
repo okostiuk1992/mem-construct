@@ -742,6 +742,35 @@ class CatalogCheckTests(Repositories):
             store.settle_catalog_change(), ([self.ship, self.bill], 0, True)
         )
 
+    def test_a_removed_domain_affects_its_memories(self) -> None:
+        catalog = {"version": 1, "domains": [CATALOG["domains"][1]]}
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        self.store.close()
+        self.store = Store(self.root)
+        # No domain is new or changed, so the decision needs no worker.
+        self.worker.available = False
+        self.assertEqual(self.store.settle_catalog_change(), ([self.bill], 1, True))
+
+    def test_git_history_supplies_an_unknown_earlier_catalog(self) -> None:
+        git = ["git", "-C", str(self.root), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run([*git, "add", ".memory/domains.json"], check=True)
+        subprocess.run([*git, "commit", "-qm", "Catalog"], check=True)
+        with self.store.db:
+            self.store.db.execute("DELETE FROM catalog_nodes")
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        # Without Git, both memories would count as affected.
+        self.assertEqual(store.settle_catalog_change(), ([self.ship], 1, True))
+
+    def test_the_judge_gets_at_most_the_limit(self) -> None:
+        with self.store.db:
+            self.store.db.execute("DELETE FROM catalog_nodes")
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        with patch(
+            "mem_construct.memory.application.store_records.CATALOG_CHECK_LIMIT", 1
+        ):
+            self.assertEqual(store.check_catalog_change(True)["ids"], [self.ship])
+
     def test_a_change_of_its_own_domain_affects_a_memory(self) -> None:
         billing = {"id": "b", "name": "Billing", "description": "Payments"}
         catalog = {"version": 1, "domains": [billing, CATALOG["domains"][1]]}

@@ -7,3 +7,12 @@ config_file = "agents/explorer.toml"
 [agents.reviewer]
 description = "Independent read-only reviewer of code and contracts"
 config_file = "agents/reviewer.toml"
+
+# BEGIN mem-construct
+# This server runs locally over stdio.
+[mcp_servers.mem-construct]
+command = "/Users/oleksandrkostiuk/personal-projects/mem-construct/.venv/bin/python"
+args = ["-m", "mem_construct.cli", "mcp"]
+env_vars = ["MEMORY_STATE", "MEMORY_CATALOG", "MEMORY_CATALOG_FORMATTER", "MEMORY_CLASSIFIER", "MEMORY_RECALL_TOKEN_BUDGET", "MEMORY_ADAPTIVE_POLICY", "MEMORY_ADAPTIVE_INITIAL", "MEMORY_RETRIEVAL", "MEMORY_VECTOR_MIN_SIMILARITY", "MEMORY_VECTOR_GUARD", "MEMORY_INITIAL_SKIP", "MEMORY_FIRST_LOOKUP_MARGIN", "MEMORY_LEARNED_WORDING", "MEMORY_DOMAIN_PROPOSALS", "MEMORY_SUBMIT_REMINDER", "MEMORY_TASK_SUMMARIES", "MEMORY_JUDGE_PROVIDER", "MEMORY_JUDGE_CODEX", "MEMORY_JUDGE_CLAUDE", "MEMORY_SOCKET"]
+tools.update_task_summary.approval_mode = "approve"
+# END mem-construct

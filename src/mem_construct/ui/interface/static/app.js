@@ -506,7 +506,7 @@ function updateNavigationCounts(project) {
   const counts = {
     attention: attentionCount,
     review: project.records.candidate,
-    aliases: project.pending_aliases,
+    aliases: project.pending_aliases + (project.unshared_aliases || 0),
     sharing: teamCounts.get(project.digest),
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
@@ -720,7 +720,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.unshared_aliases, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -859,8 +859,9 @@ const projectQueues = [
   // The memories of Needs attention. The Overview feed of the project counts them.
   { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-resolve",
     count: p => p.open_reviews || 0, icon: "M12 3l9 16H3zM12 10v4M12 17h.1" },
-  { id: "aliases", name: "Alias proposals", column: "Aliases", path: "aliases", kind: "to-approve",
-    count: p => p.pending_aliases, icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
+  // Proposals to accept or reject, and accepted aliases to promote to the shared catalog.
+  { id: "aliases", name: "Aliases", column: "Aliases", path: "aliases", kind: "to-approve",
+    count: p => p.pending_aliases + (p.unshared_aliases || 0), icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
 ];
 
 function projectIcon(d) {
@@ -991,6 +992,12 @@ function aliasPath(id) {
   return "aliases?alias=" + id;
 }
 
+// The Overview card that filters a row of Needs attention.
+function inboxQueue(kind) {
+  if (OPEN_REVIEW_KINDS.includes(kind)) { return "open"; }
+  return kind === "unshared" ? "aliases" : kind;
+}
+
 function overviewPanels(projects, feeds, scoped, filter) {
   const items = [];
   const tasks = [];
@@ -1004,7 +1011,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     }
     const root = "#/" + project.digest + "/";
     const add = (kind, path, title, created) => {
-      if (filter && filter.id !== (OPEN_REVIEW_KINDS.includes(kind) ? "open" : kind)) { return; }
+      if (filter && filter.id !== inboxQueue(kind)) { return; }
       items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: inboxRoute(project.digest, path) });
     };
     for (const r of data.reviews) {
@@ -1013,11 +1020,14 @@ function overviewPanels(projects, feeds, scoped, filter) {
       else { add(r.review, "records?record=" + r.id, r.text, r.created); }
     }
     for (const a of data.aliases) { add("aliases", aliasPath(a.id), a.alias + " → " + a.domain); }
+    if (data.unshared_aliases) {
+      add("unshared", "aliases", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
+    }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
     domain_check_failed: "Domain check failed", removed_domain: "Removed domain", source: "Source review",
-    review: "Memory review", aliases: "Alias" };
+    review: "Memory review", aliases: "Alias", unshared: "Alias to promote" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1144,7 +1154,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     // A feed that did not load leaves the count unknown, so the project is not "All clear".
     const reviews = feeds.get(p.digest)?.reviews;
     p.open_reviews = reviews ? reviews.filter(r => OPEN_REVIEW_KINDS.includes(r.review)).length : null;
-    // A feed that did not load leaves the number unknown.
+    // The feed is newer than the project list. A feed that did not load leaves the number unknown.
     p.unshared_aliases = reviews ? feeds.get(p.digest).unshared_aliases : null;
   }
   if (!scope && !projects.length) { projectList.queue = null; }

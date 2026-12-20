@@ -82,8 +82,10 @@ class UIServer(ThreadingHTTPServer):
         self.pending_summaries: dict[str, PendingSummary] = {}
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
-        # The open review count of each project: the store change and the count time it belongs to.
-        self.open_review_counts: dict[str, tuple[float, float, tuple[int, str]]] = {}
+        # The work counts of each project: the store change and the count time they belong to.
+        self.project_work_counts: dict[
+            str, tuple[float, float, tuple[int, str, int]]
+        ] = {}
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -92,18 +94,23 @@ class UIServer(ThreadingHTTPServer):
         page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
         return page + (f"#/{digest}/overview" if digest else "")
 
-    def count_open_reviews(self, project: Project) -> None:
-        """Set the open review count of a project: the memories in its Needs attention.
+    def count_project_work(self, project: Project) -> None:
+        """Set the work counts of a project: its open reviews and its unshared aliases.
 
-        Each poll of the project list asks. A count stays until the store changes, or until
-        OPEN_REVIEWS_SECONDS pass, because a commit or a catalog edit writes no store.
+        The open reviews are the memories in Needs attention. Each poll of the project
+        list asks. The counts stay until the store changes, or until OPEN_REVIEWS_SECONDS
+        pass, because a commit or a catalog edit writes no store.
         A failed count is not kept, so the next poll tries again.
         """
         digest, changed = project["digest"], project["changed"]
-        cached = self.open_review_counts.get(digest)
+        cached = self.project_work_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:
-            project["open_reviews"], project["open_reviews_version"] = cached[2]
+            (
+                project["open_reviews"],
+                project["open_reviews_version"],
+                project["unshared_aliases"],
+            ) = cached[2]
             return
         try:
             with self.open_store(digest, vectors=False) as store:
@@ -112,6 +119,7 @@ class UIServer(ThreadingHTTPServer):
                     for review in store.overview_reviews()
                     if review["review"] != "candidate"
                 ]
+                unshared = len(store.local_aliases())
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -128,8 +136,13 @@ class UIServer(ThreadingHTTPServer):
         version = hashlib.sha256(
             json.dumps([[r["id"], r["review"], r["created"]] for r in reviews]).encode()
         ).hexdigest()[:16]
-        self.open_review_counts[digest] = (changed, now, (len(reviews), version))
+        self.project_work_counts[digest] = (
+            changed,
+            now,
+            (len(reviews), version, unshared),
+        )
         project["open_reviews"], project["open_reviews_version"] = len(reviews), version
+        project["unshared_aliases"] = unshared
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

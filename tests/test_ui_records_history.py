@@ -936,7 +936,11 @@ assert.ok(text(page).indexOf("Not in the shared catalog")<text(page).indexOf("Pr
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];
 projectsView(new Map([["p",{aliases:[],tasks:[],reviews:[],unshared_aliases:2}]]))`,context);
-assert.match(text(nodes(overview).find(n=>n.attrs.id==="filter-aliases")),/2 aliases not shared/);
+const aliasCard=nodes(overview).find(n=>n.attrs.id==="filter-aliases");
+assert.match(text(aliasCard),/Aliases\s*2[^]*2 aliases not shared/);
+// A filter by the alias card lists the aliases to promote.
+aliasCard.attrs.onclick();
+assert.match(text(overview),/Alias to promote[^]*2 accepted aliases not in the shared catalog/);
 // A feed that did not load makes the number unknown, not zero.
 const failed=vm.runInContext(`projectsView(new Map([["p",{error:"Store locked."}]]))`,context);
 assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some projects did not load/);

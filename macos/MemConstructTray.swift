@@ -15,6 +15,8 @@ struct Project: Decodable {
     let open_reviews: Int?
     // Why the server could not count the open reviews.
     let open_reviews_error: String?
+    // Accepted aliases that are not in the shared catalog yet. An older server leaves it out.
+    let unshared_aliases: Int?
 }
 
 struct Work {
@@ -27,7 +29,7 @@ struct Work {
 let works = [
     Work(heading: "To review", view: "review", color: NSColor(red: 0.96, green: 0.69, blue: 0.25, alpha: 1)) { $0.records["candidate", default: 0] },
     Work(heading: "Open reviews", view: "records?attention=1", color: NSColor(red: 0.94, green: 0.44, blue: 0.42, alpha: 1)) { $0.open_reviews ?? 0 },
-    Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases },
+    Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases + ($0.unshared_aliases ?? 0) },
 ]
 
 // `memc ui` prints the address on a line with this prefix (mem_construct/ui/interface/server.py).

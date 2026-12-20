@@ -703,7 +703,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.companion.project(project["digest"]).get("sessions")
             )
             if project["available"]:
-                self.server.count_open_reviews(project)
+                self.server.count_project_work(project)
         return projects
 
     def catalog(self, digest: str) -> dict:
@@ -1039,9 +1039,12 @@ class Handler(BaseHTTPRequestHandler):
             )
         with self.server.open_store(digest, vectors=False) as store:
             try:
-                return dict(store.promote_aliases(selected))
+                promoted = dict(store.promote_aliases(selected))
             except ValueError as exc:
                 raise HTTPProblem(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+        # A promotion writes the catalog file and no store, so the cached counts are old.
+        self.server.project_work_counts.pop(digest, None)
+        return promoted
 
     def decide_aliases(self, digest: str, body: dict) -> list[dict]:
         ids, accept = body.get("ids"), body.get("accept")

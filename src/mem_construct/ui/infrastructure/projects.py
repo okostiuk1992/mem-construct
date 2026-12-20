@@ -97,6 +97,8 @@ class Project(TypedDict):
     open_reviews_version: str | None
     # Why the count failed.
     open_reviews_error: str | None
+    # Accepted aliases that are not in the catalog file yet. None means not counted.
+    unshared_aliases: int | None
 
 
 def last_change(folder: Path) -> float:
@@ -133,6 +135,7 @@ def describe_project(folder: Path) -> Project:
         open_reviews=None,
         open_reviews_version=None,
         open_reviews_error=None,
+        unshared_aliases=None,
     )
 
     try:

@@ -909,6 +909,31 @@ const sources=nodes(context.overviewPanels([project],feeds,true,{id:"open"})).fi
 assert.equal(sources.length,2);
 """)
 
+    def test_the_domains_page_and_the_overview_show_work_on_aliases(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.digest="p";
+loadCatalog=async()=>({catalog:"domains.json",domains:[]});
+projectApi=async(path)=>({
+  aliases:[{id:1,alias:"prod logs",domain:"observability"}],
+  "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
+  dashboard:{reviews:[{id:5,review:"removed_domain"},{id:6,review:"check"},{id:7,review:"domains"}],
+    aliases:[],tasks:[],unshared_aliases:2},
+})[path];
+`,context);
+const page=await context.aliasesView();
+const summary=nodes(page).find(n=>n.attrs.class==="work-summary");
+assert.match(text(summary),/1\s+Alias proposals[^]*2\s+Accepted aliases not in the shared catalog[^]*2\s+Memories with a domain decision/);
+// Only the memory decisions are on another page.
+assert.deepEqual(nodes(summary).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
+assert.match(text(page),/Not in the shared catalog \(2\)/);
+// The alias card of the Overview names aliases that are not shared yet.
+const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
+  records:{active:1,candidate:0},pending_aliases:0,changed:1}];
+projectsView(new Map([["p",{aliases:[],tasks:[],reviews:[],unshared_aliases:2}]]))`,context);
+assert.match(text(nodes(overview).find(n=>n.attrs.id==="filter-aliases")),/2 aliases not shared/);
+""")
+
     def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
@@ -920,6 +945,7 @@ parseHash=()=>({view:"aliases",digest:"project"});
 projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
   if(path==="aliases/local"){return [];}
+  if(path==="dashboard"){return {reviews:[],aliases:[],tasks:[],unshared_aliases:0};}
   return options.body.ids.map(id=>{
     if(id===3){return {id,error:"The alias names another domain."};}
     pending=pending.filter(p=>p.id!==id);

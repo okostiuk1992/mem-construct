@@ -2436,6 +2436,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertNotIn("aliases", shipping)
         local = self.api("GET", "aliases/local").json()
         self.assertEqual([p["alias"] for p in local], ["parcel post", "freight"])
+        # The Overview counts the aliases that apply only here.
+        self.assertEqual(self.api("GET", "dashboard").json()["unshared_aliases"], 2)
 
         # Promoting writes selected local aliases to the catalog file.
         promoted = self.api("POST", "aliases/promote", {"ids": [ids[0]]})
@@ -2450,6 +2452,7 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         promoted_all = self.api("POST", "aliases/promote", {"all": True})
         self.assertEqual(promoted_all.status, 200)
         self.assertEqual(self.api("GET", "aliases/local").json(), [])
+        self.assertEqual(self.api("GET", "dashboard").json()["unshared_aliases"], 0)
         for bad_promote in (
             {},
             {"ids": []},

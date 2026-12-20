@@ -960,6 +960,15 @@ const overviewCards = [
     count: p => p.records.active, icon: "M3 12l6 6L21 5" }
 ];
 
+// A card names the projects with work. The alias card also names aliases that are not shared yet.
+function queueMeta(queue, projects, waiting, count, scope) {
+  const unshared = queue.id === "aliases" ? projects.reduce((n, p) => n + (p.unshared_aliases || 0), 0) : 0;
+  const note = unshared ? counted(unshared, "alias", "aliases") + " not shared" : "";
+  if (scope) { return note ? "View list · " + note : "View list"; }
+  if (count) { return "In " + counted(waiting.length, "project", "projects") + (note ? " · " + note : ""); }
+  return note || "Nothing pending";
+}
+
 function advanceInbox(hash) {
   const index = inboxRoutes.indexOf(hash);
   if (index < 0 || hash !== location.hash) { return false; }
@@ -1132,6 +1141,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     // A feed that did not load leaves the count unknown, so the project is not "All clear".
     const reviews = feeds.get(p.digest)?.reviews;
     p.open_reviews = reviews ? reviews.filter(r => OPEN_REVIEW_KINDS.includes(r.review)).length : null;
+    p.unshared_aliases = feeds.get(p.digest)?.unshared_aliases || 0;
   }
   if (!scope && !projects.length) { projectList.queue = null; }
   const panels = h("div", { class: "dashboard-content" });
@@ -1147,7 +1157,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     h("span", { class: "queue-symbol" }, projectIcon(queue.icon)),
     h("span", { class: "queue-title" }, queue.name),
     h("span", { class: "queue-total" }, String(count)),
-    h("span", { class: "queue-meta" }, scope ? "View list" : count ? "In " + counted(waiting.length, "project", "projects") : "Nothing pending"));
+    h("span", { class: "queue-meta" }, queueMeta(queue, projects, waiting, count, scope)));
   });
   if (projects.length) { section.append(h("div", { class: "project-queues" }, cards)); }
   if (scope) {
@@ -3259,13 +3269,16 @@ function verifyAgain(record, post, changed) {
 async function aliasesView() {
   const hash = location.hash;
   const linked = new URLSearchParams(hash.split("?")[1]).get("alias");
-  const [proposals, localAliases, catalog] = await Promise.all([
+  const [proposals, localAliases, catalog, feed] = await Promise.all([
     projectApi("aliases"),
     projectApi("aliases/local"),
     loadCatalog(),
+    projectApi("dashboard"),
   ]);
-  const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Alias proposals"), "What is an alias?",
+  const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Domains & aliases"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
+  const domainIssues = feed.reviews.filter(r => DOMAIN_REVIEW_KINDS.includes(r.review)).length;
+  section.append(domainWorkSummary(proposals.length, localAliases.length, domainIssues));
   section.append(helpSection(`Project domains (${catalog.domains.length})`,
     h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
       domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
@@ -3273,8 +3286,9 @@ async function aliasesView() {
   if (linked && !proposals.some(p => String(p.id) === linked)) {
     section.append(h("p", { class: "muted" }, "This alias no longer needs a decision."));
   }
+  section.append(h("h2", {}, `Alias proposals (${proposals.length})`));
   if (!proposals.length) {
-    section.append(empty("No aliases need review."));
+    section.append(empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain."));
   } else {
     const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
       "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
@@ -3371,8 +3385,8 @@ async function aliasesView() {
     const localTotal = h("span", { role: "status" });
     const localControls = h("div", { class: "actions", hidden: true }, localTotal, promoteButton);
     section.append(
-      h("h2", {}, "Local accepted aliases"),
-      h("p", { class: "muted" }, "Accepted aliases apply locally. Promote selected aliases to write them to the shared catalog file."),
+      h("h2", {}, `Not in the shared catalog (${localAliases.length})`),
+      h("p", { class: "muted" }, "These accepted aliases apply only on this machine. Promote them to write them to the catalog file, then commit it to share them."),
       h("div", { class: "actions alias-actions" },
         h("div", { class: "actions" }, localAll, h("label", { for: "select-local-aliases" }, "Select all")),
         localControls),
@@ -3389,6 +3403,21 @@ async function aliasesView() {
       h("div", { class: "disclosure-body" }, h("code", {}, catalog.catalog),
         h("p", { class: "muted" }, "Accepted aliases apply locally. Promote aliases and commit this file to share them across worktrees."))));
   return section;
+}
+
+// The overview kinds of a domain decision on a memory.
+const DOMAIN_REVIEW_KINDS = ["domains", "domain_check_failed", "removed_domain"];
+
+// What waits for the user on this page, and the domain decisions on the Memories page.
+function domainWorkSummary(proposals, unshared, domainIssues) {
+  // The alias lists are below on this page. The memory decisions are on the Memories page.
+  const item = (n, label, kind, href = null) => h("li", {},
+    h("span", { class: `count ${kind}${n ? "" : " zero"}` }, String(n)), " ",
+    n && href ? h("a", { href }, label) : h("span", n ? {} : { class: "muted" }, label));
+  return h("ul", { class: "work-summary", "aria-label": "Work on domains and aliases" },
+    item(proposals, "Alias proposals to accept or reject", "to-approve"),
+    item(unshared, "Accepted aliases not in the shared catalog", "to-approve"),
+    item(domainIssues, "Memories with a domain decision", "to-resolve", "#/" + state.digest + "/records?attention=1"));
 }
 
 // Tasks.

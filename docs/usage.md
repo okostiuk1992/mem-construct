@@ -135,7 +135,7 @@ Use **Settings** to choose the memory sort order and task view for this project.
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
   On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
   If neither opens, MemConstruct copies the command. Run it in a terminal.
-- On **Domains & aliases**, expand **Project domains** to see domain IDs. Select proposals to accept or reject them.
+- On **Domains & aliases**, the top list counts alias proposals, accepted aliases that are not in the shared catalog, and memories with a domain decision. Expand **Project domains** to see domain IDs. Select proposals to accept or reject them. Under **Not in the shared catalog**, promote accepted aliases to the catalog file. The **Alias proposals** card on **Overview** also names aliases that are not shared yet.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
   **Current coverage** always describes the current store.

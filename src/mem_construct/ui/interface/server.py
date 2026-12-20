@@ -5,9 +5,12 @@ each request must carry it. The server refuses a request whose Host or Origin he
 names another server. The server never runs the check of a record.
 """
 
+import hashlib
+import json
 import os
 import secrets
 import sqlite3
+import subprocess
 import threading
 import time
 import webbrowser
@@ -27,7 +30,7 @@ from mem_construct.memory.application.store import (
     Store,
 )
 
-from mem_construct.ui.infrastructure.projects import describe_project
+from mem_construct.ui.infrastructure.projects import Project, describe_project
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
@@ -80,7 +83,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
         # The open review count of each project: the store change and the count time it belongs to.
-        self.open_review_counts: dict[str, tuple[float, float, int | None]] = {}
+        self.open_review_counts: dict[str, tuple[float, float, tuple[int, str]]] = {}
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -89,26 +92,44 @@ class UIServer(ThreadingHTTPServer):
         page = f"http://127.0.0.1:{self.server_address[1]}/{self.token}/"
         return page + (f"#/{digest}/overview" if digest else "")
 
-    def count_open_reviews(self, digest: str, changed: float) -> int | None:
-        """Count the memories in Needs attention of a project, or None when its store fails.
+    def count_open_reviews(self, project: Project) -> None:
+        """Set the open review count of a project: the memories in its Needs attention.
 
         Each poll of the project list asks. A count stays until the store changes, or until
         OPEN_REVIEWS_SECONDS pass, because a commit or a catalog edit writes no store.
+        A failed count is not kept, so the next poll tries again.
         """
+        digest, changed = project["digest"], project["changed"]
         cached = self.open_review_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:
-            return cached[2]
+            project["open_reviews"], project["open_reviews_version"] = cached[2]
+            return
         try:
             with self.open_store(digest, vectors=False) as store:
-                count = sum(
-                    review["review"] != "candidate"
+                reviews = [
+                    review
                     for review in store.overview_reviews()
-                )
-        except (HTTPProblem, sqlite3.Error):
-            count = None
-        self.open_review_counts[digest] = (changed, now, count)
-        return count
+                    if review["review"] != "candidate"
+                ]
+        except HTTPProblem as exc:
+            project["open_reviews_error"] = exc.message
+            return
+        except (
+            ValueError,
+            sqlite3.Error,
+            OSError,
+            subprocess.CalledProcessError,
+            RuntimeError,
+        ) as exc:
+            project["open_reviews_error"] = str(exc) or type(exc).__name__
+            return
+        # The version changes when a review changes, also when the count stays.
+        version = hashlib.sha256(
+            json.dumps([[r["id"], r["review"], r["created"]] for r in reviews]).encode()
+        ).hexdigest()[:16]
+        self.open_review_counts[digest] = (changed, now, (len(reviews), version))
+        project["open_reviews"], project["open_reviews_version"] = len(reviews), version
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

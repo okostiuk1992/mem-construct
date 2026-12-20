@@ -2,7 +2,7 @@
 
 import os
 import re
-import select
+import selectors
 import subprocess
 import time
 from collections.abc import Callable
@@ -37,12 +37,15 @@ def run_saved_check(
         assert process.stdout is not None
         fd = process.stdout.fileno()
         exited_at = None
+        # A selector has no descriptor limit, unlike select.select.
+        selector = selectors.DefaultSelector()
+        selector.register(fd, selectors.EVENT_READ)
         try:
             # A background process of the check can keep the pipe open after the check exits.
             while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
                 if exited_at is None and process.poll() is not None:
                     exited_at = time.monotonic()
-                if not select.select([fd], [], [], POLL_SECONDS)[0]:
+                if not selector.select(POLL_SECONDS):
                     continue
                 chunk = os.read(fd, READ_BYTES)
                 if not chunk:
@@ -56,6 +59,8 @@ def run_saved_check(
         except BaseException:
             process.kill()
             raise
+        finally:
+            selector.close()
     return process.returncode, output_tail(
         kept.decode(errors="replace"), partial_start=trimmed
     )

@@ -139,7 +139,13 @@ class EvidenceStore(SummaryStore):
         """List open reviews without loading proofs, notes or review histories.
 
         A check or domain review is dated by its judge verdict, so a new review of an old memory is new.
+        One read transaction keeps the review kinds and their rows consistent.
         """
+        with self.db:
+            self.db.execute("BEGIN")
+            return self._overview_reviews()
+
+    def _overview_reviews(self) -> list[OverviewReview]:
         # The order decides the kind of a memory with several reviews.
         active: dict[ReviewKind, set[int]] = {
             "check": set(self.open_check_reviews()),
@@ -150,8 +156,8 @@ class EvidenceStore(SummaryStore):
         }
         rows = self.db.execute(
             f"""SELECT m.id,m.status,substr(m.text,1,?) AS text,a.created,
-            datetime(v.checked,'unixepoch') AS check_opened,
-            datetime(r.checked,'unixepoch') AS domains_opened
+            datetime(CAST(v.checked AS INTEGER),'unixepoch') AS check_opened,
+            datetime(CAST(r.checked AS INTEGER),'unixepoch') AS domains_opened
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR

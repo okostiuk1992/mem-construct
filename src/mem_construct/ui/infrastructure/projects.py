@@ -93,6 +93,10 @@ class Project(TypedDict):
     changed: float
     # The memories in Needs attention. The UI server counts them. None means not counted.
     open_reviews: int | None
+    # The open reviews themselves. A page repaints when they change, also when the count stays.
+    open_reviews_version: str | None
+    # Why the count failed.
+    open_reviews_error: str | None
 
 
 def last_change(folder: Path) -> float:
@@ -127,6 +131,8 @@ def describe_project(folder: Path) -> Project:
         linked_sessions=False,
         changed=0.0,
         open_reviews=None,
+        open_reviews_version=None,
+        open_reviews_error=None,
     )
 
     try:

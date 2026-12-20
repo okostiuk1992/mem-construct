@@ -720,7 +720,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.open_reviews, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -3782,20 +3782,25 @@ function selectionExport(selected) {
 
 // After a catalog change, the server clears the flag of each memory that the change cannot affect.
 // The judge then checks the affected memories nearest to the changed domains.
-let catalogCheckRunning = false;
+// The project whose automatic catalog check runs now.
+let catalogCheckRunning = null;
 let catalogCheckTimer;
 async function autoCheckDomains(rows, reload) {
   const job = revalidationJob();
   // A filtered list could hide a picked memory. The server picks once for each catalog version.
-  if (catalogCheckRunning || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
-  catalogCheckRunning = true;
+  const digest = state.digest;
+  if (catalogCheckRunning === digest || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
+  catalogCheckRunning = digest;
+  // The page and the project of the request. The user can leave both while it runs.
+  const page = state.renderCount;
+  clearTimeout(catalogCheckTimer);
   try {
-    const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} });
+    const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} }, digest);
+    // The reply belongs to another project now.
+    if (state.digest !== digest) { return; }
     const targets = rows.filter(row => ids.includes(row.id));
     if (wait > 0) {
       // The catalog changed recently. The page asks again once it is quiet.
-      const page = state.renderCount;
-      clearTimeout(catalogCheckTimer);
       catalogCheckTimer = setTimeout(() => { if (state.renderCount === page) { reload(); } }, Math.ceil(wait) * 1000);
     } else if (targets.length) {
       await startRevalidation(targets);
@@ -3805,7 +3810,7 @@ async function autoCheckDomains(rows, reload) {
   } catch (error) {
     say("The automatic domain check could not start. " + error.message, true);
   } finally {
-    catalogCheckRunning = false;
+    if (catalogCheckRunning === digest) { catalogCheckRunning = null; }
   }
 }
 

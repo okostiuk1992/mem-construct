@@ -137,6 +137,22 @@ CATALOG_CHECK_LIMIT = 10
 CATALOG_QUIET_SECONDS = 300
 
 
+# The active memories with the catalog stamp, the domain review and the vector that a
+# catalog check reads.
+OUTDATED_CANDIDATES = """SELECT m.id,m.scopes,s.catalog_version,
+r.catalog_version AS reviewed,v.digest AS vector
+FROM memories m
+LEFT JOIN record_scope_catalogs s ON s.memory=m.id
+LEFT JOIN record_domain_reviews r ON r.memory=m.id
+LEFT JOIN vector_sources v ON v.memory=m.id
+WHERE m.status='active'"""
+
+
+def _settled_state(row: sqlite3.Row) -> tuple[object, ...]:
+    """The parts of a memory that a catalog decision depends on."""
+    return row["scopes"], row["catalog_version"], row["reviewed"], row["vector"]
+
+
 class CatalogCheck(TypedDict):
     # The memories for an automatic judge run.
     ids: list[int]
@@ -958,13 +974,7 @@ class RecordStore(SourceLineStore):
         # A review of the current catalog waits for the user. A review of an earlier one is stale.
         outdated = [
             row
-            for row in self.db.execute(
-                """SELECT m.id,m.scopes,s.catalog_version,r.catalog_version AS reviewed
-                FROM memories m
-                LEFT JOIN record_scope_catalogs s ON s.memory=m.id
-                LEFT JOIN record_domain_reviews r ON r.memory=m.id
-                WHERE m.status='active'"""
-            )
+            for row in self.db.execute(OUTDATED_CANDIDATES)
             if row["catalog_version"] not in equivalent
             and row["reviewed"] not in equivalent
         ]
@@ -978,9 +988,7 @@ class RecordStore(SourceLineStore):
             )
             for version, nodes in earlier.items()
         }
-        embedded = {
-            row[0] for row in self.db.execute("SELECT memory FROM vector_sources")
-        }
+        embedded = {row["id"] for row in outdated if row["vector"] is not None}
         memories = [
             OutdatedMemory(
                 id=row["id"],
@@ -997,20 +1005,19 @@ class RecordStore(SourceLineStore):
             memories, self._domain_similarity(keys), vector_min_similarity()
         )
 
-        # A memory can change or leave while the domains are embedded.
+        # A memory can change or leave while the domains are embedded. Its decision then waits.
+        decided = {row["id"]: _settled_state(row) for row in outdated}
+        clear = set(unaffected)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             current = [
-                row[0]
-                for row in self.db.execute(
-                    """SELECT id FROM memories WHERE status='active'
-                    AND id IN (SELECT value FROM json_each(?))""",
-                    (json.dumps(unaffected),),
-                )
+                row["id"]
+                for row in self.db.execute(OUTDATED_CANDIDATES)
+                if row["id"] in clear and decided[row["id"]] == _settled_state(row)
             ]
             for memory in current:
                 self._stamp_record_scopes(memory)
-        return ranked, len(current), complete
+        return ranked, len(current), complete and len(current) == len(unaffected)
 
     def _earlier_catalogs(self, versions: set[str]) -> dict[str, dict[str, Any]]:
         """Read the domains of earlier catalog versions from the store, then from Git."""

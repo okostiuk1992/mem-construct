@@ -741,6 +741,22 @@ class CatalogCheckTests(Repositories):
         (self.root / ".memory/domains.json").touch()
         self.assertGreater(store.check_catalog_change(True)["wait"], 0)
 
+    def test_a_memory_that_changes_during_the_check_keeps_its_flag(self) -> None:
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        similarity = store._domain_similarity
+
+        def edit_meanwhile(keys: list[str]) -> object:
+            # Another process replaces the vector of the billing rule.
+            with store.db:
+                store.db.execute(
+                    "UPDATE vector_sources SET digest='new' WHERE memory=?", (self.bill,)
+                )
+            return similarity(keys)
+
+        with patch.object(store, "_domain_similarity", edit_meanwhile):
+            self.assertEqual(store.settle_catalog_change(), ([], 1, False))
+        self.assertEqual(self.outdated(), {self.bill})
+
     def test_a_changed_domain_is_compared_with_every_memory(self) -> None:
         store = self.change_catalog({"id": "f", "name": "Freight"})
         vectors = store.db.execute("SELECT count(*) FROM vectors").fetchone()[0]

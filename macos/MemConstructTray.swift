@@ -13,6 +13,8 @@ struct Project: Decodable {
     let pending_aliases: Int
     // The memories in Needs attention. An older server leaves it out, and a failed count is null.
     let open_reviews: Int?
+    // Why the server could not count the open reviews.
+    let open_reviews_error: String?
 }
 
 struct Work {
@@ -206,7 +208,19 @@ final class Tray: NSObject, NSApplicationDelegate {
                 menu.addItem(entry)
             }
         }
-        if works.allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
+        // A failed count is unknown, not zero, so the menu names it.
+        let uncounted = available.filter { $0.open_reviews_error != nil }
+        if !uncounted.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Open reviews could not be counted", action: nil, keyEquivalent: "")
+            for project in uncounted {
+                let entry = action(project.name ?? project.digest.prefix(12).description, #selector(openProject(_:)))
+                entry.toolTip = project.open_reviews_error
+                entry.representedObject = "#/\(project.digest)/records?attention=1"
+                menu.addItem(entry)
+            }
+        }
+        if uncounted.isEmpty && works.allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
             menu.addItem(withTitle: "Nothing waits for you", action: nil, keyEquivalent: "")
         }
         finish(menu)

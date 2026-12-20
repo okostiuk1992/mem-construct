@@ -700,9 +700,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.companion.project(project["digest"]).get("sessions")
             )
             if project["available"]:
-                project["open_reviews"] = self.server.count_open_reviews(
-                    project["digest"], project["changed"]
-                )
+                self.server.count_open_reviews(project)
         return projects
 
     def catalog(self, digest: str) -> dict:

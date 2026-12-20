@@ -1728,6 +1728,24 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         # Without a store change, the list reuses the count and opens no store.
         with patch.object(Store, "overview_reviews", side_effect=AssertionError):
             self.assertEqual(listed(), 1)
+        # A failed count names its error, and the next poll counts again.
+        self.s.save_record_domain_review(memory, version, None, "Judge down.")
+        with patch.object(
+            Store, "overview_reviews", side_effect=subprocess.CalledProcessError(128, "git")
+        ):
+            (row,) = self.request("GET", "api/projects").json()
+        self.assertEqual(row["open_reviews"], None)
+        self.assertIn("128", row["open_reviews_error"])
+        (row,) = self.request("GET", "api/projects").json()
+        self.assertEqual((row["open_reviews"], row["open_reviews_error"]), (1, None))
+        # Another review with the same count gives the list a new version.
+        before = row["open_reviews_version"]
+        self.s.save_record_domain_review(
+            memory, version, [{"id": "r", "reason": "Refunds."}]
+        )
+        (row,) = self.request("GET", "api/projects").json()
+        self.assertEqual(row["open_reviews"], 1)
+        self.assertNotEqual(row["open_reviews_version"], before)
 
     def test_every_reason_of_needs_attention_reaches_the_overview(self) -> None:
         failed = self.record("Ship in one box.", "s")

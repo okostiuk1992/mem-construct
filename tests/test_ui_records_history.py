@@ -883,6 +883,13 @@ assert.equal(reloads,2);
 vm.runInContext('state.filters.q="refund"',context);
 await run();
 assert.equal(context.bodies.length,3);
+// A reply that arrives after the user opened another project starts nothing there.
+vm.runInContext(`state.filters.q="";state.digest="first";
+projectApi=async(path,options,digest)=>{bodies.push(digest);state.digest="second";return {ids:[2],cleared:1,wait:0};};`,context);
+await run();
+assert.equal(context.bodies.at(-1),"first");
+assert.equal(context.started.length,1);
+assert.equal(reloads,2);
 """)
 
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:

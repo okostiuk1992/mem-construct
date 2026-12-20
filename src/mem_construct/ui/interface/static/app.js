@@ -3282,53 +3282,53 @@ function verifyAgain(record, post, changed) {
 
 async function aliasesView() {
   const hash = location.hash;
+  const digest = state.digest;
   const linked = new URLSearchParams(hash.split("?")[1]).get("alias");
   const [proposals, localAliases, catalog, feed] = await Promise.all([
     projectApi("aliases"),
     projectApi("aliases/local"),
     loadCatalog(),
-    // The summary is extra. The alias controls work without it.
+    // The memory decisions are extra. The alias controls work without them.
     projectApi("dashboard").catch(error => ({ error: error.message })),
   ]);
-  const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Domains & aliases"), "What is an alias?",
-    "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
-  section.append(domainWorkSummary(proposals.length, localAliases.length, feed), h("div", { class: "alias-outcome" }));
-  if (linked && !proposals.some(p => String(p.id) === linked)) {
-    section.append(h("p", { class: "muted" }, "This alias no longer needs a decision."));
-  }
-  section.append(h("h2", { id: "alias-proposals", tabindex: "-1" }, `Alias proposals (${proposals.length})`));
-  if (!proposals.length) {
-    section.append(h("p", { class: "muted" }, "No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain."));
-  } else {
-    const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
-      "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
-    const all = h("input", { type: "checkbox", id: "select-aliases", "aria-label": "Select all alias proposals", onchange: () => {
-      for (const box of boxes) { box.checked = all.checked; }
-      updateSelection();
-    } });
-    let busy = false;
-    function updateSelection() {
-      const count = boxes.filter((box) => box.checked).length;
-      all.checked = count === boxes.length;
-      all.indeterminate = count > 0 && count < boxes.length;
-      acceptButton.disabled = rejectButton.disabled = busy || count === 0;
-      total.textContent = count ? count + " selected" : "Select proposals to accept or reject";
+  const section = h("section", { class: "domain-health alias-page" });
+  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains and aliases views" });
+  const content = h("section", { class: "domain-content" });
+  section.append(
+    h("section", {},
+      h("div", { class: "card-head" }, h("h1", {}, "Domains & aliases"),
+        h("a", { href: "#/" + digest + "/domain-health" }, "Domain Health →")),
+      h("p", { class: "muted" }, "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."),
+      domainDecisions(feed, digest),
+      tabs),
+    h("div", { class: "alias-outcome" }),
+    content);
+
+  // A saved decision repaints the page only while the user still looks at it. The repaint keeps the tab.
+  const stillShown = () => section.isConnected && parseHash().view === "aliases" && parseHash().digest === digest;
+
+  const proposalTable = () => {
+    const parts = [];
+    if (linked && !proposals.some(p => String(p.id) === linked)) {
+      parts.push(h("p", { class: "muted" }, "This alias no longer needs a decision."));
     }
+    if (!proposals.length) {
+      return [...parts, empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain.")];
+    }
+    let busy = false;
     const decide = (accept) => async (event) => {
-      const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
+      const ids = table.selected();
       if (busy || !ids.length) { return; }
       busy = true;
-      updateSelection();
-      const digest = state.digest;
-      const trigger = event.currentTarget;
-      await act(trigger, async () => {
+      table.update();
+      await act(event.currentTarget, async () => {
         const results = await projectApi("aliases/decide", { body: { ids, accept } });
         const failed = results.filter((r) => r.error);
         const completed = results.length - failed.length;
         for (const r of results) { if (!r.error) { decidedRoutes.add(inboxRoute(digest, aliasPath(r.id))); } }
         if (state.digest === digest) { state.catalog = null; }
-        if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
-        if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) return;
+        if (!stillShown()) { return; }
+        if (!failed.length && ids.includes(Number(linked)) && advanceInbox(hash)) { return; }
         await render("h1");
         if (failed.length && state.digest === digest && state.view === "aliases") {
           $(".alias-outcome")?.replaceChildren(h("ul", { class: "result plain-list" },
@@ -3338,105 +3338,110 @@ async function aliasesView() {
           + (failed.length ? ` ${failed.length} could not be updated.` : ""), failed.length > 0);
       });
       busy = false;
-      updateSelection();
+      table.update();
     };
-    const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
-    const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
-    const total = h("span", { role: "status" });
-    const controls = h("div", { class: "actions" }, total, acceptButton, rejectButton);
-    updateSelection();
-    section.append(
-      h("div", { class: "actions alias-actions" },
-        h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
-        controls),
-      h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
-        h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
-          ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
-        h("tbody", {}, proposals.map((p, i) => h("tr", String(p.id) === linked ? { class: "open", "aria-current": "true" } : {},
-          h("td", {}, boxes[i]),
-          h("td", {}, h("label", { for: `alias-${p.id}` }, h("code", {}, p.alias))),
-          h("td", {}, domainName(p.domain))))))));
-  }
-  if (localAliases.length) {
-    const localBoxes = localAliases.map((p) => h("input", { type: "checkbox", id: `local-alias-${p.id}`, value: String(p.id),
-      "aria-label": `Select local alias ${p.alias} for ${domainName(p.domain)}`, onchange: updateLocalSelection }));
-    const localAll = h("input", { type: "checkbox", id: "select-local-aliases", "aria-label": "Select all local aliases", onchange: () => {
-      for (const box of localBoxes) { box.checked = localAll.checked; }
-      updateLocalSelection();
-    } });
-    let localBusy = false;
-    function updateLocalSelection() {
-      const count = localBoxes.filter((box) => box.checked).length;
-      localAll.checked = count === localBoxes.length;
-      localAll.indeterminate = count > 0 && count < localBoxes.length;
-      promoteButton.disabled = localBusy || count === 0;
-      localTotal.textContent = count ? count + " selected" : "Select aliases to promote";
+    const table = aliasTable(proposals, "alias", "Select all alias proposals", linked, () => busy,
+      "Select proposals to accept or reject.", [
+        h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept selected"),
+        h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject selected")]);
+    return [...parts, table.node];
+  };
+
+  const promoteTable = () => {
+    if (!localAliases.length) {
+      return [empty("Every accepted alias is in the shared catalog.")];
     }
-    const promoteButton = h("button", { type: "button", class: "primary", disabled: true, onclick: async (event) => {
-      const ids = localBoxes.filter((b) => b.checked).map((b) => Number(b.value));
-      if (localBusy || !ids.length) { return; }
-      localBusy = true;
-      updateLocalSelection();
-      const digest = state.digest;
+    let busy = false;
+    const promote = async (event) => {
+      const ids = table.selected();
+      if (busy || !ids.length) { return; }
+      busy = true;
+      table.update();
       await act(event.currentTarget, async () => {
         const res = await projectApi("aliases/promote", { body: { ids } });
         if (state.digest === digest) { state.catalog = null; }
-        if (!section.isConnected || parseHash().view !== "aliases" || parseHash().digest !== digest) { return; }
+        if (!stillShown()) { return; }
         await render("h1");
-        const extra = res.already_in_catalog?.length
-          ? ` ${res.already_in_catalog.length} already in catalog.`
-          : "";
+        const extra = res.already_in_catalog?.length ? ` ${res.already_in_catalog.length} already in catalog.` : "";
         say(`${counted(res.promoted.length, "alias", "aliases")} promoted to catalog.${extra}`);
       });
-      localBusy = false;
-      updateLocalSelection();
-    } }, "Promote to catalog");
-    const localTotal = h("span", { role: "status" });
-    const localControls = h("div", { class: "actions" }, localTotal, promoteButton);
-    updateLocalSelection();
-    section.append(
-      h("h2", { id: "unshared-aliases", tabindex: "-1" }, `Not in the shared catalog (${localAliases.length})`),
-      h("p", { class: "muted" }, "These accepted aliases apply only on this machine. Promote them to write them to the catalog file, then commit it to share them."),
-      h("div", { class: "actions alias-actions" },
-        h("div", { class: "actions" }, localAll, h("label", { for: "select-local-aliases" }, "Select all")),
-        localControls),
-      h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
-        h("thead", {}, h("tr", {}, h("th", { scope: "col", "aria-label": "Select" }),
-          ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
-        h("tbody", {}, localAliases.map((p, i) => h("tr", {},
-          h("td", {}, localBoxes[i]),
-          h("td", {}, h("label", { for: `local-alias-${p.id}` }, h("code", {}, p.alias))),
-          h("td", {}, domainName(p.domain))))))));
+      busy = false;
+      table.update();
+    };
+    const table = aliasTable(localAliases, "local-alias", "Select all local aliases", null, () => busy,
+      "These accepted aliases apply only on this machine. Promote them to write them to the catalog file, then commit it to share them.",
+      [h("button", { type: "button", class: "primary", onclick: promote }, "Promote to catalog")]);
+    return [table.node];
+  };
+
+  const domainList = () => [
+    h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
+      h("thead", {}, h("tr", {}, ["Domain", "ID", "Aliases"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, catalog.domains.map(domain => h("tr", {},
+        h("td", {}, domain.name), h("td", {}, h("code", {}, domain.id)),
+        h("td", {}, domain.aliases?.length ? domain.aliases.join(", ") : h("span", { class: "muted" }, "None"))))))),
+    h("p", { class: "muted" }, "The catalog file is ", h("code", {}, catalog.catalog),
+      ". Domain Health shows how tasks use each domain."),
+  ];
+
+  const views = [["Proposals", proposals.length, proposalTable], ["To promote", localAliases.length, promoteTable],
+    ["Domains", catalog.domains.length, domainList]];
+  function show(view) {
+    tabs.replaceChildren(...views.map(([label, count]) => h("button", { "aria-pressed": String(view === label),
+      onclick: () => {
+        aliasViews.set(digest, label);
+        show(label);
+        tabs.querySelector('[aria-pressed="true"]')?.focus();
+      } }, label, tag(String(count)))));
+    content.replaceChildren(...views.find(([label]) => label === view)[2]());
   }
-  section.append(
-    helpSection(`Project domains (${catalog.domains.length})`,
-      h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
-        domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
-    h("details", { class: "section-disclosure" }, h("summary", {}, "Catalog file"),
-      h("div", { class: "disclosure-body" }, h("code", {}, catalog.catalog),
-        h("p", { class: "muted" }, "Accepted aliases apply locally. Promote aliases and commit this file to share them across worktrees."))));
+  // A link to a proposal opens its list. Otherwise the page opens the chosen tab, or the first with work.
+  show(linked ? "Proposals" : aliasViews.get(digest) || views.find(([, count]) => count)?.[0] || "Domains");
   return section;
 }
 
-// What waits for the user on this page, and the domain decisions on the Memories page.
-function domainWorkSummary(proposals, unshared, feed) {
-  // A card with work moves to its list below, or opens the Memories page. A card without work is plain text.
-  const item = (n, label, kind, target) => {
-    const content = [h("span", { class: "work-total" }, String(n)), " ", h("span", { class: "work-label" }, label)];
-    if (!n) { return h("li", {}, h("div", { class: "work-card zero" }, content)); }
-    if (target.startsWith("#/")) { return h("li", {}, h("a", { class: "work-card " + kind, href: target }, content)); }
-    return h("li", {}, h("button", { type: "button", class: "work-card " + kind, onclick: () => {
-      const heading = document.getElementById(target);
-      heading?.scrollIntoView({ behavior: "smooth", block: "start" });
-      heading?.focus({ preventScroll: true });
-    } }, content));
-  };
-  return h("ul", { class: "work-summary", "aria-label": "Work on domains and aliases" },
-    item(proposals, "Alias proposals to accept or reject", "to-approve", "alias-proposals"),
-    item(unshared, "Accepted aliases not in the shared catalog", "to-approve", "unshared-aliases"),
-    feed.error
-      ? h("li", { class: "muted", role: "alert" }, "Memories with a domain decision could not be counted. " + feed.error)
-      : item(feed.domain_decisions, "Memories with a domain decision", "to-resolve", "#/" + state.digest + "/records?attention=1"));
+// The tab of the Domains & aliases page that the user chose last, for each project.
+const aliasViews = new Map();
+
+// The memories with a domain decision are on the Memories page.
+function domainDecisions(feed, digest) {
+  if (feed.error) {
+    return h("p", { class: "domain-warning", role: "alert" }, "Memories with a domain decision could not be counted. " + feed.error);
+  }
+  if (!feed.domain_decisions) { return null; }
+  return h("p", { class: "domain-warning" }, h("a", { href: "#/" + digest + "/records?attention=1" },
+    counted(feed.domain_decisions, "memory has", "memories have") + " a domain decision →"));
+}
+
+// A table of aliases with a checkbox on each row. A bar with the actions shows while rows are selected.
+function aliasTable(rows, prefix, allLabel, linked, isBusy, hint, buttons) {
+  const boxes = rows.map((p) => h("input", { type: "checkbox", id: `${prefix}-${p.id}`, value: String(p.id),
+    "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: update }));
+  const all = h("input", { type: "checkbox", id: `select-${prefix}`, "aria-label": allLabel, onchange: () => {
+    for (const box of boxes) { box.checked = all.checked; }
+    update();
+  } });
+  const total = h("strong", { role: "status" });
+  const bar = h("div", { class: "domain-bar actions", hidden: true }, total, h("div", { class: "actions" }, buttons));
+  function update() {
+    const count = boxes.filter((box) => box.checked).length;
+    all.checked = count === boxes.length;
+    all.indeterminate = count > 0 && count < boxes.length;
+    for (const button of buttons) { button.disabled = isBusy() || count === 0; }
+    bar.hidden = !count;
+    total.textContent = counted(count, "alias", "aliases") + " selected";
+  }
+  update();
+  const node = h("div", { class: "alias-list" },
+    h("p", { class: "muted" }, hint),
+    h("div", { class: "table-wrap" }, h("table", { class: "alias-table" },
+      h("thead", {}, h("tr", {}, h("th", { scope: "col" }, all), ["Phrase", "Domain"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, rows.map((p, i) => h("tr", String(p.id) === linked ? { class: "open", "aria-current": "true" } : {},
+        h("td", {}, boxes[i]),
+        h("td", {}, h("label", { for: `${prefix}-${p.id}` }, h("code", {}, p.alias))),
+        h("td", {}, domainName(p.domain))))))),
+    bar);
+  return { node, update, selected: () => boxes.filter((b) => b.checked).map((b) => Number(b.value)) };
 }
 
 // Tasks.

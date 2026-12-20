@@ -923,15 +923,29 @@ projectApi=async(path)=>({
 })[path];
 `,context);
 const page=await context.aliasesView();
-const summary=nodes(page).find(n=>n.attrs.class==="work-summary");
-assert.match(text(summary),/1\s+Alias proposals[^]*2\s+Accepted aliases not in the shared catalog[^]*2\s+Memories with a domain decision/);
-// Only the memory decisions are on another page.
-assert.deepEqual(nodes(summary).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
-assert.match(text(page),/Not in the shared catalog \(2\)/);
-// The cards of this page move to their lists. The controls say what to select before a selection.
-assert.equal(nodes(summary).filter(n=>n.tag==="button").length,2);
-assert.match(text(page),/Select proposals to accept or reject[^]*Select aliases to promote/);
-assert.ok(text(page).indexOf("Not in the shared catalog")<text(page).indexOf("Project domains"));
+const tabs=nodes(page).find(n=>n.attrs.class==="domain-tabs");
+assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Domains\s*0/);
+// The memory decisions and Domain Health are on other pages.
+assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/domain-health","#/p/records?attention=1"]);
+assert.match(text(page),/2 memories have a domain decision/);
+// The page opens the first tab with work. Its action bar shows only while rows are selected.
+assert.match(text(page),/Select proposals to accept or reject/);
+const bar=()=>nodes(page).find(n=>n.attrs.class==="domain-bar actions");
+assert.equal(bar().hidden,true);
+const box=nodes(page).find(n=>n.attrs.id==="alias-1");
+box.checked=true;
+box.attrs.onchange();
+assert.equal(bar().hidden,false);
+assert.match(text(bar()),/1 alias selected[^]*Accept selected[^]*Reject selected/);
+// The other tabs list the aliases to promote and the catalog domains.
+const tab=label=>nodes(tabs).find(n=>n.tag==="button"&&text(n).includes(label));
+tab("To promote").attrs.onclick();
+assert.match(text(page),/apply only on this machine[^]*chairs[^]*desk[^]*Promote to catalog/);
+tab("Domains").attrs.onclick();
+assert.match(text(page),/The catalog file is\s*domains\.json/);
+// The page keeps the chosen tab.
+assert.match(text(await context.aliasesView()),/The catalog file is\s*domains\.json/);
+vm.runInContext("aliasViews.clear()",context);
 // The alias card of the Overview names aliases that are not shared yet.
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];
@@ -947,7 +961,7 @@ assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some pr
 // A summary that did not load keeps the alias controls.
 vm.runInContext(`const listing=projectApi;projectApi=async(path)=>{if(path==="dashboard"){throw new Error("Git failed.");}return listing(path);};`,context);
 const partial=await context.aliasesView();
-assert.match(text(partial),/could not be counted\. Git failed\.[^]*Not in the shared catalog \(2\)/);
+assert.match(text(partial),/could not be counted\. Git failed\.[^]*To promote\s*2/);
 """)
 
     def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:

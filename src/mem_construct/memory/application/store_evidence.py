@@ -128,7 +128,7 @@ class EvidenceStore(SummaryStore):
             FROM memories m LEFT JOIN memory_activity a ON a.seq=(
                 SELECT seq FROM memory_activity WHERE memory=m.id AND
                 ((m.status='candidate' AND action='submitted') OR
-                 (m.status='active' AND action IN ('check failed','check saved','check passed','verified')))
+                 (m.status='active' AND action='verified'))
                 ORDER BY seq DESC LIMIT 1)
             WHERE m.status='candidate' OR (m.status='active' AND
                 m.id IN (SELECT value FROM json_each(?)))

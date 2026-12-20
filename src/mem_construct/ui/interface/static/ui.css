@@ -516,7 +516,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .overview-panels .team-heading { min-height: 36px; }
 .overview-panels details summary { margin-top: 12px; }
 .overview-text { flex: 1 1 10rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.queue-card.failed { --tone: var(--del); --wash: var(--del-soft); }
 .queue-card.verified { --tone: var(--add); --wash: var(--add-soft); }
 a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(--rule); }
 @container (max-width: 1060px) {
@@ -540,7 +539,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 .projects-title:has(.sessions-help) { flex-direction: column; align-items: flex-start; gap: 6px; }
 .sessions-help summary { width: fit-content; }
 .sessions-help p { color: var(--muted); font-size: .83rem; }
-.project-queues { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.project-queues { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .queue-card {
   --tone: var(--gate); --wash: var(--gate-soft);
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 2px 14px;

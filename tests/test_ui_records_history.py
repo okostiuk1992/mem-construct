@@ -834,10 +834,8 @@ assert.match(text(context.page),/Audit/);
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
 const review={id:1,status:"active",text:"Claim.",created:null};
 const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[
-  {...review,check_failed:true,source_removed:true},{...review,id:2,check_failed:false,source_removed:true}]}]]);
+  review,{...review,id:2}]}]]);
 const all=context.overviewPanels([project],feeds,true,null);
-// A failed check alone never reaches the overview, so the label names the source review.
-assert.doesNotMatch(text(all),/Failed check/);
 assert.match(text(all),/Source review/);
 const links=nodes(all).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
 assert.deepEqual(links,["#/p/records?record=1&tab=verification&from=inbox","#/p/records?record=2&tab=verification&from=inbox"]);

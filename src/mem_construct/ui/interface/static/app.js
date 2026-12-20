@@ -947,8 +947,7 @@ let inboxRoutes = [];
 const decidedRoutes = new Set();
 let overviewReturn = "#/overview";
 const overviewCards = [
-  projectQueues[0],
-  projectQueues[1],
+  ...projectQueues,
   { id: "active", name: "Active memories", path: "records?health=active", kind: "verified",
     count: p => p.records.active, icon: "M3 12l6 6L21 5" }
 ];
@@ -1304,7 +1303,7 @@ async function projectDetails(project) {
         h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
           h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
         helpSection("How to read these counts",
-          h("p", {}, "An active memory can appear in several groups. A failed check, a changed source, or a domain issue suggests a review."),
+          h("p", {}, "An active memory can appear in several groups. A source decision or a domain issue suggests a review."),
           h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active."))),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
       h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records))));

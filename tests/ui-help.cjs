@@ -809,6 +809,8 @@ test('Needs attention counts each current case once and filters overlapping reas
       { status: 'forgotten', check_failed: true },
       { status: 'active', source_removed: true },
       { status: 'active', check_failed: true, check_reviewed: true },
+      // A failed check alone needs no decision of the user.
+      { status: 'active', check_failed: true },
     ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', ...item }));
     projectApi = async path => path.startsWith('attention') ? { records, version: 'one' } : path === 'preferences' ? {} : records;
     document.body.append(h('a', { 'data-count': 'attention' }), await recordsView());
@@ -826,7 +828,7 @@ test('Needs attention counts each current case once and filters overlapping reas
   assert.equal(await rows.count(), 3);
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    for (const label of ['Check failed', 'Contradicted', 'Catalog changed', 'Source reviews']) {
+    for (const label of ['Contradicted', 'Catalog changed', 'Source reviews']) {
       await page.getByRole('button', { name: label + ' (1)' }).click();
       assert.equal(await rows.count(), 1);
     }

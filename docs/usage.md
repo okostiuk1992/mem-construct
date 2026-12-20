@@ -119,7 +119,7 @@ Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
 In **Settings**, select **Last project** to reopen your previous project at startup.
 On **Overview**, select a memory health count to see the matching active memories.
-A memory can appear in several counts. A failed recheck flags the memory for review and leaves its verification state unchanged.
+A memory can appear in several counts. A failed recheck adds a **Check failed** count and leaves the verification state unchanged.
 
 Select **Navigation** to collapse the sidebar or open the menu on a small screen.
 Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias proposals.
@@ -546,9 +546,9 @@ A moved file or a reworded line causes a flag, even if the claim is still correc
 
 **Verification** shows the validity of the claim separately from its source lines and last check.
 A removed line or a failed check leaves the memory active. Agents receive a warning with the memory ID in `evidence_warnings`.
-A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
 They must verify the claim against current evidence before using it. A retry evaluates the warnings again.
 A restored line clears its source warning. A successful check clears the check warning.
+A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
 Open **Verification** on an active memory or open the review card of a candidate.
 The Git diff shows the change that removed the line.
 MemConstruct searches the current commit for the same line in other files or similar lines from that change.

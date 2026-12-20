@@ -288,6 +288,7 @@ class Companion:
             for items in related.values():
                 for item in items:
                     item["link"] = target(digest + "/records?record=" + str(item["id"]))
+            candidates = project["records"]["candidate"]
             projects[digest] = {
                 "related": related,
                 "usage": usage(rows, tasks, memory, legacy),
@@ -296,19 +297,13 @@ class Companion:
                 "links": links,
                 "attention": [
                     {
-                        "label": label,
-                        "count": count,
-                        "link": target(digest + "/" + route),
+                        "label": "Memories to verify",
+                        "count": candidates,
+                        "link": target(digest + "/review"),
                     }
-                    for label, count, route in (
-                        (
-                            "Memories to verify",
-                            project["records"]["candidate"],
-                            "review",
-                        ),
-                    )
-                    if count
-                ],
+                ]
+                if candidates
+                else [],
                 "indicators": {
                     key: indicators([memory[t] for t in group], legacy)
                     for key, group in tasks.items()

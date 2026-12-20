@@ -1944,7 +1944,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         events = self.api("GET", "overview").json()["activity"]
         self.assertEqual(events[0]["action"], "check failed")
         # A failed check alone waits for no decision of the user.
-        self.assertNotIn("failed_checks", self.request("GET", "api/projects").json()[0])
+        self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])
+        (summary,) = self.api("GET", "attention").json()["records"]
+        self.assertNotIn("check_failed", summary)
         self.s.save_check(memory, PASS)
         self.assertFalse(self.api("GET", "records").json()[0]["check_failed"])
 

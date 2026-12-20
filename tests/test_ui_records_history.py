@@ -849,6 +849,31 @@ const feeds=new Map([["p",{aliases:[],tasks:[],reviews:[{id:3,status:"active",te
 assert.match(text(context.overviewPanels([project],feeds,true,null)),/Check review/);
 """)
 
+    def test_a_catalog_change_starts_the_judge_on_the_picked_memories(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+globalThis.started=[];globalThis.bodies=[];
+startRevalidation=async(rows)=>{started.push(rows.map(row=>row.id));};
+globalThis.reply={ids:[2],cleared:0,waiting:false};
+projectApi=async(path,options)=>{bodies.push(options.body);return reply;};
+`,context);
+const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
+let reloads=0;
+const run=()=>context.autoCheckDomains(rows,()=>reloads++);
+// The server reads the project preference and picks the memories for the judge.
+await run();
+assert.deepEqual(JSON.parse(JSON.stringify(context.started)),[[2]]);
+// Cleared flags make the page read the records again.
+vm.runInContext('reply={ids:[],cleared:1,waiting:false}',context);
+await run();
+assert.equal(reloads,1);
+assert.equal(context.started.length,1);
+// A filtered list could hide a picked memory, so the check waits.
+vm.runInContext('state.filters.q="refund"',context);
+await run();
+assert.equal(context.bodies.length,2);
+""")
+
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:
         self.run_frontend(r"""
 const project={digest:"p",name:"P",root:"/p",records:{active:1}};
@@ -1421,7 +1446,8 @@ context.location.hash="#/"+"a".repeat(64)+"/records?health=unused";
 vm.runInContext(`
 state.preferences={domain:"food",memoryTab:"archived"};
 loadCatalog=async()=>({domains:[],kinds:[]});
-projectApi=async path=>{globalThis.path=path;return [];};
+// The automatic domain check also calls the API after the records load.
+projectApi=async path=>{if(path.startsWith("records"))globalThis.path=path;return [];};
 restoreView(parseHash());
 `,context);
 assert.equal(vm.runInContext("state.filters.domain",context),"");

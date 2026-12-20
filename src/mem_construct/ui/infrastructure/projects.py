@@ -31,6 +31,7 @@ class ViewPreferences(TypedDict, total=False):
     taskFilter: str
     status: str
     kind: str
+    autoDomainCheck: str
     domain: str
     issue: str
 
@@ -41,6 +42,7 @@ VIEW_OPTIONS = {
     "taskFilter": ("needs", "all", "dismissed"),
     "status": ("", *STATUSES),
     "kind": ("", *KINDS),
+    "autoDomainCheck": ("on", "off"),
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }

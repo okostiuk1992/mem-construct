@@ -402,6 +402,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.judge_agent(digest))
         if parts == ["catalog"] and get:
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
+        if parts == ["catalog", "auto-check"] and method == "POST":
+            return self.send_json(HTTPStatus.OK, self.check_catalog_change(digest))
         if parts == ["catalog", "domains"] and method == "POST":
             return self.send_json(
                 HTTPStatus.CREATED, self.create_domain(digest, self.body())
@@ -920,6 +922,12 @@ class Handler(BaseHTTPRequestHandler):
                     memory, version, suggestions, error
                 )
             }
+
+    def check_catalog_change(self, digest: str) -> dict[str, object]:
+        """Settle a catalog change. The project preference decides on the judge run."""
+        with self.server.open_store(digest, vectors=True) as store:
+            judge = view_preferences(store.folder, None).get("autoDomainCheck") != "off"
+            return dict(store.check_catalog_change(judge))
 
     def sort_check_failure(self, digest: str, memory: int) -> dict[str, object]:
         """Ask the judge why the saved check failed, and keep its verdict on that run."""

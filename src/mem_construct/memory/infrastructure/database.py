@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS check_failures(
 """
     + CHECK_VERDICTS_SCHEMA
     + """;
+-- The domains of each catalog version that a store opened with.
+CREATE TABLE IF NOT EXISTS catalog_nodes(catalog_version TEXT PRIMARY KEY, nodes TEXT NOT NULL);
+-- The judged catalog versions whose change is settled. judged is 1 after the automatic judge run.
+CREATE TABLE IF NOT EXISTS catalog_checks(
+ judged_version TEXT PRIMARY KEY, judged INTEGER NOT NULL);
 CREATE TRIGGER IF NOT EXISTS check_saved AFTER INSERT ON checks BEGIN
  INSERT INTO memory_activity(memory,action) VALUES(new.memory,'check saved');
 END;

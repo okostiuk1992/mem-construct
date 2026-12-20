@@ -13,12 +13,13 @@ import subprocess
 import tempfile
 import sys
 import threading
+import time
 import types
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from mem_construct.classification.domain.catalog import module_scopes
+from mem_construct.classification.domain.catalog import changed_domains, module_scopes
 from mem_construct.cli import main as cli_main
 from mem_construct.embedding.infrastructure.embedder import (
     EMBEDDER,
@@ -673,3 +674,90 @@ class DuplicateCandidateTests(Repositories):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAS_VECTORS, "sqlite-vec and SQLite extension loading are needed")
+class CatalogCheckTests(Repositories):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store = Store(self.root)
+        self.addCleanup(lambda: self.store.close())
+        self.ship = self.verified(self.store, "Shipment weighs at most 30 kg.", "s")
+        self.bill = self.verified(self.store, "Invoices round totals to cents.", "b")
+
+    def change_catalog(self, *domains: dict) -> Store:
+        catalog = {**CATALOG, "domains": [*CATALOG["domains"], *domains]}
+        path = self.root / ".memory/domains.json"
+        path.write_text(json.dumps(catalog))
+        # The automatic check waits until the catalog file stays unchanged.
+        os.utime(path, (time.time() - 600, time.time() - 600))
+        self.store.close()
+        self.store = Store(self.root)
+        return self.store
+
+    def outdated(self) -> set[int]:
+        return {r["id"] for r in self.store.records() if r["scopes_catalog_changed"]}
+
+    def test_a_catalog_change_flags_only_the_memories_that_it_can_affect(
+        self,
+    ) -> None:
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        store = self.change_catalog(freight)
+        self.assertEqual(self.outdated(), {self.ship, self.bill})
+        # Without the worker, nothing is decided, and the version stays open.
+        self.worker.available = False
+        self.assertEqual(store.settle_catalog_change(), ([], 0, False))
+        self.assertEqual(
+            store.check_catalog_change(True),
+            {"ids": [], "cleared": 0, "waiting": False},
+        )
+        self.assertEqual(self.outdated(), {self.ship, self.bill})
+        self.worker.available = True
+        # The new domain is near the shipment rule only.
+        self.assertEqual(
+            store.check_catalog_change(True),
+            {"ids": [self.ship], "cleared": 1, "waiting": False},
+        )
+        self.assertEqual(self.outdated(), {self.ship})
+        # The judge gets the nearest memories once for each catalog version.
+        self.assertEqual(
+            store.check_catalog_change(True),
+            {"ids": [], "cleared": 0, "waiting": False},
+        )
+
+    def test_without_the_judge_a_change_only_clears_flags(self) -> None:
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        self.assertEqual(
+            store.check_catalog_change(False),
+            {"ids": [], "cleared": 2, "waiting": False},
+        )
+        (self.root / ".memory/domains.json").touch()
+        self.assertTrue(store.check_catalog_change(True)["waiting"])
+
+    def test_an_unknown_earlier_catalog_affects_a_memory(self) -> None:
+        with self.store.db:
+            self.store.db.execute("DELETE FROM catalog_nodes")
+        store = self.change_catalog({"id": "f", "name": "Freight"})
+        self.assertEqual(
+            store.settle_catalog_change(), ([self.ship, self.bill], 0, True)
+        )
+
+    def test_a_change_of_its_own_domain_affects_a_memory(self) -> None:
+        billing = {"id": "b", "name": "Billing", "description": "Payments"}
+        catalog = {"version": 1, "domains": [billing, CATALOG["domains"][1]]}
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        self.store.close()
+        self.store = Store(self.root)
+        # Without the worker, only the direct change decides.
+        self.worker.available = False
+        self.assertEqual(self.store.settle_catalog_change(), ([self.bill], 0, False))
+
+    def test_only_fields_that_the_judge_reads_change_a_domain(self) -> None:
+        before = {"s": {"id": "s", "name": "Shipping", "aliases": ["post"]}}
+        after = {
+            "s": {"id": "s", "name": "Shipping", "aliases": ["mail"]},
+            "f": {"id": "f", "name": "Freight"},
+        }
+        self.assertEqual(changed_domains(before, after), ["f"])
+        after["s"]["description"] = "Parcels."
+        self.assertEqual(changed_domains(before, after), ["s", "f"])

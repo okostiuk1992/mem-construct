@@ -430,3 +430,20 @@ def path_domains(
             if key:
                 matched.add(key)
     return matched
+
+
+def changed_domains(
+    before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]]
+) -> list[str]:
+    """List the new domains and the domains with a field that the judge reads differently."""
+    return [
+        key
+        for key, node in after.items()
+        if key not in before
+        or any(node.get(field) != before[key].get(field) for field in JUDGED_FIELDS)
+    ]
+
+
+def domain_text(node: dict[str, Any]) -> str:
+    """Give the text that a vector of a domain encodes: its name and its description."""
+    return f"{node.get('name') or node['id']}. {node.get('description') or ''}".strip()

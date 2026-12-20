@@ -1755,6 +1755,21 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         commit_catalog("Change a description.")
         self.assertTrue(reopened()["scopes_catalog_changed"])
 
+    def test_the_automatic_domain_check_waits_for_a_quiet_catalog(self) -> None:
+        catalog = self.root / ".memory/domains.json"
+        catalog.write_text(catalog.read_text())
+        self.assertEqual(
+            self.api("POST", "catalog/auto-check", {}).json(),
+            {"ids": [], "cleared": 0, "waiting": True},
+        )
+        os.utime(catalog, (time.time() - 600, time.time() - 600))
+        self.assertEqual(
+            self.api("POST", "catalog/auto-check", {}).json(),
+            {"ids": [], "cleared": 0, "waiting": False},
+        )
+        saved = self.api("POST", "preferences", {"autoDomainCheck": "off"})
+        self.assertEqual(saved.json()["autoDomainCheck"], "off")
+
     def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:
         memory = self.record("Ship in one box.", "s")
         self.s.save_check(memory, PASS)

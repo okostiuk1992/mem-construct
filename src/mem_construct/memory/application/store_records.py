@@ -12,13 +12,21 @@ from typing import Any, NotRequired, TypedDict, cast
 from mem_construct.classification.domain.catalog import (
     BackgroundScopedRecord,
     background_scoped_records,
+    changed_domains,
+    domain_text,
     foreground,
     missing_domains,
     rule_labels,
     scope_ids,
     terms,
 )
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_version,
+    committed_catalogs,
+    judged_catalog_version,
+)
 from mem_construct.embedding.infrastructure.embedder import (
+    EMBED_BATCH,
     embed,
 )
 from mem_construct.memory.domain.tasks import (
@@ -39,6 +47,8 @@ from mem_construct.memory.domain.records import (
     RecordChangedError,
     VERIFIABLE_STATUSES,
     CHECK_COMMAND_VERDICTS,
+    OutdatedMemory,
+    rank_affected_memories,
     CheckFailure,
     CheckVerdict,
     describe_check_failure,
@@ -62,6 +72,7 @@ from mem_construct.memory.application.store_connection import (
     pack,
     vector_text,
 )
+from mem_construct.workspace.infrastructure.settings import vector_min_similarity
 from mem_construct.workspace.infrastructure.project import (
     non_portable_check_argument,
 )
@@ -115,8 +126,25 @@ OR (v.verdict IN ({COMMAND_VERDICTS_SQL}) AND v.command IS NOT NULL))
 AND NOT EXISTS(SELECT 1 FROM memory_activity w
 WHERE w.memory=m.id AND w.action='verified' AND w.seq>v.seq)"""
 NO_DISPROVING_VERDICT = "No open judge verdict disproves the latest check run."
+
+
 # The columns of a check verdict in the records query, without the verdict_ prefix.
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
+# An automatic domain check judges at most this many memories after a catalog change.
+CATALOG_CHECK_LIMIT = 10
+# The nearest memories that the vector search reads for each changed domain. The KNN limit.
+CATALOG_NEIGHBORS = 4096
+# Edits of the catalog often come in a series. The automatic check waits for the last one.
+CATALOG_QUIET_SECONDS = 300
+
+
+class CatalogCheck(TypedDict):
+    # The memories for an automatic judge run.
+    ids: list[int]
+    # The memories whose catalog flag the change no longer needs.
+    cleared: int
+    # The catalog changed recently, so the check waits.
+    waiting: bool
 
 
 def _decode_proposed_check(record: dict) -> None:
@@ -881,6 +909,130 @@ class RecordStore(SourceLineStore):
             VALUES(?,?)""",
             (memory, self.current_catalog_version()),
         )
+
+    def check_catalog_change(self, judge: bool) -> CatalogCheck:
+        """Settle a catalog change once the catalog file stays unchanged.
+
+        Each judged catalog version is settled once. With judge, the result also names the
+        nearest affected memories for one automatic judge run of that version.
+        A missing worker leaves the version open for a later call.
+        """
+        try:
+            changed_at = self.catalog_path().stat().st_mtime
+        except FileNotFoundError:
+            return CatalogCheck(ids=[], cleared=0, waiting=True)
+        if time.time() - changed_at < CATALOG_QUIET_SECONDS:
+            return CatalogCheck(ids=[], cleared=0, waiting=True)
+        version = judged_catalog_version(self.nodes)
+        row = self.db.execute(
+            "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
+        ).fetchone()
+        if row and (row[0] or not judge):
+            return CatalogCheck(ids=[], cleared=0, waiting=False)
+        ranked, cleared, complete = self.settle_catalog_change()
+        if not complete:
+            return CatalogCheck(ids=[], cleared=cleared, waiting=False)
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO catalog_checks VALUES(?,?)", (version, judge)
+            )
+        ids = ranked[:CATALOG_CHECK_LIMIT] if judge else []
+        return CatalogCheck(ids=ids, cleared=cleared, waiting=False)
+
+    def settle_catalog_change(self) -> tuple[list[int], int, bool]:
+        """Clear the catalog flag of each memory that a catalog change cannot affect.
+
+        The domains are embedded, so call it outside a write transaction.
+        Return the affected memories, the nearest first, the number of cleared flags,
+        and whether every memory was decided.
+        """
+        equivalent = self.equivalent_catalog_versions()
+        outdated = [
+            row
+            for row in self.db.execute(
+                """SELECT m.id,m.scopes,s.catalog_version FROM memories m
+                LEFT JOIN record_scope_catalogs s ON s.memory=m.id
+                LEFT JOIN record_domain_reviews r ON r.memory=m.id
+                WHERE m.status='active' AND r.memory IS NULL"""
+            )
+            if row["catalog_version"] not in equivalent
+        ]
+        if not outdated:
+            return [], 0, True
+        earlier = self._earlier_catalogs({row["catalog_version"] for row in outdated})
+        changes = {
+            version: tuple(
+                changed_domains(nodes, self.nodes)
+                + [key for key in nodes if key not in self.nodes]
+            )
+            for version, nodes in earlier.items()
+        }
+        embedded = {
+            row[0] for row in self.db.execute("SELECT memory FROM vector_sources")
+        }
+        memories = [
+            OutdatedMemory(
+                id=row["id"],
+                scopes=frozenset(json.loads(row["scopes"])),
+                changed=changes.get(row["catalog_version"]),
+                embedded=row["id"] in embedded,
+            )
+            for row in outdated
+        ]
+        keys = sorted(
+            {key for keys in changes.values() for key in keys if key in self.nodes}
+        )
+        ranked, unaffected, complete = rank_affected_memories(
+            memories, self._domain_similarity(keys), vector_min_similarity()
+        )
+
+        # A memory can change or leave while the domains are embedded.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            current = [
+                row[0]
+                for row in self.db.execute(
+                    """SELECT id FROM memories WHERE status='active'
+                    AND id IN (SELECT value FROM json_each(?))""",
+                    (json.dumps(unaffected),),
+                )
+            ]
+            for memory in current:
+                self._stamp_record_scopes(memory)
+        return ranked, len(current), complete
+
+    def _earlier_catalogs(self, versions: set[str]) -> dict[str, dict[str, Any]]:
+        """Read the domains of earlier catalog versions from the store, then from Git."""
+        found = {
+            version: json.loads(nodes)
+            for version, nodes in self.db.execute(
+                """SELECT catalog_version,nodes FROM catalog_nodes
+                WHERE catalog_version IN (SELECT value FROM json_each(?))""",
+                (json.dumps(sorted(versions - {None})),),
+            )
+        }
+        if versions - {None} - found.keys():
+            for nodes in committed_catalogs(self.root):
+                found.setdefault(catalog_version(nodes), nodes)
+        return found
+
+    def _domain_similarity(
+        self, keys: list[str]
+    ) -> dict[tuple[str, int], float] | None:
+        """Return the similarity of each domain to the memories near it, or None without a worker."""
+        similarity: dict[tuple[str, int], float] = {}
+        for start in range(0, len(keys), EMBED_BATCH):
+            batch = keys[start : start + EMBED_BATCH]
+            vectors = embed([domain_text(self.nodes[key]) for key in batch])
+            if vectors is None:
+                return None
+            for key, vector in zip(batch, vectors):
+                for memory, distance in self.db.execute(
+                    "SELECT memory,distance FROM vectors WHERE embedding MATCH ? AND k=?",
+                    (pack(vector), CATALOG_NEIGHBORS),
+                ):
+                    similarity[key, memory] = 1 - distance
+        return similarity
 
     def save_record_domain_review(
         self,

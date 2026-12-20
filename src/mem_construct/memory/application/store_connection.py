@@ -2,6 +2,7 @@
 
 import array
 import hashlib
+import json
 import math
 import sqlite3
 from pathlib import Path
@@ -146,7 +147,7 @@ class StoreConnection:
         self._file_catalog_version = catalog_version(disk_nodes)
         self.nodes = self._merge_local_aliases(disk_nodes)
         migrate_record_scope_catalogs(self.db, self._file_catalog_version)
-        self._note_judged_catalog()
+        self._note_judged_catalog(disk_nodes)
         if vectors:
             self._open_vectors()
             self.index_vectors()
@@ -173,12 +174,21 @@ class StoreConnection:
                 aliases.append(row["alias"])
         return merged
 
-    def _note_judged_catalog(self) -> None:
-        """Keep the judged version of the current catalog.
+    def _note_judged_catalog(self, disk_nodes: dict[str, dict[str, Any]]) -> None:
+        """Keep the judged version and the domains of the current catalog.
 
         The first call also reads the committed catalogs, so earlier alias edits flag no record.
+        A later catalog change compares the memories with the kept domains.
         """
         version = self._file_catalog_version
+        if not self.db.execute(
+            "SELECT 1 FROM catalog_nodes WHERE catalog_version=?", (version,)
+        ).fetchone():
+            with self.db:
+                self.db.execute(
+                    "INSERT OR IGNORE INTO catalog_nodes VALUES(?,?)",
+                    (version, json.dumps(disk_nodes, sort_keys=True)),
+                )
         judged = judged_catalog_version(self.nodes)
         known = {}
         if not has_judged_catalogs(self.db):

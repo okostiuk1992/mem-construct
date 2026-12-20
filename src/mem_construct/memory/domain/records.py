@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, NotRequired, TypedDict
 
 
@@ -343,3 +344,49 @@ def check_command_paths(command: list[str]) -> list[str]:
         ):
             paths.append(candidate)
     return paths
+
+
+@dataclass(frozen=True)
+class OutdatedMemory:
+    """An active memory whose domains were set with an earlier catalog."""
+
+    id: int
+    scopes: frozenset[str]
+    # The domains that changed since that catalog, or None when that catalog is unknown.
+    changed: tuple[str, ...] | None
+    # Whether the memory has a vector.
+    embedded: bool
+
+
+def rank_affected_memories(
+    memories: list[OutdatedMemory],
+    similarity: dict[tuple[str, int], float] | None,
+    threshold: float,
+) -> tuple[list[int], list[int], bool]:
+    """Sort the memories that a catalog change can affect, and list the others.
+
+    A change of a domain of the memory ranks first, then the nearest changed domain,
+    then an unknown earlier catalog or vector. Without similarity, a memory that needs it
+    is neither affected nor unaffected, and the result is incomplete.
+    """
+    scores: dict[int, float] = {}
+    unaffected = []
+    complete = True
+    for memory in memories:
+        if memory.changed is not None and memory.scopes & set(memory.changed):
+            scores[memory.id] = 2.0
+        elif memory.changed is None or not memory.embedded:
+            scores[memory.id] = -1.0
+        elif similarity is None:
+            complete = False
+        else:
+            nearest = max(
+                (similarity.get((key, memory.id), 0.0) for key in memory.changed),
+                default=0.0,
+            )
+            if nearest >= threshold:
+                scores[memory.id] = nearest
+            else:
+                unaffected.append(memory.id)
+    ranked = sorted(scores, key=lambda memory_id: (-scores[memory_id], memory_id))
+    return ranked, unaffected, complete

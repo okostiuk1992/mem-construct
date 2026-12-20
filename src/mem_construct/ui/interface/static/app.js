@@ -2567,6 +2567,7 @@ async function recordsView(linkedRecord) {
     }
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     paint();
+    autoCheckDomains(fetched, loadTable);
   }
 
   function paint() {
@@ -3763,6 +3764,35 @@ function selectionExport(selected) {
   ];
 }
 
+// After a catalog change, the server clears the flag of each memory that the change cannot affect.
+// The judge then checks the affected memories nearest to the changed domains.
+let catalogCheckRunning = false;
+async function autoCheckDomains(rows, reload) {
+  const job = revalidationJob();
+  // A filtered list could hide a picked memory. The server picks once for each catalog version.
+  if (catalogCheckRunning || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
+  catalogCheckRunning = true;
+  try {
+    const { ids, cleared } = await projectApi("catalog/auto-check", { body: {} });
+    const targets = rows.filter(row => ids.includes(row.id));
+    if (targets.length) {
+      await startRevalidation(targets);
+    } else if (cleared) {
+      reload();
+    }
+  } catch (error) {
+    say("The automatic domain check could not start. " + error.message, true);
+  } finally {
+    catalogCheckRunning = false;
+  }
+}
+
+function autoCheckToggle() {
+  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainCheck !== "off",
+    onchange: () => rememberView({ autoDomainCheck: box.checked ? "on" : "off" }) });
+  return h("label", { class: "row-meta" }, box, " Check the nearest memories automatically after a catalog change");
+}
+
 function domainIssueActions(shown) {
   const targets = shown.filter(needsDomainCheck);
   if (!targets.length) { return []; }
@@ -3775,6 +3805,7 @@ function domainIssueActions(shown) {
     ].filter(Boolean).join(" ")),
     h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
       `Revalidate ${counted(targets.length, "memory", "memories")}`),
+    autoCheckToggle(),
   ];
 }
 

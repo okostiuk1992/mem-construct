@@ -3282,17 +3282,13 @@ async function aliasesView() {
   ]);
   const section = h("section", { class: "reading-column" }, pageIntro(h("h1", {}, "Domains & aliases"), "What is an alias?",
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain."));
-  section.append(domainWorkSummary(proposals.length, localAliases.length, feed));
-  section.append(helpSection(`Project domains (${catalog.domains.length})`,
-    h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
-      domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
-    h("div", { class: "alias-outcome" }));
+  section.append(domainWorkSummary(proposals.length, localAliases.length, feed), h("div", { class: "alias-outcome" }));
   if (linked && !proposals.some(p => String(p.id) === linked)) {
     section.append(h("p", { class: "muted" }, "This alias no longer needs a decision."));
   }
-  section.append(h("h2", {}, `Alias proposals (${proposals.length})`));
+  section.append(h("h2", { id: "alias-proposals", tabindex: "-1" }, `Alias proposals (${proposals.length})`));
   if (!proposals.length) {
-    section.append(empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain."));
+    section.append(h("p", { class: "muted" }, "No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain."));
   } else {
     const boxes = proposals.map((p) => h("input", { type: "checkbox", id: `alias-${p.id}`, value: String(p.id),
       "aria-label": `Select ${p.alias} for ${domainName(p.domain)}`, onchange: updateSelection }));
@@ -3306,8 +3302,7 @@ async function aliasesView() {
       all.checked = count === boxes.length;
       all.indeterminate = count > 0 && count < boxes.length;
       acceptButton.disabled = rejectButton.disabled = busy || count === 0;
-      controls.hidden = !count;
-      total.textContent = count + " selected";
+      total.textContent = count ? count + " selected" : "Select proposals to accept or reject";
     }
     const decide = (accept) => async (event) => {
       const ids = boxes.filter((b) => b.checked).map((b) => Number(b.value));
@@ -3338,7 +3333,8 @@ async function aliasesView() {
     const acceptButton = h("button", { type: "button", class: "primary", onclick: decide(true), disabled: true }, "Accept selected");
     const rejectButton = h("button", { type: "button", class: "danger", onclick: decide(false), disabled: true }, "Reject selected");
     const total = h("span", { role: "status" });
-    const controls = h("div", { class: "actions", hidden: true }, total, acceptButton, rejectButton);
+    const controls = h("div", { class: "actions" }, total, acceptButton, rejectButton);
+    updateSelection();
     section.append(
       h("div", { class: "actions alias-actions" },
         h("div", { class: "actions" }, all, h("label", { for: "select-aliases" }, "Select all")),
@@ -3364,8 +3360,7 @@ async function aliasesView() {
       localAll.checked = count === localBoxes.length;
       localAll.indeterminate = count > 0 && count < localBoxes.length;
       promoteButton.disabled = localBusy || count === 0;
-      localControls.hidden = !count;
-      localTotal.textContent = count + " selected";
+      localTotal.textContent = count ? count + " selected" : "Select aliases to promote";
     }
     const promoteButton = h("button", { type: "button", class: "primary", disabled: true, onclick: async (event) => {
       const ids = localBoxes.filter((b) => b.checked).map((b) => Number(b.value));
@@ -3387,9 +3382,10 @@ async function aliasesView() {
       updateLocalSelection();
     } }, "Promote to catalog");
     const localTotal = h("span", { role: "status" });
-    const localControls = h("div", { class: "actions", hidden: true }, localTotal, promoteButton);
+    const localControls = h("div", { class: "actions" }, localTotal, promoteButton);
+    updateLocalSelection();
     section.append(
-      h("h2", {}, `Not in the shared catalog (${localAliases.length})`),
+      h("h2", { id: "unshared-aliases", tabindex: "-1" }, `Not in the shared catalog (${localAliases.length})`),
       h("p", { class: "muted" }, "These accepted aliases apply only on this machine. Promote them to write them to the catalog file, then commit it to share them."),
       h("div", { class: "actions alias-actions" },
         h("div", { class: "actions" }, localAll, h("label", { for: "select-local-aliases" }, "Select all")),
@@ -3403,6 +3399,9 @@ async function aliasesView() {
           h("td", {}, domainName(p.domain))))))));
   }
   section.append(
+    helpSection(`Project domains (${catalog.domains.length})`,
+      h("dl", {}, catalog.domains.map(domain => [h("dt", {}, domain.name), h("dd", {}, h("code", {}, domain.id),
+        domain.aliases?.length ? " · " + domain.aliases.join(", ") : null)]))),
     h("details", { class: "section-disclosure" }, h("summary", {}, "Catalog file"),
       h("div", { class: "disclosure-body" }, h("code", {}, catalog.catalog),
         h("p", { class: "muted" }, "Accepted aliases apply locally. Promote aliases and commit this file to share them across worktrees."))));
@@ -3411,13 +3410,20 @@ async function aliasesView() {
 
 // What waits for the user on this page, and the domain decisions on the Memories page.
 function domainWorkSummary(proposals, unshared, feed) {
-  // The alias lists are below on this page. The memory decisions are on the Memories page.
-  const item = (n, label, kind, href = null) => h("li", {},
-    h("span", { class: `count ${kind}${n ? "" : " zero"}` }, String(n)), " ",
-    n && href ? h("a", { href }, label) : h("span", n ? {} : { class: "muted" }, label));
+  // A card with work moves to its list below, or opens the Memories page. A card without work is plain text.
+  const item = (n, label, kind, target) => {
+    const content = [h("span", { class: "work-total" }, String(n)), " ", h("span", { class: "work-label" }, label)];
+    if (!n) { return h("li", {}, h("div", { class: "work-card zero" }, content)); }
+    if (target.startsWith("#/")) { return h("li", {}, h("a", { class: "work-card " + kind, href: target }, content)); }
+    return h("li", {}, h("button", { type: "button", class: "work-card " + kind, onclick: () => {
+      const heading = document.getElementById(target);
+      heading?.scrollIntoView({ behavior: "smooth", block: "start" });
+      heading?.focus({ preventScroll: true });
+    } }, content));
+  };
   return h("ul", { class: "work-summary", "aria-label": "Work on domains and aliases" },
-    item(proposals, "Alias proposals to accept or reject", "to-approve"),
-    item(unshared, "Accepted aliases not in the shared catalog", "to-approve"),
+    item(proposals, "Alias proposals to accept or reject", "to-approve", "alias-proposals"),
+    item(unshared, "Accepted aliases not in the shared catalog", "to-approve", "unshared-aliases"),
     feed.error
       ? h("li", { class: "muted", role: "alert" }, "Memories with a domain decision could not be counted. " + feed.error)
       : item(feed.domain_decisions, "Memories with a domain decision", "to-resolve", "#/" + state.digest + "/records?attention=1"));

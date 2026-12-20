@@ -928,6 +928,10 @@ assert.match(text(summary),/1\s+Alias proposals[^]*2\s+Accepted aliases not in t
 // Only the memory decisions are on another page.
 assert.deepEqual(nodes(summary).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
 assert.match(text(page),/Not in the shared catalog \(2\)/);
+// The cards of this page move to their lists. The controls say what to select before a selection.
+assert.equal(nodes(summary).filter(n=>n.tag==="button").length,2);
+assert.match(text(page),/Select proposals to accept or reject[^]*Select aliases to promote/);
+assert.ok(text(page).indexOf("Not in the shared catalog")<text(page).indexOf("Project domains"));
 // The alias card of the Overview names aliases that are not shared yet.
 const overview=vm.runInContext(`state.projects=[{digest:"p",name:"P",root:"/p",available:true,
   records:{active:1,candidate:0},pending_aliases:0,changed:1}];

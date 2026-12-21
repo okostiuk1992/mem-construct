@@ -743,8 +743,10 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
                 print("\nLocal project memory is ready.")
                 if agent:
                     print(f"Connected {AGENT_NAMES[agent]}. {result['next']}")
-                    if "warnings" in result:
-                        print("Check warnings with memc doctor.")
+                    warnings = result.get("warnings")
+                    if isinstance(warnings, list):
+                        for warning in warnings:
+                            print(visible(str(warning)))
                     if "not_ignored" in result:
                         print("Keep these local files out of commits.")
                         print(json.dumps(result["not_ignored"]))

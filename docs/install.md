@@ -128,6 +128,22 @@ Choose the command for your agent.
 This command updates the agent configuration in the current worktree and the local Git exclusions.
 It skips Git reminder hooks. Restart the agent. Review its project trust settings.
 
+### Apolo role refresh
+
+The installer checks `AGENTS.override.md` before `AGENTS.md`. The first nonempty guide must contain the Apolo harness start marker.
+The installer skips symbolic links to guides. To skip the refresh in one worktree, create `.apolo-agent-harness-ignore` in its root.
+
+In a connected Apolo repository, Codex and Claude installations refresh managed roles after the configuration changes.
+This includes `memc init --agent`, `memc install`, and `memc uninstall`.
+The installer uses the absolute `APOLO_HARNESS_PATH` or `~/apolo-agent-harness`. It never searches the target repository for executable code.
+The harness checks each selected worktree separately. It preserves project roles and explicit memory policies.
+Automatic access permits only explorer reads for the registered client. Reviewer memory stays off.
+Antigravity requires separate installation.
+
+If the refresh fails, the agent configuration remains installed or removed. Check the warning in the command output.
+Run the project harness setup and `ah doctor` before using the roles.
+Review generated role changes separately from local client settings.
+
 ### Optional vector search
 
 The base package uses full-text search without a model download.

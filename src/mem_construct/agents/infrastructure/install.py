@@ -467,6 +467,61 @@ def write_or_restore(writes: list[tuple[Path, str | None]]) -> None:
         raise
 
 
+def refresh_apolo_roles(root: Path) -> list[str]:
+    """Refresh managed roles after the installer writes the integration files."""
+    if (root / ".apolo-agent-harness-ignore").exists():
+        return []
+    warning = f"The Apolo role refresh failed for {root}."
+    try:
+        for name in ("AGENTS.override.md", "AGENTS.md"):
+            guide = root / name
+            if guide.is_symlink():
+                return []
+            if guide.is_file() and (content := guide.read_bytes()).strip():
+                if b"<!-- apolo-agent-harness:start -->" not in content:
+                    return []
+                break
+        else:
+            return []
+        configured = os.environ.get("APOLO_HARNESS_PATH")
+        harness = (
+            Path(configured) if configured else Path.home() / "apolo-agent-harness"
+        )
+        script = (harness / "scripts/refresh_memory.py").resolve()
+        if (
+            not harness.is_absolute()
+            or not script.is_relative_to(harness.resolve())
+            or not script.is_file()
+            or script.is_relative_to(root.resolve())
+            or any(script.is_relative_to(tree.resolve()) for tree in worktrees(root))
+        ):
+            return [
+                f"{warning} Set APOLO_HARNESS_PATH to an absolute harness path "
+                "outside all project worktrees. Check that scripts/refresh_memory.py exists."
+            ]
+        result = subprocess.run(
+            [sys.executable, "-IB", str(script), str(root)],
+            cwd=harness,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
+        )
+    except subprocess.TimeoutExpired as error:
+        return [
+            f"{warning} The refresh exceeded {error.timeout} seconds. Run the project harness setup."
+        ]
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return [
+            f"{warning} Check the project and harness paths. Run the project harness setup."
+        ]
+    if result.returncode:
+        return [
+            f"{warning} The command returned exit code {result.returncode}. Run the project harness setup."
+        ]
+    return []
+
+
 def install_repository(
     project: str | Path,
     *,
@@ -608,6 +663,9 @@ def install_repository(
         settings = found["settings"] if found else {}
 
     warnings = catalog_warnings(settings, root)
+    if "claude" in agents or "codex" in agents:
+        for each in roots:
+            warnings.extend(refresh_apolo_roles(each))
     if not remove:
         warnings = [*warnings, *ci_fast_path_warnings(root)]
     if warnings:

@@ -56,6 +56,13 @@ class OnboardingTests(unittest.TestCase):
         self.assertNotIn("Traceback", run.stderr)
         return run.stdout
 
+    def test_wizard_reports_apolo_refresh_failure(self) -> None:
+        self.env["APOLO_HARNESS_PATH"] = str(self.base / "missing")
+        (self.project / "AGENTS.md").write_text("<!-- apolo-agent-harness:start -->")
+        output = self.cli("init", "--agent", "codex", "--interactive", answers="\n")
+        self.assertIn("role refresh failed", output)
+        self.assertTrue((self.project / ".codex/config.toml").is_file())
+
     def test_terminal_init_starts_the_wizard_without_flags(self) -> None:
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)

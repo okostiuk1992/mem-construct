@@ -20,6 +20,7 @@ from test_hybrid import HAS_VECTORS, FakeWorker
 
 from mem_construct.agents.infrastructure.install import (
     install_repository,
+    refresh_apolo_roles,
     write_or_restore,
 )
 from mem_construct.classification.domain.catalog import (
@@ -117,6 +118,95 @@ class RepositoryFixture(unittest.TestCase):
 
 
 class RepositoryInstallTests(RepositoryFixture):
+    def test_apolo_refresh_follows_registration_changes(self) -> None:
+        harness = self.base / "trusted harness"
+        script = harness / "scripts/refresh_memory.py"
+        script.parent.mkdir(parents=True)
+        script.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "assert sys.flags.isolated and sys.dont_write_bytecode\n"
+            "root = Path(sys.argv[1])\n"
+            "with (root / 'refresh').open('a') as f:\n"
+            "    f.write('on ' if (root / '.mcp.json').exists() else 'off ')\n"
+        )
+        self.env["APOLO_HARNESS_PATH"] = str(harness)
+        for root in (self.main, self.linked):
+            (root / "AGENTS.md").write_text("<!-- apolo-agent-harness:start -->")
+        (self.linked / "AGENTS.md").rename(self.linked / "AGENTS.override.md")
+        for op in ("install", "uninstall"):
+            run = self.cli(
+                self.main, op, "--agent", "claude", "--all-worktrees", "--no-git-hooks"
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            json.loads(run.stdout)
+        for root in (self.main, self.linked):
+            self.assertEqual((root / "refresh").read_text(), "on off ")
+        (self.linked / ".apolo-agent-harness-ignore").touch()
+        run = self.cli(self.linked, "install", "--no-git-hooks")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual((self.linked / "refresh").read_text(), "on off ")
+
+    def test_apolo_refresh_skips_inactive_guides_and_reports_timeouts(self) -> None:
+        harness = self.base / "trusted"
+        script = harness / "scripts/refresh_memory.py"
+        script.parent.mkdir(parents=True)
+        script.touch()
+        guide = self.main / "AGENTS.md"
+        override = self.main / "AGENTS.override.md"
+        guide.write_text("<!-- apolo-agent-harness:start -->")
+        override.write_text("Local guidance")
+        with (
+            patch.dict(os.environ, APOLO_HARNESS_PATH=str(harness)),
+            patch(
+                "mem_construct.agents.infrastructure.install.worktrees",
+                return_value=[self.main],
+            ),
+            patch(
+                "subprocess.run", side_effect=subprocess.TimeoutExpired("refresh", 30)
+            ) as run,
+        ):
+            self.assertEqual(refresh_apolo_roles(self.main), [])
+            override.unlink()
+            override.symlink_to(guide)
+            self.assertEqual(refresh_apolo_roles(self.main), [])
+            run.assert_not_called()
+            override.unlink()
+            self.assertIn("30 seconds", refresh_apolo_roles(self.main)[0])
+
+    def test_apolo_refresh_failure_preserves_the_agent_change(self) -> None:
+        harness = self.base / "trusted"
+        script = harness / "scripts/refresh_memory.py"
+        script.parent.mkdir(parents=True)
+        script.write_text("raise SystemExit(7)\n")
+        self.env["APOLO_HARNESS_PATH"] = str(harness)
+        (self.main / "AGENTS.md").write_text("<!-- apolo-agent-harness:start -->")
+        for op in ("install", "uninstall"):
+            run = self.cli(self.main, op, "--agent", "claude", "--no-git-hooks")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual((self.main / ".mcp.json").exists(), op == "install")
+            self.assertIn("role refresh failed", run.stdout)
+            self.assertIn("exit code 7", run.stdout)
+
+    def test_apolo_refresh_does_not_run_repository_code(self) -> None:
+        self.env["APOLO_HARNESS_PATH"] = str(self.main)
+        script = self.main / "scripts/refresh_memory.py"
+        script.parent.mkdir()
+        script.write_text("from pathlib import Path\nPath('ran').touch()\n")
+        for connected in (False, True):
+            if connected:
+                for root in (self.main, self.linked):
+                    (root / "AGENTS.md").write_text(
+                        "<!-- apolo-agent-harness:start -->"
+                    )
+            run = self.cli(self.main, "install", "--all-worktrees", "--no-git-hooks")
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual("role refresh failed" in run.stdout, connected)
+            self.assertEqual("outside all project worktrees" in run.stdout, connected)
+            self.assertFalse((self.main / "ran").exists())
+            self.assertIn(
+                "mem-construct", (self.main / ".codex/config.toml").read_text()
+            )
+
     def test_init_without_worker_shares_only_the_local_store(self) -> None:
         self.env["MEMORY_SOCKET"] = str(self.base / "offline.sock")
         for root in (self.main, self.linked):

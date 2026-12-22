@@ -268,14 +268,15 @@ assert.match(text(repainted),/It syncs calls\./);
 assert.equal(button(repainted,"Save").disabled,false);
 calls.splice(2);
 // The run starts only from the dialog that lists the commands.
-button(page,"Run stale checks").attrs.onclick();
+vm.runInContext("state.view='health'",context);
+button(repainted,"Run stale checks").attrs.onclick();
 assert.equal(calls.length,2);
 assert.match(text(context.dialog),/make 'test one'/);
 await button(context.dialog,"Run 1 command").attrs.onclick({currentTarget:{}});
 assert.deepEqual(sent()[2],["checks/run",{version:"seen"}]);
-assert.match(text(page),/Last run: 0 passed, 1 failed\. Gone\./);
+assert.match(text(repainted),/Last run: 0 passed, 1 failed\. Gone\./);
 // A live render that does not paint gives the hooks back. The shown page then gets the replies.
-vm.runInContext("moduleChoices.clear();state.view='health';canRepaint=()=>false",context);
+vm.runInContext("moduleChoices.clear();canRepaint=()=>false",context);
 maintenance.run={running:true,automatic:true,commands:1,finished:0,passed:0,failed:0,problems:[]};
 const shown=await context.healthView();
 const judged=button(shown,"Suggest domains").attrs.onclick({currentTarget:{}});
@@ -300,7 +301,15 @@ const late=context.timers.at(-1)();
 vm.runInContext("state.digest='other'",context);
 await late;
 assert.equal(context.replies,0);
+// A late reply to the start request does not reach that page either.
+button(idle,"Run stale checks").attrs.onclick();
+await button(context.dialog,"Run 1 command").attrs.onclick({currentTarget:{}});
+assert.equal(context.replies,0);
 vm.runInContext("state.digest='project'",context);
+// A page keeps no paint function of an earlier page.
+maintenance.uncovered_modules=[];
+await context.healthView();
+assert.equal(vm.runInContext("state.modulePainters.size",context),0);
 // The automatic option is saved at once, so it does not block the live updates.
 const auto=nodes(shown).find(n=>n.attrs.type==="checkbox");
 auto.blur=()=>{};

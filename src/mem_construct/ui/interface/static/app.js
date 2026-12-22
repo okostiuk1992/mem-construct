@@ -762,13 +762,15 @@ function canRepaint() {
 
 // The renderer of a page sets these hooks. A live render that does not paint gives the shown page its hooks back.
 function pageHooks() {
-  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, followChecks: state.followChecks };
+  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, followChecks: state.followChecks,
+    modulePainters: state.modulePainters };
 }
 
 function restorePageHooks(hooks) {
   state.repaintMemoryTabs = hooks.repaintMemoryTabs;
   state.repaintDomains = hooks.repaintDomains;
   state.followChecks = hooks.followChecks;
+  state.modulePainters = hooks.modulePainters;
 }
 
 function paintView(content, live, projects) {
@@ -5618,11 +5620,12 @@ async function healthView() {
 
 // The domain that the user or the judge chose for each module. A repaint keeps it.
 const moduleChoices = new Map();
-// The paint function of the shown row of each module. A judge reply can arrive after a repaint.
-const modulePainters = new Map();
 const SHARED_MODULE = "\0shared";
 
 function moduleGroup(modules, catalog, digest) {
+  // The paint function of each shown row. A judge reply can arrive after a repaint.
+  // Each page has its own map, so an earlier page does not stay in memory.
+  const painters = state.modulePainters = new Map();
   if (!modules.length) { return null; }
   const rows = modules.map(path => {
     const key = digest + ":" + path;
@@ -5646,7 +5649,7 @@ function moduleGroup(modules, catalog, digest) {
       reason.textContent = choice?.reason || "";
       add.disabled = !select.value;
     }
-    modulePainters.set(key, paint);
+    painters.set(key, paint);
     paint();
     async function suggest() {
       reason.textContent = state.judge + " is reading the file…";
@@ -5662,7 +5665,7 @@ function moduleGroup(modules, catalog, digest) {
       if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
       // A live render that does not paint also registers its rows, so update this row too.
       paint();
-      modulePainters.get(key)();
+      state.modulePainters.get(key)?.();
     }
     return { path, suggest, node: h("div", { class: "result" }, h("strong", {}, h("code", {}, path)), reason,
       h("div", { class: "actions" }, select, add)) };
@@ -5704,7 +5707,10 @@ function staleChecks({ checks, run }, digest) {
   const status = h("p", { role: "status" });
   const count = checks.commands.length;
   const start = h("button", { type: "button", class: "primary",
-    onclick: () => confirmChecks(checks, digest, follow) }, "Run stale checks");
+    onclick: () => confirmChecks(checks, digest, progress => {
+      // The user can open another project or page before the reply.
+      if (state.digest === digest && state.view === "health") { state.followChecks(progress); }
+    }) }, "Run stale checks");
   const auto = h("input", { type: "checkbox", checked: state.preferences?.autoStaleChecks === "on",
     onchange: () => {
       rememberView({ autoStaleChecks: auto.checked ? "on" : "off" });

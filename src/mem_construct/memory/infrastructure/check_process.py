@@ -64,7 +64,8 @@ def run_saved_check(
     """Run a saved check and pass its output to echo. Return its exit code and the end of its output.
 
     An unattended check has no terminal. It reads no input, and it raises TimeoutExpired
-    after its time limit, or CheckStoppedError after a stop request.
+    after its time limit, or CheckStoppedError after a stop request. Its background
+    processes end with it.
     """
     started = time.monotonic()
     if unattended:
@@ -117,15 +118,16 @@ def run_saved_check(
                 time.sleep(POLL_SECONDS)
             process.wait()
         except BaseException:
-            if unattended:
-                # The group can outlive the command. macOS refuses a signal to an ended group.
-                with suppress(ProcessLookupError, PermissionError):
-                    os.killpg(process.pid, signal.SIGKILL)
-            else:
+            if not unattended:
                 process.kill()
             raise
         finally:
             selector.close()
+            if unattended:
+                # The group can outlive the command, and no user sees the processes that stay.
+                # macOS refuses a signal to an ended group.
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
     return process.returncode, output_tail(
         kept.decode(errors="replace"), partial_start=trimmed
     )

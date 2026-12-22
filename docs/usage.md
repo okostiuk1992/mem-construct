@@ -668,7 +668,8 @@ In the UI, open **Health center** > **Maintenance** and select **Run stale check
 The commands run one after another in the main worktree. Each command has a limit of 15 minutes.
 If the list changes before you confirm it, or the commit changes during the run, MemConstruct asks you to start again.
 A command that does not start or reaches the limit gives no result. The store then keeps the earlier result.
-When MemConstruct stops, it also stops the active check. Only one MemConstruct UI server runs the checks of a project at a time. This limit does not apply to `memc recheck`.
+When MemConstruct stops, it also stops the active check. The background processes that a check starts end with the check.
+Only one MemConstruct UI server runs the checks of a project at a time. This limit does not apply to `memc recheck`.
 
 To run stale checks without a click, select **Run stale checks automatically while MemConstruct is open** for the project.
 This option is off by default. The menu bar app or an open UI page looks for stale checks about once a minute.

@@ -375,7 +375,9 @@ def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
     """Group the stale checks by command, so each command runs once."""
     commands: dict[tuple[str, ...], CheckCommand] = {}
     versions: dict[int, str] = {}
-    for check in stale_checks(store):
+    # The user can change the branch now, so each comparison uses the commit that the plan names.
+    head = store.head()
+    for check in stale_checks(store, head):
         memory = int(check["memory"])
         if skip_failed and store.latest_check_failure(memory) is not None:
             continue
@@ -383,7 +385,6 @@ def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
         commands.setdefault(
             tuple(check["command"]), CheckCommand(command=check["command"], memories=[])
         )["memories"].append(memory)
-    head = store.head()
     plan = list(commands.values())
     content = json.dumps([head, plan, sorted(versions.items())])
     return CheckPlan(
@@ -394,10 +395,10 @@ def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
     )
 
 
-def stale_checks(store: Store) -> list[dict[str, Any]]:
+def stale_checks(store: Store, head: str | None = None) -> list[dict[str, Any]]:
     """Return active saved checks whose covered files or domains changed since their last run."""
     checks = store.stored_checks()
-    head = store.head()
+    head = head or store.head()
     # Without a commit, no check can be old.
     if not checks or head == "unborn":
         return []
@@ -410,7 +411,7 @@ def stale_checks(store: Store) -> list[dict[str, Any]]:
             "rev-list",
             "-n",
             str(OLD_CHECK_COMMITS),
-            "HEAD",
+            head,
         ],
         capture_output=True,
         text=True,

@@ -20,7 +20,11 @@ from mem_construct.memory.infrastructure.check_process import (
     UnattendedRun,
     run_saved_check,
 )
-from mem_construct.memory.interface.review import CheckPlan, plan_stale_checks
+from mem_construct.memory.interface.review import (
+    CheckCommand,
+    CheckPlan,
+    plan_stale_checks,
+)
 from mem_construct.ui.infrastructure.projects import view_preferences
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.workspace.infrastructure.project import git
@@ -171,6 +175,9 @@ class CheckRuns:
         The menu bar app and memc ui can both serve a project. The file lock lets only one
         of them run its checks, and the file keeps the commits that had an automatic run.
         """
+        # An empty plan runs nothing, so it does not use the automatic run of the commit.
+        if not plan["commands"]:
+            return False
         with self._lock:
             if self._stopping.is_set() or any(
                 run["running"] for run in self._runs.values()
@@ -191,9 +198,6 @@ class CheckRuns:
             except BaseException:
                 lock.close()
                 raise
-            if not plan["commands"]:
-                lock.close()
-                return False
             run = self._runs[digest] = new_run(
                 automatic=automatic, commands=len(plan["commands"])
             )
@@ -221,30 +225,39 @@ class CheckRuns:
             for item in plan["commands"]:
                 result = None
                 kept: list[int] = []
-                problem = ""
-                # An earlier command or the user can change the source.
-                require_reviewed_source(root, plan["head"], automatic=run["automatic"])
+                problems: list[str] = []
+                memories = self._runnable_memories(digest, plan, item, run)
+                skipped = [f"#{m}" for m in item["memories"] if m not in memories]
+                if skipped:
+                    problems.append(
+                        f"The check did not run for {', '.join(skipped)}, "
+                        "because the memory or its check changed during the run."
+                    )
+                if not memories:
+                    with self._lock:
+                        run["finished"] += 1
+                        run["problems"].extend(problems)
+                    continue
                 try:
                     result = run_saved_check(
                         item["command"], root, lambda _: None, unattended=unattended
                     )
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     # The check gave no result, so the store keeps the earlier one.
-                    problem = f"{item['command'][0]} gave no result: {exc}"
+                    problems.append(f"{item['command'][0]} gave no result: {exc}")
                 if result is not None:
                     kept = self._save(
-                        digest, plan, item["memories"], item["command"], result, run
+                        digest, plan, memories, item["command"], result, run
                     )
-                changed = [f"#{m}" for m in item["memories"] if m not in kept]
+                changed = [f"#{m}" for m in memories if m not in kept]
                 if result is not None and changed:
-                    problem = (
+                    problems.append(
                         f"The result was not saved for {', '.join(changed)}, "
                         "because the memory changed during the run."
                     )
                 with self._lock:
                     run["finished"] += 1
-                    if problem:
-                        run["problems"].append(problem)
+                    run["problems"].extend(problems)
                     if result is not None and kept:
                         run["passed" if result[0] == 0 else "failed"] += 1
         except (
@@ -266,6 +279,33 @@ class CheckRuns:
             lock.close()
             with self._lock:
                 run["running"] = False
+
+    def _runnable_memories(
+        self, digest: str, plan: CheckPlan, item: CheckCommand, run: CheckRun
+    ) -> list[int]:
+        """Return the memories whose check still needs the command of the plan.
+
+        An earlier command takes minutes. The user can edit, remove, or run a later check then.
+        """
+        with self._open_store(digest) as store:
+            current = plan_stale_checks(store, skip_failed=run["automatic"])
+            # An earlier command or the user can change the source.
+            require_reviewed_source(
+                store.root, plan["head"], automatic=run["automatic"]
+            )
+        eligible = {
+            memory
+            for command in current["commands"]
+            if command["command"] == item["command"]
+            for memory in command["memories"]
+        }
+        versions = current["record_versions"]
+        return [
+            memory
+            for memory in item["memories"]
+            if memory in eligible
+            and versions[memory] == plan["record_versions"][memory]
+        ]
 
     def _save(
         self,

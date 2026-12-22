@@ -20,7 +20,7 @@ from mem_construct.memory.infrastructure.check_process import (
     UnattendedRun,
     run_saved_check,
 )
-from mem_construct.memory.interface.review import stale_checks
+from mem_construct.memory.interface.review import plan_stale_checks, stale_checks
 from mem_construct.ui.interface import check_runs
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.server import UIServer
@@ -62,6 +62,12 @@ class MaintenanceTests(ServerFixture):
                 return run
             time.sleep(0.05)
         self.fail("The run did not end.")
+
+    def wait_for(self, path: Path) -> None:
+        deadline = time.monotonic() + 10
+        while not path.exists():
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
 
     def poll(self) -> None:
         """Ask for the projects as the menu bar app does, without the cached counts."""
@@ -270,6 +276,63 @@ class MaintenanceTests(ServerFixture):
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
         self.assertNotIn("shared_modules", catalog)
 
+    def test_a_plan_uses_one_commit(self) -> None:
+        self.stale("Refunds round down.", self.marking())
+        first = git(self.root, "rev-parse", "HEAD")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "next")
+        second = git(self.root, "rev-parse", "HEAD")
+        with self.s.db:
+            self.s.db.execute("UPDATE checks SET revision=?", (second,))
+        # The branch changes from the first commit to the second one after the plan starts.
+        with patch.object(self.s, "head", side_effect=[first, second, second]):
+            plan = plan_stale_checks(self.s)
+        self.assertEqual(plan["head"], first)
+        self.assertEqual(len(plan["commands"]), 1)
+
+    def test_a_check_that_changes_before_its_turn_does_not_run(self) -> None:
+        started = self.base / "started"
+        wait = f"import time; open({str(started)!r}, 'w'); time.sleep(2)"
+        self.stale("Refunds round down.", [sys.executable, "-c", wait])
+        edited = self.stale("Fees round up.", self.marking())
+        failed = self.stale("Taxes round up.", self.marking(3))
+        self.api("POST", "preferences", {"autoStaleChecks": "on"})
+        self.poll()
+        self.wait_for(started)
+        self.s.save_check(edited, [sys.executable, "-c", "pass"])
+        self.s.record_recheck(
+            failed,
+            self.marking(3),
+            self.s.inspect(failed)["record_version"],
+            exit_code=3,
+        )
+        run = self.finished_run()
+        self.assertEqual((run["finished"], run["passed"], run["failed"]), (3, 1, 0))
+        self.assertIn(f"did not run for #{edited}", run["problems"][0])
+        self.assertIn(f"did not run for #{failed}", run["problems"][1])
+        self.assertFalse(self.marker.exists())
+
+    def test_an_empty_plan_keeps_the_automatic_run_of_the_commit(self) -> None:
+        self.api("POST", "preferences", {"autoStaleChecks": "on"})
+        self.poll()
+        self.assertIsNone(self.maintenance()["run"])
+        self.stale("Refunds round down.", self.marking())
+        self.poll()
+        self.assertEqual(self.finished_run()["passed"], 1)
+
+    def test_a_finished_check_leaves_no_process(self) -> None:
+        late = self.base / "late"
+        child = f"import time; time.sleep(2); open({str(late)!r}, 'w')"
+        script = f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}])"
+        code, _ = run_saved_check(
+            [sys.executable, "-c", script],
+            self.root,
+            lambda _: None,
+            unattended=UnattendedRun(os.environ, 30, threading.Event()),
+        )
+        self.assertEqual(code, 0)
+        time.sleep(2)
+        self.assertFalse(late.exists())
+
     def test_two_servers_share_one_automatic_run(self) -> None:
         self.stale("Refunds round down.", [sys.executable, "-c", self.slow_mark()])
         self.api("POST", "preferences", {"autoStaleChecks": "on"})
@@ -299,6 +362,7 @@ class MaintenanceTests(ServerFixture):
         )
         version = self.maintenance()["checks"]["version"]
         self.api("POST", "checks/run", {"version": version})
+        self.wait_for(self.marker)
         self.s.edit(memory, "verify", "Checked again.")
         run = self.finished_run()
         self.assertEqual((run["passed"], run["failed"]), (0, 0))

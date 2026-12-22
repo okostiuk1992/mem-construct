@@ -378,7 +378,6 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "records": self.records(digest, {"visibility": "current"}),
                     "source_batch_max": SOURCE_BATCH_MAX,
-                    "maintenance": self.maintenance(digest),
                 },
             )
         if len(parts) == 2 and parts[0] == "source-reviews" and method == "POST":
@@ -411,6 +410,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["catalog", "auto-check"] and method == "POST":
             return self.send_json(HTTPStatus.OK, self.check_catalog_change(digest))
+        if parts == ["catalog", "modules"] and get:
+            return self.send_json(HTTPStatus.OK, self.module_updates(digest))
         if parts == ["catalog", "modules", "suggest"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.suggest_module_domain(digest, self.body())
@@ -739,7 +740,7 @@ class Handler(BaseHTTPRequestHandler):
                 "kinds": list(KINDS),
             }
 
-    def maintenance(self, digest: str) -> dict[str, object]:
+    def module_updates(self, digest: str) -> dict[str, object]:
         """List the module names that the user adds to or removes from the catalog."""
         with self.server.open_store(digest, vectors=False) as store:
             gaps = store.module_gaps()

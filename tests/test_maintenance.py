@@ -33,7 +33,7 @@ class MaintenanceTests(ServerFixture):
         git(self.root, "commit", "-q", "-m", "init")
 
     def maintenance(self) -> dict:
-        return self.api("GET", "health").json()["maintenance"]
+        return self.api("GET", "catalog/modules").json()
 
     def test_a_module_that_another_process_placed_is_refused(self) -> None:
         self.s.assign_module("ledger.py", "r")

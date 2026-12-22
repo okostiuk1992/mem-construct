@@ -111,7 +111,7 @@ memc ui
 The menu bar app opens **Overview** across visible projects by default.
 Inside a repository with a store, `memc ui` opens **Overview** for that repository.
 **Overview** shows pending reviews, alias proposals and recent tasks. **Open reviews** counts the memories in **Needs attention**: contradicted memories, and active memories with a check review, a domain suggestion, a failed domain check, a removed domain or a source review. A memory with two reasons counts once. A project with an open review shows **Needs review**.
-A project with updates to make in the domain catalog shows **Maintenance due** when no review waits. **Needs attention** links to the [**Maintenance** tab](#maintain-the-catalog), and the **Health center** badge in the sidebar shows the count.
+A project with updates to make in the domain catalog shows **Modules to review** when no review waits. **Needs attention** and the **Modules** card link to the [**Modules** tab](#maintain-the-catalog) of **Domains**. The card shows only when such work exists.
 Select a count to filter the projects and pending items. Select it again to clear the filter.
 Use the project selector to open the same overview for one repository.
 Within a project, each count opens the corresponding list.
@@ -138,7 +138,8 @@ Use **Settings** to choose the memory sort order and task view for this project.
   If neither opens, MemConstruct copies the command. Run it in a terminal.
 - On **Domains**, the **Proposals** tab lists alias proposals. Select proposals to accept or reject them.
 - The **To promote** tab lists accepted aliases that are not in the shared catalog. Promote them to the catalog file, then commit the file.
-- The **Domains** badge in the sidebar and the **Aliases** card on **Overview** count both tabs. A line above the tabs links to the memories with a domain decision.
+- The **Modules** tab lists modules without a domain and catalog entries of removed modules.
+- The **Domains** badge in the sidebar counts these three tabs. The **Aliases** card on **Overview** counts the first two. A line above the tabs links to the memories with a domain decision.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
   **Current coverage** always describes the current store.
@@ -533,7 +534,7 @@ flowchart LR
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
    Propose corrections to aliases or `shared_modules` for review.
-   In the UI, open **Health center** > **Maintenance**. Select **Suggest domains** to ask the judge about each module without a domain.
+   In the UI, open **Domains** > **Modules**. Select **Suggest domains** to ask the judge about each module without a domain.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
    If a new domain fits a file better, the judge drafts it. Select **Review new domain** in the row.
    Edit the draft and select **Create domain**. The row then selects the new domain, and **Save** places the file.

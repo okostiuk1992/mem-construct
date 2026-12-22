@@ -43,6 +43,7 @@ projectApi = async (path, options) => {
   if (path === "catalog") { return {version: "v1", domains: [{id: "app", name: "App"}]}; }
   if (path === "tasks") { return []; }
   if (path === "aliases" || path === "aliases/local") { return []; }
+  if (path === "catalog/modules") { return {count: 0}; }
   if (path === "dashboard") { return {}; }
   if (path.endsWith("/health")) { return local; }
   if (path.endsWith("/priorities")) {
@@ -172,7 +173,7 @@ assert.deepEqual(Array.from(picker.values()),["other-tab"]);
     ) -> None:
         self.run_frontend(r"""
 const record={id:1,status:"active",check_failed:true,source_removed:true,source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6,maintenance:NO_MAINTENANCE}:[record];
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
 const signals=await context.healthView();
 // A changed source without a proposal waits for an agent, so it offers no review request.
 assert.doesNotMatch(text(signals),/Review recommendations/);
@@ -183,7 +184,7 @@ for (const label of ["Review proof","Review claim"]) {
 }
 // A failed check with a saved command offers its recheck.
 const failedCheck={id:2,status:"active",check_failed:true,saved_check:["make","test"]};
-context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6,maintenance:NO_MAINTENANCE}:[failedCheck];
+context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6}:[failedCheck];
 assert.match(text(await context.healthView()),/memc recheck 2/);
 // A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
 let health=await context.healthView();
@@ -196,7 +197,7 @@ assert.doesNotMatch(text(health),/Changed sources|Contradicted|Check verdicts/);
 // A verdict that waits for the user, and an open source review, are work to fix.
 const decided={...failedCheck,check_verdict:"disproved",check_review_open:true,source_removed:true,proposal_ready:true,
   source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6,maintenance:NO_MAINTENANCE}:[decided];
+context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6}:[decided];
 vm.runInContext("healthViews.clear()",context);
 health=await context.healthView();
 tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
@@ -215,7 +216,7 @@ tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
 assert.match(text(health),/Check evidence files/);
 assert.doesNotMatch(text(health),/Failed checks/);
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6,maintenance:NO_MAINTENANCE}:[record];
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
 context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
 context.loadCatalog=async()=>({domains:[],kinds:[]});
 const view=await context.recordsView(1);
@@ -228,10 +229,12 @@ assert.match(text(panel),/Save my proof/);
         self.run_frontend(r"""
 const calls=[];
 const maintenance={...NO_MAINTENANCE,count:2,uncovered_modules:["src/sync_nextiva.py","src/other.py"]};
-vm.runInContext('state.projects=[{digest:"project",root:"/repo"}];state.preferences={};state.view="health";globalThis.renders=0;render=()=>{renders++;}',context);
+vm.runInContext('state.projects=[{digest:"project",root:"/repo"}];state.preferences={};state.view="aliases";globalThis.renders=0;render=()=>{renders++;}',context);
 context.projectApi=async (path,options)=>{
-  if (options?.body) { calls.push([path,options.body]); }
-  if (path==="health") { return {records:[],source_batch_max:6,maintenance}; }
+  if (options?.body&&path!=="catalog/domains/health") { calls.push([path,options.body]); }
+  if (path==="catalog/modules") { return maintenance; }
+  if (path==="aliases"||path==="aliases/local") { return []; }
+  if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{}}; }
   if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
   if (path==="catalog/modules/suggest") { return {suggestion:{domain:"calls",new_domain:null,reason:"It syncs calls."}}; }
   if (path==="catalog/modules/assign"&&options.body.module===context.refused) { throw new Error("Refused."); }
@@ -239,13 +242,18 @@ context.projectApi=async (path,options)=>{
   return {};
 };
 const sent=()=>JSON.parse(JSON.stringify(calls.splice(0)));
-const page=await context.healthView();
+const page=await context.domainsView();
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
-const tab=nodes(page).find(n=>n.tag==="button"&&text(n).includes("Maintenance"));
+const tab=nodes(page).find(n=>n.tag==="button"&&/^\s*Modules\b/.test(text(n)));
 // A gap in the catalog is work, so its tab opens first.
 assert.equal(tab.attrs["aria-pressed"],"true");
 assert.match(text(tab),/2/);
-assert.doesNotMatch(text(page),/Stale checks/);
+// The tab keeps its rows while the user reads another tab.
+const row=nodes(page).find(n=>n.attrs?.class==="module-row");
+nodes(page).find(n=>n.tag==="button"&&text(n).includes("Alias overlaps")).attrs.onclick();
+assert.ok(!button(page,"Save all"));
+nodes(page).find(n=>n.tag==="button"&&/^\s*Modules\b/.test(text(n))).attrs.onclick();
+assert.equal(nodes(page).find(n=>n.attrs?.class==="module-row"),row);
 // Nothing is saved before the user confirms the suggestions.
 assert.equal(button(page,"Save").disabled,true);
 assert.equal(button(page,"Save all").disabled,true);
@@ -275,14 +283,14 @@ context.refused="";
 context.left=["src/last.py"];
 maintenance.uncovered_modules=["a/models.py","b/models.py","src/last.py"];
 vm.runInContext('moduleChoices.clear();globalThis.said="";say=text=>{said=text;};for (const p of ["a/models.py","b/models.py","src/last.py"]) { moduleChoices.set("project:"+p,{value:"calls",reason:""}); }',context);
-await button(await context.healthView(),"Save all").attrs.onclick({currentTarget:{}});
+await button(await context.domainsView(),"Save all").attrs.onclick({currentTarget:{}});
 assert.deepEqual(sent().map(([,body])=>body.module),["a/models.py","src/last.py"]);
 assert.match(context.said,/also covers b\/models\.py/);
 assert.equal(vm.runInContext("moduleChoices.size",context),0);
 context.left=null;
 // A choice of a removed domain is dropped, because the selector cannot show it.
 vm.runInContext('moduleChoices.set("project:src/last.py",{value:"gone",reason:""})',context);
-const listed=await context.healthView();
+const listed=await context.domainsView();
 assert.equal(button(listed,"Save all").disabled,true);
 assert.equal(vm.runInContext("moduleChoices.size",context),0);
 // The judge can name a domain that is newer than the page. The next render offers it.
@@ -299,7 +307,7 @@ vm.runInContext('moduleChoices.clear();globalThis.newDomainDialog=(...args)=>{gl
 const fits=context.projectApi;
 const draft={id:"nextiva",name:"Nextiva",description:"Calls"};
 context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestion:{domain:null,new_domain:draft,reason:"It syncs."}}:fits(path,options);
-const unplaced=await context.healthView();
+const unplaced=await context.domainsView();
 const offer=()=>button(unplaced,"Review new domain");
 assert.equal(offer().hidden,true);
 const suggesting=button(unplaced,"Suggest domains").attrs.onclick({currentTarget:{}});
@@ -327,34 +335,50 @@ vm.runInContext("moduleChoices.clear()",context);
 maintenance.suggestions={"src/sync_nextiva.py":{domain:"calls",new_domain:null,reason:"Agent reason."},
   "src/other.py":{domain:null,new_domain:null,reason:"Many use it."}};
 vm.runInContext('moduleChoices.set("project:src/other.py",{value:"calls",reason:""})',context);
-const filled=await context.healthView();
+const filled=await context.domainsView();
 assert.match(text(filled),/Agent reason\./);
 assert.deepEqual(nodes(filled).filter(n=>n.tag==="select").map(n=>n.value),["calls","calls"]);
 vm.runInContext("moduleChoices.clear()",context);
-assert.deepEqual(nodes(await context.healthView()).filter(n=>n.tag==="select").map(n=>n.value),["calls","\0shared"]);
+assert.deepEqual(nodes(await context.domainsView()).filter(n=>n.tag==="select").map(n=>n.value),["calls","\0shared"]);
 assert.deepEqual(sent(),[]);
 maintenance.suggestions={};
 vm.runInContext("moduleChoices.clear()",context);
 // A repaint while the judge reads shows the reply on the new row.
 vm.runInContext("moduleChoices.clear()",context);
-const old=button(await context.healthView(),"Suggest domains").attrs.onclick({currentTarget:{}});
-const repainted=await context.healthView();
+const old=button(await context.domainsView(),"Suggest domains").attrs.onclick({currentTarget:{}});
+const repainted=await context.domainsView();
 await old;
 assert.match(text(repainted),/It syncs calls\./);
 assert.equal(button(repainted,"Save").disabled,false);
 // A live render that does not paint gives the hooks back. The shown page then gets the replies.
 vm.runInContext("moduleChoices.clear()",context);
-const shown=await context.healthView();
+const shown=await context.domainsView();
 const judged=button(shown,"Suggest domains").attrs.onclick({currentTarget:{}});
 vm.runInContext("globalThis.hooks=pageHooks()",context);
-await context.healthView();
+await context.domainsView();
 vm.runInContext("restorePageHooks(hooks)",context);
 await judged;
 assert.equal(button(shown,"Save").disabled,false);
+// A live render that started before the tab opened has no hooks to give back. The run still reads each file.
+vm.runInContext("moduleChoices.clear();state.modulePainters=null;restorePageHooks({modulePainters:null})",context);
+const early=await context.domainsView();
+const all=button(early,"Suggest domains").attrs.onclick({currentTarget:{}});
+vm.runInContext("restorePageHooks({modulePainters:null})",context);
+await all;
+assert.deepEqual(nodes(early).filter(n=>n.tag==="select").map(n=>n.value),["calls","calls"]);
+// New work in another tab does not move the page away from the tab that it opened.
+context.history.state=null;
+vm.runInContext("domainViews.clear()",context);
+await context.domainsView();
+const quiet=context.projectApi;
+context.projectApi=(path,options)=>path==="aliases"?[{id:1,alias:"prod logs",domain:"calls"}]:quiet(path,options);
+const stays=await context.domainsView();
+assert.match(text(nodes(stays).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true")),/Modules/);
+context.projectApi=quiet;
 // An earlier load that ends last does not take the hooks of the shown page.
 const answer=context.projectApi;
-context.projectApi=(path,options)=>path==="health"?new Promise(done=>{context.finishHealth=()=>done({records:[],source_batch_max:6,maintenance});}):answer(path,options);
-const obsolete=context.healthView();
+context.projectApi=(path,options)=>path==="catalog/modules"?new Promise(done=>{context.finishHealth=()=>done(maintenance);}):answer(path,options);
+const obsolete=context.domainsView();
 vm.runInContext("state.renderCount++;globalThis.painters=state.modulePainters",context);
 context.finishHealth();
 await obsolete;
@@ -364,11 +388,11 @@ context.projectApi=answer;
 maintenance.uncovered_modules=[];
 maintenance.stale_shared_modules=["gone"];
 maintenance.count=1;
-await context.healthView();
+await context.domainsView();
 assert.equal(vm.runInContext("state.modulePainters.size",context),0);
 // A catalog without enough domains asks for domains first. It lists no module.
 Object.assign(maintenance,{uncovered_modules:Array(51).fill("src/a.py"),needs_more_domains:true});
-const empty=await context.healthView();
+const empty=await context.domainsView();
 assert.match(text(empty),/Extend the domain catalog[^]*51 modules have no domain/);
 assert.equal(nodes(empty).filter(n=>n.tag==="select").length,0);
 """)
@@ -379,8 +403,8 @@ const project={digest:"p".repeat(64),name:"Demo",root:"/demo",available:true,cha
   records:{candidate:0,active:3},pending_aliases:0,unshared_aliases:0,open_reviews:0,maintenance:2};
 context.project=project;
 const health=vm.runInContext("projectHealth(project)",context);
-assert.equal(text(health).trim(),"Maintenance due");
-assert.match(health.attrs.href,/health\?tab=maintenance$/);
+assert.equal(text(health).trim(),"Modules to review");
+assert.match(health.attrs.href,/aliases\?tab=modules$/);
 project.maintenance=0;
 assert.equal(text(vm.runInContext("projectHealth(project)",context)).trim(),"All clear");
 project.maintenance=2;
@@ -392,14 +416,53 @@ const panels=vm.runInContext("overviewPanels([project],new Map([[project.digest,
 assert.match(text(panels),/Needs attention\s*1/);
 assert.match(text(panels),/2 updates to make in the domain catalog/);
 const row=nodes(panels).find(n=>n.attrs.class==="inbox-row");
-assert.match(row.attrs.href,/health\?tab=maintenance&from=inbox$/);
+assert.match(row.attrs.href,/aliases\?tab=modules&from=inbox$/);
+// The Modules card shows only with work. It filters the projects, and the page of one project keeps the filter.
+const cards=(projects,scope=null)=>{
+  context.list=projects;
+  context.scoped=scope;
+  const page=vm.runInContext("state.projects=list;projectsView(new Map(),scoped)",context);
+  return nodes(page).filter(n=>/^queue-card /.test(n.attrs?.class)).find(n=>n.attrs.id==="filter-modules");
+};
+const idle={...project,digest:"i".repeat(64),maintenance:0};
+assert.equal(cards([idle]),undefined);
+const card=cards([project,idle]);
+assert.match(text(card),/Modules\s+2/);
+card.attrs.onclick();
+const chosen=()=>vm.runInContext("projectList.queue?.id",context);
+assert.equal(chosen(),"modules");
+assert.equal(cards([project,idle],idle),undefined);
+assert.equal(chosen(),"modules");
+assert.match(cards([project],project).attrs.href,/aliases\?tab=modules$/);
+cards([idle]);
+assert.equal(chosen(),undefined);
+// Earlier links open the new tab and keep the other parameters.
+const root="#/"+"a".repeat(64);
+assert.equal(context.currentLink(root+"/health?tab=maintenance&from=inbox"),root+"/aliases?tab=modules&from=inbox");
+assert.equal(context.currentLink(root+"/domain-health"),root+"/aliases?tab=health");
+assert.equal(context.currentLink(root+"/health"),root+"/health");
+// The badge of Domains counts the aliases and the modules. The tab shows the count on its own page.
+project.pending_aliases=1;
+const badge={dataset:{count:"aliases"}};
+context.document.querySelectorAll=()=>[badge];
+vm.runInContext('state.view="overview";updateNavigationCounts(project)',context);
+assert.equal(badge.textContent,"3");
 // The link opens the tab, also when the user chose another tab last.
-context.projectApi=async path=>path==="health"?{records:[],source_batch_max:6,maintenance:NO_MAINTENANCE}:{};
-context.location.hash="#/project/health?tab=maintenance";
-vm.runInContext('healthViews.set("project","Signals")',context);
-const page=await context.healthView();
-const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
-assert.match(text(pressed),/Maintenance/);
+const views=[["Proposals",1],["To promote",0],["Modules",2],["All domains",4]];
+context.views=views;
+const first=(query,remembered)=>vm.runInContext(`firstDomainsTab(views,new URLSearchParams("${query}"),null,${JSON.stringify(remembered)},false)`,context);
+assert.equal(first("tab=modules","All domains"),"Modules");
+assert.equal(first("tab=health","Modules"),"All domains");
+assert.equal(first("",undefined),"Proposals");
+views[0][1]=0;
+assert.equal(first("",undefined),"Modules");
+views[2][1]=0;
+assert.equal(first("",undefined),"All domains");
+// A history entry of an earlier version names a tab that the Health center no longer has.
+context.projectApi=async()=>({records:[],source_batch_max:6});
+context.history.state={healthTab:"Maintenance"};
+const pressed=nodes(await context.healthView()).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
+assert.match(text(pressed),/Signals/);
 """)
 
     def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
@@ -407,7 +470,7 @@ assert.match(text(pressed),/Maintenance/);
 context.projectApi=async()=>({records:[
   {id:1,status:"active",missing_domains:["gone"]},
   {id:2,status:"candidate",scopes_catalog_changed:true},
-],source_batch_max:6,maintenance:NO_MAINTENANCE});
+],source_batch_max:6});
 const page=await context.healthView();
 // A removed domain waits for a decision, as in Needs attention. A catalog change alone is a signal.
 const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
@@ -1059,6 +1122,7 @@ render=async()=>{refreshes++;globalThis.page=await domainsView();};
 projectApi=async(path,options,digest)=>{
   if(path==="catalog"){return {version:String(entries.length),domains:[...entries]};}
   if(path==="aliases"||path==="aliases/local"){return [];}
+  if(path==="catalog/modules"){return {count:0};}
   if(path==="dashboard"){return {};}
   if(path==="catalog/domains/health"){
     return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}}};
@@ -1174,13 +1238,14 @@ loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
+  "catalog/modules":{count:0},
   "catalog/domains/health":{agent:"Codex",tasks:0,usage:{}},
   dashboard:{reviews:[],aliases:[],tasks:[],unshared_aliases:2,domain_decisions:2},
 })[path];
 `,context);
 const page=await context.domainsView();
 const tabs=nodes(page).find(n=>n.attrs.class==="domain-tabs");
-assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
+assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
 // The memory decisions are on the Memories page.
 assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
 assert.match(text(page),/2 memories have a domain decision/);
@@ -1281,6 +1346,7 @@ parseHash=()=>({view:"aliases",digest:"project"});
 projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
   if(path==="aliases/local"){return [];}
+  if(path==="catalog/modules"){return {count:0};}
   if(path==="catalog/domains/health"){return {agent:"Codex",tasks:0,usage:{}};}
   if(path==="dashboard"){return {reviews:[],aliases:[],tasks:[],unshared_aliases:0};}
   return options.body.ids.map(id=>{

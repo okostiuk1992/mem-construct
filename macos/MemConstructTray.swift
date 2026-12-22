@@ -34,8 +34,8 @@ let works = [
     Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases + ($0.unshared_aliases ?? 0) },
 ]
 
-// Maintenance can wait, so the menu lists it, and the icon shows no count for it.
-let maintenance = Work(heading: "Maintenance", view: "health?tab=maintenance", color: .secondaryLabelColor) { $0.maintenance ?? 0 }
+// Modules can wait, so the menu lists them, and the icon shows no count for them.
+let modules = Work(heading: "Modules", view: "aliases?tab=modules", color: .secondaryLabelColor) { $0.maintenance ?? 0 }
 
 // `memc ui` prints the address on a line with this prefix (mem_construct/ui/interface/server.py).
 let addressPrefix = "MemConstruct UI: "
@@ -201,7 +201,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let available = projects.filter { $0.available }
         item.button?.image = icon(works.map { work in (work.color, available.reduce(0) { $0 + work.count($1) }) })
         item.button?.title = ""
-        for work in works + [maintenance] {
+        for work in works + [modules] {
             let waiting = available.filter { work.count($0) > 0 }
             if waiting.isEmpty { continue }
             menu.addItem(.separator())
@@ -219,7 +219,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let uncounted = available.filter { $0.open_reviews_error != nil }
         if !uncounted.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Open reviews, aliases and maintenance could not be counted", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "Open reviews, aliases and modules could not be counted", action: nil, keyEquivalent: "")
             for project in uncounted {
                 let entry = action(project.name ?? project.digest.prefix(12).description, #selector(openProject(_:)))
                 entry.toolTip = project.open_reviews_error
@@ -227,7 +227,7 @@ final class Tray: NSObject, NSApplicationDelegate {
                 menu.addItem(entry)
             }
         }
-        if uncounted.isEmpty && (works + [maintenance]).allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
+        if uncounted.isEmpty && (works + [modules]).allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
             menu.addItem(withTitle: "Nothing waits for you", action: nil, keyEquivalent: "")
         }
         finish(menu)

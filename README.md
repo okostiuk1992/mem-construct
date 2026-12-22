@@ -200,7 +200,7 @@ For a manual review, use the following steps when you change modules or receive 
 
 1. For candidates to review, run `mem-construct review`.
 2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
-3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`. You can also place modules on the **Maintenance** tab of **Health center** in the UI.
+3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`. You can also place modules on the **Modules** tab of **Domains** in the UI.
 4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Investigate `broad_domains` and `background_scoped_records` before making changes.
 5. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
 6. Commit the catalog changes through a pull request.
@@ -393,7 +393,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 |---|---|
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
 | Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
-| [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
+| [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | [Health center](docs/usage.md#review-changes-by-commit) | Tabs for decisions to fix, candidates, domains, signals and evidence files. Review changed sources by commit, approve individual recommendations, and inspect memories with suspended recall. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
@@ -407,7 +407,7 @@ Connect it to review a chat and its memories. See [Review a chat with Agent Sess
 
 ### Menu bar app
 
-On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: memories to review, open reviews and alias proposals. The open review count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Maintenance**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: memories to review, open reviews and alias proposals. The open review count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Modules**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

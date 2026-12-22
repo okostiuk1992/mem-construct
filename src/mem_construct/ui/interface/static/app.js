@@ -32,6 +32,8 @@ const state = {
   repaintDomains: null,
   // Repaint the counts of the memory tabs after the project counts change.
   repaintMemoryTabs: null,
+  // The paint function of each shown module row.
+  modulePainters: null,
   // Live updates wait while an action runs or while the page holds input or toggles of the user.
   actions: 0,
   touched: new Set(),
@@ -512,9 +514,9 @@ function updateNavigationCounts(project) {
   const counts = {
     attention: attentionCount,
     review: project.records.candidate,
-    aliases: project.pending_aliases + (project.unshared_aliases || 0),
+    // The Domains page holds the alias decisions and the Modules tab.
+    aliases: project.pending_aliases + (project.unshared_aliases || 0) + (project.maintenance || 0),
     sharing: teamCounts.get(project.digest),
-    health: project.maintenance,
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const key = badge.dataset.count;
@@ -581,6 +583,12 @@ function parseHash() {
   return { digest: null, view: "projects" };
 }
 
+// Two parts of other pages moved to the Domains page. Their earlier links open its tabs.
+function currentLink(hash) {
+  if (/^#\/[0-9a-f]{64}\/domain-health(?:[?/]|$)/.test(hash)) { return hash.slice(0, 66) + "/aliases?tab=health"; }
+  return hash.replace(/^(#\/[0-9a-f]{64}\/)health\?tab=maintenance\b/, "$1" + MODULES_PATH);
+}
+
 // A live render repaints the page after a store changed. It keeps the focus and shows no busy state.
 async function render(focus, live = false) {
   // A live render that does not paint gives the shown page its hooks back.
@@ -589,9 +597,8 @@ async function render(focus, live = false) {
   const filters = JSON.stringify(state.filters);
   const openTask = state.openTask;
   if (["#/inbox", "#/projects"].includes(location.hash)) { history.replaceState(null, "", "#/overview"); }
-  // Domain Health is a part of the Domains page. Its earlier links open the catalog tabs.
-  const domainHealth = location.hash.match(/^#\/([0-9a-f]{64})\/domain-health(?:[?/]|$)/);
-  if (domainHealth) { history.replaceState(null, "", `#/${domainHealth[1]}/aliases?tab=health`); }
+  const link = currentLink(location.hash);
+  if (link !== location.hash) { history.replaceState(null, "", link); }
   const hash = location.hash;
   let painted = false;
   // A live render keeps the render number of the shown page, so the loads of that page stay valid.
@@ -879,9 +886,9 @@ function projectIcon(d) {
   return h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d }));
 }
 
-const MAINTENANCE_PATH = "health?tab=maintenance";
+const MODULES_PATH = "aliases?tab=modules";
 
-function maintenanceText(n) {
+function modulesText(n) {
   return counted(n, "update", "updates") + " to make in the domain catalog";
 }
 
@@ -896,10 +903,10 @@ function projectHealth(p) {
     return h("span", { class: "project-health", title: "The reviews of this project did not load." }, "Reviews unknown");
   }
   if (p.maintenance) {
-    return h("a", { class: "project-health", href: "#/" + p.digest + "/" + MAINTENANCE_PATH, title: maintenanceText(p.maintenance) }, "Maintenance due");
+    return h("a", { class: "project-health", href: "#/" + p.digest + "/" + MODULES_PATH, title: modulesText(p.maintenance) }, "Modules to review");
   }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No memory reviews, open reviews, alias proposals or catalog maintenance." }, "All clear")
+    title: "No memory reviews, open reviews, alias proposals or modules to review." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -977,6 +984,9 @@ const decidedRoutes = new Set();
 let overviewReturn = "#/overview";
 const overviewCards = [
   ...projectQueues,
+  // Most projects have no such work, so the card shows only when a module waits.
+  { id: "modules", name: "Modules", path: MODULES_PATH, kind: "to-approve", optional: true,
+    count: p => p.maintenance || 0, icon: "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10" },
   { id: "active", name: "Active memories", path: "records?health=active", kind: "verified",
     count: p => p.records.active, icon: "M3 12l6 6L21 5" }
 ];
@@ -1043,13 +1053,13 @@ function overviewPanels(projects, feeds, scoped, filter) {
     if (data.unshared_aliases) {
       add("unshared", "aliases?tab=promote", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
     }
-    if (project.maintenance) { add("maintenance", MAINTENANCE_PATH, maintenanceText(project.maintenance)); }
+    if (project.maintenance) { add("modules", MODULES_PATH, modulesText(project.maintenance)); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
     domain_check_failed: "Domain check failed", removed_domain: "Removed domain", source: "Source review",
     review: "Memory review", aliases: "Alias", unshared: "Alias to promote",
-    maintenance: "Maintenance" };
+    modules: "Modules" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1066,10 +1076,10 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], item.kind === "maintenance" ? "" : ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
+        tag(names[item.kind], item.kind === "modules" ? "" : ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
-        item.kind !== "maintenance" && h("small", { class: "muted" }, item.day));
+        item.kind !== "modules" && h("small", { class: "muted" }, item.day));
       (index < VISIBLE_REVIEWS ? rows : more).append(row);
     });
     if (items.length > VISIBLE_REVIEWS) { rows.append(more); }
@@ -1179,9 +1189,11 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     // The feed is newer than the project list. A feed that did not load leaves the number unknown.
     p.unshared_aliases = reviews ? feeds.get(p.digest).unshared_aliases : null;
   }
-  if (!scope && !projects.length) { projectList.queue = null; }
   const panels = h("div", { class: "dashboard-content" });
-  const cards = overviewCards.map(queue => {
+  const queues = overviewCards.filter(queue => !queue.optional || projects.some(queue.count));
+  // The filter belongs to the Overview of all projects.
+  if (!scope && (!projects.length || !queues.includes(projectList.queue))) { projectList.queue = null; }
+  const cards = queues.map(queue => {
     const waiting = projects.filter(queue.count);
     const count = waiting.reduce((n, p) => n + queue.count(p), 0);
     const control = scope ? { href: "#/" + scope.digest + "/" + queue.path } : {
@@ -1239,7 +1251,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     const matches = p => [projectLabel(p), p.name, p.root, p.digest, displayFor(p).group].some(value => value?.toLowerCase().includes(query));
     const shown = projects.filter(p => matches(p) && (!projectList.queue || projectList.queue.count(p)));
     shown.sort((a, b) => Number(!!displayFor(b).pinned) - Number(!!displayFor(a).pinned) || order[projectList.sort](a, b));
-    cards.forEach((card, i) => card.setAttribute("aria-pressed", String(overviewCards[i] === projectList.queue)));
+    cards.forEach((card, i) => card.setAttribute("aria-pressed", String(queues[i] === projectList.queue)));
     reset.hidden = !query && !projectList.queue;
     status.textContent = reset.hidden ? "" : shown.length + " of " + projects.length + " projects";
     panels.replaceChildren();
@@ -4878,6 +4890,7 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
 
 // The tabs of the Domains page that decide on aliases. The other tabs review the catalog with the judge.
 const ALIAS_TABS = ["Proposals", "To promote"];
+const DOMAIN_ACTION_TABS = [...ALIAS_TABS, "Modules"];
 
 // The Domains page: alias decisions and the health of the domain catalog.
 async function domainsView() {
@@ -4889,14 +4902,18 @@ async function domainsView() {
   const saved = lastDomainReport(digest);
   const recent = domainWindows.get(digest) || saved?.recent || 50;
   const report = saved?.recent === recent ? saved : null;
-  const [catalog, local, rows, proposals, localAliases, feed] = await Promise.all([
+  // An earlier load of this page can end after a later one. It must not take the page hooks.
+  const run = state.renderCount;
+  const [catalog, local, rows, proposals, localAliases, modules, feed] = await Promise.all([
     loadCatalog(true), projectApi("catalog/domains/health", { body: { recent } }, digest),
     report?.suggestions.some(item => item.impact) ? projectApi("tasks") : [],
     projectApi("aliases"),
     projectApi("aliases/local"),
+    projectApi("catalog/modules"),
     // The memory decisions are extra. The page works without them.
     projectApi("dashboard").catch(error => ({ error: error.message })),
   ]);
+  if (state.digest !== digest || state.renderCount !== run) { return h("section"); }
   if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload the page."); }
   const judge = local.agent;
   const tasks = new Map(rows.map(task => [task.id, task]));
@@ -5094,10 +5111,13 @@ async function domainsView() {
     if (isCurrent()) { say(`Added ${created.name} to the project catalog.`); }
   }) }, "+ New domain");
 
+  // The tab is built once, so a judge run keeps its rows when the user comes back.
+  let moduleNodes;
   // The counts are read for each paint, because a dismissed recommendation leaves the report.
   const domainsTabs = () => [
     ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
+    ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest)],
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain))]],
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
@@ -5111,9 +5131,8 @@ async function domainsView() {
       return;
     }
     const views = domainsTabs();
-    const aliasTab = ALIAS_TABS.includes(view);
-    aliasNote.hidden = !aliasTab;
-    tabs.replaceChildren(...tabButtons(views, view, ALIAS_TABS, label => {
+    aliasNote.hidden = !ALIAS_TABS.includes(view);
+    tabs.replaceChildren(...tabButtons(views, view, DOMAIN_ACTION_TABS, label => {
       choosePageTab("aliases", domainViews, digest, label, entry);
       show(label);
       tabs.querySelector('[aria-pressed="true"]')?.focus();
@@ -5125,18 +5144,21 @@ async function domainsView() {
   }
   status.replaceChildren(...reviewStatus());
   show(history.state?.aliasesTab || firstDomainsTab(domainsTabs(), params, linked, domainViews.get(digest), report && !stale));
+  // A repaint keeps the tab, also when new work arrives in another tab. The next visit chooses again.
+  if (history.state?.entry === entry) { history.replaceState({ ...history.state, aliasesTab: shown }, ""); }
   return section;
 }
 
-// A link to a proposal opens the proposals, and tab=promote opens the aliases to promote.
+// A link to a proposal opens the proposals, tab=promote opens the aliases to promote, and tab=modules opens the modules.
 // A link with tab=health opens the catalog tabs.
-// Otherwise the page opens the tab the user chose last, then the first alias tab with work.
+// Otherwise the page opens the tab the user chose last, then the first tab with a decision.
 function firstDomainsTab(views, params, linked, remembered, currentReport) {
   const catalogTab = currentReport ? "Recommendations" : "All domains";
   if (linked) { return "Proposals"; }
   if (params.get("tab") === "promote") { return "To promote"; }
-  if (params.get("tab") === "health") { return remembered && !ALIAS_TABS.includes(remembered) ? remembered : catalogTab; }
-  return remembered || views.find(([label, count]) => ALIAS_TABS.includes(label) && count)?.[0] || catalogTab;
+  if (params.get("tab") === "modules") { return "Modules"; }
+  if (params.get("tab") === "health") { return remembered && !DOMAIN_ACTION_TABS.includes(remembered) ? remembered : catalogTab; }
+  return remembered || views.find(([label, count]) => DOMAIN_ACTION_TABS.includes(label) && count)?.[0] || catalogTab;
 }
 
 function metricCharts(events, memories, days, catalog) {
@@ -5507,20 +5529,15 @@ async function reviewCommit(digest, commit, records, { draftId = null, fresh = f
 
 // The tabs of the Health center that ask for a decision, with the rule of Needs attention.
 // Signals only warn agents, and evidence files are a check that the user starts.
-const HEALTH_ACTION_TABS = ["To fix", "Candidates", "Domains", "Maintenance"];
+const HEALTH_ACTION_TABS = ["To fix", "Candidates", "Domains"];
 // The tab of the Health center that the user chose last, for each project.
 const healthViews = new Map();
 
 async function healthView() {
   const entry = historyEntry();
   const digest = state.digest;
-  // An earlier load of this page can end after a later one. It must not take the page hooks.
-  const run = state.renderCount;
-  const { records, source_batch_max: limit, maintenance } = await projectApi("health");
-  if (state.digest !== digest || state.renderCount !== run) return h("section");
-  // A module takes a domain of the catalog, so the choice needs the current domains.
-  const catalog = maintenance.uncovered_modules.length && !maintenance.needs_more_domains ? await loadCatalog(true) : null;
-  if (state.digest !== digest || state.renderCount !== run) return h("section");
+  const { records, source_batch_max: limit } = await projectApi("health");
+  if (state.digest !== digest) return h("section");
   const active = records.filter(r => r.status === "active");
   const proposals = records.filter(r => r.status === "candidate");
   const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
@@ -5595,10 +5612,6 @@ async function healthView() {
         r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
     ["Domains", outdated.length, () => [
       healthGroup("Outdated domains", outdated, "Select Edit to update the domains.", r => link(r, "Review domains"))]],
-    ["Maintenance", maintenance.count, () => [
-      maintenance.needs_more_domains ? catalogGroup(maintenance.uncovered_modules.length)
-        : moduleGroup(maintenance, catalog, digest),
-      removedModules(maintenance)]],
     ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
       healthGroup("Failed checks", quietFailures,
         "Agents get a warning. Run each command in a terminal in this project.",
@@ -5630,9 +5643,10 @@ async function healthView() {
     }
     content.replaceChildren(...built.get(view));
   }
-  // The page opens the tab of this entry, then the tab of its link, then the tab the user chose last, then the first tab with work.
-  const linked = new URLSearchParams(location.hash.split("?")[1]).get("tab") === "maintenance" && "Maintenance";
-  show(history.state?.healthTab || linked || healthViews.get(digest)
+  // The page opens the tab of this entry, then the tab the user chose last, then the first tab with work.
+  // The entry of an earlier version can name a tab that this page no longer has.
+  const kept = views.find(([label]) => label === history.state?.healthTab)?.[0];
+  show(kept || healthViews.get(digest)
     || views.find(([label, count]) => HEALTH_ACTION_TABS.includes(label) && count)?.[0] || "Signals");
   return section;
 }
@@ -5641,6 +5655,12 @@ async function healthView() {
 const moduleChoices = new Map();
 const SHARED_MODULE = "\0shared";
 const moduleKey = (digest, path) => digest + ":" + path;
+
+function modulesTab(modules, catalog, digest) {
+  if (!modules.count) { return [empty("Nothing to review here.")]; }
+  const unplaced = modules.needs_more_domains ? catalogGroup(modules.uncovered_modules.length) : moduleGroup(modules, catalog, digest);
+  return [unplaced, removedModules(modules)].filter(Boolean);
+}
 
 function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, digest) {
   // The paint function of each shown row. A judge reply can arrive after a repaint.
@@ -5714,7 +5734,7 @@ async function saveModules(paths, choiceOf, digest) {
       + (covered.length ? " An earlier choice with the same module or folder name also covers " + covered.join(", ") + "." : ""));
   } finally {
     // A failed save keeps the earlier ones, so the page shows what is left.
-    if (saved && state.digest === digest && state.view === "health") { state.catalog = null; render(false); }
+    if (saved && state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
   }
 }
 
@@ -5747,7 +5767,7 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
     if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
     // A live render that does not paint also registers its rows, so update this row too.
     paint();
-    state.modulePainters.get(key)?.();
+    state.modulePainters?.get(key)?.();
   }
 
   paint();

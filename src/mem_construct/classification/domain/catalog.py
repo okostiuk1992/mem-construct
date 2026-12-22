@@ -13,6 +13,8 @@ MODULE_CLASSIFIER = "rules-modules"
 JUDGED_LABELS = ("id", "name", "parent", "background")
 JUDGED_FIELDS = (*JUDGED_LABELS, "description")
 DOMAIN_FIELD_LIMITS = {"id": 100, "name": 140, "description": 600}
+# An alias that an agent proposes is a short phrase that a task uses for a domain.
+ALIAS_MAX_WORDS, ALIAS_MAX_CHARS = 3, 40
 # An issue key of Jira and similar trackers, for example APS-504. Each project has its own
 # project key, so the pattern accepts each key.
 ISSUE_KEY = re.compile(r"\b([A-Z][A-Z0-9]+)-\d+\b")

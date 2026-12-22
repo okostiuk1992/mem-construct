@@ -4915,17 +4915,134 @@ function domainSummary(digest, catalog, background) {
     h("a", { href: "#/" + digest + "/aliases?tab=health" }, "Review domain health →"));
 }
 
-function domainHistory(usage, catalog, digest, actions) {
+const domainChangeModes = {
+  edit: ["Edit", "Save changes"],
+  merge: ["Merge", "Merge domains"],
+  remove: ["Remove", "Remove domain"],
+};
+
+// Edit, merge or remove one domain. The user sees the effect before the catalog and the memories change.
+// A recommendation starts the dialog with its mode, its aliases or its merge target.
+function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, start = {} }) {
+  const drop = new Set(start.drop_aliases);
+  const name = textField("Domain name", domain.name);
+  const description = textField("Domain description", domain.description, { multiline: true });
+  const aliases = textField("Aliases, one on each line",
+    [...domain.aliases.filter(alias => !drop.has(alias)), ...(start.add_aliases || [])].join("\n"), { multiline: true, rows: 7 });
+  const others = catalog.domains.filter(other => other.id !== domain.id);
+  const into = h("select", { onchange: reset }, h("option", { value: "" }, "Select a domain"),
+    others.map(other => h("option", { value: other.id, selected: other.id === start.merge_into }, other.name)));
+  const bodies = {
+    edit: [name.label, description.label, aliases.label,
+      h("p", { class: "muted" }, "A prompt matches this domain when it has all words of the name or of one alias. The ID ",
+        h("code", {}, domain.id), " stays the same, because memories use it.")],
+    merge: [h("label", {}, h("span", {}, "Merge " + domain.name + " into"), into),
+      h("p", { class: "muted" }, "The memories move to the selected domain. It also takes the name and the aliases of "
+        + domain.name + " as aliases. Then " + domain.name + " leaves the catalog.")],
+    remove: [h("p", {}, "Remove " + domain.name + " from the catalog. You can remove only a domain that no active or waiting memory uses.")],
+  };
+  const modes = h("div", { class: "domain-tabs", role: "group", "aria-label": "Change" });
+  const form = h("div", { class: "domain-form" });
+  const effect = h("section", { "aria-label": "Effect of the change" });
+  const status = h("p", { role: "status" });
+  const preview = h("button", { type: "button" }, "Preview");
+  const save = h("button", { type: "button", class: "primary", disabled: true });
+  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
+  const dialog = h("dialog", { class: "domain-dialog", "aria-labelledby": "domain-change-title", onclose: () => dialog.remove() },
+    h("div", { class: "dialog-body" }, h("h2", { id: "domain-change-title" }, domain.name),
+      start.reason && h("p", { class: "muted" }, start.reason), modes, form, effect),
+    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, preview, save)));
+  let mode;
+  let running = false;
+  dialog.oncancel = event => { if (running) { event.preventDefault(); } };
+
+  // The effect belongs to the shown values, so any edit needs a new preview.
+  function reset() {
+    effect.replaceChildren();
+    status.textContent = "";
+    save.disabled = true;
+    preview.disabled = mode === "merge" && !into.value;
+  }
+  function show(next) {
+    mode = next;
+    modes.replaceChildren(...Object.entries(domainChangeModes).map(([key, [label]]) =>
+      h("button", { type: "button", "aria-pressed": String(key === mode), onclick: () => show(key) }, label)));
+    form.replaceChildren(...bodies[mode]);
+    save.textContent = domainChangeModes[mode][1];
+    reset();
+  }
+  for (const { input } of [name, description, aliases]) { input.oninput = reset; }
+
+  function change() {
+    if (mode === "merge") { return { into: into.value }; }
+    if (mode === "remove") { return {}; }
+    return { name: name.input.value, description: description.input.value,
+      aliases: aliases.input.value.split("\n").map(line => line.trim()).filter(Boolean) };
+  }
+  async function run(operation, message, done) {
+    running = true;
+    const form = dialog.querySelector(".dialog-body");
+    form.inert = true;
+    for (const button of [preview, save, cancel]) { button.disabled = true; }
+    status.textContent = message;
+    state.actions += 1;
+    let result;
+    try {
+      result = await projectApi("catalog/domains/change",
+        { body: { operation, action: mode, id: domain.id, version: catalog.version, recent, ...change() } }, digest);
+    } catch (error) {
+      reset();
+      status.textContent = error.message;
+      return;
+    } finally {
+      running = false;
+      state.actions -= 1;
+      form.inert = false;
+      cancel.disabled = preview.disabled = false;
+    }
+    await done(result);
+  }
+  preview.onclick = () => run("preview", "Checking the effect…", ({ memories, uncovered_modules: modules, impact }) => {
+    const { active, waiting, shared } = memories;
+    const target = into.selectedOptions[0]?.textContent;
+    effect.replaceChildren(...[
+      mode === "merge" && h("p", {}, counted(active, "active memory", "active memories") + " and "
+        + counted(waiting, "waiting memory", "waiting memories") + " move to " + target + "."),
+      mode === "merge" && shared > 0 && h("p", {}, "The team file holds " + counted(shared, "of these memories", "of these memories")
+        + ". Export them again to share the new domain."),
+      modules.length > 0 && h("div", {}, h("p", {}, "Modules will list " + counted(modules.length, "file", "files") + " without a domain:"),
+        h("ul", {}, modules.map(path => h("li", {}, h("code", {}, path))))),
+      domainImpact(domain.name, impact, "Proposed", mode === "merge"),
+      affectedTasks(impact.examples, tasks, digest),
+    ].filter(Boolean));
+    status.textContent = "Nothing has been saved yet.";
+    save.disabled = false;
+    save.focus();
+  });
+  save.onclick = () => run("apply", "Saving the catalog…", async () => {
+    dialog.close();
+    if (state.digest === digest) { state.catalog = null; }
+    await onSaved(mode === "merge" ? `Merged ${domain.name} into ${into.selectedOptions[0].textContent}.`
+      : mode === "remove" ? `Removed ${domain.name} from the project catalog.` : `Saved ${name.input.value.trim()}.`);
+  });
+  show(start.mode || "edit");
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+function domainHistory(usage, catalog, digest, actions, edit) {
   const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
   return h("section", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), actions),
     h("p", { class: "muted" }, "Each first lookup counts for every domain it included. A delivery means the lookup returned at least one memory."),
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
       h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col" }, label)))),
-      h("tbody", {}, catalog.domains.map(({ id, name, background }) => {
+      h("tbody", {}, catalog.domains.map(domain => {
+        const { id, name, background } = domain;
         const row = usage[id];
         return h("tr", {},
-          h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name)),
+          h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name), " ",
+            h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit")),
           h("td", {}, background ? tag("Background", "pinned") : "Foreground"),
           [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: "n", "data-label": measures[i] }, n)));
       })))),
@@ -4963,11 +5080,16 @@ const domainActions = {
   background: ["Move to background", "pinned"],
   foreground: ["Restore to foreground", "active"],
   aliases: ["Refine aliases", "candidate"],
+  merge: ["Merge domain", "candidate"],
+  remove: ["Remove domain", "candidate"],
   split: ["Split domain", "superseded"],
   keep: ["Keep current", ""],
 };
 
-function domainRecommendation(item, report, tasks, digest, check, keep) {
+// The dialog mode for each action that changes a domain itself.
+const domainActionModes = { aliases: "edit", merge: "merge", remove: "remove" };
+
+function domainRecommendation(item, report, tasks, digest, check, keep, review) {
   const { id, name, matched, shared, reason, impact, action } = item;
   const [label, color] = domainActions[action];
   const background = action === "background";
@@ -4975,7 +5097,9 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
   const explanation = {
     background: "MemConstruct will match this domain automatically only when no foreground domain matches.",
     foreground: "MemConstruct can match this domain alongside other foreground domains. This can add memories to mixed tasks.",
-    aliases: "Review the overlapping terms before you edit aliases in the catalog.",
+    aliases: "The dialog starts with these aliases. You can edit them before you save.",
+    merge: "The memories and the aliases move to the other domain, and this domain leaves the catalog.",
+    remove: "The domain leaves the catalog. No active or waiting memory uses it.",
     split: "Review the proposed boundaries before you split this domain in the catalog.",
     keep: "The judge recommends keeping the current settings.",
   };
@@ -4986,6 +5110,10 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
     h("div", { class: impact ? "grid2" : "" },
       h("div", { class: "domain-reason" },
         h("p", {}, reason),
+        item.merge_into && h("p", {}, "Merge into " + domainName(item.merge_into) + "."),
+        item.add_aliases?.length > 0 && h("p", {}, "Add: " + item.add_aliases.join(", ")),
+        item.drop_aliases?.length > 0 && h("p", {}, "Drop: " + item.drop_aliases.join(", ")),
+        review && h("div", { class: "actions" }, review),
         item.overlap_confidence && h("strong", { class: "muted" },
           level ? level + " confidence in fewer overlapping matches" : "Insufficient replay evidence"),
         helpSection("Why this recommendation?",
@@ -4993,7 +5121,7 @@ function domainRecommendation(item, report, tasks, digest, check, keep) {
           evidence && h("p", {}, evidence), h("code", {}, id)),
         helpSection("What changes?",
           h("p", {}, explanation[action], impact ? " Existing memories keep their saved domains." : "")),
-        !impact && action !== "keep" && h("p", { class: "muted" }, "This change requires a manual catalog edit.")),
+        action === "split" && h("p", { class: "muted" }, "Create each new domain on All domains. Then change the domains of the memories.")),
       impact && domainImpact(name, impact, background ? "Background" : "Foreground")),
     impact && affectedTasks(impact.examples, tasks, digest));
 }
@@ -5197,7 +5325,11 @@ async function domainsView() {
         show("Recommendations");
         say("Kept the current settings for " + item.name + ".");
       } }, item.action === "keep" ? "Dismiss" : "Keep current");
-      list.append(domainRecommendation(item, report, tasks, digest, check, keep));
+      // The dialog reads the current catalog and previews the change, so a stale report can still start it.
+      const domain = domainActionModes[item.action] && catalog.domains.find(({ id }) => id === item.id);
+      const review = domain && h("button", { type: "button", "aria-label": "Review the change of " + item.name,
+        onclick: () => changeDomain(domain, "Recommendations", { ...item, mode: domainActionModes[item.action] }) }, "Review change");
+      list.append(domainRecommendation(item, report, tasks, digest, check, keep, review));
     }
     selectionChanged();
     list.append(bar);
@@ -5214,6 +5346,18 @@ async function domainsView() {
     return parts;
   }
 
+  function changeDomain(domain, tab, start) {
+    domainChangeDialog({ digest, domain, catalog, recent, tasks, start, onSaved: async message => {
+      if (start) {
+        report.suggestions = report.suggestions.filter(item => item.id !== domain.id);
+        rememberDomainReport(digest, report);
+      }
+      if (!isCurrent()) { return; }
+      choosePageTab("aliases", domainViews, digest, tab, entry);
+      await render(tab === "Recommendations" ? "#domain-analyze" : "#new-domain");
+      if (isCurrent()) { say(message); }
+    } });
+  }
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async created => {
     if (!isCurrent()) { return; }
     choosePageTab("aliases", domainViews, digest, "All domains", entry);
@@ -5229,7 +5373,8 @@ async function domainsView() {
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
     ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest)],
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
-    ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain))]],
+    ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain),
+      domain => changeDomain(domain, "All domains"))]],
     ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
   ];
   let shown;

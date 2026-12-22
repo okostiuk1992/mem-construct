@@ -277,6 +277,11 @@ def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
     }
 
 
+def used_domains(sample: CatalogSample) -> set[str]:
+    """Return the domains of the memories that are active or wait for the user."""
+    return {key for _, scopes in sample["stored"] for key in scopes}
+
+
 def catalog_scope_problems(
     store: Store, recent: int = RECENT_TASKS
 ) -> CatalogScopeProblems:

@@ -45,6 +45,7 @@ STORE_MODULES = {
         "store_tasks",
         "store_source_lines",
         "store_records",
+        "store_domains",
         "store_approvals",
         "store_sharing",
         "store_reports",

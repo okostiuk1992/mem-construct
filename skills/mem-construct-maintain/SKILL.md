@@ -89,6 +89,9 @@ Evaluate each suggestion against the evidence. Distinguish your local assessment
   Report `overlap_confidence.level` and its reason. A null level means insufficient evidence. Confidence concerns fewer overlaps, not recall quality.
 - **Foreground** can restore a distinct feature that other matches hide. Check `hidden` and inspect the affected tasks.
 - **Aliases** can narrow an ambiguous term. Give an example of a narrower phrase.
+- **Merge** suits two domains that cover the same work. `merge_into` names the domain that stays.
+- **Remove** suits a domain that no memory, lookup, match or source file uses.
+  The user applies alias changes, merges and removals in the UI, under **Domains** > **All domains** > **Edit**. Do not edit the catalog by hand for a merge, because the memories must move too.
 - **Split** can separate distinct responsibilities. Identify specific boundaries. Size alone is insufficient.
 - **Keep** the current configuration when the evidence is weak or frequent matches reflect useful work.
 

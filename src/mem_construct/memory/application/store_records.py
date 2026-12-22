@@ -955,12 +955,12 @@ class RecordStore(SourceLineStore):
         record["record_version"] = _record_version(record)
         return record
 
-    def _stamp_record_scopes(self, memory: int) -> None:
+    def _stamp_record_scopes(self, memory: int, version: str | None = None) -> None:
         """Note the catalog version of new record scopes. Run it in the write transaction."""
         self.db.execute(
             """INSERT OR REPLACE INTO record_scope_catalogs(memory,catalog_version)
             VALUES(?,?)""",
-            (memory, self.current_catalog_version()),
+            (memory, version or self.current_catalog_version()),
         )
 
     def check_catalog_change(self, judge: bool) -> CatalogCheck:

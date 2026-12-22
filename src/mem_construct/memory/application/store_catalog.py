@@ -3,10 +3,12 @@
 import json
 import time
 from pathlib import Path
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
+    ALIAS_MAX_CHARS,
+    ALIAS_MAX_WORDS,
     checked_catalog,
     catalog_words,
     label_words,
@@ -60,8 +62,7 @@ def maintenance_count(gaps: dict[str, list[Any]]) -> int:
     return sum(map(len, gaps.values()))
 
 
-# An alias is a short phrase that a task uses for a domain.
-ALIAS_MAX_WORDS, ALIAS_MAX_CHARS, ALIASES_PER_PROPOSAL = 3, 40, 3
+ALIASES_PER_PROPOSAL = 3
 
 
 class TaskLookup(TypedDict):
@@ -286,8 +287,12 @@ class CatalogStore(StoreConnection):
         data: dict[str, Any],
         data_version: int | None = None,
         target: Path | None = None,
+        move_data: Callable[[], None] | None = None,
     ) -> bool:
-        """Format outside the lock. Save only if the file still matches the input."""
+        """Format outside the lock. Save only if the file still matches the input.
+
+        move_data changes the stored data that names the domains, in the same transaction.
+        """
         target = target or path.resolve()
         nodes = checked_catalog(data)
         text = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
@@ -301,6 +306,9 @@ class CatalogStore(StoreConnection):
                     raise ValueError(
                         "The store changed during the save. Preview the changes again."
                     )
+            if move_data is not None:
+                self.db.execute("BEGIN IMMEDIATE")
+                move_data()
             atomic(target, text)
             self._file_catalog_version = catalog_version(nodes)
             self.nodes = self._merge_local_aliases(nodes)

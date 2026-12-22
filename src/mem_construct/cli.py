@@ -89,6 +89,7 @@ from mem_construct.memory.interface.review import (
     RECENT_TASKS,
     catalog_labels,
     catalog_sample,
+    used_domains,
     catalog_scope_problems,
     reminder,
     review,
@@ -1278,7 +1279,13 @@ def domain_health_result(
     }
     if a.analyze and judge:
         report = analyze_domain_skew(
-            judge, store.nodes, sample["labels"], lookups, sample["active"]
+            judge,
+            store.nodes,
+            sample["labels"],
+            lookups,
+            sample["active"],
+            files=store.domain_files(),
+            used=used_domains(sample),
         )
         return {**context, "domains": domains, **report}
     usage = domain_usage(

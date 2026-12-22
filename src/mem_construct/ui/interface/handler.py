@@ -26,6 +26,7 @@ from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
+    used_domains,
     sample_fingerprint,
 )
 from mem_construct.memory.application.store_catalog import (
@@ -62,6 +63,7 @@ from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
     analyze_domain_skew,
     domain_usage,
+    preview_domain_change,
     replay_tasks,
     preview_priorities,
     propose_new_domain,
@@ -114,6 +116,7 @@ from mem_construct.ui.infrastructure.projects import (
 from mem_construct.ui.interface.requests import (
     HTTPProblem,
     choice_value,
+    domain_change_value,
     find_record,
     int_value,
     matches,
@@ -447,6 +450,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.domain_priorities(digest, self.body())
             )
+        if parts == ["catalog", "domains", "change"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.change_domain(digest, self.body())
+            )
         if parts == ["catalog", "domains", "background"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.mark_domain_background(digest, self.body())
@@ -737,6 +744,8 @@ class Handler(BaseHTTPRequestHandler):
                     "name": node.get("name") or key,
                     "parent": node.get("parent"),
                     "background": node.get("background", False),
+                    "description": node.get("description", ""),
+                    "aliases": node.get("aliases", []),
                 }
                 for key, node in sorted(store.nodes.items())
             ]
@@ -861,6 +870,7 @@ class Handler(BaseHTTPRequestHandler):
             sample = catalog_sample(store, recent)
             nodes = store.nodes
             version = store.current_catalog_version()
+            files = store.domain_files() if "recent" in body else None
             judge = self.domain_judge(body)
         return {
             "agent": judge.name,
@@ -872,6 +882,8 @@ class Handler(BaseHTTPRequestHandler):
                 sample["labels"],
                 sample["lookups"],
                 sample["active"] if "recent" in body else None,
+                files=files,
+                used=used_domains(sample),
             ),
         }
 
@@ -907,6 +919,27 @@ class Handler(BaseHTTPRequestHandler):
             nodes = store.nodes
             lookups = sample["lookups"] if sample else store.recent_task_lookups(recent)
         return {"impact": preview_priorities(nodes, changes, lookups)}
+
+    def change_domain(self, digest: str, body: dict) -> dict[str, object]:
+        """Preview or save an edit, a merge or a removal of one domain."""
+        change = domain_change_value(body)
+        recent = self.analysis_window(body)
+        version = text_value(body, "version", 128)
+        operation = choice_value(body, "operation", ("preview", "apply"))
+        if not version or not operation:
+            raise ValueError("Supply the operation and the catalog version.")
+        with self.server.open_store(digest, vectors=False) as store:
+            if operation == "apply":
+                store.change_domain(change, version)
+                self.server.project_work_counts.pop(digest, None)
+                return {"version": store.current_catalog_version()}
+            plan = store.plan_domain_change(change, version)
+            nodes, lookups = store.nodes, store.recent_task_lookups(recent)
+        return {
+            "memories": plan["memories"],
+            "uncovered_modules": plan["uncovered_modules"],
+            "impact": preview_domain_change(nodes, plan["nodes"], change, lookups),
+        }
 
     def mark_domain_background(self, digest: str, body: dict) -> dict[str, str]:
         # Existing catalog IDs can exceed the limit for new domains.

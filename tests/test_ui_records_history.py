@@ -1154,6 +1154,47 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.writes[1])),
 assert.match(text(context.page),/Audit/);
 """)
 
+    def test_a_domain_change_needs_a_new_preview_after_each_edit(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+const element=h;
+h=(tag,...rest)=>Object.assign(element(tag,...rest),tag==="select"?{selectedOptions:[]}:{});
+textField=(label,value)=>{const input=h("input",{value});return {input,label:h("label",{},label,input)};};
+globalThis.sent=[];
+projectApi=async(path,options,digest)=>{
+  sent.push([path,options.body,digest]);
+  if(sent.length===1){throw new Error("Remove the alias refund: it overlaps domain billing.");}
+  return options.body.operation==="apply"?{version:"2"}:{memories:{active:0,waiting:0,shared:0},uncovered_modules:["csv_writer.py"],impact:{tasks:0,skipped:0,examples:[]}};
+};
+`,context);
+const domain={id:"x",name:"Exports",description:"",aliases:["csv","old name"]};
+const saved=[];
+context.domainChangeDialog({digest:"project",domain,catalog:{version:"1",domains:[domain,{id:"r",name:"Returns",aliases:[]}]},
+  recent:50,tasks:new Map(),onSaved:message=>{saved.push(message);},start:{mode:"edit",add_aliases:["report file"],drop_aliases:["old name"]}});
+const dialog=context.dialog;
+dialog.querySelector=()=>nodes(dialog).find(n=>n.attrs?.class==="dialog-body");
+const button=label=>nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()===label);
+const aliases=nodes(dialog).filter(n=>n.tag==="textarea"||n.tag==="input").at(-1);
+assert.equal(aliases.value,"csv\nreport file");
+assert.ok(button("Save changes").disabled);
+await button("Preview").onclick();
+assert.match(text(dialog),/it overlaps domain billing/);
+assert.ok(button("Save changes").disabled&&!button("Preview").disabled);
+await button("Preview").onclick();
+assert.match(text(dialog),/1 file without a domain:.*csv_writer\.py/);
+assert.ok(!button("Save changes").disabled);
+aliases.value="csv";
+aliases.oninput();
+assert.ok(button("Save changes").disabled);
+assert.doesNotMatch(text(dialog),/csv_writer/);
+await button("Preview").onclick();
+await button("Save changes").onclick();
+assert.deepEqual(saved,["Saved Exports."]);
+assert.ok(dialog.closed);
+assert.deepEqual(JSON.parse(JSON.stringify(context.sent.at(-1))),["catalog/domains/change",
+  {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",aliases:["csv"]},"project"]);
+""")
+
     def test_a_check_review_reaches_needs_attention_and_the_overview(self) -> None:
         self.run_frontend(r"""
 const record={id:3,kind:"rule",scopes:"[]",status:"active",deliveries:0,text:"Ship in one box.",check_failed:true,check_review_open:true};

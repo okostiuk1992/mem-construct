@@ -516,6 +516,18 @@ To add a domain, select **+ New domain** under **All domains**.
 Enter the domain ID, name, and optional description.
 Select **Create domain** to add the domain to the project catalog immediately.
 
+To change a domain, select **Edit** beside its name. Then select **Preview** to see the effect before you save.
+
+- **Edit** changes the name, the description and the aliases. The domain ID stays the same, because memories use it.
+  An added alias must not match other domains. A dropped alias also leaves the local aliases, and agents cannot propose it again.
+- **Merge** moves the memories, the tasks and the open alias proposals to another domain.
+  That domain takes the name and the aliases of the merged domain as its aliases. Drafts that replace or revise these memories stay valid.
+- **Remove** deletes a domain that no active or waiting memory uses.
+
+The preview shows the moved memories, the affected tasks, and the source files that lose their domain.
+All worktrees share the memories, but each branch has its own catalog file. Commit the catalog soon after a merge.
+If the team file holds moved memories, export them again.
+
 In **Edit memory**, select **+ New domain** beside **Domains** to open the same dialog.
 Here, **Propose new domain** asks the judge to draft an entry from the saved evidence for this memory.
 You can edit the draft before you create the domain.
@@ -537,7 +549,10 @@ These counts cannot show which domain caused the delivery or whether the memory 
 The review also checks automatic matches on first prompts and active and candidate memory claims.
 A background recommendation requires at least five matching texts and two matches alongside other domains.
 The judge can also recommend restoring a foreground priority, refining aliases, splitting a domain, or keeping the current settings.
-Alias changes and domain splits require manual catalog edits.
+It can also recommend that you merge a domain into another domain, or remove a domain.
+MemConstruct shows a removal only with at least 50 recent tasks, and only when no memory, lookup, match or source file uses the domain.
+Select **Review change** to open the edit dialog with the suggested aliases or the suggested domain.
+A domain split stays advice. Create each new domain, then change the domains of the memories.
 
 The preview compares current and proposed matches for recent task prompts. The average includes tasks with no matching domain.
 Expand **Affected tasks** to compare the replay with the domains and memories from the original lookup.

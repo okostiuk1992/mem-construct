@@ -4,6 +4,12 @@ import json
 import shlex
 from http import HTTPStatus
 
+from mem_construct.classification.domain.changes import (
+    DomainChange,
+    DomainEdit,
+    DomainMerge,
+    DomainRemoval,
+)
 from mem_construct.memory.application.store import (
     Store,
 )
@@ -101,6 +107,33 @@ def approval_commands_value(body: dict) -> list[list[str]]:
         raise HTTPProblem(
             HTTPStatus.BAD_REQUEST, "Close each quotation mark in the commands."
         ) from exc
+
+
+def domain_change_value(body: dict) -> DomainChange:
+    """Parse the change of one domain. The store validates it against the catalog."""
+
+    def text(key: str) -> str:
+        value = body.get(key)
+        if not isinstance(value, str):
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, f"{key} must be text.")
+        return value.strip()
+
+    domain, action = text("id"), body.get("action")
+    if action == "merge":
+        return DomainMerge(domain, text("into"))
+    if action == "remove":
+        return DomainRemoval(domain)
+    if action != "edit":
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST, "action must be one of edit, merge, remove."
+        )
+    aliases = body.get("aliases")
+    if not isinstance(aliases, list) or not all(
+        isinstance(alias, str) and alias.strip() for alias in aliases
+    ):
+        raise HTTPProblem(HTTPStatus.BAD_REQUEST, "aliases must be a list of text.")
+    names = dict.fromkeys(alias.strip() for alias in aliases)
+    return DomainEdit(domain, text("name"), text("description"), tuple(names))
 
 
 def scopes_value(body: dict) -> list[str]:

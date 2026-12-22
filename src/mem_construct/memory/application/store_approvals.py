@@ -9,7 +9,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     worktree_code_files,
 )
 from mem_construct.embedding.infrastructure.embedder import embed
-from mem_construct.memory.application.store_records import RecordStore
+from mem_construct.memory.application.store_domains import DomainStore
 from mem_construct.memory.domain.records import (
     AUTOMATIC_KINDS,
     RecordChangedError,
@@ -38,7 +38,7 @@ ROUTINE_DRAFTS = f"""SELECT id FROM memories m WHERE task=? AND status='candidat
  AND NOT EXISTS(SELECT 1 FROM team_events t WHERE t.memory=m.id)"""
 
 
-class ApprovalStore(RecordStore):
+class ApprovalStore(DomainStore):
     def approval_commands(self) -> list[list[str]]:
         """Return the commands that the user allowed. Without one, automatic approval is off."""
         return [

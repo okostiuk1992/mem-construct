@@ -470,6 +470,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   padding: 1px 5px; font-size: .78rem; font-weight: 600; border-radius: 4px; white-space: nowrap;
 }
 .domain-dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+.domain-edit { border: 0; background: transparent; padding: 2px 6px; color: var(--ours); font-size: .82rem; }
+.domain-form { display: grid; gap: 10px; margin: 12px 0; }
 .domain-dialog .dialog-body { overflow: auto; overscroll-behavior: contain; }
 .domain-changes { list-style: none; margin: 0; padding: 0; }
 .domain-changes li { display: grid; grid-template-columns: 4.5rem 1fr; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--rule); }

@@ -3,12 +3,15 @@
 import json
 from collections.abc import Iterable
 from copy import deepcopy
-from typing import Any
+from typing import Any, NotRequired
 
 from mem_construct.agents.infrastructure.judge import run_agent
 from mem_construct.classification.domain.catalog import (
+    ALIAS_MAX_CHARS,
+    ALIAS_MAX_WORDS,
     DOMAIN_FIELD_LIMITS,
     foreground,
+    terms,
 )
 from mem_construct.classification.domain.modules import (
     REASON_MAX_CHARS,
@@ -78,15 +81,50 @@ SCHEMA: dict[str, Any] = {
 }
 
 
-HEALTH_ACTIONS = ("background", "foreground", "aliases", "split", "keep")
+HEALTH_ACTIONS = (
+    "background",
+    "foreground",
+    "aliases",
+    "merge",
+    "remove",
+    "split",
+    "keep",
+)
 HEALTH_SCHEMA = deepcopy(SCHEMA)
 health_item = HEALTH_SCHEMA["properties"]["suggestions"]["items"]
 health_item["properties"]["action"] = {"type": "string", "enum": list(HEALTH_ACTIONS)}
-health_item["required"].append("action")
+for field in ("add_aliases", "drop_aliases"):
+    health_item["properties"][field] = {"type": "array", "items": {"type": "string"}}
+health_item["properties"]["merge_into"] = {"type": ["string", "null"]}
+health_item["required"] = list(health_item["properties"])
 
 
 class HealthSuggestion(DomainSuggestion):
     action: str
+    add_aliases: NotRequired[list[str]]
+    drop_aliases: NotRequired[list[str]]
+    merge_into: NotRequired[str]
+
+
+def alias_changes(
+    item: dict[str, Any], node: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """Return the usable new aliases and the current aliases that the judge drops."""
+
+    def texts(field: str) -> list[str]:
+        value = item.get(field)
+        values = value if isinstance(value, list) else []
+        return list(dict.fromkeys(v.strip() for v in values if isinstance(v, str)))
+
+    current = node.get("aliases", [])
+    added = [
+        alias
+        for alias in texts("add_aliases")
+        if alias not in current
+        and len(alias) <= ALIAS_MAX_CHARS
+        and 1 <= len(terms(alias)) <= ALIAS_MAX_WORDS
+    ]
+    return added, [alias for alias in texts("drop_aliases") if alias in current]
 
 
 def suggest_domain_health(
@@ -115,7 +153,20 @@ def suggest_domain_health(
             nodes[key].get("background")
         ):
             continue
-        valid[key] = HealthSuggestion(id=key, action=action, reason=reason.strip())
+        suggestion = HealthSuggestion(id=key, action=action, reason=reason.strip())
+        if action == "aliases":
+            added, dropped = alias_changes(item, nodes[key])
+            suggestion["add_aliases"], suggestion["drop_aliases"] = added, dropped
+        if action == "merge":
+            into = item.get("merge_into")
+            if not isinstance(into, str) or into == key or into not in nodes:
+                continue
+            other = valid.get(into)
+            # The other domain already goes away, so nothing can join it.
+            if other and other["action"] in ("merge", "remove"):
+                continue
+            suggestion["merge_into"] = into
+        valid[key] = suggestion
     if reply["suggestions"] and not valid:
         raise RuntimeError("The judge returned no valid domain recommendations.")
     return list(valid.values())

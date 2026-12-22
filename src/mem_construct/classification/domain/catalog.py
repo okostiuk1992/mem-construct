@@ -122,11 +122,22 @@ def label_words(node: dict[str, Any]) -> list[frozenset[str]]:
     return [frozenset(terms(node["id"])), *rule_words(node)]
 
 
+# Words that occur in tasks of every domain. An alias of only these words labels any task.
+GENERIC_ALIAS_WORDS = frozenset(
+    terms(" ".join(KINDS.values()))
+    + """a an and or the for to of in on at by with from into is are be this that it
+    code bug error issue task change update test tests file files function class module
+    project service data value values new old""".split()
+)
+
+
 def overlapping_domain(
     nodes: dict[str, dict[str, Any]],
     labels: Mapping[str, list[frozenset[str]]],
     domain: str,
     words: frozenset[str],
+    *,
+    module: bool = False,
 ) -> str | None:
     """Return another domain that a prompt with these words would also label.
 
@@ -138,6 +149,10 @@ def overlapping_domain(
 
     An ID clashes only when it has the same words. The keyword rules do not read IDs,
     and the module classifier matches a whole ID.
+
+    With module, the words are the name of a file. The name can hold a shorter label of
+    another domain and a distinctive word, because a prompt without all these words keeps
+    its domains. A generic word is not enough: it occurs in most prompts with the label.
     """
     for key, node in nodes.items():
         if key == domain:
@@ -148,6 +163,8 @@ def overlapping_domain(
         child_of_words = node.get("parent") == domain
 
         for other in labels[key]:
+            if module and other < words and not words - other <= GENERIC_ALIAS_WORDS:
+                continue
             if parent_of_words:
                 clash = words <= other
             elif child_of_words:

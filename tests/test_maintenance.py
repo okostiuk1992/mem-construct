@@ -10,6 +10,7 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_ui import ServerFixture
 
+from mem_construct.classification.domain.catalog import classify
 from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
 from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
 from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
@@ -198,7 +199,9 @@ class MaintenanceTests(ServerFixture):
 
     def test_a_name_that_no_new_domain_can_take_gets_no_draft(self) -> None:
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
-        catalog["domains"].append({"id": "books", "name": "Books"})
+        catalog["domains"].append(
+            {"id": "books", "name": "Books", "aliases": ["store books"]}
+        )
         (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
         for name in ("service.py", "store_books.py"):
             (self.root / name).write_text("")
@@ -215,6 +218,75 @@ class MaintenanceTests(ServerFixture):
                 self.assertEqual(reply.status, 400)
                 self.assertIn(reason, reply.json()["error"])
                 self.assertIn(reason, judge.call_args.args[1])
+
+    def test_a_module_name_can_hold_a_shorter_alias_of_another_domain(self) -> None:
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        catalog["domains"].append(
+            {"id": "calls", "name": "Calls", "aliases": ["nextiva", "caller scan"]}
+        )
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        for name in ("sync_nextiva.py", "caller.py", "nextiva_service.py"):
+            (self.root / name).write_text("")
+        git(self.root, "add", ".")
+        path = "catalog/modules/assign"
+        body = {"module": "sync_nextiva.py", "domain": "r"}
+        self.assertEqual(self.api("POST", path, body).status, 200)
+        nodes = json.loads((self.root / ".memory/domains.json").read_text())["domains"]
+        nodes = {node["id"]: node for node in nodes}
+        for prompt, domains in (
+            ("The sync nextiva job fails", ["r", "calls"]),
+            ("The nextiva popup is empty", ["calls"]),
+        ):
+            self.assertEqual(classify(prompt, nodes)["scopes"], domains)
+        # This store read the catalog before the test changed it.
+        self.s.nodes = nodes
+        # Prompts about the other alias would hold each word of these names.
+        for name in ("caller.py", "nextiva_service.py"):
+            refused = self.api("POST", path, {"module": name, "domain": "r"})
+            self.assertEqual(refused.status, 400)
+            self.assertIn("overlaps domain calls", refused.json()["error"])
+            self.assertIn("overlaps", self.s.new_domain_problem(name) or "")
+        self.assertIsNone(self.s.new_domain_problem("import_nextiva_books.py"))
+
+    def test_a_local_alias_is_promoted_before_a_module_name_that_holds_it(self) -> None:
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        # The promotion accepts a local alias of a background domain or of the parent.
+        catalog["domains"] += [
+            {"id": "calls", "name": "Calls"},
+            {"id": "api", "name": "Api", "background": True},
+            {"id": "desk", "name": "Desk"},
+            {"id": "phones", "name": "Phones", "parent": "desk"},
+        ]
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        for name in ("sync_nextiva.py", "sync_gateway.py", "sync_counter.py"):
+            (self.root / name).write_text("")
+        git(self.root, "add", ".")
+        for local_domain, alias, domain in (
+            ("api", "gateway", "r"),
+            ("desk", "counter", "phones"),
+        ):
+            with self.subTest(domain=local_domain):
+                with self.s.db:
+                    row = self.s.db.execute(
+                        "INSERT INTO alias_proposals(task,domain,alias,status) "
+                        "VALUES('old',?,?,'accepted')",
+                        (local_domain, alias),
+                    ).lastrowid
+                body = {"module": f"sync_{alias}.py", "domain": domain}
+                saved = self.api("POST", "catalog/modules/assign", body)
+                self.assertEqual(saved.status, 200, saved.json())
+                self.s.promote_aliases([row])
+        with self.s.db:
+            local = self.s.db.execute(
+                "INSERT INTO alias_proposals(task,domain,alias,status) "
+                "VALUES('old','calls','nextiva','accepted')"
+            ).lastrowid
+        path = "catalog/modules/assign"
+        body = {"module": "sync_nextiva.py", "domain": "r"}
+        refused = self.api("POST", path, body)
+        self.assertIn("Promote that alias first", refused.json()["error"])
+        self.s.promote_aliases([local])
+        self.assertEqual(self.api("POST", path, body).status, 200)
 
     def test_an_agent_suggestion_waits_until_the_catalog_can_take_it(self) -> None:
         self.s.db.execute(

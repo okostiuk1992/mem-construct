@@ -540,6 +540,10 @@ flowchart LR
    Edit the draft and select **Create domain**. The row then selects the new domain, and **Save** places the file.
    A domain with the same ID or name as the file places it at once.
    A generic file name, such as `service.py`, cannot name a new domain. Mark that file as shared.
+   A file name can hold a shorter alias of another domain. For example, `sync_nextiva.py` can join a domain when another domain has the alias `nextiva`.
+   A prompt with all words of the name, such as “the sync nextiva job”, can then get both domains. **Alias overlaps** lists both aliases, and you can keep them.
+   The name needs a distinctive word of its own, so `nextiva_service.py` is refused. A name inside a longer alias of another domain is also refused.
+   If the shorter alias is only local, promote it first.
    With `MEMORY_DOMAIN_PROPOSALS=on`, the stop hook asks an agent once about each module without a domain that its task added.
    Files from other people, such as those of a `git pull`, and new files from before the task do not count.
    One request names at most 10 modules. The agent calls the MCP tool `suggest_module_domain`.

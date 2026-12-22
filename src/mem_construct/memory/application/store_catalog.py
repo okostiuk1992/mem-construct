@@ -8,9 +8,9 @@ from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
     checked_catalog,
-    KINDS as KIND_WORDS,
     catalog_words,
     label_words,
+    GENERIC_ALIAS_WORDS,
     overlapping_domain,
     terms,
 )
@@ -62,15 +62,6 @@ def maintenance_count(gaps: dict[str, list[Any]]) -> int:
 
 # An alias is a short phrase that a task uses for a domain.
 ALIAS_MAX_WORDS, ALIAS_MAX_CHARS, ALIASES_PER_PROPOSAL = 3, 40, 3
-
-
-# Words that occur in tasks of every domain. An alias of only these words labels any task.
-GENERIC_ALIAS_WORDS = frozenset(
-    terms(" ".join(KIND_WORDS.values()))
-    + """a an and or the for to of in on at by with from into is are be this that it
-    code bug error issue task change update test tests file files function class module
-    project service data value values new old""".split()
-)
 
 
 class TaskLookup(TypedDict):
@@ -171,8 +162,19 @@ class CatalogStore(StoreConnection):
         # The coverage compares the exact module name. An alias with the same words is not enough.
         if words in label_words(nodes[domain]):
             return None
-        reason = self.alias_conflict(nodes, domain, words)
-        return f"{module} cannot name {domain}: {reason}." if reason else None
+        reason = self.alias_conflict(nodes, domain, words, module=True)
+        if reason:
+            return f"{module} cannot name {domain}: {reason}."
+        for local in self.local_aliases():
+            other, alias = local["domain"], frozenset(local["alias"].split())
+            # A promotion uses the strict rule. This name must not make it refuse the alias.
+            pair = {domain: nodes[domain], other: nodes[other]}
+            if overlapping_domain(pair, {domain: [words]}, other, alias):
+                return (
+                    f"{module} holds the local alias {local['alias']} of domain "
+                    f"{local['domain']}. Promote that alias first."
+                )
+        return None
 
     def new_domain_problem(self, path_of_module: str) -> str | None:
         """Return why the name of a module cannot be an alias of a new domain, or None."""
@@ -180,7 +182,7 @@ class CatalogStore(StoreConnection):
         # An empty domain stands for the new one, so only the other domains can conflict.
         new = {"id": "", "name": ""}
         reason = self.alias_conflict(
-            {**self.nodes, "": new}, "", frozenset(terms(module))
+            {**self.nodes, "": new}, "", frozenset(terms(module)), module=True
         )
         if reason is None:
             return None
@@ -451,14 +453,20 @@ class CatalogStore(StoreConnection):
 
     @staticmethod
     def alias_conflict(
-        nodes: dict[str, dict[str, Any]], domain: str, words: frozenset[str]
+        nodes: dict[str, dict[str, Any]],
+        domain: str,
+        words: frozenset[str],
+        *,
+        module: bool = False,
     ) -> str | None:
-        """Return why an alias cannot name the domain, or None."""
+        """Return why an alias, or the name of a module, cannot name the domain, or None."""
         if words <= GENERIC_ALIAS_WORDS:
             return "it holds only generic words"
         if words in label_words(nodes[domain]):
             return "the domain already has it"
-        other = overlapping_domain(nodes, catalog_words(nodes), domain, words)
+        other = overlapping_domain(
+            nodes, catalog_words(nodes), domain, words, module=module
+        )
         return f"it overlaps domain {other}" if other else None
 
     def recent_prompts(self, limit: int) -> list[str]:

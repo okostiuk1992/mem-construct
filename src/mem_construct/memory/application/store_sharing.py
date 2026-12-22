@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterator
 from typing import Any, TypedDict
 
-from mem_construct.memory.application.store_records import RecordStore
+from mem_construct.memory.application.store_approvals import ApprovalStore
 from mem_construct.memory.domain.records import (
     SharedRecord,
     record_digest,
@@ -82,7 +82,7 @@ def content(row: dict[str, Any]) -> SharedRecord:
     )
 
 
-class SharingStore(RecordStore):
+class SharingStore(ApprovalStore):
     def team_activity(self) -> list[dict[str, Any]]:
         return [
             dict(row)

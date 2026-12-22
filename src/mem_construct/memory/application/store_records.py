@@ -5,7 +5,7 @@ import json
 import shlex
 import time
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -43,6 +43,7 @@ from mem_construct.memory.domain.records import (
     approval_needs_proof,
     checked_replacements,
     compose_claim,
+    is_automatic_approval,
     possible_relation,
     RecordImprovement,
     SourceDecision,
@@ -304,6 +305,13 @@ class ProposedReplacement(TypedDict):
     changed: bool
 
 
+class AutomaticCheck(TypedDict):
+    """The run that tried to approve a candidate. A stopped run has no result."""
+
+    exit_code: int | None
+    output: str | None
+
+
 class NewerClaim(TypedDict):
     id: int
     text: str
@@ -315,6 +323,11 @@ def record_list(ids: list[int]) -> str:
     if len(names) == 1:
         return f"record {names[0]}"
     return f"records {', '.join(names[:-1])} and {names[-1]}"
+
+
+def replaced_draft_proof(memory: int) -> str:
+    """The review history entry of a draft that the approval of a newer draft retired."""
+    return f"Memory #{memory} replaces this draft."
 
 
 def record_preview(text: str) -> str:
@@ -1291,6 +1304,9 @@ class RecordStore(SourceLineStore):
                 self.nodes, json.loads(record["scopes"])
             )
             record["record_version"] = _record_version(record)
+            record["auto_approved"] = is_automatic_approval(
+                record["status"], record["proof"]
+            )
             _with_source_lines(record, source_lines.get(record["id"], []))
             # A later proof finishes the review of a failed check. Agents still receive the warning.
             last_check = record.pop("last_check")
@@ -1407,6 +1423,7 @@ class RecordStore(SourceLineStore):
             "newer_claim": self.read_newer_claim(memory),
             "replaces": self.read_replacements(memory),
             "held_by": self.held_drafts().get(memory),
+            "automatic_check": self.read_automatic_check(memory),
             "task_title": self.task_title(record["task"]) if record["task"] else None,
             "chat": self.task_chat(record["task"]) if record["task"] else None,
         }
@@ -1439,6 +1456,15 @@ class RecordStore(SourceLineStore):
                 )
             )
         return replacements
+
+    def read_automatic_check(self, memory: int) -> AutomaticCheck | None:
+        """Return the automatic run of the proposed check, or None before the run."""
+        row = self.db.execute(
+            "SELECT exit_code,output FROM automatic_checks WHERE memory=?", (memory,)
+        ).fetchone()
+        if row is None:
+            return None
+        return AutomaticCheck(exit_code=row["exit_code"], output=row["output"])
 
     def held_drafts(self) -> dict[int, int]:
         """Return each candidate that waits behind a newer draft, and that draft."""
@@ -1795,12 +1821,12 @@ class RecordStore(SourceLineStore):
         source_lines: list[dict[str, str]] | None = None,
         replaces: list[dict[str, int | str]] | None = None,
     ) -> dict[str, Any]:
-        """Record a candidate. A proposed check is stored, and only the user runs it.
+        """Record a candidate. A proposed check is stored, and this method never runs it.
 
         The source lines are the lines of the project that the claim depends on. When a
         commit removes one, the review shows it.
 
-        The memories in replaces stay unchanged until the user approves the candidate.
+        The memories in replaces stay unchanged until the approval of the candidate.
 
         A record with a source is one part of a longer document, for example a past
         conversation. A lookup that delivers one part then delivers the other parts too.
@@ -2192,11 +2218,13 @@ class RecordStore(SourceLineStore):
         *,
         review_revision_sources: bool = False,
         retire: Mapping[int, str] | None = None,
+        guard: Callable[[int], None] | None = None,
     ) -> dict[str, Any]:
         """Change a record. With expect, refuse when another process changed its status.
 
         With verify, retire holds the proposed replacements that the user confirmed, and
-        the version of each one that the user saw.
+        the version of each one that the user saw. guard can refuse the change with an
+        exception, inside the write transaction.
         """
         if retire and operation != "verify":
             raise ValueError("Only a verification can retire replaced memories.")
@@ -2241,6 +2269,8 @@ class RecordStore(SourceLineStore):
                 self._begin_at_head(reviewed_head)
             if lines is not None and lines != self._saved_lines(memory):
                 raise RecordChangedError(LINES_CHANGED)
+            if guard is not None:
+                guard(memory)
             result = self._edit_record(
                 memory,
                 operation,
@@ -2338,6 +2368,10 @@ class RecordStore(SourceLineStore):
             )
         elif operation == "forget" and row["status"] in VERIFIABLE_STATUSES:
             self._retire_record(memory, False)
+        elif operation == "reopen" and is_automatic_approval(
+            row["status"], row["proof"]
+        ):
+            self._reopen_automatic_approval(memory)
         elif operation == "restore" and row["status"] in (
             "forgotten",
             "superseded",
@@ -2391,10 +2425,27 @@ class RecordStore(SourceLineStore):
                 self._supersede(item["id"], memory)
                 superseded.append(item["id"])
             else:
-                self._edit_record(
-                    item["id"], "forget", f"Memory #{memory} replaces this draft."
-                )
+                self._edit_record(item["id"], "forget", replaced_draft_proof(memory))
         return superseded
+
+    def _reopen_automatic_approval(self, memory: int) -> None:
+        """Return a memory to the review queue, with the drafts that its approval retired."""
+        if self.db.execute(
+            "SELECT 1 FROM team_heads WHERE memory=? AND digest IS NOT NULL", (memory,)
+        ).fetchone():
+            raise ValueError("The team file contains this memory. Archive it instead.")
+        self.db.execute(
+            "UPDATE memories SET status='candidate',proof=NULL WHERE id=?", (memory,)
+        )
+        self._drop_vector(memory)
+        self.db.execute(
+            """UPDATE memories SET status='candidate',previous=NULL
+            WHERE status='forgotten' AND previous='candidate' AND id IN
+            (SELECT replaced FROM record_replacements WHERE memory=?)
+            AND ?=(SELECT h.evidence FROM record_review_history h
+            WHERE h.memory=memories.id ORDER BY h.seq DESC LIMIT 1)""",
+            (memory, replaced_draft_proof(memory)),
+        )
 
     def _supersede(self, old: int, memory: int) -> None:
         """Retire an active record in favor of the memory that replaces it."""
@@ -2508,6 +2559,7 @@ class RecordStore(SourceLineStore):
                 "record_source_lines",
                 "record_duplicates",
                 "record_replacements",
+                "automatic_checks",
                 "vector_sources",
             )
         }
@@ -2649,6 +2701,7 @@ class RecordStore(SourceLineStore):
                 "record_source_lines",
                 "record_duplicates",
                 "record_replacements",
+                "automatic_checks",
                 "record_scope_catalogs",
                 "record_domain_reviews",
                 "vectors",

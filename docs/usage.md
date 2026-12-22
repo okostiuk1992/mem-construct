@@ -231,7 +231,7 @@ The revision candidate identifies its source. Acceptance replaces the source onl
 Recommendations show their assessed version. A stale recommendation does not describe the current candidate.
 **Review history** keeps recommendations and acceptance or rejection decisions, including after the record leaves the queue.
 Expand **Assessed content** to see the exact saved fields. Older entries explicitly identify unavailable content.
-Accept the candidate with **Approve**, with a passing check that you run, or with **Accept recommendation**.
+Accept the candidate with **Approve**, with a passing check that you run, or with **Accept recommendation**. [Automatic approval](#automatic-approval) can accept routine candidates.
 **Accept recommendation** appears when the judge recommends acceptance of the current version. Read the evidence before you select it.
 The saved proof starts with "Accepted the judge recommendation" and contains the evidence of the judge.
 
@@ -302,7 +302,7 @@ Select **Show details** to open the memory tabs.
 - **Related** compares similar claims and lists other active memories that share a domain.
 - **History** shows past reviews, domain IDs, the submission revision, and the last recall time.
 
-The UI does not run checks. Your terminal has the tools and the settings that a check needs.
+The UI does not run checks. Your terminal has the tools and the settings that a check needs. Only [automatic approval](#automatic-approval) runs a check without you.
 An active record with a suggested check and no saved check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command. A saved check replaces the suggested check.
 For a candidate, **Check with agent** copies a task that contains the suggested check.
 Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
@@ -311,6 +311,34 @@ When `memc check` passes, a candidate becomes active. An active record keeps its
 After you copy a task from the review card and run its check, select **Reload memory** to see the result. The page does not update by itself while it holds your text.
 
 A store from an earlier version shows its digest in place of the repository name. The next task in that repository, or `memc install`, records the name and the path. The server listens on `127.0.0.1` only. Its address contains a token for the session, so keep the address private. The [README](../README.md#web-ui) gives the details.
+
+### Automatic approval
+
+Automatic approval is off until you allow a test command. It saves you the review of routine facts and pitfalls.
+
+1. Open **Review queue** and expand **Automatic approval**.
+2. Enter the test commands to allow, one on each line. For example, enter `poetry run pytest`.
+3. Select **Save**. To turn automatic approval off, clear the box and select **Save**.
+
+After an agent stops, MemConstruct runs the checks of the new candidates of that task in the background. It approves a candidate when all these conditions apply.
+
+- The candidate is a fact or a pitfall, and it has a domain when the project has a catalog.
+- Its check is an allowed command. After an allowed command that ends with `pytest`, `unittest`, `jest` or `vitest`, more arguments can select tests in the repository. Other options wait for you.
+- The project has no uncommitted code, and the commit stays the same during the check. New data or binary files and changes of the domain catalog do not count.
+- No conflict, possible duplicate, newer claim, or judge objection exists. Other drafts count too.
+- You did not approve or reject the memory before.
+- The candidate replaces no memory, or only fact and pitfall drafts of the same task. The approval retires these drafts.
+
+All other candidates wait for you. MemConstruct runs one check at a time and each check once. It stops a check after 10 minutes. The review card shows why a check did not approve the candidate.
+If uncommitted code or another run is in the way, the next stop of the task tries again.
+Without the embedding worker, MemConstruct can miss a duplicate that uses other words. If the store has vectors and the worker gives no answer, the candidate waits.
+
+An allowed command runs without a question and with your permissions. An agent can change the tests that it runs.
+A passing check proves that the command passed. It does not prove that the claim is true, so allow only test commands.
+
+The list marks these memories as **Auto-approved**. Overview counts them under **Memory health**.
+Open a memory and select **Undo approval** to return it to **To review**. MemConstruct never approves it automatically again.
+If the team file contains the memory, archive it instead.
 
 ## Verify from the command line
 

@@ -41,6 +41,14 @@ RECORD_REPLACEMENTS_SCHEMA = """CREATE TABLE IF NOT EXISTS record_replacements(
 CREATE INDEX IF NOT EXISTS record_replacements_replaced ON record_replacements(replaced);"""
 
 
+# The test commands that can approve a candidate without the user, and the one automatic run
+# of each candidate. A run without a result still runs or was stopped.
+AUTOMATIC_CHECKS_SCHEMA = """CREATE TABLE IF NOT EXISTS approval_commands(command TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS automatic_checks(
+ memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+ started REAL NOT NULL, exit_code INTEGER, output TEXT);"""
+
+
 # Each draft that waits behind a newer draft, and the ID of the newest one. The user decides
 # on the newer draft first. A rejection of the newer draft returns the older one to the queue.
 HELD_DRAFTS = """SELECT r.replaced AS id,max(r.memory) AS held_by FROM record_replacements r
@@ -58,6 +66,7 @@ MEMORY_CHANGED_TRIGGER = """CREATE TRIGGER IF NOT EXISTS memory_changed AFTER UP
  WHEN new.status='superseded' THEN 'superseded'
  WHEN old.status IN ('forgotten','superseded') THEN 'restored'
  WHEN new.status='contradicted' THEN 'contradicted'
+ WHEN new.status='candidate' THEN 'returned to review'
  ELSE 'activated' END);
 END;
 """
@@ -185,6 +194,7 @@ CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
     + RECORD_DUPLICATES_SCHEMA
     + SOURCE_LINES_SCHEMA
     + RECORD_REPLACEMENTS_SCHEMA
+    + AUTOMATIC_CHECKS_SCHEMA
     + """
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
@@ -768,6 +778,6 @@ def migrate_memory_activity(db: sqlite3.Connection) -> None:
         row = db.execute(
             "SELECT sql FROM sqlite_master WHERE type='trigger' AND name='memory_changed'"
         ).fetchone()
-        if row and "'contradicted'" not in row[0]:
+        if row and "'returned to review'" not in row[0]:
             db.execute("DROP TRIGGER memory_changed")
             db.execute(MEMORY_CHANGED_TRIGGER)

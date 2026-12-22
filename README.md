@@ -234,7 +234,7 @@ With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit reusable knowledge or ex
 Codex and Claude Code can request a missing decision after a passing milestone or on a later prompt.
 The [daily workflow](docs/usage.md#daily-work) explains skip reasons and project counts.
 Automatic push drafts can also propose a memory from validation results, change counts, Python declaration names and related claims.
-Each submission remains a candidate until you or a check verifies it.
+Each submission remains a candidate until you or a check verifies it. [Automatic approval](docs/usage.md#automatic-approval) is off until you allow a test command.
 
 ### Task summaries and memory reviews
 

@@ -143,7 +143,8 @@ NOTE_MAX_CHARS = 240
 TEXT_MAX_CHARS = 2000
 EVIDENCE_MAX_CHARS = 4000
 EXAMPLE_MAX_CHARS = 320
-# A proposed check is an argument list. The user reads it before it runs.
+# A proposed check is an argument list. The user reads it before it runs, or allows its
+# command for automatic approval.
 CHECK_MAX_PARTS, CHECK_MAX_CHARS = 32, 2000
 REPLACEMENTS_MAX, REPLACEMENT_REASON_MAX_CHARS = 5, 300
 
@@ -249,6 +250,110 @@ def approval_needs_proof(
         for item in record["related"]
     )
     return disputed or conflict or bool(record.get("source_removed"))
+
+
+# A passing check can approve these kinds without the user. A business rule needs an example
+# that the user accepts.
+AUTOMATIC_KINDS = ("fact", "pitfall")
+# The proof of an automatic approval starts with this text, so the user can find and undo it.
+AUTOMATIC_PROOF = "Automatic check: "
+APPROVAL_COMMANDS_MAX = 20
+# An allowed command that ends with one of these programs can receive arguments that select
+# tests. Any other command must match exactly, because an argument can start another program.
+# The value lists the flags that only select tests or change the output. Any other option waits
+# for the user. Jest and Vitest have none: -v prints the version, and -t can match no test.
+PYTEST_FLAGS = frozenset({"-q", "-v", "-vv", "-x", "-s", "-k", "-m"})
+TEST_RUNNERS = {
+    "pytest": PYTEST_FLAGS,
+    "py.test": PYTEST_FLAGS,
+    "unittest": frozenset({"-q", "-v", "-f", "-b", "-k", "-s", "-p", "-t"}),
+    "jest": frozenset(),
+    "vitest": frozenset(),
+}
+# These launchers give the arguments after the program to the program.
+TEST_LAUNCHERS = frozenset(
+    {
+        ("poetry", "run"),
+        ("uv", "run"),
+        ("pipenv", "run"),
+        ("pdm", "run"),
+        ("pnpm", "exec"),
+        ("npx",),
+    }
+)
+# A test path, a test ID or a name expression inside the repository.
+TEST_SELECTOR = re.compile(r"(?!.*\.\.)\w[\w ./:\[\]-]*")
+
+
+def is_automatic_approval(status: str, proof: str | None) -> bool:
+    return status == "active" and (proof or "").startswith(AUTOMATIC_PROOF)
+
+
+def checked_approval_commands(commands: list[list[str]]) -> list[list[str]]:
+    """Validate the test commands that can run and approve without the user."""
+    if len(commands) > APPROVAL_COMMANDS_MAX:
+        raise ValueError(f"Allow at most {APPROVAL_COMMANDS_MAX} commands.")
+    return [checked_arguments(command) for command in commands]
+
+
+def test_runner_command(command: list[str]) -> list[str] | None:
+    """Return the start of a command through its test runner, or None without one."""
+    for index, part in enumerate(command):
+        before = tuple(command[:index])
+        if before[-1:] == ("-m",) and "python" in "".join(before[-2:-1]):
+            before = before[:-2]
+        names_program = not before or before in TEST_LAUNCHERS
+        if names_program and part.rsplit("/", 1)[-1] in TEST_RUNNERS:
+            return command[: index + 1]
+    return None
+
+
+def allows_command(allowed: list[str], command: list[str]) -> bool:
+    """Whether the command is the allowed command, or selects tests of its test runner."""
+    if command == allowed:
+        return True
+    if test_runner_command(allowed) != allowed or command[: len(allowed)] != allowed:
+        return False
+    flags = TEST_RUNNERS[allowed[-1].rsplit("/", 1)[-1]]
+    return all(
+        part in flags or TEST_SELECTOR.fullmatch(part)
+        for part in command[len(allowed) :]
+    )
+
+
+def can_approve_automatically(
+    record: Mapping[str, Any], commands: list[list[str]]
+) -> bool:
+    """Whether a passing check is enough to approve this candidate without the user."""
+    command = record["proposed_check"]
+    if record["status"] != "candidate" or not command or record.get("manual_check"):
+        return False
+    routine = (
+        record["kind"] in AUTOMATIC_KINDS
+        and record["revision_of"] is None
+        and record["source_freshness"] in ("current", "untracked")
+    )
+    # The user compares memories, so any relation that needs a comparison waits.
+    compared = (
+        approval_needs_proof(record)
+        or record["possible_duplicate"]
+        or record["newer_claim"]
+        or record["held_by"]
+        or any(item["relation"] == "duplicate" for item in record["related"])
+        # The user already decided on this memory once.
+        or any(
+            entry["event"] in ("accepted", "rejected")
+            for entry in record["review_history"]
+        )
+        or any(
+            old["status"] == "active" or old["changed"] for old in record["replaces"]
+        )
+    )
+    return (
+        routine
+        and not compared
+        and any(allows_command(allowed, command) for allowed in commands)
+    )
 
 
 def possible_relation(first: str, second: str) -> str | None:

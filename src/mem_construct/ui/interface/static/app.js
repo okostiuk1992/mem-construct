@@ -1326,6 +1326,7 @@ function reviewSuggested(record) {
 const memoryHealth = [
   ["active", "Verified", record => record.status === "active", "active"],
   ["automated", "Automated check", record => Boolean(record.saved_check), "superseded"],
+  ["automatic", "Auto-approved", record => Boolean(record.auto_approved), ""],
   ["unchecked", "No saved check", record => record.status === "active" && !record.saved_check, ""],
   ["review", "Review suggested", reviewSuggested, "candidate"],
   ["failed", "Check failed", openCheckFailure, "forgotten"],
@@ -1532,10 +1533,50 @@ function reviewProgress(position, total, skipped) {
   ].filter(Boolean);
 }
 
+// The test commands that approve a fact or a pitfall without the user. An empty list turns this off.
+function automaticApproval({ commands, suggestions }) {
+  const digest = state.digest;
+  const title = h("summary", {});
+  const field = textField("Test commands to allow, one on each line", commands.join("\n"), { multiline: true, rows: 3 });
+  const lines = () => field.input.value.split("\n").map(line => line.trim()).filter(Boolean);
+  const paintTitle = count => title.replaceChildren(`Automatic approval: ${count ? `on for ${counted(count, "command", "commands")}` : "off"}`);
+  paintTitle(commands.length);
+  const suggest = command => {
+    const add = h("button", { type: "button", onclick: () => { field.input.value = [...lines(), command].join("\n"); add.remove(); } }, "Add ", h("code", {}, command));
+    return add;
+  };
+  return h("details", { class: "section-disclosure automatic-approval" }, title,
+    h("div", { class: "disclosure-body" },
+      h("p", {}, "After an agent stops, MemConstruct can run the check of a new fact or pitfall and approve it when the check passes. It waits while the project has uncommitted code."),
+      h("p", {}, "You still decide on business rules, conflicts, possible duplicates, and memories that replace an active one."),
+      field.label,
+      suggestions.length ? h("div", { class: "actions" }, suggestions.map(suggest)) : null,
+      h("p", { class: "muted" }, "An allowed command runs without a question, with your permissions. After pytest, unittest, jest or vitest, an agent can add arguments that select tests. Every other command must match exactly. A passing check proves that the command passed, not that the claim is true."),
+      h("div", { class: "actions" },
+        h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
+          const saved = await projectApi("approvals", { body: { commands: lines() } }, digest);
+          field.input.value = saved.commands.join("\n");
+          paintTitle(saved.commands.length);
+          say(saved.commands.length ? "Automatic approval is on." : "Automatic approval is off.");
+        }) }, "Save"),
+        h("a", { href: `#/${digest}/records?health=automatic` }, "View auto-approved memories"))));
+}
+
+// Why the automatic check left this candidate for the user.
+function automaticCheckNotice(check) {
+  if (!check) { return null; }
+  const result = check.exit_code === 0 ? "The automatic check passed, but this memory needs your decision."
+    : check.exit_code === null ? "The automatic check did not finish."
+      : `The automatic check failed with exit code ${check.exit_code}.`;
+  return h("div", { class: "callout" }, h("p", {}, result),
+    check.exit_code !== 0 && check.output ? h("details", {}, h("summary", {}, "End of the output"),
+      h("code", { class: "command check-output" }, check.output)) : null);
+}
+
 async function reviewView(linkedRecord) {
   const linkedHash = location.hash;
   let advancing = false;
-  let [candidates] = await Promise.all([projectApi("candidates"), loadCatalog()]);
+  let [candidates, approvals] = await Promise.all([projectApi("candidates"), projectApi("approvals"), loadCatalog()]);
   // A newer draft replaces these drafts. A direct link still opens one.
   candidates = candidates.filter(record => !record.held_by || record.id === linkedRecord);
   const section = h("section", {});
@@ -1554,7 +1595,7 @@ async function reviewView(linkedRecord) {
   const paintTabs = () => tabs.paint("review", (tab) => tab === "review" ? candidates.length : projectMemoryCount(tab));
   state.repaintMemoryTabs = paintTabs;
   const content = h("div", { class: "review-content" });
-  section.append(memoriesIntro(heading), tabs.node, content);
+  section.append(memoriesIntro(heading), tabs.node, content, automaticApproval(approvals));
 
   function clearLink() {
     if (linkedRecord && location.hash === linkedHash) {
@@ -2531,6 +2572,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       record.held_by ? h("p", { class: "callout" }, h("span", {}, "A newer draft replaces this one. ",
         h("a", { href: `#/${digest}/review?record=${record.held_by}` }, `Review #${record.held_by} first`), ".")) : null,
       replacementsNode(record, () => { if (needsProof()) { checks.open = true; } }),
+      automaticCheckNotice(record.automatic_check),
       comparisons(record, true),
       record.revision_of ? revisionComparison(record) : null,
       example ? h("div", { class: "review-example" }, h("strong", {}, "Example"),
@@ -2899,6 +2941,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       h("td", { "data-label": attention ? "Reason" : "Status" }, h("span", { class: "tags" },
         state.recordTab === "active" || (attention && record.status === "active") ? null : tag(recordStatusLabel(record.status), record.status),
         record.pinned ? tag("Pinned", "pinned") : null,
+        record.auto_approved ? tag("Auto-approved") : null,
         record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
         record.source_removed ? tag("Source changed", "candidate") : null,
         record.investigation_open ? tag("Investigation saved", "candidate") : null,
@@ -3264,6 +3307,14 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
     }));
   }
   if (active || record.status === "contradicted") {
+    if (record.auto_approved) {
+      actions.append(button("Undo approval", "", async () => {
+        await post("reopen");
+        state.skipped.delete(record.id);
+        say(`Memory #${record.id} is back in the review queue. It is not approved automatically again.`);
+        location.hash = `#/${state.digest}/review?record=${record.id}`;
+      }));
+    }
     actions.append(editButton(record, reload), button("Archive", "", async () => {
       await post("forget", { expect: record.status });
       changed(`Memory #${record.id} was archived. Find it in the Archived tab to restore it.`);

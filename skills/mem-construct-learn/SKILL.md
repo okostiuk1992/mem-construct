@@ -25,7 +25,7 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
 - If the claim depends on specific code or configuration, copy up to five whole lines into `source_lines`.
   Choose a line that must change when the claim becomes wrong. Give each `path` from the repository root.
 - If the claim corrects or replaces earlier memories or drafts, list each ID and the reason in `replaces`.
-  Do not write these IDs in the claim. The earlier memories stay unchanged until the user approves the new one.
+  Do not write these IDs in the claim. The earlier memories stay unchanged until the approval of the new one. Only the user retires active memories.
 - If a test proves the claim, propose its exact command. Use individual arguments without shell operators.
   Use repository-relative paths and `PATH` executables instead of absolute, worktree, or version-manager paths such as `.nvm/`.
 

@@ -15,6 +15,7 @@ from typing import TypedDict, TypeGuard
 from mem_construct.classification.domain.catalog import classify, issue_key
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
+from mem_construct.agents.infrastructure.background import start_in_background
 from mem_construct.workspace.infrastructure.project import (
     git,
     git_common_dir,
@@ -581,12 +582,14 @@ def stop_hook(
         task, session, content
     )
     store.record_stop(task, worked)
-    if not worked:
-        return None
-    store.label_from_changes(task)
-    if content is not None:
-        store.claim_change_review(task, session, payload["turn_id"], content)
-    if not can_continue or payload["active"]:
+    if worked:
+        store.label_from_changes(task)
+        if content is not None:
+            store.claim_change_review(task, session, payload["turn_id"], content)
+    if next(store.automatic_candidates(task), None) is not None:
+        # The checks can take minutes, so the agent does not wait for them.
+        start_in_background(project, "auto-approve", task)
+    if not worked or not can_continue or payload["active"]:
         return None
     return "\n".join(claim_stop_requests(store, task)) or None
 

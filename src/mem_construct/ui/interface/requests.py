@@ -1,6 +1,7 @@
 """Parse and validate the HTTP request bodies of the web UI."""
 
 import json
+import shlex
 from http import HTTPStatus
 
 from mem_construct.memory.application.store import (
@@ -11,6 +12,7 @@ from mem_construct.memory.application.store import (
 SCOPES_MAX = 32
 # A draft can take over the replacements of several earlier drafts.
 RETIRE_MAX = 50
+COMMAND_MAX_CHARS = 300
 # One bulk deletion holds at most this many tasks.
 TASKS_MAX = 500
 
@@ -80,6 +82,25 @@ def retire_value(body: dict) -> dict[int, str]:
             f"retire must be at most {RETIRE_MAX} records with an id and a record_version.",
         )
     return {item["id"]: item["record_version"] for item in value}
+
+
+def approval_commands_value(body: dict) -> list[list[str]]:
+    """Parse the allowed test commands. The store validates each one."""
+    value = body.get("commands")
+    if not isinstance(value, list) or not all(
+        isinstance(line, str) and line.strip() and len(line) <= COMMAND_MAX_CHARS
+        for line in value
+    ):
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST,
+            f"commands must be a list of text with at most {COMMAND_MAX_CHARS} characters.",
+        )
+    try:
+        return [shlex.split(line) for line in value]
+    except ValueError as exc:
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST, "Close each quotation mark in the commands."
+        ) from exc
 
 
 def scopes_value(body: dict) -> list[str]:

@@ -49,8 +49,9 @@ def git_paths(cwd: str | Path, *args: str, errors: str = "strict") -> list[str]:
     return [row for row in rows.split("\0") if row]
 
 
-def has_tracked_changes(cwd: str | Path) -> bool:
-    """Whether tracked files differ from the commit."""
+def has_tracked_changes(cwd: str | Path, *, ignore: str | None = None) -> bool:
+    """Whether tracked files differ from the commit. ignore is a path from the root."""
+    paths = ["--", ":/", f":(top,exclude,literal){ignore}"] if ignore else []
     # An index refresh here could block a Git command of the user.
     return bool(
         git(
@@ -59,6 +60,7 @@ def has_tracked_changes(cwd: str | Path) -> bool:
             "status",
             "--porcelain",
             "--untracked-files=no",
+            *paths,
         )
     )
 

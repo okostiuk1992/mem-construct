@@ -1692,6 +1692,38 @@ toggle(boxes(view)[0],true);
 assert.deepEqual(states(card()),[true,true]);
 """)
 
+    def test_automatic_approval_saves_commands_and_an_approval_can_return(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+globalThis.calls=[];
+act=(_,work)=>work();
+projectApi=async(path,options)=>{calls.push([path,options.body]);return path==="approvals"?{commands:options.body.commands,suggestions:[]}:{};};
+state.skipped=new Set([7]);
+`,context);
+const approval=(commands,suggestions)=>context.automaticApproval({commands,suggestions});
+const plain=value=>JSON.parse(JSON.stringify(value));
+const click=(view,name)=>nodes(view).find(n=>n.tag==="button"&&text(n).trim().replace(/\s+/g," ")===name).attrs.onclick({});
+assert.match(text(approval(["make test"],[])),/Automatic approval: on for 1 command/);
+const view=approval([],["poetry run pytest"]);
+assert.match(text(view),/Automatic approval: off/);
+click(view,"Add poetry run pytest");
+await click(view,"Save");
+assert.deepEqual(plain(context.calls.pop()),["approvals",{commands:["poetry run pytest"]}]);
+assert.match(text(view),/Automatic approval: on for 1 command/);
+
+const notice=check=>text(context.automaticCheckNotice(check));
+assert.equal(context.automaticCheckNotice(null),null);
+assert.match(notice({exit_code:2,output:"boom"}),/failed with exit code 2[\s\S]*boom/);
+assert.match(notice({exit_code:null,output:null}),/did not finish/);
+assert.match(notice({exit_code:0,output:"ok"}),/needs your decision/);
+
+const record={id:7,kind:"fact",status:"active",scopes:"[]",record_version:"v1",text:"Claim.",evidence:"Seen.",auto_approved:true};
+await click(context.recordDetail(record,()=>{}),"Undo approval");
+assert.deepEqual(plain(context.calls.pop()),["records/7/reopen",{record_version:"v1"}]);
+assert.equal(context.location.hash,"#/project/review?record=7");
+assert.doesNotMatch(text(context.recordDetail({...record,auto_approved:false},()=>{})),/Undo approval/);
+""")
+
     def test_memory_tabs_load_comparisons_only_on_demand(self) -> None:
         self.run_frontend(r"""
 const calls=[];

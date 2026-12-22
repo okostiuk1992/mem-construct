@@ -3,9 +3,11 @@
 import os
 import re
 import selectors
+import signal
 import subprocess
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 
 # The end of a failed check output that the store keeps, so the user can see why it failed.
@@ -24,9 +26,17 @@ TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def run_saved_check(
-    command: list[str], root: Path, echo: Callable[[bytes], None]
+    command: list[str],
+    root: Path,
+    echo: Callable[[bytes], None],
+    *,
+    timeout: float | None = None,
 ) -> tuple[int, str]:
-    """Run a saved check and pass its output to echo. Return its exit code and the end of its output."""
+    """Run a saved check and pass its output to echo. Return its exit code and the end of its output.
+
+    With a timeout, a check that runs longer stops with all its child processes.
+    """
+    deadline = None if timeout is None else time.monotonic() + timeout
     kept = bytearray()
     trimmed = False
     # Unbuffered Python output keeps stdout and stderr in the order of the writes.
@@ -36,7 +46,12 @@ def run_saved_check(
     with (
         selectors.DefaultSelector() as selector,
         subprocess.Popen(
-            command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
+            command,
+            cwd=root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            start_new_session=timeout is not None,
         ) as process,
     ):
         assert process.stdout is not None
@@ -48,6 +63,8 @@ def run_saved_check(
             while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
                 if exited_at is None and process.poll() is not None:
                     exited_at = time.monotonic()
+                if exited_at is None and deadline and time.monotonic() > deadline:
+                    raise subprocess.TimeoutExpired(command, timeout or 0)
                 if not selector.select(POLL_SECONDS):
                     continue
                 chunk = os.read(fd, READ_BYTES)
@@ -58,8 +75,14 @@ def run_saved_check(
                 if len(kept) > OUTPUT_BUFFER_BYTES:
                     del kept[:-OUTPUT_BUFFER_BYTES]
                     trimmed = True
-            process.wait()
-        except BaseException:
+            # A check can close its output and still run.
+            process.wait(max(deadline - time.monotonic(), 0) if deadline else None)
+        except BaseException as exc:
+            if isinstance(exc, subprocess.TimeoutExpired):
+                # The check has its own process group, so its child processes stop too.
+                # The group can end just before the signal.
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
             process.kill()
             raise
     return process.returncode, output_tail(

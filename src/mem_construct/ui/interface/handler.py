@@ -117,6 +117,7 @@ from mem_construct.ui.interface.requests import (
     find_record,
     int_value,
     matches,
+    approval_commands_value,
     retire_value,
     scopes_value,
     tasks_value,
@@ -143,12 +144,13 @@ STATIC_FILES = {
     "ui.css": "text/css; charset=utf-8",
 }
 # Review sends expect, so a decision never overwrites a decision of another process.
-OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore")
+OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore", "reopen")
 MAX_RECORD_ID = 2**63 - 1
 BODY_MAX_BYTES = 64_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
+APPROVAL_SUGGESTIONS_MAX = 5
 MODULE_PATH_MAX_CHARS = 4096
 # The proof of an accepted recommendation is a short prefix and the evidence of the judge.
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
@@ -406,6 +408,9 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.open_store(digest, vectors=False) as store:
                 preferences = view_preferences(store.folder, changes)
             return self.send_json(HTTPStatus.OK, preferences)
+        if parts == ["approvals"]:
+            allowed = None if get else approval_commands_value(self.body())
+            return self.send_json(HTTPStatus.OK, self.approvals(digest, allowed))
         if parts == ["judge"] and get:
             return self.send_json(HTTPStatus.OK, self.judge_agent(digest))
         if parts == ["catalog"] and get:
@@ -1337,6 +1342,20 @@ class Handler(BaseHTTPRequestHandler):
                 store.discard_summary_draft(task, run)
             return store.task_item(task)
 
+    def approvals(
+        self, digest: str, allowed: list[list[str]] | None
+    ) -> dict[str, list[str]]:
+        """Return the commands that approve without the user. Save them first when supplied."""
+        with self.server.open_store(digest, vectors=False) as store:
+            if allowed is not None:
+                store.save_approval_commands(allowed)
+            return {
+                "commands": [shlex.join(c) for c in store.approval_commands()],
+                "suggestions": [
+                    shlex.join(c) for c in store.suggest_approval_commands()
+                ][:APPROVAL_SUGGESTIONS_MAX],
+            }
+
     def judge_agent(self, digest: str) -> dict[str, str]:
         """Name the judge agent that the settings of this project select."""
         with self.server.open_store(digest, vectors=False):
@@ -1891,7 +1910,7 @@ class Handler(BaseHTTPRequestHandler):
             raise HTTPProblem(HTTPStatus.BAD_REQUEST, "Give a proof: what you checked.")
 
         # Verify and restore index the record, so they need the vector index.
-        vectors = operation in ("verify", "restore", "forget")
+        vectors = operation in ("verify", "restore", "forget", "reopen")
         with self.server.open_store(digest, vectors=vectors) as store:
             current = find_record(store, memory)
             if (

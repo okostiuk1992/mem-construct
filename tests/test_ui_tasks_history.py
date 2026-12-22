@@ -62,7 +62,7 @@ assert.equal(context.advanceInbox(links[1]),false);
 assert.equal(context.advanceInbox(links[0]),true);
 assert.equal(context.location.hash,links[1]);
 assert.ok(links[1].startsWith("#/b/review?record=4"));
-vm.runInContext('projectApi=async()=>[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
+vm.runInContext('projectApi=async path=>path==="approvals"?{commands:[],suggestions:[]}:[{id:4}];loadCatalog=async()=>({});candidateCard=(r,skip)=>{globalThis.skip=skip;return h("div");};',context);
 await context.reviewView(4);
 context.skip();
 assert.equal(context.location.hash,"#/overview");
@@ -643,7 +643,7 @@ assert.equal(vm.runInContext("state.recordTab",context),"active");
 vm.runInContext(`
 loadCatalog=async()=>({});
 state.projects=[{digest:"project",records:{active:2,candidate:1,forgotten:1,superseded:0}}];
-projectApi=async()=>[{id:9,status:"candidate",text:"A claim"}];
+projectApi=async path=>path==="approvals"?{commands:[],suggestions:[]}:[{id:9,status:"candidate",text:"A claim"}];
 candidateCard=(record,skip,resolve)=>{
   globalThis.resolveCandidate=resolve;
   return h("article",{},record.text);
@@ -689,7 +689,7 @@ for (const [candidate,view] of [[2,"review"],[0,"records"]]) {
         self.run_frontend(r"""
 vm.runInContext(`
 loadCatalog=async()=>({});
-projectApi=async(path)=>{(globalThis.requests??=[]).push(path);return [
+projectApi=async(path)=>{(globalThis.requests??=[]).push(path);if(path==="approvals")return {commands:[],suggestions:[]};return [
   {id:1,status:"candidate",text:"First candidate"},
   {id:2,status:"candidate",text:"Second candidate"}
 ];};
@@ -699,7 +699,7 @@ const view=await vm.runInContext("reviewView()",context);
 assert.match(text(view),/First candidate/);
 nodes(view).find(n=>n.tag==="button"&&text(n).trim()==="Skip").attrs.onclick();
 assert.match(text(view),/Second candidate/);
-assert.deepEqual(Array.from(context.requests),["candidates"]);
+assert.deepEqual(Array.from(context.requests),["candidates","approvals"]);
 """)
 
     def test_pending_memory_link_opens_the_requested_candidate(self) -> None:
@@ -712,7 +712,7 @@ vm.runInContext(`
 state.digest=digest;
 state.skipped.add(2);
 loadCatalog=async()=>({});
-projectApi=async()=>[
+projectApi=async path=>path==="approvals"?{commands:[],suggestions:[]}:[
   {id:1,status:"candidate",text:"First candidate"},
   {id:2,status:"candidate",text:"Linked candidate"}
 ];

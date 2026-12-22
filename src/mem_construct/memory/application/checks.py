@@ -1,12 +1,16 @@
-"""Verify a record with a check command that the user chose to run."""
+"""Verify a record with a check command that the user chose or allowed."""
 
 import shlex
 import subprocess
 from collections.abc import Mapping
 
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.domain.records import RecordChangedError
-from mem_construct.workspace.infrastructure.project import non_portable_check_argument
+from mem_construct.memory.application.store_approvals import AUTOMATIC_CHECK_SECONDS
+from mem_construct.memory.domain.records import AUTOMATIC_PROOF, RecordChangedError
+from mem_construct.memory.infrastructure.check_process import run_saved_check
+from mem_construct.workspace.infrastructure.project import (
+    non_portable_check_argument,
+)
 
 
 def run_check(
@@ -57,6 +61,7 @@ def accept_check(
     *,
     expected_version: str,
     retire: Mapping[int, str] | None = None,
+    automatic: bool = False,
 ) -> dict:
     """Verify a record after its check passed, and keep the check for recheck."""
     current = store.inspect(memory)
@@ -67,6 +72,8 @@ def accept_check(
             expected_version=expected_version,
         )
     proof = f"Exit code 0 from {shlex.join(command)}"
+    if automatic:
+        proof = AUTOMATIC_PROOF + proof
     record = store.edit(
         memory,
         "verify",
@@ -75,6 +82,55 @@ def accept_check(
         expect=expect,
         expected_version=expected_version,
         retire=retire,
+        guard=store.require_automatic_candidate if automatic else None,
     )
     store.save_check(memory, command)
     return record
+
+
+def approve_checked_candidates(store: Store, task: str) -> list[int]:
+    """Run the allowed checks of a task, and approve each candidate whose check passes.
+
+    A check counts only when it ran on the files of the commit. Uncommitted work can still
+    change, so the candidates wait for a later stop.
+    """
+    approved: list[int] = []
+    for record in store.automatic_candidates(task):
+        memory, command, head = record["id"], record["proposed_check"], store.head()
+        if store.repeats_active_memory(record["text"]):
+            continue
+        if not store.is_committed(head) or not store.claim_automatic_check(memory):
+            break
+
+        code: int | None = None
+        try:
+            code, output = run_saved_check(
+                command, store.root, lambda _: None, timeout=AUTOMATIC_CHECK_SECONDS
+            )
+        except subprocess.TimeoutExpired:
+            output = f"The check ran longer than {AUTOMATIC_CHECK_SECONDS} seconds."
+        except OSError as exc:
+            output = str(exc)
+        if not store.is_committed(head):
+            store.release_automatic_check(memory)
+            break
+
+        store.save_automatic_check(memory, code, output)
+        if code != 0:
+            continue
+        try:
+            accept_check(
+                store,
+                memory,
+                command,
+                None,
+                "candidate",
+                expected_version=record["record_version"],
+                retire={old["id"]: old["record_version"] for old in record["replaces"]},
+                automatic=True,
+            )
+        except RecordChangedError:
+            # The user or an agent changed the memory during the check, so it waits.
+            continue
+        approved.append(memory)
+    return approved

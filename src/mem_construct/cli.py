@@ -71,7 +71,10 @@ from mem_construct.memory.domain.records import (
     VERIFIABLE_STATUSES,
     is_check_out_of_date,
 )
-from mem_construct.memory.application.checks import run_check
+from mem_construct.memory.application.checks import (
+    approve_checked_candidates,
+    run_check,
+)
 from mem_construct.memory.infrastructure.check_process import run_saved_check
 from mem_construct.memory.interface.exchange import format_record, parse_exchange
 from mem_construct.memory.domain.sharing import encode_changes
@@ -485,7 +488,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rationale", help="Explain the reason that the evidence supports.")
     p.add_argument(
         "--check-command",
-        help="A test command that proves the claim. The user reviews it before it runs.",
+        help="A test command that proves the claim. The user reviews it before it runs, unless the user allowed the command.",
     )
     p.add_argument(
         "--replaces",
@@ -560,6 +563,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("task")
     p.add_argument("--run", type=float, help=argparse.SUPPRESS)
+
+    p = sub.add_parser(
+        "auto-approve",
+        description="Run the allowed checks of a task on committed files, and approve the "
+        "candidates that need no decision. The stop hook runs this command. Allow test "
+        "commands on the review page.",
+    )
+    p.add_argument("task")
 
     p = sub.add_parser(
         "milestone",
@@ -1342,6 +1353,10 @@ def run_report(c: StoreCommand) -> object:
     return c.store.report()
 
 
+def run_auto_approve(c: StoreCommand) -> object:
+    return {"approved": approve_checked_candidates(c.store, c.args.task)}
+
+
 def run_summary_draft(c: StoreCommand) -> object:
     task = c.args.task
     try:
@@ -1518,6 +1533,7 @@ STORE_COMMANDS: dict[str, Callable[[StoreCommand], object | None]] = {
     "report": run_report,
     "task-summary": run_task_summary,
     "summary-draft": run_summary_draft,
+    "auto-approve": run_auto_approve,
     "milestone": run_milestone,
     "inspect": run_inspect,
     "trace": run_trace,

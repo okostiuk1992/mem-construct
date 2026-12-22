@@ -2598,8 +2598,11 @@ class RecordStore(SourceLineStore):
         exit_code: int,
         output: str = "",
         revision: str | None = None,
-    ) -> None:
-        """Keep a result only while the same active memory still uses the checked command."""
+    ) -> bool:
+        """Keep a result only while the same active memory still uses the checked command.
+
+        Return whether the store kept the result.
+        """
         passed = exit_code == 0
         checked_revision = (
             revision if revision is not None else (self.head() if passed else None)
@@ -2612,11 +2615,12 @@ class RecordStore(SourceLineStore):
                 or record["status"] != "active"
                 or record["record_version"] != version
             ):
-                return
+                return False
             saved = self.db.execute(
                 "SELECT command FROM checks WHERE memory=?", (memory,)
             ).fetchone()
-            if saved and json.loads(saved["command"]) == command:
+            kept = bool(saved) and json.loads(saved["command"]) == command
+            if kept:
                 if passed and checked_revision is not None:
                     self.db.execute(
                         "UPDATE checks SET revision=? WHERE memory=?",
@@ -2641,6 +2645,7 @@ class RecordStore(SourceLineStore):
                             SECRET.sub("[redacted]", output),
                         ),
                     )
+        return kept
 
     def latest_check_failure(self, memory: int) -> CheckFailure | None:
         """Read the latest run of the saved check when it failed."""

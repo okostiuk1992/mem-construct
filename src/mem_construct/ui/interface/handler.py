@@ -26,6 +26,7 @@ from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
+    plan_stale_checks,
     sample_fingerprint,
 )
 from mem_construct.memory.domain.records import (
@@ -60,10 +61,16 @@ from mem_construct.agents.application.suggest_task_domains import (
     replay_tasks,
     preview_priorities,
     propose_new_domain,
+    suggest_module_domains,
     suggest_record_domains,
     suggest_task_domains,
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_coverage,
+    module_name,
+    shared_modules,
+)
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
@@ -91,6 +98,7 @@ from mem_construct.agents.infrastructure.judge import (
     run_record_advice,
     GAP_FIELDS,
 )
+from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.application.store_evidence import (
     TaskListItem,
@@ -142,6 +150,7 @@ BODY_MAX_BYTES = 64_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
+MODULE_PATH_MAX_CHARS = 4096
 # The proof of an accepted recommendation is a short prefix and the evidence of the judge.
 PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 # The start of the proof that the store keeps when the user approves without own text.
@@ -372,7 +381,20 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "records": self.records(digest, {"visibility": "current"}),
                     "source_batch_max": SOURCE_BATCH_MAX,
+                    "maintenance": self.maintenance(digest),
                 },
+            )
+        if parts == ["checks", "run"] and get:
+            return self.send_json(
+                HTTPStatus.OK, {"run": self.server.check_runs.progress(digest)}
+            )
+        if parts == ["checks", "run"] and not get:
+            reviewed = text_value(self.body(), "version", 64)
+            if not reviewed:
+                raise ValueError("Supply the version of the reviewed commands.")
+            return self.send_json(
+                HTTPStatus.ACCEPTED,
+                {"run": self.server.check_runs.start(digest, reviewed)},
             )
         if len(parts) == 2 and parts[0] == "source-reviews" and method == "POST":
             return self.send_json(
@@ -404,6 +426,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["catalog", "auto-check"] and method == "POST":
             return self.send_json(HTTPStatus.OK, self.check_catalog_change(digest))
+        if parts == ["catalog", "modules", "suggest"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.suggest_module_domains(digest, self.body())
+            )
+        if parts == ["catalog", "modules", "assign"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.assign_module(digest, self.body())
+            )
         if parts == ["catalog", "domains"] and method == "POST":
             return self.send_json(
                 HTTPStatus.CREATED, self.create_domain(digest, self.body())
@@ -723,6 +753,58 @@ class Handler(BaseHTTPRequestHandler):
                 "domains": domains,
                 "kinds": list(KINDS),
             }
+
+    def maintenance(self, digest: str) -> dict[str, object]:
+        """List the catalog gaps and the stale checks that the reminder counts."""
+        with self.server.open_store(digest, vectors=False) as store:
+            # Without a catalog, each module has no domain. The reminder skips this case too.
+            coverage = (
+                catalog_coverage(
+                    store.root, store.nodes, shared_modules(store.catalog_path())
+                )
+                if store.nodes
+                else {
+                    "uncovered_modules": [],
+                    "stale_module_aliases": [],
+                    "stale_shared_modules": [],
+                }
+            )
+            plan = plan_stale_checks(store)
+        return {
+            **coverage,
+            "checks": {"version": plan["version"], "commands": plan["commands"]},
+            "run": self.server.check_runs.progress(digest),
+        }
+
+    @staticmethod
+    def uncovered_module(store: Store, body: dict) -> str:
+        """Return the file of the request when the catalog still has no domain for it."""
+        path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
+        coverage = catalog_coverage(
+            store.root, store.nodes, shared_modules(store.catalog_path())
+        )
+        if path is None or path not in coverage["uncovered_modules"]:
+            raise ValueError("Select a module without a domain. Reload the page.")
+        return path
+
+    def suggest_module_domains(self, digest: str, body: dict) -> dict[str, object]:
+        """Ask the judge for the domains of a module. The judge runs outside the store lock."""
+        with self.server.open_store(digest, vectors=False) as store:
+            path = self.uncovered_module(store, body)
+            repository = RepositoryAccess(store.root, store.head())
+            nodes = store.nodes
+            judge = judge_agent_setting()
+        return {"suggestions": suggest_module_domains(judge, repository, path, nodes)}
+
+    def assign_module(self, digest: str, body: dict) -> dict[str, str]:
+        """Save the choice of the user in the catalog. A null domain marks a shared module."""
+        domain = text_value(body, "domain", BODY_MAX_BYTES)
+        if "domain" not in body or (domain is None and body["domain"] is not None):
+            raise ValueError("Select a domain, or mark the module as shared.")
+        with self.server.open_store(digest, vectors=False) as store:
+            path = self.uncovered_module(store, body)
+            store.assign_module(module_name(path), domain)
+        return {"module": path}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:
         domain = text_value(body, "id", DOMAIN_FIELD_LIMITS["id"])

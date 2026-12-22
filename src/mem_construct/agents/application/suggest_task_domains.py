@@ -11,6 +11,7 @@ from mem_construct.agents.application.task_prompt import (
 )
 from mem_construct.agents.infrastructure.domain_suggestions import (
     INSTRUCTIONS,
+    MODULE_INSTRUCTIONS,
     RECORD_INSTRUCTIONS,
     DomainSuggestion,
     DomainDraft,
@@ -18,6 +19,8 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     suggest_domains,
     suggest_domain_health,
 )
+from mem_construct.agents.infrastructure.judge import RepositoryAccess
+from mem_construct.agents.infrastructure.repository_evidence import read_commit_file
 from mem_construct.classification.domain.catalog import (
     BROAD_DOMAIN_MIN_TEXTS,
     DOMAIN_FIELD_LIMITS,
@@ -32,6 +35,7 @@ from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
 COMPACT_DESCRIPTION_MAX_CHARS = 120
+MODULE_SOURCE_MAX_CHARS = 12_000
 MIN_SHARED_MATCHES = 2
 MODERATE_MATCH_COUNT = 5
 HIGH_MATCH_COUNT = 10
@@ -427,6 +431,22 @@ def suggest_record_domains(
     if not nodes:
         return []
     prompt = record_prompt(record, catalog_prompt(RECORD_INSTRUCTIONS, nodes))
+    return suggest_domains(judge, prompt, nodes)
+
+
+def suggest_module_domains(
+    judge: JudgeAgent,
+    repository: RepositoryAccess,
+    path: str,
+    nodes: dict[str, dict[str, Any]],
+) -> list[DomainSuggestion]:
+    """Ask the judge which domains the start of a committed source file belongs to."""
+    source = read_commit_file(repository.root, repository.commit, path, 1)
+    prompt = (
+        catalog_prompt(MODULE_INSTRUCTIONS, nodes)
+        + "\n\nSource file:\n"
+        + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
+    )
     return suggest_domains(judge, prompt, nodes)
 
 

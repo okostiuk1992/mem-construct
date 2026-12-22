@@ -122,6 +122,7 @@ assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
+const NO_MAINTENANCE={uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],checks:{version:"v",commands:[]},run:null};
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
   history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
@@ -171,7 +172,7 @@ assert.deepEqual(Array.from(picker.values()),["other-tab"]);
     ) -> None:
         self.run_frontend(r"""
 const record={id:1,status:"active",check_failed:true,source_removed:true,source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6,maintenance:NO_MAINTENANCE}:[record];
 const signals=await context.healthView();
 // A changed source without a proposal waits for an agent, so it offers no review request.
 assert.doesNotMatch(text(signals),/Review recommendations/);
@@ -182,7 +183,7 @@ for (const label of ["Review proof","Review claim"]) {
 }
 // A failed check with a saved command offers its recheck.
 const failedCheck={id:2,status:"active",check_failed:true,saved_check:["make","test"]};
-context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6}:[failedCheck];
+context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6,maintenance:NO_MAINTENANCE}:[failedCheck];
 assert.match(text(await context.healthView()),/memc recheck 2/);
 // A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
 let health=await context.healthView();
@@ -195,7 +196,7 @@ assert.doesNotMatch(text(health),/Changed sources|Contradicted|Check verdicts/);
 // A verdict that waits for the user, and an open source review, are work to fix.
 const decided={...failedCheck,check_verdict:"disproved",check_review_open:true,source_removed:true,proposal_ready:true,
   source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6}:[decided];
+context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6,maintenance:NO_MAINTENANCE}:[decided];
 vm.runInContext("healthViews.clear()",context);
 health=await context.healthView();
 tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
@@ -214,7 +215,7 @@ tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
 assert.match(text(health),/Check evidence files/);
 assert.doesNotMatch(text(health),/Failed checks/);
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
+context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6,maintenance:NO_MAINTENANCE}:[record];
 context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
 context.loadCatalog=async()=>({domains:[],kinds:[]});
 const view=await context.recordsView(1);
@@ -223,12 +224,83 @@ assert.equal(panel.hidden,false);
 assert.match(text(panel),/Save my proof/);
 """)
 
+    def test_maintenance_confirms_checks_and_saves_module_domains(self) -> None:
+        self.run_frontend(r"""
+const calls=[];
+const maintenance={...NO_MAINTENANCE,uncovered_modules:["src/sync_nextiva.py"],
+  checks:{version:"seen",commands:[{command:["make","test one"],memories:[1,2]}]}};
+vm.runInContext('state.projects=[{digest:"project",root:"/repo"}];state.preferences={}',context);
+context.projectApi=async (path,options)=>{
+  if (options?.body) { calls.push([path,options.body]); }
+  if (path==="health") { return {records:[],source_batch_max:6,maintenance}; }
+  if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
+  if (path==="catalog/modules/suggest") { return {suggestions:[{id:"calls",reason:"It syncs calls."}]}; }
+  if (path==="checks/run") { return {run:{running:false,automatic:false,commands:1,finished:1,passed:0,failed:1,problems:["Gone."]}}; }
+  return {};
+};
+const sent=()=>JSON.parse(JSON.stringify(calls));
+const page=await context.healthView();
+const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim().startsWith(label));
+// A gap in the catalog and a stale check are work, so their tab opens first.
+assert.equal(button(page,"Maintenance").attrs["aria-pressed"],"true");
+assert.match(text(button(page,"Maintenance")),/2/);
+// Nothing is saved before the user confirms the suggestion.
+assert.equal(button(page,"Save").disabled,true);
+await button(page,"Suggest domains").attrs.onclick({currentTarget:{}});
+assert.match(text(page),/It syncs calls\./);
+assert.deepEqual(sent().map(([path])=>path),["catalog/modules/suggest"]);
+await button(page,"Save").attrs.onclick({currentTarget:{}});
+assert.deepEqual(sent()[1],["catalog/modules/assign",{module:"src/sync_nextiva.py",domain:"calls"}]);
+// A choice that the user makes while the judge reads stays.
+const reading=button(page,"Suggest domains").attrs.onclick({currentTarget:{}});
+const select=nodes(page).find(n=>n.tag==="select");
+select.value="\0shared";
+select.attrs.onchange();
+await reading;
+assert.equal(select.value,"\0shared");
+calls.splice(2);
+// A repaint while the judge reads shows the reply on the new row.
+vm.runInContext("moduleChoices.clear()",context);
+const old=button(await context.healthView(),"Suggest domains").attrs.onclick({currentTarget:{}});
+const repainted=await context.healthView();
+await old;
+assert.match(text(repainted),/It syncs calls\./);
+assert.equal(button(repainted,"Save").disabled,false);
+calls.splice(2);
+// The run starts only from the dialog that lists the commands.
+button(page,"Run stale checks").attrs.onclick();
+assert.equal(calls.length,2);
+assert.match(text(context.dialog),/make 'test one'/);
+await button(context.dialog,"Run 1 command").attrs.onclick({currentTarget:{}});
+assert.deepEqual(sent()[2],["checks/run",{version:"seen"}]);
+assert.match(text(page),/Last run: 0 passed, 1 failed\. Gone\./);
+// A live render that does not paint gives the hooks back. The shown page then gets the replies.
+vm.runInContext("moduleChoices.clear();state.view='health';globalThis.timers=[];setTimeout=work=>{timers.push(work);return timers.length;};clearTimeout=()=>{};canRepaint=()=>false",context);
+maintenance.run={running:true,automatic:true,commands:1,finished:0,passed:0,failed:0,problems:[]};
+const shown=await context.healthView();
+const judged=button(shown,"Suggest domains").attrs.onclick({currentTarget:{}});
+vm.runInContext("globalThis.hooks=pageHooks()",context);
+await context.healthView();
+vm.runInContext("restorePageHooks(hooks)",context);
+await judged;
+assert.equal(button(shown,"Save").disabled,false);
+await context.timers.at(-1)();
+assert.match(text(shown),/Last run: 0 passed, 1 failed/);
+// The automatic option is saved at once, so it does not block the live updates.
+const auto=nodes(shown).find(n=>n.attrs.type==="checkbox");
+auto.blur=()=>{};
+context.touched=auto;
+vm.runInContext("state.touched.add(touched)",context);
+auto.attrs.onchange();
+assert.equal(vm.runInContext("state.touched.size",context),0);
+""")
+
     def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
         self.run_frontend(r"""
 context.projectApi=async()=>({records:[
   {id:1,status:"active",missing_domains:["gone"]},
   {id:2,status:"candidate",scopes_catalog_changed:true},
-],source_batch_max:6});
+],source_batch_max:6,maintenance:NO_MAINTENANCE});
 const page=await context.healthView();
 // A removed domain waits for a decision, as in Needs attention. A catalog change alone is a signal.
 const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");

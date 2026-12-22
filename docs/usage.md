@@ -292,7 +292,8 @@ Select **Show details** to open the memory tabs.
 - **Related** compares similar claims and lists other active memories that share a domain.
 - **History** shows past reviews, domain IDs, the submission revision, and the last recall time.
 
-The UI does not run checks. Your terminal has the tools and the settings that a check needs.
+The memory page does not run checks. Your terminal has the tools and the settings that a check needs.
+To run all stale checks from the UI, use the [**Maintenance** tab](#run-saved-checks).
 An active record with a suggested check and no saved check shows a `memc check` command. An active record with a successful check shows a `memc recheck` command. A saved check replaces the suggested check.
 For a candidate, **Check with agent** copies a task that contains the suggested check.
 Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
@@ -532,6 +533,8 @@ flowchart LR
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
    Propose corrections to aliases or `shared_modules` for review.
+   In the UI, open **Health center** > **Maintenance**. Select **Suggest domains** to ask the judge about each module without a domain.
+   The judge receives the first 200 lines of each committed file. Select **Save** to add the module name to the catalog file.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
@@ -660,6 +663,18 @@ The **Contradicted** group on the **To fix** tab of **Health center** lists susp
 `memc recheck --stale --dry-run` lists stale records and deduplicated commands without running them. `memc recheck --stale` runs only stale checks, executing each unique command once and updating `saved_check_revision` on pass.
 Review the stored command and the working directory before you run it. Maintain requires separate approval for each check.
 Without IDs or `--stale`, `memc recheck` runs all stored checks for active records.
+
+In the UI, open **Health center** > **Maintenance** and select **Run stale checks**. Read the listed commands before you confirm them.
+The commands run one after another in the main worktree. Each command has a limit of 15 minutes.
+If the list changes before you confirm it, or the commit changes during the run, MemConstruct asks you to start again.
+A command that does not start or reaches the limit gives no result. The store then keeps the earlier result.
+When MemConstruct stops, it also stops the active check. Only one MemConstruct UI server runs the checks of a project at a time. This limit does not apply to `memc recheck`.
+
+To run stale checks without a click, select **Run stale checks automatically while MemConstruct is open** for the project.
+This option is off by default. The menu bar app or an open UI page looks for stale checks about once a minute.
+An automatic run starts at most once for each commit, and only when no tracked file has uncommitted changes.
+It skips a check that failed last time, so that check waits for your decision.
+
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.
 The store keeps the exit code and the last 20 output lines, at most 2,000 characters, of each failed check.
 The UI shows both. The agent warning shows the exit code, and `review_stale` also returns the output.

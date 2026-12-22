@@ -2,13 +2,15 @@
 
 The server binds to 127.0.0.1. Each session has a random token in the URL path, and
 each request must carry it. The server refuses a request whose Host or Origin header
-names another server. The server never runs the check of a record.
+names another server. The server runs a saved check only when the user confirms the listed
+commands, or when the project preference autoStaleChecks is on.
 """
 
 import hashlib
 import json
 import os
 import secrets
+import signal
 import sqlite3
 import subprocess
 import threading
@@ -19,6 +21,7 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import FrameType
 
 from mem_construct.workspace.infrastructure.project import (
     STORE_DIGEST,
@@ -31,6 +34,7 @@ from mem_construct.memory.application.store import (
 )
 
 from mem_construct.ui.infrastructure.projects import Project, describe_project
+from mem_construct.ui.interface.check_runs import CheckRuns
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
@@ -74,6 +78,9 @@ class UIServer(ThreadingHTTPServer):
         # Repository settings go into the process environment while a store is open.
         # One store is open at a time.
         self.store_lock = threading.Lock()
+        self.check_runs = CheckRuns(
+            lambda digest: self.open_store(digest, vectors=False), self.store_lock
+        )
         self.pending_judges: dict[str, PendingJudge] = {}
         self.pending_deletions: dict[str, PendingDelete] = {}
         self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
@@ -133,6 +140,7 @@ class UIServer(ThreadingHTTPServer):
                     now,
                     (len(reviews), version, unshared),
                 )
+                self.check_runs.start_automatic(digest, store)
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -415,17 +423,30 @@ def serve(
         threading.Thread(
             target=stop_at_end_of_stdin, args=(server, stdin_failed), daemon=True
         ).start()
+
+    def stop_checks(number: int, _frame: FrameType | None) -> None:
+        """End the active check, then let the signal end this process."""
+        server.check_runs.stop()
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+
     url = server.url(digest)
     # The menu bar app in macos/MemConstructTray.swift reads the address from this line.
     print(f"MemConstruct UI: {url}", flush=True)
     print("The address holds the session token. Press Ctrl+C to stop.", flush=True)
     if open_browser:
         webbrowser.open(url)
+    # The menu bar app sends SIGTERM, and a closed terminal sends SIGHUP.
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        # nohup ignores SIGHUP. Keep that choice.
+        if signal.getsignal(number) is signal.SIG_DFL:
+            signal.signal(number, stop_checks)
     try:
         with server.companion.running():
             server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        server.check_runs.stop()
         server.server_close()
     return 1 if stdin_failed.is_set() else 0

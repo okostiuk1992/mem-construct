@@ -200,7 +200,7 @@ For a manual review, use the following steps when you change modules or receive 
 
 1. For candidates to review, run `mem-construct review`.
 2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
-3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
+3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`. You can also place modules on the **Maintenance** tab of **Health center** in the UI.
 4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Investigate `broad_domains` and `background_scoped_records` before making changes.
 5. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
 6. Commit the catalog changes through a pull request.
@@ -413,7 +413,7 @@ Each store records its repository in the file `project.json` when a task starts 
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
 
-The UI does not run checks. For an active memory, it shows a `memc check` or `memc recheck` command that you copy and run in a terminal in the project. The command runs with your permissions, so read it first.
+The UI runs stale checks from **Health center** > **Maintenance**. It lists the commands and asks you to confirm them. Automatic runs are off until you select them for a project. See [Run saved checks](docs/usage.md#run-saved-checks). For one active memory, the UI shows a `memc check` or `memc recheck` command that you run in a terminal in the project. Each command runs with your permissions, so read it first.
 
 The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
 

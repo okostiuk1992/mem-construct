@@ -198,7 +198,7 @@ class Response:
         return json.loads(self.body)
 
 
-class HandlerTests(ProjectFixture):
+class ServerFixture(ProjectFixture):
     def setUp(self):
         super().setUp()
         self.report = self.base / "report.html"
@@ -261,6 +261,8 @@ class HandlerTests(ProjectFixture):
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
 
+
+class HandlerTests(ServerFixture):
     def refund_summary(self) -> dict[str, object]:
         return {
             "title": "Fix the refund export",

@@ -3,9 +3,12 @@
 import os
 import re
 import selectors
+import signal
 import subprocess
+import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 # The end of a failed check output that the store keeps, so the user can see why it failed.
@@ -23,16 +26,60 @@ DRAIN_SECONDS = 1.0
 TERMINAL_CODES = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
+@dataclass(frozen=True)
+class UnattendedRun:
+    """The environment and the limits of a check that runs without a terminal."""
+
+    environment: Mapping[str, str]
+    seconds: float
+    # Another thread sets this event to end the check.
+    stop: threading.Event
+
+
+class CheckStoppedError(RuntimeError):
+    """The server stopped the check before it gave a result."""
+
+
+def require_time_left(
+    command: list[str], started: float, unattended: UnattendedRun
+) -> None:
+    if unattended.stop.is_set():
+        raise CheckStoppedError("MemConstruct stopped during the run.")
+    if time.monotonic() - started > unattended.seconds:
+        raise subprocess.TimeoutExpired(command, unattended.seconds)
+
+
 def run_saved_check(
-    command: list[str], root: Path, echo: Callable[[bytes], None]
+    command: list[str],
+    root: Path,
+    echo: Callable[[bytes], None],
+    *,
+    unattended: UnattendedRun | None = None,
 ) -> tuple[int, str]:
-    """Run a saved check and pass its output to echo. Return its exit code and the end of its output."""
+    """Run a saved check and pass its output to echo. Return its exit code and the end of its output.
+
+    An unattended check has no terminal. It reads no input, and it raises TimeoutExpired
+    after its time limit, or CheckStoppedError after a stop request.
+    """
+    started = time.monotonic()
+    if unattended:
+        require_time_left(command, started, unattended)
     kept = bytearray()
     trimmed = False
     # Unbuffered Python output keeps stdout and stderr in the order of the writes.
-    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    env = {
+        **(unattended.environment if unattended else os.environ),
+        "PYTHONUNBUFFERED": "1",
+    }
     with subprocess.Popen(
-        command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
+        command,
+        cwd=root,
+        stdin=subprocess.DEVNULL if unattended else None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        env=env,
+        # A group of its own lets a time limit also stop the processes that the check started.
+        start_new_session=unattended is not None,
     ) as process:
         assert process.stdout is not None
         fd = process.stdout.fileno()
@@ -45,6 +92,8 @@ def run_saved_check(
             while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
                 if exited_at is None and process.poll() is not None:
                     exited_at = time.monotonic()
+                if unattended and exited_at is None:
+                    require_time_left(command, started, unattended)
                 if not selector.select(POLL_SECONDS):
                     continue
                 chunk = os.read(fd, READ_BYTES)
@@ -55,9 +104,16 @@ def run_saved_check(
                 if len(kept) > OUTPUT_BUFFER_BYTES:
                     del kept[:-OUTPUT_BUFFER_BYTES]
                     trimmed = True
+            # A check can close its output and continue to run.
+            while unattended and process.poll() is None:
+                require_time_left(command, started, unattended)
+                time.sleep(POLL_SECONDS)
             process.wait()
         except BaseException:
-            process.kill()
+            if unattended and process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+            else:
+                process.kill()
             raise
         finally:
             selector.close()

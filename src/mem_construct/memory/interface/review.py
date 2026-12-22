@@ -298,7 +298,9 @@ def reminder(store: Store) -> str:
         coverage = catalog_coverage(store.root, store.nodes, shared_modules(path))
         uncovered = coverage["uncovered_modules"]
         if uncovered:
-            parts.append(f"modules without a domain: {', '.join(uncovered[:3])}")
+            parts.append(
+                f"modules without a domain: {', '.join(uncovered[:3])} (mem-construct ui)"
+            )
         if coverage["stale_module_aliases"] or coverage["stale_shared_modules"]:
             parts.append("catalog names removed modules (mem-construct catalog-check)")
         problems = catalog_scope_problems(store)
@@ -354,6 +356,42 @@ def pending_team_changes(store: Store) -> int:
     except ValueError:
         return 0
     return sum(item["status"] != "unchanged" for item in plan["items"])
+
+
+class CheckCommand(TypedDict):
+    command: list[str]
+    memories: list[int]
+
+
+class CheckPlan(TypedDict):
+    # The fingerprint of the commit, the commands, and the records that the user saw.
+    version: str
+    head: str
+    commands: list[CheckCommand]
+    record_versions: dict[int, str]
+
+
+def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
+    """Group the stale checks by command, so each command runs once."""
+    commands: dict[tuple[str, ...], CheckCommand] = {}
+    versions: dict[int, str] = {}
+    for check in stale_checks(store):
+        memory = int(check["memory"])
+        if skip_failed and store.latest_check_failure(memory) is not None:
+            continue
+        versions[memory] = store.inspect(memory)["record_version"]
+        commands.setdefault(
+            tuple(check["command"]), CheckCommand(command=check["command"], memories=[])
+        )["memories"].append(memory)
+    head = store.head()
+    plan = list(commands.values())
+    content = json.dumps([head, plan, sorted(versions.items())])
+    return CheckPlan(
+        version=hashlib.sha256(content.encode()).hexdigest(),
+        head=head,
+        commands=plan,
+        record_versions=versions,
+    )
 
 
 def stale_checks(store: Store) -> list[dict[str, Any]]:

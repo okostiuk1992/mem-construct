@@ -96,6 +96,33 @@ class CatalogStore(StoreConnection):
             if self._save_catalog(path, previous, data):
                 return entry
 
+    def assign_module(self, module: str, domain: str | None) -> None:
+        """Name a module in the aliases of a domain, or in the shared modules without a domain."""
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        if previous is None:
+            raise ValueError(f"The catalog {path} does not exist.")
+        data = json.loads(previous)
+        nodes = checked_catalog(data)
+        if domain is None:
+            names = data.setdefault("shared_modules", [])
+        elif domain not in nodes:
+            raise ValueError("Select an existing catalog domain.")
+        else:
+            effective = self._merge_local_aliases(nodes)
+            words = frozenset(terms(module))
+            # The coverage compares the exact module name. An alias with the same words is not enough.
+            if words not in label_words(effective[domain]):
+                reason = self.alias_conflict(effective, domain, words)
+                if reason:
+                    raise ValueError(f"{module} cannot name {domain}: {reason}.")
+            names = nodes[domain].setdefault("aliases", [])
+        if module in names:
+            return
+        names.append(module)
+        if not self._save_catalog(path, previous, data):
+            raise ValueError("The catalog changed during the save. Try again.")
+
     def mark_domain_background(self, domain: str, expected_version: str) -> None:
         self.set_domain_priorities({domain: True}, expected_version)
 

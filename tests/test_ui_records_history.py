@@ -229,7 +229,7 @@ assert.match(text(panel),/Save my proof/);
 const calls=[];
 const maintenance={...NO_MAINTENANCE,uncovered_modules:["src/sync_nextiva.py"],
   checks:{version:"seen",commands:[{command:["make","test one"],memories:[1,2]}]}};
-vm.runInContext('state.projects=[{digest:"project",root:"/repo"}];state.preferences={}',context);
+vm.runInContext('globalThis.timers=[];setTimeout=work=>{timers.push(work);return timers.length;};clearTimeout=()=>{};state.projects=[{digest:"project",root:"/repo"}];state.preferences={}',context);
 context.projectApi=async (path,options)=>{
   if (options?.body) { calls.push([path,options.body]); }
   if (path==="health") { return {records:[],source_batch_max:6,maintenance}; }
@@ -275,7 +275,7 @@ await button(context.dialog,"Run 1 command").attrs.onclick({currentTarget:{}});
 assert.deepEqual(sent()[2],["checks/run",{version:"seen"}]);
 assert.match(text(page),/Last run: 0 passed, 1 failed\. Gone\./);
 // A live render that does not paint gives the hooks back. The shown page then gets the replies.
-vm.runInContext("moduleChoices.clear();state.view='health';globalThis.timers=[];setTimeout=work=>{timers.push(work);return timers.length;};clearTimeout=()=>{};canRepaint=()=>false",context);
+vm.runInContext("moduleChoices.clear();state.view='health';canRepaint=()=>false",context);
 maintenance.run={running:true,automatic:true,commands:1,finished:0,passed:0,failed:0,problems:[]};
 const shown=await context.healthView();
 const judged=button(shown,"Suggest domains").attrs.onclick({currentTarget:{}});
@@ -286,6 +286,21 @@ await judged;
 assert.equal(button(shown,"Save").disabled,false);
 await context.timers.at(-1)();
 assert.match(text(shown),/Last run: 0 passed, 1 failed/);
+// An idle page asks again, so it shows an automatic run that starts later.
+maintenance.run=null;
+const idle=await context.healthView();
+context.run={running:true,automatic:true,commands:3,finished:1,passed:1,failed:0,problems:[]};
+const answer=context.projectApi;
+context.projectApi=async (path,options)=>path==="checks/run"?{run:context.run}:answer(path,options);
+await context.timers.at(-1)();
+assert.match(text(idle),/Running: 1 of 3 commands done/);
+// A reply for the earlier project does not reach the page of another project.
+vm.runInContext("globalThis.replies=0;state.followChecks=()=>{replies++;}",context);
+const late=context.timers.at(-1)();
+vm.runInContext("state.digest='other'",context);
+await late;
+assert.equal(context.replies,0);
+vm.runInContext("state.digest='project'",context);
 // The automatic option is saved at once, so it does not block the live updates.
 const auto=nodes(shown).find(n=>n.attrs.type==="checkbox");
 auto.blur=()=>{};

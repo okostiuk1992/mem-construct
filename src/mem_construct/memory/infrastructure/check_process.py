@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -40,11 +41,15 @@ class CheckStoppedError(RuntimeError):
     """The server stopped the check before it gave a result."""
 
 
+def require_not_stopped(unattended: UnattendedRun) -> None:
+    if unattended.stop.is_set():
+        raise CheckStoppedError("MemConstruct stopped during the run.")
+
+
 def require_time_left(
     command: list[str], started: float, unattended: UnattendedRun
 ) -> None:
-    if unattended.stop.is_set():
-        raise CheckStoppedError("MemConstruct stopped during the run.")
+    require_not_stopped(unattended)
     if time.monotonic() - started > unattended.seconds:
         raise subprocess.TimeoutExpired(command, unattended.seconds)
 
@@ -94,6 +99,8 @@ def run_saved_check(
                     exited_at = time.monotonic()
                 if unattended and exited_at is None:
                     require_time_left(command, started, unattended)
+                elif unattended:
+                    require_not_stopped(unattended)
                 if not selector.select(POLL_SECONDS):
                     continue
                 chunk = os.read(fd, READ_BYTES)
@@ -110,8 +117,10 @@ def run_saved_check(
                 time.sleep(POLL_SECONDS)
             process.wait()
         except BaseException:
-            if unattended and process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
+            if unattended:
+                # The group can outlive the command. macOS refuses a signal to an ended group.
+                with suppress(ProcessLookupError, PermissionError):
+                    os.killpg(process.pid, signal.SIGKILL)
             else:
                 process.kill()
             raise

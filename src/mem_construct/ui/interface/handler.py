@@ -68,7 +68,6 @@ from mem_construct.agents.application.suggest_task_domains import (
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
-    module_name,
     shared_modules,
 )
 from mem_construct.agents.infrastructure.record_improvement import (
@@ -801,9 +800,11 @@ class Handler(BaseHTTPRequestHandler):
         domain = text_value(body, "domain", BODY_MAX_BYTES)
         if "domain" not in body or (domain is None and body["domain"] is not None):
             raise ValueError("Select a domain, or mark the module as shared.")
+        path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
+        if path is None:
+            raise ValueError("Select a module.")
         with self.server.open_store(digest, vectors=False) as store:
-            path = self.uncovered_module(store, body)
-            store.assign_module(module_name(path), domain)
+            store.assign_module(path, domain)
         return {"module": path}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:

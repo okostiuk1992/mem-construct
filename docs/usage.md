@@ -673,6 +673,7 @@ When MemConstruct stops, it also stops the active check. Only one MemConstruct U
 To run stale checks without a click, select **Run stale checks automatically while MemConstruct is open** for the project.
 This option is off by default. The menu bar app or an open UI page looks for stale checks about once a minute.
 An automatic run starts at most once for each commit, and only when no tracked file has uncommitted changes.
+It stops before the next command when a tracked file or the commit changes.
 It skips a check that failed last time, so that check waits for your decision.
 
 A failed check records the result and leaves verification unchanged. The command exits with status 1 if any check fails.

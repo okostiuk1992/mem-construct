@@ -16,11 +16,13 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog,
+    catalog_coverage,
     catalog_text,
     catalog_version,
     judged_catalog_version,
     catalog_write_lock,
     format_catalog,
+    module_name,
     read_catalog,
 )
 from mem_construct.memory.domain.tasks import (
@@ -96,20 +98,27 @@ class CatalogStore(StoreConnection):
             if self._save_catalog(path, previous, data):
                 return entry
 
-    def assign_module(self, module: str, domain: str | None) -> None:
+    def assign_module(self, path_of_module: str, domain: str | None) -> None:
         """Name a module in the aliases of a domain, or in the shared modules without a domain."""
+        module = module_name(path_of_module)
         path = self.catalog_path()
         previous = catalog_text(path)
         if previous is None:
             raise ValueError(f"The catalog {path} does not exist.")
         data = json.loads(previous)
         nodes = checked_catalog(data)
+        effective = self._merge_local_aliases(nodes)
+        # Another process can place the module first. The save compares the same catalog text.
+        coverage = catalog_coverage(
+            self.root, effective, data.get("shared_modules", [])
+        )
+        if path_of_module not in coverage["uncovered_modules"]:
+            raise ValueError("Select a module without a domain. Reload the page.")
         if domain is None:
             names = data.setdefault("shared_modules", [])
         elif domain not in nodes:
             raise ValueError("Select an existing catalog domain.")
         else:
-            effective = self._merge_local_aliases(nodes)
             words = frozenset(terms(module))
             # The coverage compares the exact module name. An alias with the same words is not enough.
             if words not in label_words(effective[domain]):
@@ -117,8 +126,6 @@ class CatalogStore(StoreConnection):
                 if reason:
                     raise ValueError(f"{module} cannot name {domain}: {reason}.")
             names = nodes[domain].setdefault("aliases", [])
-        if module in names:
-            return
         names.append(module)
         if not self._save_catalog(path, previous, data):
             raise ValueError("The catalog changed during the save. Try again.")

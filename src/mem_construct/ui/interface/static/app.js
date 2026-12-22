@@ -5701,9 +5701,9 @@ function checkRunText(run) {
 // The one progress request that waits. A repaint replaces it.
 let checkRunTimer;
 function staleChecks({ checks, run }, digest) {
-  const status = h("p", { role: "status" }, run ? checkRunText(run) : "");
+  const status = h("p", { role: "status" });
   const count = checks.commands.length;
-  const start = h("button", { type: "button", class: "primary", disabled: Boolean(run?.running) || !count,
+  const start = h("button", { type: "button", class: "primary",
     onclick: () => confirmChecks(checks, digest, follow) }, "Run stale checks");
   const auto = h("input", { type: "checkbox", checked: state.preferences?.autoStaleChecks === "on",
     onchange: () => {
@@ -5713,29 +5713,32 @@ function staleChecks({ checks, run }, digest) {
       auto.blur();
     } });
 
-  // The run continues on the server. The page asks for its progress, also while another tab of it shows.
+  // The run continues on the server, and an automatic run can start at any time.
+  // The page asks for the progress, also while another tab of it shows.
+  let shown = run;
   function follow(progress) {
-    status.textContent = checkRunText(progress);
-    start.disabled = progress.running || !count;
-    if (!progress.running) { return; }
+    const ended = shown?.running && !progress?.running;
+    shown = progress;
+    status.textContent = progress ? checkRunText(progress) : "";
+    start.disabled = Boolean(progress?.running) || !count;
     clearTimeout(checkRunTimer);
     const timer = checkRunTimer = setTimeout(async () => {
-      if (state.digest !== digest || state.view !== "health") { return; }
+      // The user can open another project or page before or during the request.
+      const left = () => checkRunTimer !== timer || state.digest !== digest || state.view !== "health";
+      if (left()) { return; }
+      let next = shown;
+      let problem = "";
       try {
-        const { run: next } = await projectApi("checks/run", undefined, digest);
-        // A repaint during the request started its own timer.
-        if (!next || checkRunTimer !== timer) { return; }
-        state.followChecks(next);
-        if (!next.running && canRepaint()) { render(null, true); }
-      } catch (error) {
-        if (checkRunTimer !== timer) { return; }
-        status.textContent = error.message;
-        start.disabled = !count;
-      }
+        ({ run: next } = await projectApi("checks/run", undefined, digest));
+      } catch (error) { problem = error.message; }
+      if (left()) { return; }
+      state.followChecks(next);
+      if (problem) { status.textContent = problem; }
     }, LIVE_SECONDS * 1000);
+    if (ended && canRepaint()) { render(null, true); }
   }
   state.followChecks = follow;
-  if (run?.running) { follow(run); }
+  follow(run);
 
   return h("section", { class: "health-group" },
     h("h2", {}, "Stale checks ", tag(String(count))),

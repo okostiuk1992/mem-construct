@@ -397,8 +397,11 @@ def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
 def stale_checks(store: Store) -> list[dict[str, Any]]:
     """Return active saved checks whose covered files or domains changed since their last run."""
     checks = store.stored_checks()
-    if not checks:
+    head = store.head()
+    # Without a commit, no check can be old.
+    if not checks or head == "unborn":
         return []
+    # A failed query must not make each check look old, because an old check can run by itself.
     recent = subprocess.run(
         [
             "git",
@@ -411,13 +414,13 @@ def stale_checks(store: Store) -> list[dict[str, Any]]:
         ],
         capture_output=True,
         text=True,
+        check=True,
     ).stdout.split()
     old_checks = [check for check in checks if check["revision"] not in recent]
     if not old_checks:
         return []
 
     lines_by_memory = store.source_line_paths([check["memory"] for check in old_checks])
-    head = store.head()
     names = module_names(store.nodes) if store.nodes else {}
     changed_cache: dict[str, set[str] | None] = {}
     domains_cache: dict[str, set[str]] = {}

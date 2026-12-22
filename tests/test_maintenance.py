@@ -9,6 +9,7 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
@@ -19,6 +20,7 @@ from mem_construct.memory.infrastructure.check_process import (
     UnattendedRun,
     run_saved_check,
 )
+from mem_construct.memory.interface.review import stale_checks
 from mem_construct.ui.interface import check_runs
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.server import UIServer
@@ -198,6 +200,75 @@ class MaintenanceTests(ServerFixture):
         before = index.read_bytes()
         self.assertFalse(check_runs.has_changes(self.root))
         self.assertEqual(index.read_bytes(), before)
+
+    def test_a_changed_source_stops_the_next_command(self) -> None:
+        change = "import time; open('ledger.py', 'a').write('x'); time.sleep(60)"
+        self.stale("Refunds round down.", [sys.executable, "-c", change])
+        self.stale("Fees round up.", self.marking())
+        self.api("POST", "preferences", {"autoStaleChecks": "on"})
+        with patch.object(check_runs, "CHECK_TIMEOUT_SECONDS", 0.7):
+            self.poll()
+            run = self.finished_run()
+        self.assertEqual((run["finished"], run["passed"]), (1, 0))
+        self.assertIn("Tracked files changed", run["problems"][-1])
+        self.assertFalse(self.marker.exists())
+
+    def test_a_commit_gets_one_automatic_run_after_a_branch_change(self) -> None:
+        self.stale("Refunds round down.", self.marking())
+        self.api("POST", "preferences", {"autoStaleChecks": "on"})
+        first = git(self.root, "rev-parse", "HEAD")
+        self.poll()
+        self.finished_run()
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "next")
+        for head, runs in (("HEAD", "xx"), (first, "xx")):
+            git(self.root, "checkout", "-q", head)
+            with self.s.db:
+                self.s.db.execute("UPDATE checks SET revision='0123'")
+            self.poll()
+            self.finished_run()
+            self.assertEqual(self.marker.read_text(), runs)
+
+    def test_a_stop_ends_the_processes_that_outlive_the_command(self) -> None:
+        late = self.base / "late"
+        child = f"import time; time.sleep(2); open({str(late)!r}, 'w')"
+        script = (
+            f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child!r}]);"
+            "print('ready', flush=True)"
+        )
+        stopping = threading.Event()
+
+        def stop_after_exit(_: bytes) -> None:
+            threading.Timer(0.4, stopping.set).start()
+
+        with self.assertRaises(CheckStoppedError):
+            run_saved_check(
+                [sys.executable, "-c", script],
+                self.root,
+                stop_after_exit,
+                unattended=UnattendedRun(os.environ, 30, stopping),
+            )
+        time.sleep(2)
+        self.assertFalse(late.exists())
+
+    def test_a_failed_history_query_marks_no_check_as_stale(self) -> None:
+        self.stale("Refunds round down.", self.marking())
+        real = subprocess.run
+
+        def refuse(command: list[str], *args: Any, **kwargs: Any) -> Any:
+            if "rev-list" in command:
+                command = ["git", "no-such-command"]
+            return real(command, *args, **kwargs)
+
+        with patch.object(subprocess, "run", refuse):
+            with self.assertRaises(subprocess.CalledProcessError):
+                stale_checks(self.s)
+
+    def test_a_module_that_another_process_placed_is_refused(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        with self.assertRaises(ValueError):
+            self.s.assign_module("ledger.py", None)
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        self.assertNotIn("shared_modules", catalog)
 
     def test_two_servers_share_one_automatic_run(self) -> None:
         self.stale("Refunds round down.", [sys.executable, "-c", self.slow_mark()])

@@ -29,7 +29,7 @@ from mem_construct.workspace.infrastructure.project import git
 CHECK_TIMEOUT_SECONDS = 900
 # The longest wait for the active check when the server stops.
 STOP_SECONDS = 5
-# The file in the store folder that locks a run and holds the commit of the last automatic run.
+# The file in the store folder that locks a run and holds the commits that had an automatic run.
 RUN_LOCK_FILE = "check-run.lock"
 
 
@@ -58,11 +58,22 @@ def has_changes(root: Path) -> bool:
     )
 
 
-def last_automatic_head(folder: Path) -> str:
+def require_reviewed_source(root: Path, head: str, *, automatic: bool) -> None:
+    """Refuse a source that differs from the commit of the plan."""
+    if git(root, "rev-parse", "HEAD") != head:
+        raise ValueError("The commit changed during the run, so it stopped.")
+    if automatic and has_changes(root):
+        raise ValueError(
+            "Tracked files changed during the automatic run, so it stopped."
+        )
+
+
+def automatic_heads(folder: Path) -> list[str]:
+    """Read the commits that had an automatic run."""
     try:
-        return (folder / RUN_LOCK_FILE).read_text()
+        return (folder / RUN_LOCK_FILE).read_text().splitlines()
     except FileNotFoundError:
-        return ""
+        return []
 
 
 def new_run(*, automatic: bool, commands: int) -> CheckRun:
@@ -120,9 +131,7 @@ class CheckRuns:
         try:
             if view_preferences(store.folder, None).get("autoStaleChecks") != "on":
                 return
-            if last_automatic_head(store.folder) == store.head() or has_changes(
-                store.root
-            ):
+            if store.head() in automatic_heads(store.folder) or has_changes(store.root):
                 return
             plan = plan_stale_checks(store, skip_failed=True)
             self._begin(digest, plan, store.root, store.folder, automatic=True)
@@ -160,7 +169,7 @@ class CheckRuns:
         """Start the thread of a run. Only one run is active, so checks do not compete.
 
         The menu bar app and memc ui can both serve a project. The file lock lets only one
-        of them run its checks, and the file keeps the commit of the last automatic run.
+        of them run its checks, and the file keeps the commits that had an automatic run.
         """
         with self._lock:
             if self._stopping.is_set() or any(
@@ -171,11 +180,10 @@ class CheckRuns:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 if automatic:
-                    if last_automatic_head(folder) == plan["head"]:
+                    if plan["head"] in automatic_heads(folder):
                         lock.close()
                         return False
-                    lock.truncate(0)
-                    lock.write(plan["head"])
+                    lock.write(plan["head"] + "\n")
                     lock.flush()
             except BlockingIOError:
                 lock.close()
@@ -214,6 +222,8 @@ class CheckRuns:
                 result = None
                 kept: list[int] = []
                 problem = ""
+                # An earlier command or the user can change the source.
+                require_reviewed_source(root, plan["head"], automatic=run["automatic"])
                 try:
                     result = run_saved_check(
                         item["command"], root, lambda _: None, unattended=unattended
@@ -268,12 +278,9 @@ class CheckRuns:
     ) -> list[int]:
         """Keep a result only for the commit that the check read. Return the updated memories."""
         with self._open_store(digest) as store:
-            if store.head() != plan["head"]:
-                raise ValueError("The commit changed during the run, so it stopped.")
-            if run["automatic"] and has_changes(store.root):
-                raise ValueError(
-                    "Tracked files changed during the automatic run, so it stopped."
-                )
+            require_reviewed_source(
+                store.root, plan["head"], automatic=run["automatic"]
+            )
             code, output = result
             return [
                 memory

@@ -280,6 +280,19 @@ assert.deepEqual(sent().map(([,body])=>body.module),["a/models.py","src/last.py"
 assert.match(context.said,/also covers b\/models\.py/);
 assert.equal(vm.runInContext("moduleChoices.size",context),0);
 context.left=null;
+// A choice of a removed domain is dropped, because the selector cannot show it.
+vm.runInContext('moduleChoices.set("project:src/last.py",{value:"gone",reason:""})',context);
+const listed=await context.healthView();
+assert.equal(button(listed,"Save all").disabled,true);
+assert.equal(vm.runInContext("moduleChoices.size",context),0);
+// The judge can name a domain that is newer than the page. The next render offers it.
+const api=context.projectApi;
+context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestions:[{id:"new",reason:"It is new."}]}:api(path,options);
+await button(listed,"Suggest domains").attrs.onclick({currentTarget:{}});
+assert.equal(button(listed,"Save all").disabled,true);
+context.projectApi=api;
+vm.runInContext("moduleChoices.clear()",context);
+sent();
 maintenance.uncovered_modules=["src/sync_nextiva.py","src/other.py"];
 // A repaint while the judge reads shows the reply on the new row.
 vm.runInContext("moduleChoices.clear()",context);

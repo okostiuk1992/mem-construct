@@ -1,3 +1,4 @@
+import argparse
 import io
 import json
 import os
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from test_store import ProjectFixture
 
 from mem_construct.agents.interface.hooks import context
+from mem_construct.cli import StoreCommand, run_recheck
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.infrastructure.check_process import (
@@ -231,12 +233,71 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         commit_file(self.root, "refund/a.py", "a = 1\n", "init")
         rule = self.record("Refund rule.", "r")
         self.s.save_check(rule, [sys.executable, "-c", "pass"])
-        error = subprocess.CalledProcessError(128, "git")
-        with patch(
-            "mem_construct.memory.application.store_records.git", side_effect=error
+        first = git(self.root, "rev-parse", "HEAD")
+        middle = commit_file(self.root, "refund/a.py", "a = 0\n", "middle")
+        self.age_checks()
+        # Git still has the commit of the check, but cannot read the history after it.
+        (self.root / ".git/objects" / middle[:2] / middle[2:]).unlink()
+        git(self.root, "cat-file", "-e", first)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.s.stale_checks()
+
+    def test_a_merge_of_many_commits_makes_a_check_old(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("Refund rule.", "r")
+        main = git(self.root, "branch", "--show-current")
+        git(self.root, "checkout", "-q", "-b", "feature")
+        self.age_checks()
+        git(self.root, "checkout", "-q", main)
+        commit_file(self.root, "other.py", "b = 1\n", "main")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+        identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        git(self.root, *identity, "merge", "-q", "--no-edit", "feature")
+        self.assertEqual([c["memory"] for c in self.s.stale_checks()], [rule])
+
+    def test_a_command_that_changes_files_taints_the_next_result(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        first, second, third = (self.record(f"Rule {n}.", "r") for n in range(3))
+        for memory, text in ((first, "a = 2"), (second, "a = 1")):
+            script = f"open('refund/a.py', 'w').write('{text}\\n')"
+            self.s.save_check(memory, [sys.executable, "-c", script])
+        self.s.save_check(third, [sys.executable, "-c", "pass"])
+        ran = self.cli("recheck", str(first), str(second), str(third))
+        rows = json.loads(ran.stdout)
+        # The second command restores the file, so only the third one ran on the commit.
+        self.assertEqual(
+            {r["id"]: r["saved"] for r in rows},
+            {first: False, second: False, third: True},
+        )
+
+    def test_a_branch_change_during_the_selection_saves_no_result(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("Refund rule.", "r")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+        checks = self.s.stored_checks()
+
+        def select() -> list[dict]:
+            commit_file(self.root, "refund/a.py", "a = 2\n", "other")
+            return checks
+
+        args = argparse.Namespace(stale=True, memory=[], dry_run=False)
+        command = StoreCommand(args, argparse.ArgumentParser(), self.s, {}, None)
+        with (
+            patch.object(self.s, "stale_checks", select),
+            patch("sys.stdout", new_callable=io.StringIO) as out,
+            patch("sys.stderr", new_callable=io.StringIO),
         ):
-            with self.assertRaises(subprocess.CalledProcessError):
-                self.s.stale_checks()
+            run_recheck(command)
+        self.assertFalse(json.loads(out.getvalue())[0]["saved"])
+
+    def test_a_selector_failure_leaves_no_process(self) -> None:
+        with (
+            patch("selectors.DefaultSelector", side_effect=OSError("full")),
+            patch("subprocess.Popen") as started,
+            self.assertRaises(OSError),
+        ):
+            run_saved_check(["true"], self.root, lambda _: None)
+        started.assert_not_called()
 
     def test_failed_recheck_preserves_revision_and_exits_nonzero(self) -> None:
         old_rev = commit_file(self.root, "app.py", "x = 1\n", "init")

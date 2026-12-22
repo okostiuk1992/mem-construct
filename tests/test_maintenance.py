@@ -10,6 +10,7 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_ui import ServerFixture
 
+from mem_construct.classification.infrastructure.catalog_files import catalog_coverage
 from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
 
 
@@ -143,3 +144,15 @@ class MaintenanceTests(ServerFixture):
             check=True,
         )
         self.assertIn("ledger.py", self.maintenance()["uncovered_modules"])
+
+    def test_a_git_failure_during_a_save_changes_nothing(self) -> None:
+        catalog = self.root / ".memory/domains.json"
+        before = catalog.read_text()
+        first = catalog_coverage(self.root, self.s.nodes, [])
+        with patch(
+            "mem_construct.memory.application.store_catalog.catalog_coverage",
+            side_effect=[first, subprocess.CalledProcessError(128, "git")],
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.s.assign_module("ledger.py", "r")
+        self.assertEqual(catalog.read_text(), before)

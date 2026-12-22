@@ -127,8 +127,11 @@ class CatalogStore(StoreConnection):
             self.root, self.nodes, shared_modules(self.catalog_path())
         )
 
-    def assign_module(self, path_of_module: str, domain: str | None) -> None:
-        """Name a module in the aliases of a domain, or in the shared modules without a domain."""
+    def assign_module(self, path_of_module: str, domain: str | None) -> list[str]:
+        """Name a module in the aliases of a domain, or in the shared modules without a domain.
+
+        Return the modules that still have no domain. One name can place many files.
+        """
         module = module_name(path_of_module)
         path = self.catalog_path()
         previous = catalog_text(path)
@@ -156,8 +159,15 @@ class CatalogStore(StoreConnection):
                     raise ValueError(f"{module} cannot name {domain}: {reason}.")
             names = nodes[domain].setdefault("aliases", [])
         names.append(module)
+        # Compare before the save, so a Git failure cannot follow a saved change.
+        left = catalog_coverage(
+            self.root,
+            self._merge_local_aliases(checked_catalog(data)),
+            data.get("shared_modules", []),
+        )["uncovered_modules"]
         if not self._save_catalog(path, previous, data):
             raise ValueError("The catalog changed during the save. Try again.")
+        return left
 
     def mark_domain_background(self, domain: str, expected_version: str) -> None:
         self.set_domain_priorities({domain: True}, expected_version)

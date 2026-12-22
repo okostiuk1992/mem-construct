@@ -5639,7 +5639,14 @@ function moduleGroup(modules, catalog, digest) {
   // Each page has its own map, so an earlier page does not stay in memory.
   const painters = state.modulePainters = new Map();
   if (!modules.length) { return null; }
-  const choiceOf = path => moduleChoices.get(digest + ":" + path)?.value;
+  // Another process can add or remove a domain. Save only a choice that the selector shows.
+  const choiceOf = path => {
+    const value = moduleChoices.get(digest + ":" + path)?.value;
+    return value === SHARED_MODULE || catalog.domains.some(d => d.id === value) ? value : "";
+  };
+  for (const path of modules) {
+    if (moduleChoices.get(digest + ":" + path)?.value && !choiceOf(path)) { moduleChoices.delete(digest + ":" + path); }
+  }
 
   async function save(paths) {
     let saved = 0;
@@ -5679,7 +5686,7 @@ function moduleGroup(modules, catalog, digest) {
       catalog.domains.map(d => h("option", { value: d.id }, d.name)));
     function paint() {
       const choice = moduleChoices.get(key);
-      select.value = choice?.value || "";
+      select.value = choiceOf(path);
       reason.textContent = choice?.reason || "";
       add.disabled = !select.value;
       saveAll.disabled = !modules.some(choiceOf);

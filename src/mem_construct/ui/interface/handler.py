@@ -776,11 +776,9 @@ class Handler(BaseHTTPRequestHandler):
         if path is None:
             raise ValueError("Select a module.")
         with self.server.open_store(digest, vectors=False) as store:
-            store.assign_module(path, domain)
+            left = store.assign_module(path, domain)
             # The save writes no store, so the counts would stay for a minute.
             self.server.project_work_counts.pop(digest, None)
-            # One module name can place many files.
-            left = store.module_gaps()["uncovered_modules"]
         return {"module": path, "uncovered_modules": left}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:

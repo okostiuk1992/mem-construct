@@ -80,7 +80,6 @@ from mem_construct.workspace.infrastructure.settings import vector_min_similarit
 from mem_construct.workspace.infrastructure.project import (
     commits_since,
     committed_changed_files,
-    git,
     non_portable_check_argument,
 )
 from mem_construct.workspace.infrastructure.source_lines import (
@@ -2837,11 +2836,11 @@ class RecordStore(SourceLineStore):
         # Without a commit, no check can be old.
         if head == "unborn":
             return []
-        recent = git(self.root, "rev-list", "-n", str(OLD_CHECK_COMMITS), head).split()
-        # A linked worktree can save the commit of another branch, so count from that commit.
+        # Count from the commit of each check. A merge can bring in many commits at once,
+        # and a linked worktree can save the commit of another branch.
         ages = {
             revision: commits_since(self.root, revision, head)
-            for revision in {check["revision"] for check in checks}.difference(recent)
+            for revision in {check["revision"] for check in checks} - {head}
         }
         old_revisions = {
             revision

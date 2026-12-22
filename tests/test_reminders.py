@@ -14,7 +14,7 @@ from test_repository_install import RepositoryFixture, git
 from test_task_tools import SUMMARY
 
 from mem_construct.memory.interface.review import reminder
-from mem_construct.workspace.infrastructure.project import git as run_git
+from mem_construct.workspace.infrastructure.project import commits_since
 from mem_construct.workspace.infrastructure.settings import apply_settings
 from mem_construct.memory.application.store import Store
 
@@ -175,7 +175,7 @@ class ReminderTests(RepositoryFixture):
         self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
         self.assertFalse(state.exists())
 
-    def test_many_checks_need_one_git_call(self):
+    def test_many_checks_need_one_count_for_each_commit(self):
         store = self.store()
         store.start("t", "Fix the ledger.")
         for number in range(30):
@@ -185,7 +185,8 @@ class ReminderTests(RepositoryFixture):
         store.db.execute("UPDATE checks SET revision='0123' WHERE memory % 2 = 0")
         store.db.commit()
         with patch(
-            "mem_construct.memory.application.store_records.git", wraps=run_git
+            "mem_construct.memory.application.store_records.commits_since",
+            wraps=commits_since,
         ) as calls:
             self.assertEqual(len(store.stale_checks()), 15)
         self.assertEqual(calls.call_count, 1)

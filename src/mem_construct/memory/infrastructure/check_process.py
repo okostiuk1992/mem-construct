@@ -31,16 +31,19 @@ def run_saved_check(
     trimmed = False
     # Unbuffered Python output keeps stdout and stderr in the order of the writes.
     env = {**os.environ, "PYTHONUNBUFFERED": "1"}
-    with subprocess.Popen(
-        command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
-    ) as process:
+    # A selector has no descriptor limit, unlike select.select. It opens before the process
+    # starts, so a failure here leaves no process.
+    with (
+        selectors.DefaultSelector() as selector,
+        subprocess.Popen(
+            command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env
+        ) as process,
+    ):
         assert process.stdout is not None
         fd = process.stdout.fileno()
         exited_at = None
-        # A selector has no descriptor limit, unlike select.select.
-        selector = selectors.DefaultSelector()
-        selector.register(fd, selectors.EVENT_READ)
         try:
+            selector.register(fd, selectors.EVENT_READ)
             # A background process of the check can keep the pipe open after the check exits.
             while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
                 if exited_at is None and process.poll() is not None:
@@ -59,8 +62,6 @@ def run_saved_check(
         except BaseException:
             process.kill()
             raise
-        finally:
-            selector.close()
     return process.returncode, output_tail(
         kept.decode(errors="replace"), partial_start=trimmed
     )

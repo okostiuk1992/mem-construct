@@ -1002,8 +1002,8 @@ def echo_check_output(chunk: bytes) -> None:
 
 
 UNSAVED_RECHECK = (
-    "The results are not saved, because tracked files have uncommitted changes "
-    "or the commit changed. Commit the changes and run the check again."
+    "Results are not saved while tracked files have uncommitted changes or after "
+    "the commit changes. Commit the changes and run the check again."
 )
 
 
@@ -1011,6 +1011,8 @@ def run_recheck(c: StoreCommand) -> None:
     if c.args.stale and c.args.memory:
         c.parser.error("Use --stale without memory IDs.")
     store = c.store
+    # Read the commit before the selection. A later branch change then saves no result.
+    head = store.head()
     checks = (
         store.stale_checks() if c.args.stale else store.stored_checks(c.args.memory)
     )
@@ -1023,7 +1025,6 @@ def run_recheck(c: StoreCommand) -> None:
             if check["memory"] not in c.args.memory
             and check["command"] in commands_to_run
         ]
-    head = store.head()
     if c.args.dry_run:
         commands: dict[tuple[str, ...], list[int]] = {}
         preview_checks = []
@@ -1056,25 +1057,32 @@ def run_recheck(c: StoreCommand) -> None:
         check["memory"]: store.inspect(check["memory"])["record_version"]
         for check in checks
     }
-    clean = not has_tracked_changes(store.root)
+
+    def matches_commit() -> bool:
+        return store.head() == head and not has_tracked_changes(store.root)
+
+    clean = matches_commit()
     if checks and not clean:
         print(UNSAVED_RECHECK, file=sys.stderr)
-    outcomes: dict[tuple[str, ...], tuple[int, str]] = {}
+    # The last value says whether the command ran on the files of the commit.
+    outcomes: dict[tuple[str, ...], tuple[int, str, bool]] = {}
     for check in checks:
         key = tuple(check["command"])
         if key not in outcomes:
-            outcomes[key] = run_saved_check(
+            code, output = run_saved_check(
                 check["command"], store.root, echo_check_output
             )
+            # A command can change the files that the next command reads.
+            clean_before, clean = clean, matches_commit()
+            if clean_before and not clean:
+                print(UNSAVED_RECHECK, file=sys.stderr)
+            outcomes[key] = code, output, clean_before and clean
 
-    if clean and (store.head() != head or has_tracked_changes(store.root)):
-        clean = False
-        print(UNSAVED_RECHECK, file=sys.stderr)
     result = []
     for check in checks:
-        code, output = outcomes[tuple(check["command"])]
+        code, output, on_commit = outcomes[tuple(check["command"])]
         # A result belongs to the commit that it names, so changed files give no saved result.
-        saved = clean and store.record_recheck(
+        saved = on_commit and store.record_recheck(
             check["memory"],
             check["command"],
             versions[check["memory"]],

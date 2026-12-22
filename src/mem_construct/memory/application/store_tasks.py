@@ -24,7 +24,9 @@ from mem_construct.workspace.infrastructure.project import (
     code_snapshot,
     git,
     is_ancestor,
+    own_committed_new_files,
     record_project,
+    uncommitted_new_files,
     WorktreeContent,
     worktree_content,
 )
@@ -32,7 +34,10 @@ from mem_construct.workspace.infrastructure.settings import (
     FIXED_SETTINGS,
     catalog_setting,
 )
-from mem_construct.memory.application.store_catalog import CatalogStore
+from mem_construct.memory.application.store_catalog import (
+    CatalogStore,
+    needs_more_domains,
+)
 
 
 # A task that changed more files than this gets no label from them. A large change,
@@ -53,6 +58,8 @@ TASK_OWNED_TABLES = (
     "lookup_coverage",
     "host_turns",
     "alias_proposals",
+    "module_suggestions",
+    "task_earlier_files",
     "capture_skips",
     "submit_reminders",
     "dismissed_tasks",
@@ -179,6 +186,7 @@ class TaskStore(CatalogStore):
             labels = classify(prompt, self.nodes, explicit=scopes)
             # Read Git before the write transaction.
             head = self.head()
+            earlier = sorted(uncommitted_new_files(self.root)) if self.nodes else None
             with self.db:
                 self.db.execute(
                     "INSERT OR IGNORE INTO tasks VALUES(?,?,?)",
@@ -188,6 +196,12 @@ class TaskStore(CatalogStore):
                     "INSERT OR IGNORE INTO task_heads(task,head) VALUES(?,?)",
                     (task, head),
                 )
+                # Without a row, the stop hook asks the task about no module.
+                if earlier is not None:
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO task_earlier_files(task,paths) VALUES(?,?)",
+                        (task, json.dumps(earlier)),
+                    )
                 self.db.execute(
                     "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
                     (task, str(self.root)),
@@ -241,20 +255,21 @@ class TaskStore(CatalogStore):
         ).fetchone()
         return row["title"] or query_title(row["query"] or "") or None
 
+    def _task_start_head(self, task: str | None) -> str | None:
+        """Return the HEAD where a task started. A task from an older store has none."""
+        row = self.db.execute(
+            "SELECT head FROM task_heads WHERE task=?", (task,)
+        ).fetchone()
+        return row["head"] if row else None
+
     def has_task_commits(self, task: str) -> bool:
         """Return whether HEAD has new commits on top of the HEAD where the task started.
 
         A task from a store older than the task_heads table has no start, so it has no
         known commits. A checkout of an unrelated branch is not a commit of the task.
         """
-        row = self.db.execute(
-            "SELECT head FROM task_heads WHERE task=?", (task,)
-        ).fetchone()
-        if row is None:
-            return False
-
-        start, current = row["head"], self.head()
-        if current in (start, "unborn"):
+        start, current = self._task_start_head(task), self.head()
+        if start is None or current in (start, "unborn"):
             return False
         if start == "unborn":
             return True
@@ -272,11 +287,8 @@ class TaskStore(CatalogStore):
         does not change. A task from a store without its start HEAD uses only the
         worktree changes.
         """
-        row = self.db.execute(
-            "SELECT head FROM task_heads WHERE task=?", (task,)
-        ).fetchone()
         # Read Git before the write transaction.
-        paths = changed_files(self.root, row["head"] if row else None)
+        paths = changed_files(self.root, self._task_start_head(task))
         if len(paths) > MAX_CHANGED_FILES:
             return
         scopes = path_scopes(paths, self.nodes)
@@ -296,6 +308,48 @@ class TaskStore(CatalogStore):
                 self.db.execute(
                     "UPDATE tasks SET labels=? WHERE id=?", (json.dumps(updated), task)
                 )
+
+    def _files_added_by_task(self, task: str) -> set[str]:
+        row = self.db.execute(
+            """SELECT o.started,f.paths FROM tasks t LEFT JOIN task_origin o ON o.task=t.id
+            LEFT JOIN task_earlier_files f ON f.task=t.id WHERE t.id=?""",
+            (task,),
+        ).fetchone()
+        if row["paths"] is None:
+            # Without the files from before the task, its own files are unknown.
+            return set()
+        added = uncommitted_new_files(self.root) | own_committed_new_files(
+            self.root, self._task_start_head(task), row["started"]
+        )
+        return added - set(json.loads(row["paths"]))
+
+    def new_modules(self, task: str) -> list[str]:
+        """Return the modules without a domain that the task added and no hook asked about.
+
+        A catalog that names almost no module needs new domains first, so it gives none.
+        """
+        added = self._files_added_by_task(task)
+        if not added:
+            return []
+        gaps = self.module_gaps(untracked=True)
+        if needs_more_domains(gaps):
+            return []
+        asked = {
+            row[0] for row in self.db.execute("SELECT path FROM module_suggestions")
+        }
+        return [path for path in gaps["uncovered_modules"] if path in added - asked]
+
+    def claim_module_request(self, task: str, modules: list[str]) -> list[str]:
+        """Mark modules as asked. Return those that no other hook claimed first."""
+        with self.db:
+            return [
+                path
+                for path in modules
+                if self.db.execute(
+                    "INSERT OR IGNORE INTO module_suggestions(path,task) VALUES(?,?)",
+                    (path, task),
+                ).rowcount
+            ]
 
     def skip_memory(self, task: str, reason: str) -> None:
         """Save the reason for an explicit decision after validation."""

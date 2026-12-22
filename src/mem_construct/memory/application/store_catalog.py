@@ -14,9 +14,9 @@ from mem_construct.classification.domain.catalog import (
     overlapping_domain,
     terms,
 )
+from mem_construct.classification.domain.modules import ModuleSuggestion
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog,
-    catalog_coverage,
     catalog_text,
     catalog_version,
     judged_catalog_version,
@@ -27,6 +27,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     read_catalog,
     shared_modules,
     tracked_code_files,
+    worktree_code_files,
 )
 from mem_construct.memory.domain.tasks import (
     DomainReview,
@@ -116,8 +117,11 @@ class CatalogStore(StoreConnection):
             if self._save_catalog(path, previous, data):
                 return entry
 
-    def module_gaps(self) -> dict[str, list[Any]]:
-        """Compare the module names of the catalog with the tracked files."""
+    def module_gaps(self, *, untracked: bool = False) -> dict[str, list[Any]]:
+        """Compare the module names of the catalog with the tracked files.
+
+        With untracked, include the new files that Git does not track yet.
+        """
         if not self.nodes:
             # Without a catalog, each module has no domain. The reminder skips this case too.
             return {
@@ -125,9 +129,8 @@ class CatalogStore(StoreConnection):
                 "stale_module_aliases": [],
                 "stale_shared_modules": [],
             }
-        return catalog_coverage(
-            self.root, self.nodes, shared_modules(self.catalog_path())
-        )
+        files = (worktree_code_files if untracked else tracked_code_files)(self.root)
+        return module_coverage(files, self.nodes, shared_modules(self.catalog_path()))
 
     def assign_module(self, path_of_module: str, domain: str | None) -> list[str]:
         """Name a module in the aliases of a domain, or in the shared modules without a domain.
@@ -150,7 +153,8 @@ class CatalogStore(StoreConnection):
         if domain is None:
             data.setdefault("shared_modules", []).append(module)
         else:
-            self._require_module_alias(effective, domain, module)
+            if problem := self._module_alias_problem(effective, domain, module):
+                raise ValueError(problem)
             nodes[domain].setdefault("aliases", []).append(module)
         if not self._save_catalog(path, previous, data):
             raise ValueError("The catalog changed during the save. Try again.")
@@ -158,31 +162,79 @@ class CatalogStore(StoreConnection):
         left = module_coverage(files, self.nodes, data.get("shared_modules", []))
         return left["uncovered_modules"]
 
-    def _require_module_alias(
+    def _module_alias_problem(
         self, nodes: dict[str, dict[str, Any]], domain: str, module: str
-    ) -> None:
+    ) -> str | None:
         if domain not in nodes:
-            raise ValueError("Select an existing catalog domain.")
+            return "Select an existing catalog domain."
         words = frozenset(terms(module))
         # The coverage compares the exact module name. An alias with the same words is not enough.
         if words in label_words(nodes[domain]):
-            return
-        if reason := self.alias_conflict(nodes, domain, words):
-            raise ValueError(f"{module} cannot name {domain}: {reason}.")
+            return None
+        reason = self.alias_conflict(nodes, domain, words)
+        return f"{module} cannot name {domain}: {reason}." if reason else None
 
-    def require_new_domain_alias(self, path_of_module: str) -> None:
-        """Refuse a module whose name cannot be an alias of a new domain."""
+    def new_domain_problem(self, path_of_module: str) -> str | None:
+        """Return why the name of a module cannot be an alias of a new domain, or None."""
         module = module_name(path_of_module)
         # An empty domain stands for the new one, so only the other domains can conflict.
         new = {"id": "", "name": ""}
         reason = self.alias_conflict(
             {**self.nodes, "": new}, "", frozenset(terms(module))
         )
-        if reason:
-            raise ValueError(
-                f"{module} cannot name a new domain: {reason}. "
-                "Mark the module as shared, or select the domain that it overlaps."
+        if reason is None:
+            return None
+        return (
+            f"{module} cannot name a new domain: {reason}. "
+            "Mark the module as shared, or select the domain that it overlaps."
+        )
+
+    def module_suggestion_problem(
+        self, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> str | None:
+        """Return why the catalog cannot take a suggestion, or None."""
+        domain, new = suggestion["domain"], suggestion["new_domain"]
+        if domain is not None:
+            return self._module_alias_problem(
+                self.nodes, domain, module_name(path_of_module)
             )
+        if new is None:
+            return None
+        if new["id"] in self.nodes:
+            return f"The domain {new['id']} exists. Suggest it as the existing domain."
+        return self.new_domain_problem(path_of_module)
+
+    def suggest_module(
+        self, task: str, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> None:
+        """Keep the suggestion of an agent until the user places the module.
+
+        It changes no catalog. The stop hook asked the task about the module.
+        """
+        if problem := self.module_suggestion_problem(path_of_module, suggestion):
+            raise ValueError(problem)
+        with self.db:
+            saved = self.db.execute(
+                "UPDATE module_suggestions SET suggestion=? WHERE path=? AND task=?",
+                (json.dumps(suggestion, ensure_ascii=False), path_of_module, task),
+            )
+        if saved.rowcount == 0:
+            raise ValueError("Use the task and a module from the stop hook request.")
+
+    def module_suggestions(self, modules: list[str]) -> dict[str, ModuleSuggestion]:
+        """Return the agent suggestions that the current catalog can take."""
+        suggestions = {}
+        for path, text in self.db.execute(
+            "SELECT path,suggestion FROM module_suggestions WHERE suggestion IS NOT NULL"
+        ):
+            suggestion: ModuleSuggestion = json.loads(text)
+            new = suggestion["new_domain"]
+            if new is not None and new["id"] in self.nodes:
+                # The user created the domain for another module.
+                suggestion = {**suggestion, "domain": new["id"], "new_domain": None}
+            if path in modules and not self.module_suggestion_problem(path, suggestion):
+                suggestions[path] = suggestion
+        return suggestions
 
     def mark_domain_background(self, domain: str, expected_version: str) -> None:
         self.set_domain_priorities({domain: True}, expected_version)

@@ -168,6 +168,34 @@ def alias_request(task: str, nodes: dict, source: str = "prompt") -> str:
     )
 
 
+# One stop hook request names at most this many modules.
+MODULES_PER_REQUEST = 10
+
+
+def module_request(task: str, modules: list[str], nodes: dict) -> str:
+    """Ask the agent that added modules for their place in the catalog."""
+    return (
+        "These new modules have no domain in the catalog: "
+        + json.dumps(modules, ensure_ascii=False)
+        + ". Call mem_construct.suggest_module_domain once for each module with "
+        f"task {task} and a short reason. Set domain to an existing domain if it covers "
+        "the rules of the file. Otherwise set new_domain to an id, a name, and a "
+        "description of a distinct area of work. Name the area, not the file. "
+        "Set shared to true for a helper that serves many domains. "
+        "Catalog domain IDs: " + ", ".join(sorted(nodes)) + ". The user decides later. "
+        "Do not edit the catalog. If the tool is unavailable, skip this step."
+    )
+
+
+def decision_request(task: str) -> str:
+    return (
+        f"Finish the memory decision for task {task}. "
+        "Submit a new reusable claim with evidence using mem_construct.submit. "
+        "If nothing qualifies, call mem_construct.skip_memory with a specific reason. "
+        "If the tool is unavailable, use memc skip-memory TASK REASON."
+    )
+
+
 def submit_reminder(task: str) -> str:
     """Remind the agent about evidence from an earlier turn without extending it."""
     return (
@@ -537,7 +565,7 @@ def hook(request: object, *, host: str = "codex") -> str:
 def stop_hook(
     request: object, *, host: str = "codex", can_continue: bool = True
 ) -> str | None:
-    """Request a decision after a passing assessment of changed files."""
+    """Request a memory decision after a passing assessment, and domains for new modules."""
     payload = parse_stop_request(request)
     session = payload["session_id"]
     task = hook_task(session)
@@ -553,23 +581,28 @@ def stop_hook(
         task, session, content
     )
     store.record_stop(task, worked)
-    if worked:
-        store.label_from_changes(task)
-        if content is not None:
-            store.claim_change_review(task, session, payload["turn_id"], content)
-        if (
-            can_continue
-            and not payload["active"]
-            and submit_reminder_setting()
-            and store.claim_submit_reminder(task, after_validation=True)
-        ):
-            return (
-                f"Finish the memory decision for task {task}. "
-                "Submit a new reusable claim with evidence using mem_construct.submit. "
-                "If nothing qualifies, call mem_construct.skip_memory with a specific reason. "
-                "If the tool is unavailable, use memc skip-memory TASK REASON."
-            )
-    return None
+    if not worked:
+        return None
+    store.label_from_changes(task)
+    if content is not None:
+        store.claim_change_review(task, session, payload["turn_id"], content)
+    if not can_continue or payload["active"]:
+        return None
+    return "\n".join(claim_stop_requests(store, task)) or None
+
+
+def claim_stop_requests(store: Store, task: str) -> list[str]:
+    """Return the requests that this stop sends to the agent. Each one is sent once."""
+    # Check the settings before a claim, so a bad value uses up no request.
+    remind, ask_domains = submit_reminder_setting(), domain_proposals_setting()
+    # Read Git before a claim too, so a failure uses up no request.
+    modules = store.new_modules(task)[:MODULES_PER_REQUEST] if ask_domains else []
+    requests = []
+    if remind and store.claim_submit_reminder(task, after_validation=True):
+        requests.append(decision_request(task))
+    if claimed := store.claim_module_request(task, modules):
+        requests.append(module_request(task, claimed, store.nodes))
+    return requests
 
 
 def is_stop_request(request: object) -> bool:

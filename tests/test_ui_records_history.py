@@ -122,7 +122,7 @@ assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const NO_MAINTENANCE={uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
+const NO_MAINTENANCE={suggestions:{},uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
   history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
@@ -233,7 +233,7 @@ context.projectApi=async (path,options)=>{
   if (options?.body) { calls.push([path,options.body]); }
   if (path==="health") { return {records:[],source_batch_max:6,maintenance}; }
   if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
-  if (path==="catalog/modules/suggest") { return {suggestions:[{id:"calls",reason:"It syncs calls."}]}; }
+  if (path==="catalog/modules/suggest") { return {suggestion:{domain:"calls",new_domain:null,reason:"It syncs calls."}}; }
   if (path==="catalog/modules/assign"&&options.body.module===context.refused) { throw new Error("Refused."); }
   if (path==="catalog/modules/assign") { return {uncovered_modules:context.left||maintenance.uncovered_modules}; }
   return {};
@@ -287,39 +287,53 @@ assert.equal(button(listed,"Save all").disabled,true);
 assert.equal(vm.runInContext("moduleChoices.size",context),0);
 // The judge can name a domain that is newer than the page. The next render offers it.
 const api=context.projectApi;
-context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestions:[{id:"new",reason:"It is new."}]}:api(path,options);
+context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestion:{domain:"new",new_domain:null,reason:"It is new."}}:api(path,options);
 await button(listed,"Suggest domains").attrs.onclick({currentTarget:{}});
 assert.equal(button(listed,"Save all").disabled,true);
 context.projectApi=api;
 vm.runInContext("moduleChoices.clear()",context);
 sent();
 maintenance.uncovered_modules=["src/sync_nextiva.py","src/other.py"];
-// Without a domain that fits, the row offers a new one. Creating it selects it and saves no module.
+// A new domain that fits better waits in the row. Creating it selects it and saves no module.
 vm.runInContext('moduleChoices.clear();globalThis.newDomainDialog=(...args)=>{globalThis.opened=args;}',context);
 const fits=context.projectApi;
-context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestions:[]}:fits(path,options);
+const draft={id:"nextiva",name:"Nextiva",description:"Calls"};
+context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestion:{domain:null,new_domain:draft,reason:"It syncs."}}:fits(path,options);
 const unplaced=await context.healthView();
-const offer=()=>button(unplaced,"Propose new domain");
-assert.equal(offer().hidden??offer().attrs.hidden,true);
+const offer=()=>button(unplaced,"Review new domain");
+assert.equal(offer().hidden,true);
 const suggesting=button(unplaced,"Suggest domains").attrs.onclick({currentTarget:{}});
 assert.ok(offer().disabled&&button(unplaced,"New domain").disabled);
 await suggesting;
 assert.ok(!offer().disabled&&!button(unplaced,"New domain").disabled);
 assert.equal(offer().hidden,false);
+assert.match(text(unplaced),/New domain Nextiva: It syncs\./);
+assert.equal(button(unplaced,"Save").disabled,true);
+// A second run asks nothing about a draft that waits.
+sent();
+await button(unplaced,"Suggest domains").attrs.onclick({currentTarget:{}});
+assert.deepEqual(sent(),[]);
 offer().attrs.onclick();
 const [,created,source]=context.opened;
-assert.deepEqual(JSON.parse(JSON.stringify(source.body)),{module:"src/sync_nextiva.py"});
-assert.equal(source.start,true);
-sent();
-created({id:"calls",name:"Calls"});
-assert.equal(vm.runInContext('moduleChoices.get("project:src/sync_nextiva.py").value',context),"calls");
+assert.deepEqual(JSON.parse(JSON.stringify(source.draft)),draft);
+// Another file with the same draft takes the created domain. A different draft no longer counts.
+vm.runInContext('moduleChoices.set("project:src/third.py",{value:"",draft:{id:"other"},reason:""})',context);
+created({id:"nextiva",name:"Nextiva"});
+assert.equal(vm.runInContext('[...moduleChoices].map(([k,c])=>k+"="+c.value).join()',context),"project:src/sync_nextiva.py=nextiva,project:src/other.py=nextiva");
 assert.deepEqual(sent(),[]);
-// The new domain can fit the other file too, so its earlier reply is gone.
-assert.equal(vm.runInContext('moduleChoices.has("project:src/other.py")',context),false);
-const chosen=await context.healthView();
-assert.equal(button(chosen,"Propose new domain").hidden,true);
-assert.equal(button(chosen,"Save").disabled,false);
 context.projectApi=fits;
+vm.runInContext("moduleChoices.clear()",context);
+// The suggestions of an agent are filled in. A choice on the page has priority.
+maintenance.suggestions={"src/sync_nextiva.py":{domain:"calls",new_domain:null,reason:"Agent reason."},
+  "src/other.py":{domain:null,new_domain:null,reason:"Many use it."}};
+vm.runInContext('moduleChoices.set("project:src/other.py",{value:"calls",reason:""})',context);
+const filled=await context.healthView();
+assert.match(text(filled),/Agent reason\./);
+assert.deepEqual(nodes(filled).filter(n=>n.tag==="select").map(n=>n.value),["calls","calls"]);
+vm.runInContext("moduleChoices.clear()",context);
+assert.deepEqual(nodes(await context.healthView()).filter(n=>n.tag==="select").map(n=>n.value),["calls","\0shared"]);
+assert.deepEqual(sent(),[]);
+maintenance.suggestions={};
 vm.runInContext("moduleChoices.clear()",context);
 // A repaint while the judge reads shows the reply on the new row.
 vm.runInContext("moduleChoices.clear()",context);
@@ -960,18 +974,16 @@ await save();
 assert.deepEqual(plain(context.calls),[["scope",{scopes:["food","training"],expect:"active",record_version:"v1"},"project"]]);
 """)
 
-    def test_a_module_draft_starts_with_the_dialog(self) -> None:
+    def test_a_module_draft_fills_the_dialog(self) -> None:
         self.edit_form(r"""
 const requests=[];
-let draft={id:"nextiva",name:"Nextiva",description:"Calls",reason:"It syncs calls."};
-context.projectApi=async(path,{body})=>{requests.push([path,body]);return path.endsWith("/propose")?{draft}:body;};
-vm.runInContext('state.judge="Codex";globalThis.said="";say=text=>{said=text;};globalThis.renders=0;render=()=>{renders++;};moduleChoices.set("project:b.py",{value:"",unplaced:true});moduleChoices.set("other:b.py",{value:"",unplaced:true})',context);
-const settle=()=>new Promise(resolve=>setTimeout(resolve));
-context.moduleDomainDialog("project","a.py");
-await settle();
-assert.deepEqual(plain(requests.splice(0)),[["catalog/domains/propose",{module:"a.py"}]]);
+context.projectApi=async(path,{body})=>{requests.push([path,body]);return body;};
+vm.runInContext('globalThis.said="";say=text=>{said=text;};globalThis.renders=0;render=()=>{renders++;};moduleChoices.set("project:b.py",{value:"",draft:{id:"x"}});moduleChoices.set("other:b.py",{value:"",draft:{id:"x"}})',context);
+context.moduleDomainDialog("project","a.py",{id:"nextiva",name:"Nextiva",description:"Calls"});
+// The draft is already here, so nothing goes to the judge.
+assert.deepEqual(requests,[]);
+assert.equal(button("Propose new domain"),undefined);
 assert.equal(input("Domain ID").value,"nextiva");
-assert.match(text(context.dialog),/Codex receives the first 200 lines of a\.py\.[^]*It syncs calls\./);
 input("Domain name").value="Nextiva calls";
 await button("Create domain").onclick();
 assert.deepEqual(plain(requests.splice(0)),[["catalog/domains",{id:"nextiva",name:"Nextiva calls",description:"Calls"}]]);
@@ -979,16 +991,8 @@ assert.ok(context.dialog.closed);
 assert.equal(vm.runInContext('[...moduleChoices].map(([key,choice])=>key+"="+choice.value).join()',context),"other:b.py=,project:a.py=nextiva");
 assert.equal(context.renders,1);
 assert.match(context.said,/Added Nextiva calls/);
-// The judge can find no need. The dialog stays open for a domain that the user writes.
-draft=null;
-context.moduleDomainDialog("project","a.py");
-await settle();
-assert.match(text(context.dialog),/found no need for a new domain/);
-assert.ok(!context.dialog.closed);
-// Without a file, nothing goes to the judge.
-requests.length=0;
 context.moduleDomainDialog("project");
-await settle();
+assert.equal(input("Domain ID").value,"");
 assert.deepEqual(requests,[]);
 """)
 

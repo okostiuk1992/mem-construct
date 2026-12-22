@@ -18,10 +18,6 @@ from mem_construct.classification.domain.catalog import (
     broad_domains,
     classify,
 )
-from mem_construct.classification.infrastructure.catalog_files import (
-    catalog_coverage,
-    shared_modules,
-)
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import TaskLookup
@@ -283,8 +279,7 @@ def reminder(store: Store) -> str:
         parts.append(f"{aliases} alias proposals (mem-construct aliases list)")
 
     if store.nodes:
-        path = store.catalog_path()
-        coverage = catalog_coverage(store.root, store.nodes, shared_modules(path))
+        coverage = store.module_gaps()
         uncovered = coverage["uncovered_modules"]
         if uncovered:
             parts.append(

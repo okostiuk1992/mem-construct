@@ -63,9 +63,8 @@ from mem_construct.agents.application.suggest_task_domains import (
     domain_usage,
     replay_tasks,
     preview_priorities,
-    propose_module_domain,
     propose_new_domain,
-    suggest_module_domains,
+    suggest_module_domain,
     suggest_record_domains,
     suggest_task_domains,
 )
@@ -414,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.check_catalog_change(digest))
         if parts == ["catalog", "modules", "suggest"] and method == "POST":
             return self.send_json(
-                HTTPStatus.OK, self.suggest_module_domains(digest, self.body())
+                HTTPStatus.OK, self.suggest_module_domain(digest, self.body())
             )
         if parts == ["catalog", "modules", "assign"] and method == "POST":
             return self.send_json(
@@ -744,28 +743,28 @@ class Handler(BaseHTTPRequestHandler):
         """List the module names that the user adds to or removes from the catalog."""
         with self.server.open_store(digest, vectors=False) as store:
             gaps = store.module_gaps()
+            suggestions = store.module_suggestions(gaps["uncovered_modules"])
         return {
             **gaps,
+            "suggestions": suggestions,
             "count": maintenance_count(gaps),
             "needs_more_domains": needs_more_domains(gaps),
         }
 
-    def module_request(
-        self, digest: str, body: dict, *, for_new_domain: bool = False
-    ) -> tuple[RepositoryAccess, str, dict[str, dict[str, Any]], JudgeAgent]:
-        """Return the judge input for a module. The judge runs outside the store lock."""
+    def suggest_module_domain(self, digest: str, body: dict) -> dict[str, object]:
         path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
         with self.server.open_store(digest, vectors=False) as store:
             if path is None or path not in store.module_gaps()["uncovered_modules"]:
                 raise ValueError("Select a module without a domain. Reload the page.")
-            if for_new_domain:
-                store.require_new_domain_alias(path)
             repository = RepositoryAccess(store.root, store.head())
-            return repository, path, store.nodes, judge_agent_setting()
-
-    def suggest_module_domains(self, digest: str, body: dict) -> dict[str, object]:
-        repository, path, nodes, judge = self.module_request(digest, body)
-        return {"suggestions": suggest_module_domains(judge, repository, path, nodes)}
+            nodes, problem = store.nodes, store.new_domain_problem(path)
+            judge = judge_agent_setting()
+        # The judge runs outside the store lock.
+        suggestion = suggest_module_domain(judge, repository, path, nodes, problem)
+        with self.server.open_store(digest, vectors=False) as store:
+            if problem := store.module_suggestion_problem(path, suggestion):
+                raise ValueError(problem)
+        return {"suggestion": suggestion}
 
     def assign_module(self, digest: str, body: dict) -> dict[str, object]:
         """Save the choice of the user in the catalog. A null domain marks a shared module."""
@@ -798,16 +797,10 @@ class Handler(BaseHTTPRequestHandler):
         return created
 
     def propose_new_domain(self, digest: str, body: dict) -> dict[str, object]:
-        given = [k for k in ("task", "record", "module") if body.get(k) is not None]
-        if len(given) != 1:
-            raise ValueError("Select one task, record, or module.")
-        if given == ["module"]:
-            repository, path, nodes, judge = self.module_request(
-                digest, body, for_new_domain=True
-            )
-            return {"draft": propose_module_domain(judge, repository, path, nodes)}
         task = text_value(body, "task", 200)
         record = int_value(body, "record")
+        if (task is None) == (record is None):
+            raise ValueError("Select one task or record.")
         with self.server.open_store(digest, vectors=False) as store:
             evidence = (
                 store.inspect(record)

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import sqlite3
 import stat
 import sys
@@ -17,6 +18,7 @@ from test_repository_install import RepositoryFixture, git, mcp_calls
 from test_task_tools import SUMMARY
 
 from mem_construct.agents.interface.hooks import (
+    MODULES_PER_REQUEST,
     antigravity_tool_request,
     confirmed_push_head,
     push_hook,
@@ -27,6 +29,7 @@ from mem_construct.agents.infrastructure.install_common import (
     STOP_MARKER,
 )
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
 
 
 class StopHookFixture(RepositoryFixture):
@@ -446,6 +449,192 @@ class StopHookTests(StopHookFixture):
             conn.execute("DROP TABLE submit_reminders")
         self.change()
         self.assertEqual(self.stop().stdout, "")
+
+
+class ModuleRequestTests(StopHookFixture):
+    """The stop hook asks the agent that added a module for its domain."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.on["MEMORY_DOMAIN_PROPOSALS"] = "on"
+        self.on["MEMORY_CATALOG"] = str(self.catalog)
+        # The hook counts only the commits of the user of the checkout.
+        self.on["GIT_COMMITTER_NAME"] = "Test"
+        self.on["GIT_COMMITTER_EMAIL"] = "test@example.com"
+        # The tests also open the store in this process.
+        catalog = patch.dict("os.environ", {"MEMORY_CATALOG": str(self.catalog)})
+        catalog.start()
+        self.addCleanup(catalog.stop)
+        (self.main / "earlier.py").write_text("")
+        self.commit("Earlier")
+
+    def add(self, *names: str) -> None:
+        for name in names:
+            (self.main / name).write_text("RATE = 1\n")
+
+    def asked(self, **options) -> str:
+        run = self.stop(**options)
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        return json.loads(run.stdout)["reason"] if run.stdout else ""
+
+    def suggest(self, **fields) -> tuple[bool, str]:
+        call = {"task": "s1", "module": "ledger.py", "reason": "Rates.", **fields}
+        [reply] = mcp_calls(self.main, self.on, [("suggest_module_domain", call)])
+        return reply
+
+    def test_the_agent_places_each_new_module_once(self) -> None:
+        self.prompt()
+        # An edit of an earlier module adds no module.
+        self.add("earlier.py")
+        self.assertEqual(self.asked(), "")
+        self.add("ledger.py", "test_ledger.py", "billing.py")
+        (self.main / "blob.dat").write_bytes(b"\0\1")
+        self.assertEqual(self.asked(active=True), "")
+        reason = self.asked()
+        self.assertIn('["ledger.py"]', reason)
+        self.assertIn("task s1", reason)
+        self.assertIn("Catalog domain IDs: billing.", reason)
+        self.assertEqual(self.asked(), "")
+        # The commit gives no second request, but a second module gives one.
+        self.commit()
+        self.add("shipping.py")
+        self.commit("Shipping")
+        self.assertIn('["shipping.py"]', self.asked())
+
+        catalog = self.catalog.read_text()
+        new = {"id": "rates", "name": "Rates", "description": "Tax rates."}
+        for fields, problem in (
+            ({}, "Supply one of"),
+            ({"domain": "billing", "shared": True}, "Supply one of"),
+            ({"domain": "gone"}, "Select an existing"),
+            ({"new_domain": {"id": "rates"}}, "id, name, and description"),
+            ({"new_domain": {**new, "id": "billing"}}, "exists"),
+            ({"shared": True, "module": "earlier.py"}, "stop hook request"),
+            ({"shared": True, "task": "other"}, "stop hook request"),
+        ):
+            with self.subTest(fields=fields):
+                failed, text = self.suggest(**fields)
+                self.assertTrue(failed)
+                self.assertIn(problem, text)
+        self.assertFalse(self.suggest(domain="billing")[0])
+        # A later answer replaces the first one.
+        self.assertFalse(self.suggest(new_domain=new)[0])
+        self.assertEqual(self.catalog.read_text(), catalog)
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            self.assertEqual(
+                store.module_suggestions(["ledger.py", "shipping.py"]),
+                {"ledger.py": {"domain": None, "new_domain": new, "reason": "Rates."}},
+            )
+            store.dismiss_task("s1", True)
+            version = store.task_deletion_preview("s1")["effects_version"]
+            store.delete_task("s1", expected_effects_version=version)
+            self.assertEqual(store.module_suggestions(["ledger.py"]), {})
+
+    def test_only_files_that_the_task_added_count(self) -> None:
+        self.add("scratch.py")
+        git("-C", str(self.main), "add", "-N", "scratch.py")
+        self.add("draft.py")
+        self.prompt()
+        # A pull brings the commit of another person.
+        self.add("colleague.py")
+        git("-C", str(self.main), "add", "colleague.py")
+        other = {"GIT_COMMITTER_EMAIL": "other@example.com"}
+        with patch.dict("os.environ", other):
+            git("-C", str(self.main), "commit", "-q", "-m", "Pulled")
+        self.assertEqual(self.asked(), "")
+        self.add("staged.py", "own file.py")
+        git("-C", str(self.main), "add", "staged.py")
+        self.assertIn('["own file.py", "staged.py"]', self.asked())
+        # A commit on a branch without the start commit counts too.
+        git("-C", str(self.main), "checkout", "-q", "-b", "side", "linked")
+        self.add("side.py")
+        self.commit("Side")
+        self.add("notes.txt")
+        self.assertIn('["side.py"]', self.asked())
+
+    def test_a_rewritten_commit_adds_no_module(self) -> None:
+        self.prompt()
+        self.add("ledger.py")
+        git("-C", str(self.main), "add", "ledger.py")
+        # The amended commit adds earlier.py again.
+        git("-C", str(self.main), "commit", "-q", "--amend", "-m", "Amended")
+        self.add("notes.txt")
+        self.assertIn('["ledger.py"]', self.asked())
+
+    def test_a_mailmap_does_not_hide_the_commits_of_the_user(self) -> None:
+        (self.main / ".mailmap").write_text("T <t@example.org> <test@example.com>\n")
+        self.prompt()
+        self.add("ledger.py")
+        self.commit("Ledger")
+        self.assertIn('["ledger.py"]', self.asked())
+
+    def test_a_missing_start_commit_keeps_the_uncommitted_modules(self) -> None:
+        self.prompt()
+        self.add("ledger.py")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            with store.db:
+                store.db.execute("UPDATE task_heads SET head=?", ("0" * 40,))
+        self.assertIn('["ledger.py"]', self.asked())
+
+    def test_a_task_that_started_without_a_catalog_gets_no_request(self) -> None:
+        catalog = self.catalog.read_text()
+        self.catalog.unlink()
+        self.add("scratch.py")
+        self.prompt()
+        self.catalog.write_text(catalog)
+        self.assertEqual(self.asked(), "")
+
+    def test_a_name_that_is_not_utf8_stops_no_prompt(self) -> None:
+        name = b"? caf\xe9.py\0? ledger.py\0"
+        fake = self.base / "bin/git"
+        fake.parent.mkdir()
+        # macOS refuses such a file name, so a fake Git lists it.
+        real = shutil.which("git")
+        fake.write_text(
+            f"#!{sys.executable}\nimport os, sys\n"
+            "if 'status' in sys.argv and '--porcelain=v2' in sys.argv:\n"
+            f"    os.write(1, {name!r})\n    sys.exit()\n"
+            f"os.execv({real!r}, [{real!r}, *sys.argv[1:]])\n"
+        )
+        fake.chmod(0o755)
+        env = {**self.on, "PATH": f"{fake.parent}:{self.on['PATH']}"}
+        self.assertIn("Verified records", self.prompt(env=env))
+
+    def test_a_later_stop_asks_about_the_remaining_modules(self) -> None:
+        self.prompt()
+        names = [f"module{number}.py" for number in range(MODULES_PER_REQUEST + 2)]
+        self.add(*names)
+        first, second = self.asked(), self.asked()
+        self.assertEqual(sum(name in first for name in names), MODULES_PER_REQUEST)
+        self.assertEqual(sum(name in second for name in names), 2)
+        self.assertEqual(self.asked(), "")
+
+    def test_the_request_joins_the_memory_decision(self) -> None:
+        self.prompt()
+        self.add("ledger.py")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            store.record_milestone("s1", "Validation", "Tests passed.", "passed")
+        reason = self.asked()
+        self.assertIn("Finish the memory decision", reason)
+        self.assertIn("ledger.py", reason)
+
+    def test_no_request_without_the_setting_or_without_enough_domains(self) -> None:
+        self.prompt()
+        self.add("ledger.py")
+        off = {**self.on, "MEMORY_DOMAIN_PROPOSALS": "off"}
+        self.assertEqual(self.asked(env=off), "")
+        self.add(*(f"module{number}.py" for number in range(UNPLACED_MODULES_MAX)))
+        self.assertEqual(self.asked(), "")
+        for number in range(UNPLACED_MODULES_MAX):
+            (self.main / f"module{number}.py").unlink()
+        self.assertIn('["ledger.py"]', self.asked())
+
+    def test_an_invalid_setting_uses_up_no_request(self) -> None:
+        self.prompt()
+        self.add("ledger.py")
+        bad = {**self.on, "MEMORY_SUBMIT_REMINDER": "maybe"}
+        self.assertIn("must be off or on", self.stop(env=bad).stderr)
+        self.assertIn("ledger.py", self.asked())
 
 
 class StopHookInstallTests(RepositoryFixture):

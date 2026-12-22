@@ -73,7 +73,7 @@ MACHINE_SETTINGS = (
 PROFILES: dict[str, dict[str, str]] = {
     # Both profiles enable submission reminders and change tracking.
     "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_TASK_SUMMARIES": "on"},
-    # This profile also asks for aliases.
+    # This profile also asks for aliases and for the domains of new modules.
     "guarded": {
         "MEMORY_DOMAIN_PROPOSALS": "on",
         "MEMORY_SUBMIT_REMINDER": "on",
@@ -123,7 +123,7 @@ def switch_setting(key: str, default: str = "off") -> bool:
 
 
 def domain_proposals_setting() -> bool:
-    """Whether the hook asks the agent to propose aliases when no domain matched.
+    """Whether the hooks ask the agent for aliases and for the domains of new modules.
 
     A proposal changes no retrieval until the user accepts it.
     """

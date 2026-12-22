@@ -16,11 +16,13 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     DomainSuggestion,
     DomainDraft,
     draft_domain,
+    place_module,
     suggest_domains,
     suggest_domain_health,
 )
 from mem_construct.agents.infrastructure.judge import RepositoryAccess
 from mem_construct.agents.infrastructure.repository_evidence import read_commit_file
+from mem_construct.classification.domain.modules import ModuleSuggestion
 from mem_construct.classification.domain.catalog import (
     BROAD_DOMAIN_MIN_TEXTS,
     DOMAIN_FIELD_LIMITS,
@@ -434,29 +436,24 @@ def suggest_record_domains(
     return suggest_domains(judge, prompt, nodes)
 
 
-def suggest_module_domains(
+def suggest_module_domain(
     judge: JudgeAgent,
     repository: RepositoryAccess,
     path: str,
     nodes: dict[str, dict[str, Any]],
-) -> list[DomainSuggestion]:
-    """Ask the judge which domains the start of a committed source file belongs to."""
-    prompt = module_prompt(MODULE_INSTRUCTIONS, repository, path, nodes)
-    return suggest_domains(judge, prompt, nodes)
-
-
-def module_prompt(
-    instructions: str,
-    repository: RepositoryAccess,
-    path: str,
-    nodes: dict[str, dict[str, Any]],
-) -> str:
+    new_domain_problem: str | None,
+) -> ModuleSuggestion:
+    """Ask the judge to place the start of a committed source file in the catalog."""
     source = read_commit_file(repository.root, repository.commit, path, 1)
-    return (
+    instructions = MODULE_INSTRUCTIONS
+    if new_domain_problem:
+        instructions += f" Set new_domain to null. {new_domain_problem}"
+    prompt = (
         catalog_prompt(instructions, nodes)
         + "\n\nSource file:\n"
         + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
     )
+    return place_module(judge, prompt)
 
 
 def record_prompt(record: dict[str, Any], instructions: str) -> str:
@@ -520,13 +517,6 @@ DRAFT_INSTRUCTIONS = (
 )
 
 
-MODULE_DRAFT_INSTRUCTIONS = (
-    DRAFT_INSTRUCTIONS + " The item is a source file. "
-    "Name the area of work whose rules the file holds, not the file, so related files can "
-    "join the domain. Return a null draft for a helper that serves many domains."
-)
-
-
 def propose_new_domain(
     judge: JudgeAgent,
     evidence: dict[str, Any],
@@ -539,15 +529,4 @@ def propose_new_domain(
         prompt = record_prompt(evidence, instructions)
     else:
         prompt = task_prompt(evidence, instructions)
-    return draft_domain(judge, prompt, set(nodes))
-
-
-def propose_module_domain(
-    judge: JudgeAgent,
-    repository: RepositoryAccess,
-    path: str,
-    nodes: dict[str, dict[str, Any]],
-) -> DomainDraft | None:
-    """Ask the judge to draft a domain for a committed source file that no domain covers."""
-    prompt = module_prompt(MODULE_DRAFT_INSTRUCTIONS, repository, path, nodes)
     return draft_domain(judge, prompt, set(nodes))

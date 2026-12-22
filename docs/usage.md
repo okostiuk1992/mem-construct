@@ -535,11 +535,15 @@ flowchart LR
    Propose corrections to aliases or `shared_modules` for review.
    In the UI, open **Health center** > **Maintenance**. Select **Suggest domains** to ask the judge about each module without a domain.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
-   If no domain fits a file, select **Propose new domain** in its row. The judge drafts a domain from the same lines.
+   If a new domain fits a file better, the judge drafts it. Select **Review new domain** in the row.
    Edit the draft and select **Create domain**. The row then selects the new domain, and **Save** places the file.
    A domain with the same ID or name as the file places it at once.
    A generic file name, such as `service.py`, cannot name a new domain. Mark that file as shared.
-   With more than 50 modules without a domain, the tab asks you to extend the catalog with an agent first. This counts as one update.
+   With `MEMORY_DOMAIN_PROPOSALS=on`, the stop hook asks an agent once about each module without a domain that its task added.
+   Files from other people, such as those of a `git pull`, and new files from before the task do not count.
+   One request names at most 10 modules. The agent calls the MCP tool `suggest_module_domain`.
+   The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. The catalog changes only when you save.
+   With more than 50 modules without a domain, the hook asks nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.

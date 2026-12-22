@@ -84,6 +84,82 @@ def changed_files(root: str | Path, start: str | None) -> list[str]:
     return sorted({*tracked, *untracked})
 
 
+def listed_paths(root: str | Path, *args: str) -> list[str]:
+    """Return the rows of a Git command. One name that is not UTF-8 must not stop the caller."""
+    rows = subprocess.check_output(
+        ["git", "-C", str(root), *args, "-z"], text=True, errors="replace"
+    )
+    return [row for row in rows.split("\0") if row]
+
+
+def uncommitted_new_files(root: str | Path) -> set[str]:
+    """Return the staged new files and the untracked files that Git does not ignore."""
+    rows = listed_paths(
+        root,
+        # An index refresh here could block a Git command of the user.
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "--no-renames",
+        "--untracked-files=all",
+    )
+    files = set()
+    for row in rows:
+        if row.startswith("? "):
+            files.add(row[2:])
+        elif row.startswith("1 "):
+            # The fields are the entry kind, the state, 6 fields of the file, and the path.
+            _, state, *_, path = row.split(" ", 8)
+            if "A" in state and "D" not in state:
+                files.add(path)
+    return files
+
+
+def own_committed_new_files(
+    root: str | Path, start: str | None, since: str | None
+) -> set[str]:
+    """Return the files that the user of this checkout added in commits after the start.
+
+    A pull or a merge brings commits of other people. Their files do not count. since is a
+    UTC time. It leaves out older commits of a branch that a task checks out.
+    """
+    try:
+        identity = git(root, "var", "GIT_COMMITTER_IDENT")
+        head = git(root, "rev-parse", "--verify", "-q", "HEAD")
+    except subprocess.CalledProcessError:
+        # Without an identity or a commit, the user has no commits here.
+        return set()
+    if start is None or start == head:
+        return set()
+    if start != "unborn" and is_missing_commit(root, start):
+        return set()
+    email = identity[identity.index("<") : identity.index(">") + 1]
+    committed = set(
+        listed_paths(
+            root,
+            "log",
+            # The raw email identifies the user, not the one that .mailmap shows.
+            "--no-mailmap",
+            "--no-merges",
+            "--no-renames",
+            "--diff-filter=A",
+            "--name-only",
+            "--format=",
+            "--fixed-strings",
+            f"--committer={email}",
+            *([f"--since={since} +0000"] if since else []),
+            head if start == "unborn" else f"{start}..{head}",
+        )
+    )
+    if start == "unborn":
+        return committed
+    # An amended or rebased commit adds its files again. The start already has them.
+    new = listed_paths(
+        root, "diff", "--name-only", "--no-renames", "--diff-filter=A", start, head
+    )
+    return committed.intersection(new)
+
+
 @dataclass(frozen=True)
 class WorktreeContent:
     head: str

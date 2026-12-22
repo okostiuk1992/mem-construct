@@ -192,10 +192,10 @@ TEST_FILE_MARKS = ("_test.", ".test.", ".spec.")
 def is_code_file(path: str, eol_info: str) -> bool:
     """Whether a tracked file is code: text, with an extension, and not a data format.
 
-    eol_info is the index field of git ls-files --eol. It is -text for a binary file.
+    eol_info is a field of git ls-files --eol. It ends with -text for a binary file.
     """
     name = path.rpartition("/")[2]
-    if eol_info == "i/-text" or name.startswith(".") or "." not in name:
+    if eol_info in ("i/-text", "w/-text") or name.startswith(".") or "." not in name:
         return False
     return name.rpartition(".")[2].casefold() not in NON_CODE_EXTENSIONS
 
@@ -205,8 +205,17 @@ def tracked_code_files(root: Path) -> list[str]:
 
     Git leaves out ignored files, such as build output and dependencies.
     """
+    return list_code_files(root)
+
+
+def worktree_code_files(root: Path) -> list[str]:
+    """Return the tracked code files and the new ones that Git does not ignore."""
+    return list_code_files(root, "--cached", "--others", "--exclude-standard")
+
+
+def list_code_files(root: Path, *options: str) -> list[str]:
     rows = subprocess.check_output(
-        ["git", "-C", str(root), "ls-files", "-z", "--eol"],
+        ["git", "-C", str(root), "ls-files", "-z", "--eol", *options],
         text=True,
         # One name that is not UTF-8 must not hide the other files.
         errors="replace",
@@ -215,7 +224,11 @@ def tracked_code_files(root: Path) -> list[str]:
     for row in rows:
         # Each row has the end-of-line fields, a tab, and the path.
         info, tab, path = row.partition("\t")
-        if tab and is_code_file(path, info.split()[0]):
+        if not tab:
+            continue
+        index, worktree = info.split()[:2]
+        # The index field of an untracked file is empty.
+        if is_code_file(path, worktree if index == "i/" else index):
             files.append(path)
     return files
 

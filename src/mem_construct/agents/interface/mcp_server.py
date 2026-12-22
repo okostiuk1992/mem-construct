@@ -25,6 +25,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
     shared_modules,
 )
+from mem_construct.classification.domain.modules import checked_module_suggestion
 from mem_construct.memory.application.store import Store, SAVED_QUERY_MAX_CHARS
 from mem_construct.memory.interface.exchange import parse_exchange
 from mem_construct.memory.interface.review import catalog_scope_problems
@@ -42,7 +43,7 @@ def serve(project: str) -> None:
     except ValueError as exc:
         # Recall, submit, and inspect still work. The hook reports the same error.
         print(
-            f"Project memory: {exc} The server has no propose_aliases tool.",
+            f"Project memory: {exc} The server has no tools for domain proposals.",
             file=sys.stderr,
         )
         ask_aliases = False
@@ -318,5 +319,29 @@ def serve(project: str) -> None:
         def propose_aliases(task: str, domain: str, aliases: list[str]) -> str:
             """Save proposed catalog aliases in the local project store. The user reviews them."""
             return compact_json(Store(project).propose_aliases(task, domain, aliases))
+
+        @server.tool(
+            structured_output=False,
+            annotations=ToolAnnotations(
+                destructiveHint=False, openWorldHint=False, idempotentHint=True
+            ),
+        )
+        def suggest_module_domain(
+            task: str,
+            module: str,
+            reason: str,
+            domain: str | None = None,
+            new_domain: dict[str, str] | None = None,
+            shared: bool = False,
+        ) -> str:
+            """Suggest the catalog domain of a new module that the stop hook named. Supply exactly one of domain, new_domain with id, name and description, or shared=true. The catalog stays unchanged until the user accepts the suggestion."""
+            if [domain is not None, new_domain is not None, shared].count(True) != 1:
+                raise ValueError("Supply one of domain, new_domain, or shared=true.")
+            suggestion = checked_module_suggestion(
+                {"domain": domain, "new_domain": new_domain, "reason": reason}
+            )
+            with closing(Store(project, vectors=False)) as store:
+                store.suggest_module(task, module, suggestion)
+            return compact_json({"module": module, "status": "pending"})
 
     server.run(transport="stdio")

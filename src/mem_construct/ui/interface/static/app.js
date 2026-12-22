@@ -311,7 +311,7 @@ function newDomainDialog(digest, onCreated, source = null) {
       h("h2", { id: "new-domain-title" }, "New domain"),
       h("p", { class: "muted" }, "The project catalog changes as soon as you create the domain.",
         source && " " + source.next),
-      source && h("div", { class: "actions" }, propose,
+      source?.body && h("div", { class: "actions" }, propose,
         h("small", { class: "muted" }, `${source.judge} receives ${source.input}.`)),
       id.label, name.label, description.label, reason),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, create)));
@@ -334,6 +334,12 @@ function newDomainDialog(digest, onCreated, source = null) {
     }
   }
 
+  function fill(draft) {
+    id.input.value = draft.id;
+    name.input.value = draft.name;
+    description.input.value = draft.description;
+    status.textContent = "Review and edit the draft before creating the domain.";
+  }
   propose.onclick = () => run(`${source.judge} is drafting a domain…`, async () => {
     const { draft } = await request("/propose", source.body);
     if (!draft) {
@@ -341,12 +347,9 @@ function newDomainDialog(digest, onCreated, source = null) {
       status.textContent = `${source.judge} found no need for a new domain.`;
       return;
     }
-    id.input.value = draft.id;
-    name.input.value = draft.name;
-    description.input.value = draft.description;
+    fill(draft);
     reason.textContent = draft.reason;
     reason.hidden = false;
-    status.textContent = "Review and edit the draft before creating the domain.";
   });
   create.onclick = () => run("Creating the domain…", async () => {
     const entry = await request("", {
@@ -363,7 +366,7 @@ function newDomainDialog(digest, onCreated, source = null) {
   document.body.append(dialog);
   dialog.showModal();
   id.input.focus();
-  if (source?.start) { propose.onclick(); }
+  if (source?.draft) { fill(source.draft); }
 }
 
 // Show the exact command and request, and send the request only when the user confirms it.
@@ -5594,7 +5597,7 @@ async function healthView() {
       healthGroup("Outdated domains", outdated, "Select Edit to update the domains.", r => link(r, "Review domains"))]],
     ["Maintenance", maintenance.count, () => [
       maintenance.needs_more_domains ? catalogGroup(maintenance.uncovered_modules.length)
-        : moduleGroup(maintenance.uncovered_modules, catalog, digest),
+        : moduleGroup(maintenance, catalog, digest),
       removedModules(maintenance)]],
     ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
       healthGroup("Failed checks", quietFailures,
@@ -5639,7 +5642,7 @@ const moduleChoices = new Map();
 const SHARED_MODULE = "\0shared";
 const moduleKey = (digest, path) => digest + ":" + path;
 
-function moduleGroup(modules, catalog, digest) {
+function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, digest) {
   // The paint function of each shown row. A judge reply can arrive after a repaint.
   // Each page has its own map, so an earlier page does not stay in memory.
   const painters = state.modulePainters = new Map();
@@ -5650,10 +5653,7 @@ function moduleGroup(modules, catalog, digest) {
     const value = moduleChoices.get(moduleKey(digest, path))?.value;
     return offered.has(value) ? value : "";
   };
-  for (const path of modules) {
-    const key = moduleKey(digest, path);
-    if (moduleChoices.get(key)?.value && !choiceOf(path)) { moduleChoices.delete(key); }
-  }
+  syncModuleChoices(modules, choiceOf, suggestions, digest);
 
   const save = paths => saveModules(paths, choiceOf, digest);
   const saveAll = h("button", { type: "button", onclick: event => act(event.currentTarget, () => save(modules.filter(choiceOf))) }, "Save all");
@@ -5662,11 +5662,12 @@ function moduleGroup(modules, catalog, digest) {
   for (const row of rows) { painters.set(moduleKey(digest, row.path), row.paint); }
   const suggestAll = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
     // One judge run at a time, on one version of the catalog. A choice that the user made stays.
-    const creators = [create, ...rows.map(row => row.propose)];
+    const creators = [create, ...rows.map(row => row.review)];
     for (const creator of creators) { creator.disabled = true; }
     try {
       for (const row of rows) {
-        if (!choiceOf(row.path)) { await row.suggest(); }
+        const hasDraft = moduleChoices.get(moduleKey(digest, row.path))?.draft;
+        if (!choiceOf(row.path) && !hasDraft) { await row.suggest(); }
       }
     } finally {
       for (const creator of creators) { creator.disabled = false; }
@@ -5675,10 +5676,21 @@ function moduleGroup(modules, catalog, digest) {
   const create = h("button", { type: "button", onclick: () => moduleDomainDialog(digest) }, "New domain");
   return h("section", { class: "health-group" },
     h("h2", {}, "Modules without a domain ", tag(String(modules.length))),
-    h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. For suggestions, "
+    h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. "
+      + "An agent can suggest the domain of a module that it adds. For other suggestions, "
       + state.judge + " receives the first 200 lines of each file."),
     h("div", { class: "actions" }, suggestAll, modules.length > 1 && saveAll, create),
     h("div", { class: "module-rows" }, rows.map(row => row.node)));
+}
+
+// Drop the choices that the selector cannot show. Then fill in what the agent that added a module suggested.
+function syncModuleChoices(modules, choiceOf, suggestions, digest) {
+  for (const path of modules) {
+    const key = moduleKey(digest, path);
+    if (moduleChoices.get(key)?.value && !choiceOf(path)) { moduleChoices.delete(key); }
+    // A choice on this page has priority.
+    if (suggestions[path] && !moduleChoices.has(key)) { moduleChoices.set(key, suggestedChoice(suggestions[path])); }
+  }
 }
 
 async function saveModules(paths, choiceOf, digest) {
@@ -5717,21 +5729,20 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
   } }, h("option", { value: "" }, "Select a domain"),
     h("option", { value: SHARED_MODULE }, "Shared by many domains"),
     domains.map(d => h("option", { value: d.id }, d.name)));
-  // Offered only after the judge found no domain that fits, so files do not get a domain each.
-  const propose = h("button", { type: "button", class: "quiet", hidden: true, "aria-label": "Propose a new domain for " + path,
-    onclick: () => moduleDomainDialog(digest, path) }, "Propose new domain");
+  const review = h("button", { type: "button", class: "quiet", hidden: true, "aria-label": "Review the new domain for " + path,
+    onclick: () => moduleDomainDialog(digest, path, moduleChoices.get(key).draft) }, "Review new domain");
 
   function paint() {
     const choice = moduleChoices.get(key);
     select.value = choiceOf(path);
     reason.textContent = choice?.reason || "";
-    propose.hidden = !choice?.unplaced;
+    review.hidden = !choice?.draft;
     add.disabled = !select.value;
     updateSaveAll();
   }
   async function suggest() {
     reason.textContent = state.judge + " is reading the file…";
-    const choice = await suggestedChoice(path, digest);
+    const choice = await judgedChoice(path, digest);
     // The user can choose a domain while the judge reads.
     if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
     // A live render that does not paint also registers its rows, so update this row too.
@@ -5740,31 +5751,36 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
   }
 
   paint();
-  return { path, propose, paint, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason, propose) };
+  return { path, review, paint, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason, review) };
 }
 
-async function suggestedChoice(path, digest) {
+async function judgedChoice(path, digest) {
   try {
-    const { suggestions: [best] } = await projectApi("catalog/modules/suggest", { body: { module: path } }, digest);
-    return best ? { value: best.id, reason: best.reason }
-      : { value: "", unplaced: true, reason: state.judge + " found no domain that fits. Propose a new domain, or mark the module as shared." };
+    const { suggestion } = await projectApi("catalog/modules/suggest", { body: { module: path } }, digest);
+    return suggestedChoice(suggestion);
   } catch (error) {
     return { value: "", reason: error.message };
   }
 }
 
-// With a path, the judge drafts the domain from that file.
-function moduleDomainDialog(digest, path = null) {
+// A new domain has no value to select until the user creates it.
+function suggestedChoice({ domain, new_domain: draft, reason }) {
+  return draft ? { value: "", draft, reason: `New domain ${draft.name}: ${reason}` } : { value: domain ?? SHARED_MODULE, reason };
+}
+
+// With a path, the dialog starts with the draft of the new domain for that file.
+function moduleDomainDialog(digest, path = null, draft = null) {
   newDomainDialog(digest, entry => {
-    // The new domain can fit the other files too, so their earlier replies no longer count.
     for (const [key, choice] of moduleChoices) {
-      if (choice.unplaced && key.startsWith(digest + ":")) { moduleChoices.delete(key); }
+      if (!choice.draft || !key.startsWith(digest + ":")) { continue; }
+      // The new domain can fit the other files too, so their earlier drafts no longer count.
+      if (choice.draft.id === entry.id) { moduleChoices.set(key, { value: entry.id, reason: choice.reason }); }
+      else { moduleChoices.delete(key); }
     }
     if (path) { moduleChoices.set(moduleKey(digest, path), { value: entry.id, reason: "" }); }
     if (state.digest === digest) { render(false); }
     say(`Added ${entry.name} to the domain catalog. A file with the same name is already placed.`);
-  }, path && { body: { module: path }, judge: state.judge, input: "the first 200 lines of " + path, start: true,
-    next: "The page then selects it for this file. Select Save to place the file, unless the domain has the same name." });
+  }, path && { draft, next: "The page then selects it for this file. Select Save to place the file, unless the domain has the same name." });
 }
 
 // The catalog names almost no module, so an agent proposes domains for the whole repository first.

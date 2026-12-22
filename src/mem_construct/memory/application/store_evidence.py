@@ -421,12 +421,6 @@ class EvidenceStore(SummaryStore):
             )
         ]
 
-    def _task_start_head(self, task: str | None) -> str | None:
-        head = self.db.execute(
-            "SELECT head FROM task_heads WHERE task=?", (task,)
-        ).fetchone()
-        return head["head"] if head else None
-
     def review_evidence(
         self, memory: int, *, allow_active: bool = False
     ) -> dict[str, Any]:

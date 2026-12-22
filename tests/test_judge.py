@@ -47,7 +47,7 @@ if os.environ.get("FAKE_CODEX_FAIL"):
     sys.exit(3)
 answer = args[args.index("--output-last-message") + 1]
 with open(args[args.index("--output-schema") + 1]) as schema:
-    asks_domains = "suggestions" in json.load(schema)["properties"]
+    asks_domains = bool({{"suggestions", "new_domain"}} & set(json.load(schema)["properties"]))
 with open(answer, "w") as out:
     if asks_domains and os.environ.get("FAKE_CODEX_DOMAINS"):
         out.write(os.environ["FAKE_CODEX_DOMAINS"])

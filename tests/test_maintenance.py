@@ -11,6 +11,7 @@ from test_judge import FAKE_CODEX
 from test_ui import ServerFixture
 
 from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
+from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
 from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
 
 
@@ -19,6 +20,9 @@ def git(root: Path, *args: str) -> str:
     return subprocess.check_output(
         ["git", "-C", str(root), *identity, *args], text=True
     ).strip()
+
+
+JUDGE = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
 
 
 class MaintenanceTests(ServerFixture):
@@ -71,7 +75,7 @@ class MaintenanceTests(ServerFixture):
         codex.write_text(FAKE_CODEX.format(python=sys.executable, log=str(log)))
         codex.chmod(0o755)
         catalog = (self.root / ".memory/domains.json").read_text()
-        answer = {"suggestions": [{"id": "r", "reason": "It holds the rate."}]}
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
         with patch.dict(
             os.environ,
             {
@@ -81,7 +85,7 @@ class MaintenanceTests(ServerFixture):
             },
         ):
             reply = self.api("POST", "catalog/modules/suggest", {"module": "ledger.py"})
-        self.assertEqual(reply.json(), answer)
+        self.assertEqual(reply.json(), {"suggestion": answer})
         self.assertIn("RATE = 1", json.loads(log.read_text())["prompt"])
         self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
 
@@ -157,59 +161,77 @@ class MaintenanceTests(ServerFixture):
             self.assertEqual(self.s.assign_module("ledger.py", "r"), [])
         calls.assert_called_once()
 
-    def test_no_draft_starts_for_a_name_that_no_new_domain_can_take(self) -> None:
+    def test_the_judge_drafts_a_new_domain_that_fits_better(self) -> None:
+        catalog = (self.root / ".memory/domains.json").read_text()
+        new = {"id": "books", "name": "Books", "description": "Rates."}
+        draft = {"domain": None, "new_domain": new, "reason": "It holds RATE."}
+        path, body = "catalog/modules/suggest", {"module": "ledger.py"}
+        with patch(JUDGE, return_value=json.dumps(draft)) as judge:
+            reply = self.api("POST", path, body)
+            self.assertEqual((reply.status, reply.json()), (200, {"suggestion": draft}))
+            self.assertNotIn("Set new_domain to null.", judge.call_args.args[1])
+            for refused in ({}, {"module": None}, {"module": "../outside.py"}):
+                self.assertEqual(self.api("POST", path, refused).status, 400)
+            judge.assert_called_once()
+            for invalid in (
+                {**draft, "domain": "r"},
+                {**draft, "domain": "gone", "new_domain": None},
+                {**draft, "new_domain": {**new, "id": "r"}},
+                {**draft, "new_domain": {"id": "books"}},
+                {**draft, "reason": " "},
+                [],
+            ):
+                with self.subTest(reply=invalid):
+                    judge.return_value = json.dumps(invalid)
+                    self.assertGreaterEqual(self.api("POST", path, body).status, 400)
+        self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
+
+    def test_an_existing_domain_can_have_a_long_id(self) -> None:
+        long = "r" * 120
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        catalog["domains"].append({"id": long, "name": "Rates"})
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        answer = {"domain": long, "new_domain": None, "reason": "It holds RATE."}
+        with patch(JUDGE, return_value=json.dumps(answer)):
+            reply = self.api("POST", "catalog/modules/suggest", {"module": "ledger.py"})
+        self.assertEqual(reply.json(), {"suggestion": answer})
+
+    def test_a_name_that_no_new_domain_can_take_gets_no_draft(self) -> None:
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
         catalog["domains"].append({"id": "books", "name": "Books"})
         (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
         for name in ("service.py", "store_books.py"):
             (self.root / name).write_text("")
         git(self.root, "add", ".")
-        with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
-        ) as judge:
+        git(self.root, "commit", "-q", "-m", "more")
+        new = {"id": "sales", "name": "Sales", "description": "Sales."}
+        draft = {"domain": None, "new_domain": new, "reason": "It sells."}
+        with patch(JUDGE, return_value=json.dumps(draft)) as judge:
             for name, reason in (
                 ("service.py", "generic words"),
                 ("store_books.py", "overlaps domain books"),
             ):
-                reply = self.api("POST", "catalog/domains/propose", {"module": name})
+                reply = self.api("POST", "catalog/modules/suggest", {"module": name})
                 self.assertEqual(reply.status, 400)
                 self.assertIn(reason, reply.json()["error"])
-        judge.assert_not_called()
+                self.assertIn(reason, judge.call_args.args[1])
 
-    def test_the_judge_drafts_a_domain_for_a_module(self) -> None:
-        catalog = (self.root / ".memory/domains.json").read_text()
-        draft = {
-            "id": "books",
-            "name": "Books",
-            "description": "Rates.",
-            "reason": "RATE",
-        }
-        path = "catalog/domains/propose"
-        with patch(
-            "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
-            return_value=json.dumps({"draft": draft}),
-        ) as judge:
-            reply = self.api("POST", path, {"module": "ledger.py"})
-            self.assertEqual((reply.status, reply.json()), (200, {"draft": draft}))
-            prompt = judge.call_args.args[1]
-            self.assertIn("RATE = 1", prompt)
-            self.assertIn("The item is a source file.", prompt)
-            for refused in (
-                {},
-                {"module": None},
-                {"module": "../outside.py"},
-                {"module": "ledger.py", "task": "old"},
-                {"module": "ledger.py", "record": 1},
-            ):
-                with self.subTest(body=refused):
-                    self.assertEqual(self.api("POST", path, refused).status, 400)
-            judge.assert_called_once()
-            # An existing domain is no new domain.
-            judge.return_value = json.dumps({"draft": {**draft, "id": "r"}})
-            self.assertNotEqual(
-                self.api("POST", path, {"module": "ledger.py"}).status, 200
-            )
-            judge.return_value = '{"draft":null}'
-            reply = self.api("POST", path, {"module": "ledger.py"})
-            self.assertEqual(reply.json(), {"draft": None})
-        self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
+    def test_an_agent_suggestion_waits_until_the_catalog_can_take_it(self) -> None:
+        self.s.db.execute(
+            "INSERT INTO module_suggestions(path,task) VALUES('ledger.py','old')"
+        )
+        self.s.db.commit()
+        self.assertEqual(self.maintenance()["suggestions"], {})
+        new = NewDomain(id="books", name="Books", description="Rates.")
+        draft = ModuleSuggestion(domain=None, new_domain=new, reason="It holds RATE.")
+        self.s.suggest_module("old", "ledger.py", draft)
+        self.assertEqual(self.maintenance()["suggestions"], {"ledger.py": draft})
+        # The user can create the domain for another module.
+        self.assertEqual(self.api("POST", "catalog/domains", dict(new)).status, 201)
+        self.assertEqual(
+            self.maintenance()["suggestions"],
+            {"ledger.py": {**draft, "domain": "books", "new_domain": None}},
+        )
+        body = {"module": "ledger.py", "domain": "books"}
+        self.assertEqual(self.api("POST", "catalog/modules/assign", body).status, 200)
+        self.assertEqual(self.maintenance()["suggestions"], {})

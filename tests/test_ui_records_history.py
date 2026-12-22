@@ -1192,7 +1192,7 @@ await button("Save changes").onclick();
 assert.deepEqual(saved,["Saved Exports."]);
 assert.ok(dialog.closed);
 assert.deepEqual(JSON.parse(JSON.stringify(context.sent.at(-1))),["catalog/domains/change",
-  {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",aliases:["csv"]},"project"]);
+  {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",shown:["csv","old name"],aliases:["csv"]},"project"]);
 """)
 
     def test_a_check_review_reaches_needs_attention_and_the_overview(self) -> None:

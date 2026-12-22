@@ -5,6 +5,7 @@ from contextlib import AbstractContextManager
 from typing import TypedDict
 
 from mem_construct.memory.application.store_sharing import SharingStore, ExportItem
+from mem_construct.memory.domain.records import check_shared_record
 from mem_construct.memory.domain.sharing import encode_changes, Change
 from mem_construct.memory.infrastructure.team_git import (
     MAX_TEAM_BYTES,
@@ -31,7 +32,13 @@ def team_file(data: str) -> list[Change]:
 
 def merged_snapshot(store: SharingStore, data: str, items: list[ExportItem]) -> str:
     changes = team_file(data)
-    store.preview_team(changes)
+    # The export only carries the other lines over, so their domains need no local entry.
+    for number, change in enumerate(changes, 1):
+        if change["record"]:
+            try:
+                check_shared_record(change["record"])
+            except ValueError as exc:
+                raise ValueError(f"Line {number}: {exc}") from exc
     by_lineage = {item["lineage"]: item for item in changes}
     lines = {
         item["lineage"]: line.decode()

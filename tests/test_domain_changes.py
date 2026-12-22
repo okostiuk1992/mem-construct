@@ -1,6 +1,7 @@
 """Edit, merge and remove a catalog domain with the stored data that names it."""
 
 import json
+import sqlite3
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -13,6 +14,10 @@ from mem_construct.classification.domain.changes import (
     DomainRemoval,
     changed_catalog,
 )
+from mem_construct.memory.application.store_domains import DomainStore
+from mem_construct.memory.domain.records import approval_needs_proof
+from mem_construct.memory.domain.sharing import change, encode_changes
+from mem_construct.memory.interface.team import merged_snapshot, team_file
 
 
 class ChangedCatalogTests(unittest.TestCase):
@@ -69,6 +74,7 @@ class DomainChangeTests(ServerFixture):
             row["id"]: row for row in self.api("GET", "catalog").json()["domains"]
         }[domain]
         values = {key: shown[key] for key in ("name", "description", "aliases")}
+        values["shown"] = shown["aliases"]
         return self.change(
             "apply", status, action="edit", id=domain, **{**values, **fields}
         )
@@ -77,7 +83,7 @@ class DomainChangeTests(ServerFixture):
         self.write({"id": "x", "name": "Exports", "aliases": ["csv"], "owner": "ann"})
         before = self.s.catalog_path().read_bytes()
         fields = {"name": "Data export", "description": "", "aliases": ["csv", "xlsx"]}
-        plan = self.change("preview", action="edit", id="x", **fields)
+        plan = self.change("preview", action="edit", id="x", shown=["csv"], **fields)
         self.assertEqual(plan["memories"], {"active": 0, "waiting": 0, "shared": 0})
         self.assertEqual(self.s.catalog_path().read_bytes(), before)
         self.edit("x", **fields)
@@ -159,6 +165,118 @@ class DomainChangeTests(ServerFixture):
                 {"domains": '["r"]'},
             )
             self.assertEqual([p["domain"] for p in store.alias_proposals()], ["r"])
+
+    def test_a_merge_keeps_an_open_objection(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        with self.reopen() as store:
+            memory = store.submit("old", "Exports use UTF-8.", "Seen.", ["x"])["id"]
+            store.propose_review(memory, False, "The code uses UTF-16.")
+            self.assertTrue(approval_needs_proof(store.read_record_review(memory)))
+        self.change("apply", action="merge", id="x", into="r")
+        with self.reopen() as store:
+            self.assertTrue(approval_needs_proof(store.read_record_review(memory)))
+            row = store.one("SELECT * FROM proposed_reviews WHERE memory=?", (memory,))
+            self.assertIn('"r"', row["record_snapshot"].replace("\\", ""))
+
+    def test_a_merge_keeps_team_sharing_open(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        with self.reopen() as store:
+            memory = store.submit("old", "Exports use UTF-8.", "Seen.", ["x"])["id"]
+            store.edit(memory, "verify", "Read it.")
+            items = store.prepare_export([memory])
+            store.finish_export(items)
+        foreign = change(
+            {**items[0]["change"]["record"], "text": "Another claim."}, "b" * 64, None
+        )
+        data = encode_changes([items[0]["change"], foreign])
+        plan = self.change("preview", action="merge", id="x", into="r")
+        self.assertEqual(plan["memories"]["shared"], 1)
+        self.change("apply", action="merge", id="x", into="r")
+        with self.reopen() as store:
+            merged = team_file(
+                merged_snapshot(store, data, store.prepare_export([memory]))
+            )
+            self.assertEqual(
+                [item["record"]["scopes"] for item in merged], [["r"], ["x"]]
+            )
+            plan = store.preview_team([items[0]["change"]])
+            self.assertEqual(plan["items"][0]["status"], "unchanged")
+            # A line that needs an import still needs its domain.
+            with self.assertRaisesRegex(ValueError, "Missing IDs"):
+                store.preview_team([foreign])
+
+    def test_a_merge_keeps_an_accepted_alias_that_the_target_rejected(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        with self.reopen() as store:
+            for domain, accept in (("r", False), ("x", True)):
+                store.propose_aliases("old", domain, ["ledger dump"])
+                store.decide_alias(store.alias_proposals()[0]["id"], accept)
+        self.change("apply", action="merge", id="x", into="r")
+        with self.reopen() as store:
+            self.assertIn("ledger dump", store.nodes["r"]["aliases"])
+
+    def test_a_removal_leaves_an_open_task_that_can_submit(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        with self.reopen() as store:
+            store.start("work", "Fix the exports")
+            store.confirm_task_domains("work", ["x"])
+        self.change("apply", action="remove", id="x")
+        with self.reopen() as store:
+            rows = store.db.execute("SELECT * FROM task_domains WHERE task='work'")
+            self.assertEqual(rows.fetchall(), [])
+            memory = store.submit("work", "One claim.", "Seen.")["id"]
+            self.assertEqual(json.loads(store.inspect(memory)["scopes"]), ["unknown"])
+
+    def test_an_edit_refuses_an_alias_that_the_user_did_not_see(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["sync_orders"]})
+        with self.reopen() as store:
+            store.propose_aliases("old", "x", ["ledger dump"])
+            store.decide_alias(store.alias_proposals()[0]["id"], True)
+        reply = self.edit("x", 400, description="Exports.", shown=["sync_orders"])
+        self.assertIn("changed", reply["error"])
+        self.edit("x", aliases=[])
+        with self.reopen() as store:
+            # The file held the first alias, so it had no proposal before.
+            reply = store.propose_aliases("old", "x", ["sync orders", "ledger dump"])
+            self.assertEqual(reply["pending"], [])
+
+    def test_a_blank_alias_in_the_file_does_not_block_an_edit(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["csv", ""]})
+        self.edit("x", 400)
+        self.edit("x", aliases=["csv"])
+        self.assertEqual(self.domains()["x"]["aliases"], ["csv"])
+
+    def test_a_dropped_local_alias_leaves_beside_the_same_words(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        with self.reopen() as store:
+            store.propose_aliases("old", "x", ["sync orders"])
+            store.decide_alias(store.alias_proposals()[0]["id"], True)
+        # The user adds the module name to the file by hand.
+        path = self.s.catalog_path()
+        path.write_text(
+            path.read_text().replace(
+                '"name": "Exports"', '"name": "Exports", "aliases": ["sync_orders"]'
+            )
+        )
+        self.edit("x", aliases=["sync_orders"])
+        with self.reopen() as store:
+            self.assertEqual(store.nodes["x"]["aliases"], ["sync_orders"])
+
+    def test_a_failed_commit_restores_the_catalog(self) -> None:
+        self.write({"id": "x", "name": "Exports"})
+        before = self.s.catalog_path().read_bytes()
+
+        def broken(store: DomainStore, _: object) -> None:
+            store.db.execute("PRAGMA defer_foreign_keys=ON")
+            store.db.execute("INSERT INTO task_domains(task,domains) VALUES('no','[]')")
+
+        with (
+            patch.object(DomainStore, "_move_aliases", broken),
+            self.reopen() as store,
+            self.assertRaises(sqlite3.IntegrityError),
+        ):
+            store.change_domain(DomainMerge("x", "r"), store.current_catalog_version())
+        self.assertEqual(self.s.catalog_path().read_bytes(), before)
 
     def test_a_failed_file_write_moves_no_memory(self) -> None:
         self.write({"id": "x", "name": "Exports"})
@@ -282,7 +400,7 @@ class DomainSuggestionTests(ServerFixture):
             {"id": "held", "action": "merge", "merge_into": "missing"},
         )
         self.assertEqual(
-            [(r["id"], r["merge_into"]) for r in kept], [("unused", "coded")]
+            [(r["id"], r["merge_into"]) for r in kept], [("coded", "unused")]
         )
 
     def test_alias_changes_keep_only_usable_texts(self) -> None:

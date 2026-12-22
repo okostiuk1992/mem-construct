@@ -4976,7 +4976,7 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
   function change() {
     if (mode === "merge") { return { into: into.value }; }
     if (mode === "remove") { return {}; }
-    return { name: name.input.value, description: description.input.value,
+    return { name: name.input.value, description: description.input.value, shown: domain.aliases,
       aliases: aliases.input.value.split("\n").map(line => line.trim()).filter(Boolean) };
   }
   async function run(operation, message, done) {
@@ -4990,6 +4990,10 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     try {
       result = await projectApi("catalog/domains/change",
         { body: { operation, action: mode, id: domain.id, version: catalog.version, recent, ...change() } }, digest);
+      // The page loads the task titles only for a report that needs them.
+      if (result.impact?.examples.length && !tasks.size) {
+        for (const task of await projectApi("tasks", {}, digest)) { tasks.set(task.id, task); }
+      }
     } catch (error) {
       reset();
       status.textContent = error.message;
@@ -5008,6 +5012,8 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     effect.replaceChildren(...[
       mode === "merge" && h("p", {}, counted(active, "active memory", "active memories") + " and "
         + counted(waiting, "waiting memory", "waiting memories") + " move to " + target + "."),
+      mode === "merge" && others.find(other => other.id === into.value).background && h("p", {}, target
+        + " is a background domain. A memory that also has a foreground domain keeps only the foreground domain."),
       mode === "merge" && shared > 0 && h("p", {}, "The team file holds " + counted(shared, "of these memories", "of these memories")
         + ". Export them again to share the new domain."),
       modules.length > 0 && h("div", {}, h("p", {}, "Modules will list " + counted(modules.length, "file", "files") + " without a domain:"),

@@ -7,6 +7,7 @@ from typing import Any, TypedDict
 from mem_construct.memory.application.store_approvals import ApprovalStore
 from mem_construct.memory.domain.records import (
     SharedRecord,
+    check_shared_record,
     record_digest,
 )
 from mem_construct.memory.domain.sharing import (
@@ -445,13 +446,17 @@ class SharingStore(ApprovalStore):
         items: list[Incoming] = []
         seen = set()
         for number, item in enumerate(changes, 1):
+            entry = self._incoming(item, active)
             if item["record"]:
                 try:
-                    self._check_content(item["record"])
+                    check_shared_record(item["record"])
+                    # A line that needs no import can name a domain that a merge removed.
+                    if entry["status"] not in ("unchanged", "pending"):
+                        self._check_content(item["record"])
                 except ValueError as exc:
                     raise ValueError(f"Line {number}: {exc}") from exc
             if item["lineage"] not in seen:
-                items.append(self._incoming(item, active))
+                items.append(entry)
                 seen.add(item["lineage"])
         return Preview(token=fingerprint(items), items=items)
 

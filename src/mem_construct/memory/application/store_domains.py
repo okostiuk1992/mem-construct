@@ -26,7 +26,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     shared_modules,
     tracked_code_files,
 )
-from mem_construct.memory.application.store_records import RecordStore
+from mem_construct.memory.application.store_records import RecordStore, _record_snapshot
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 
 CATALOG_CHANGED = "The catalog changed. Reload the page."
@@ -46,6 +46,12 @@ class DomainPlan(TypedDict):
     memories: DomainMemories
     # The modules that no domain names after the change.
     uncovered_modules: list[str]
+
+
+def _moved(scopes: list[str], change: DomainMerge | DomainRemoval) -> list[str]:
+    """Replace the ID of a merged domain. Drop the ID of a removed domain."""
+    into = {change.into} if isinstance(change, DomainMerge) else set()
+    return sorted({*scopes} - {change.id} | (into if change.id in scopes else set()))
 
 
 class DomainStore(RecordStore):
@@ -76,20 +82,19 @@ class DomainStore(RecordStore):
         nodes = checked_catalog(data)
         if catalog_version(nodes) != version:
             raise ValueError(CATALOG_CHANGED)
-        dropped: list[str] = []
+        dropped: set[str] = set()
         if isinstance(change, DomainEdit):
             kept = {alias_key(alias) for alias in change.aliases}
-            dropped = [
-                key
-                for key in map(alias_key, self.nodes[change.id].get("aliases", []))
-                if key not in kept
-            ]
+            earlier = self.nodes[change.id].get("aliases", [])
+            dropped = {alias_key(alias) for alias in earlier} - kept
             # A local alias stays local until the user promotes it.
             local = {
                 row["alias"]
                 for row in self.local_aliases()
                 if row["domain"] == change.id
             }
+            # Another alias can have the same words, so compare the exact local text.
+            dropped |= local.difference(change.aliases)
             in_file = tuple(alias for alias in change.aliases if alias not in local)
             change = DomainEdit(change.id, change.name, change.description, in_file)
         changed = changed_catalog(nodes, change)
@@ -99,9 +104,12 @@ class DomainStore(RecordStore):
             if isinstance(change, DomainEdit):
                 self._reject_dropped_aliases(change.id, dropped)
             elif isinstance(change, DomainMerge):
-                self._move_domain_data(change, changed)
+                self._move_memories(change, changed)
+                self._move_task_domains(change)
+                self._move_aliases(change)
             else:
                 self._require_unused_domain(change)
+                self._move_task_domains(change)
                 self.db.execute(
                     "DELETE FROM alias_proposals WHERE domain=?", (change.id,)
                 )
@@ -111,10 +119,12 @@ class DomainStore(RecordStore):
 
     def domain_files(self) -> dict[str, int]:
         """Count the tracked code files that each domain names."""
-        names = module_names(self.nodes)
+        # A background domain names its files too, so count it like the others.
+        nodes = {key: {**node, "background": False} for key, node in self.nodes.items()}
+        names = module_names(nodes)
         counts = dict.fromkeys(self.nodes, 0)
         for path in tracked_code_files(self.root):
-            for key in path_domains(path, self.nodes, names):
+            for key in path_domains(path, nodes, names):
                 counts[key] += 1
         return counts
 
@@ -124,6 +134,9 @@ class DomainStore(RecordStore):
         if change.id not in self.nodes:
             raise ValueError("Select an existing catalog domain.")
         if isinstance(change, DomainEdit):
+            # A local alias can change while the file version stays the same.
+            if set(change.shown) != set(self.nodes[change.id].get("aliases", [])):
+                raise ValueError(CATALOG_CHANGED)
             self._check_new_aliases(change)
         elif isinstance(change, DomainRemoval):
             self._require_unused_domain(change)
@@ -178,25 +191,20 @@ class DomainStore(RecordStore):
                 "Merge it into another domain, or change their domains first."
             )
 
-    def _reject_dropped_aliases(self, domain: str, aliases: list[str]) -> None:
+    def _reject_dropped_aliases(self, domain: str, aliases: set[str]) -> None:
         """Keep a dropped alias out of the merged catalog and out of new proposals."""
         self.db.executemany(
-            """UPDATE alias_proposals SET status='rejected'
-            WHERE domain=? AND alias=? AND status!='rejected'""",
-            [(domain, alias) for alias in aliases],
+            """INSERT INTO alias_proposals(domain,alias,status) VALUES(?,?,'rejected')
+            ON CONFLICT(domain,alias) DO UPDATE SET status='rejected'""",
+            [(domain, alias) for alias in sorted(aliases) if alias],
         )
 
-    def _move_domain_data(
+    def _move_memories(
         self, change: DomainMerge, nodes: dict[str, dict[str, Any]]
     ) -> None:
-        """Replace the domain in the memories, the tasks and the open proposals."""
-
-        def moved(scopes: list[str]) -> list[str]:
-            return sorted({change.into if key == change.id else key for key in scopes})
-
         for row in self._domain_records(change.id):
             memory, before = row["id"], self.inspect(row["id"])["record_version"]
-            scopes = foreground(nodes, moved(json.loads(row["scopes"])))
+            scopes = foreground(nodes, _moved(json.loads(row["scopes"]), change))
             self.db.execute(
                 "UPDATE memories SET scopes=? WHERE id=?", (json.dumps(scopes), memory)
             )
@@ -204,8 +212,10 @@ class DomainStore(RecordStore):
             self.db.execute(
                 "DELETE FROM record_domain_reviews WHERE memory=?", (memory,)
             )
-            # The claim stays the same, so a draft that revises or replaces it stays valid.
-            after = self.inspect(memory)["record_version"]
+            # The claim stays the same. So a draft that revises or replaces it stays valid,
+            # and an objection of the judge stays open.
+            record = self.inspect(memory)
+            after = record["record_version"]
             self.db.execute(
                 """UPDATE memories SET revision_source_version=?
                 WHERE revision_of=? AND revision_source_version=?""",
@@ -216,35 +226,67 @@ class DomainStore(RecordStore):
                 WHERE replaced=? AND record_version=?""",
                 (after, memory, before),
             )
+            self.db.execute(
+                """UPDATE proposed_reviews SET record_version=?,record_snapshot=?
+                WHERE memory=? AND record_version=?""",
+                (
+                    after,
+                    json.dumps(
+                        _record_snapshot(record), sort_keys=True, ensure_ascii=False
+                    ),
+                    memory,
+                    before,
+                ),
+            )
 
-        # An open task keeps its recall when its domain moves with the memories.
+    def _move_task_domains(self, change: DomainMerge | DomainRemoval) -> None:
+        """Replace or drop the domain in the tasks, so an open task can still submit."""
+        name = json.dumps(change.id)
         for row in self.db.execute(
-            "SELECT id,labels FROM tasks WHERE instr(labels,?)",
-            (json.dumps(change.id),),
+            "SELECT id,labels FROM tasks WHERE instr(labels,?)", (name,)
         ).fetchall():
             labels = json.loads(row["labels"])
-            updated = {
-                key: moved(value)
-                if key in LABEL_SCOPES
-                and isinstance(value, list)
-                and change.id in value
-                else value
-                for key, value in labels.items()
-            }
+            for key in LABEL_SCOPES:
+                if change.id in (labels.get(key) or []):
+                    labels[key] = _moved(labels[key], change)
+            labels["scopes"] = labels["scopes"] or ["unknown"]
             self.db.execute(
-                "UPDATE tasks SET labels=? WHERE id=?",
-                (json.dumps(updated), row["id"]),
+                "UPDATE tasks SET labels=? WHERE id=?", (json.dumps(labels), row["id"])
             )
         for row in self.db.execute(
-            """SELECT task,domains FROM task_domains
-            WHERE EXISTS(SELECT 1 FROM json_each(domains) WHERE value=?)""",
-            (change.id,),
+            "SELECT task,domains FROM task_domains WHERE instr(domains,?)", (name,)
         ).fetchall():
+            before = json.loads(row["domains"])
+            if change.id not in before:
+                continue
+            if domains := _moved(before, change):
+                self.db.execute(
+                    "UPDATE task_domains SET domains=? WHERE task=?",
+                    (json.dumps(domains), row["task"]),
+                )
+            else:
+                self.db.execute("DELETE FROM task_domains WHERE task=?", (row["task"],))
+        for row in self.db.execute(
+            """SELECT task,domain_suggestions FROM summary_drafts
+            WHERE instr(domain_suggestions,?)""",
+            (name,),
+        ).fetchall():
+            kept: dict[str, dict[str, Any]] = {}
+            for item in json.loads(row["domain_suggestions"]):
+                for key in _moved([item["id"]], change):
+                    kept.setdefault(key, {**item, "id": key})
             self.db.execute(
-                "UPDATE task_domains SET domains=? WHERE task=?",
-                (json.dumps(moved(json.loads(row["domains"]))), row["task"]),
+                "UPDATE summary_drafts SET domain_suggestions=? WHERE task=?",
+                (json.dumps(list(kept.values()), ensure_ascii=False), row["task"]),
             )
 
+    def _move_aliases(self, change: DomainMerge) -> None:
+        # An accepted alias stays accepted, also when the other domain has a row for it.
+        self.db.execute(
+            """UPDATE alias_proposals SET status='accepted' WHERE domain=? AND alias IN
+            (SELECT alias FROM alias_proposals WHERE domain=? AND status='accepted')""",
+            (change.into, change.id),
+        )
         # A phrase that the user rejected for one domain can still name the other one.
         self.db.execute(
             """UPDATE OR IGNORE alias_proposals SET domain=?

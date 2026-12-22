@@ -127,13 +127,22 @@ def domain_change_value(body: dict) -> DomainChange:
         raise HTTPProblem(
             HTTPStatus.BAD_REQUEST, "action must be one of edit, merge, remove."
         )
-    aliases = body.get("aliases")
-    if not isinstance(aliases, list) or not all(
-        isinstance(alias, str) and alias.strip() for alias in aliases
-    ):
-        raise HTTPProblem(HTTPStatus.BAD_REQUEST, "aliases must be a list of text.")
-    names = dict.fromkeys(alias.strip() for alias in aliases)
-    return DomainEdit(domain, text("name"), text("description"), tuple(names))
+
+    def texts(key: str) -> tuple[str, ...]:
+        value = body.get(key)
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) for item in value
+        ):
+            raise HTTPProblem(HTTPStatus.BAD_REQUEST, f"{key} must be a list of text.")
+        return tuple(value)
+
+    aliases = tuple(dict.fromkeys(alias.strip() for alias in texts("aliases")))
+    # A catalog that the user wrote can hold a blank alias, so shown can hold it too.
+    if "" in aliases:
+        raise HTTPProblem(HTTPStatus.BAD_REQUEST, "An alias must not be blank.")
+    return DomainEdit(
+        domain, text("name"), text("description"), aliases, texts("shown")
+    )
 
 
 def scopes_value(body: dict) -> list[str]:

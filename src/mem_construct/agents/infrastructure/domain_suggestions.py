@@ -161,12 +161,13 @@ def suggest_domain_health(
             into = item.get("merge_into")
             if not isinstance(into, str) or into == key or into not in nodes:
                 continue
-            other = valid.get(into)
-            # The other domain already goes away, so nothing can join it.
-            if other and other["action"] in ("merge", "remove"):
-                continue
             suggestion["merge_into"] = into
         valid[key] = suggestion
+    # Nothing can join a domain that goes away itself.
+    for key, suggestion in list(valid.items()):
+        target = valid.get(suggestion.get("merge_into", ""))
+        if target and target["action"] in ("merge", "remove"):
+            del valid[key]
     if reply["suggestions"] and not valid:
         raise RuntimeError("The judge returned no valid domain recommendations.")
     return list(valid.values())

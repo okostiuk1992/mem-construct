@@ -12,6 +12,8 @@ class DomainEdit:
     name: str
     description: str
     aliases: tuple[str, ...]
+    # The aliases that the user saw before the edit.
+    shown: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

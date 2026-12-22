@@ -522,10 +522,11 @@ To change a domain, select **Edit** beside its name. Then select **Preview** to 
   An added alias must not match other domains. A dropped alias also leaves the local aliases, and agents cannot propose it again.
 - **Merge** moves the memories, the tasks and the open alias proposals to another domain.
   That domain takes the name and the aliases of the merged domain as its aliases. Drafts that replace or revise these memories stay valid.
-- **Remove** deletes a domain that no active or waiting memory uses.
+- **Remove** deletes a domain that no active or waiting memory uses. It also leaves the labels of the tasks.
 
 The preview shows the moved memories, the affected tasks, and the source files that lose their domain.
 All worktrees share the memories, but each branch has its own catalog file. Commit the catalog soon after a merge.
+A merge changes only the memories on this machine. A teammate who gets the new catalog must change the domains of their own memories.
 If the team file holds moved memories, export them again.
 
 In **Edit memory**, select **+ New domain** beside **Domains** to open the same dialog.

@@ -1,6 +1,7 @@
 """Change the domain catalog of a store, decide its alias proposals, and group its domains."""
 
 import json
+import sqlite3
 import time
 from pathlib import Path
 from collections.abc import Callable, Iterable
@@ -310,6 +311,13 @@ class CatalogStore(StoreConnection):
                 self.db.execute("BEGIN IMMEDIATE")
                 move_data()
             atomic(target, text)
+            if move_data is not None and previous is not None:
+                try:
+                    self.db.commit()
+                except sqlite3.Error:
+                    # The memories keep the old domains, so the file must keep them too.
+                    atomic(target, previous)
+                    raise
             self._file_catalog_version = catalog_version(nodes)
             self.nodes = self._merge_local_aliases(nodes)
             return True

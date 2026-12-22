@@ -144,6 +144,7 @@ class CheckRuns:
             sqlite3.Error,
             OSError,
             subprocess.CalledProcessError,
+            RuntimeError,
         ) as exc:
             with self._lock:
                 current = self._runs.get(digest)
@@ -186,25 +187,27 @@ class CheckRuns:
             lock = (folder / RUN_LOCK_FILE).open("a+")
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                if automatic:
-                    if plan["head"] in automatic_heads(folder):
-                        lock.close()
-                        return False
-                    lock.write(plan["head"] + "\n")
-                    lock.flush()
+                if automatic and plan["head"] in automatic_heads(folder):
+                    lock.close()
+                    return False
             except BlockingIOError:
                 lock.close()
                 return False
             except BaseException:
                 lock.close()
                 raise
-            run = self._runs[digest] = new_run(
-                automatic=automatic, commands=len(plan["commands"])
-            )
-            self._thread = threading.Thread(
+            run = new_run(automatic=automatic, commands=len(plan["commands"]))
+            thread = threading.Thread(
                 target=self._run, args=(digest, plan, root, run, lock), daemon=True
             )
-            self._thread.start()
+            try:
+                thread.start()
+            except RuntimeError:
+                lock.close()
+                raise
+            # The new thread waits for this lock before it changes the run.
+            self._runs[digest] = run
+            self._thread = thread
         return True
 
     def _run(
@@ -222,6 +225,7 @@ class CheckRuns:
             unattended = UnattendedRun(
                 environment, CHECK_TIMEOUT_SECONDS, self._stopping
             )
+            recorded = not run["automatic"]
             for item in plan["commands"]:
                 result = None
                 kept: list[int] = []
@@ -238,6 +242,11 @@ class CheckRuns:
                         run["finished"] += 1
                         run["problems"].extend(problems)
                     continue
+                if not recorded:
+                    # A run that stops before its first command leaves the commit for a later run.
+                    lock.write(plan["head"] + "\n")
+                    lock.flush()
+                    recorded = True
                 try:
                     result = run_saved_check(
                         item["command"], root, lambda _: None, unattended=unattended

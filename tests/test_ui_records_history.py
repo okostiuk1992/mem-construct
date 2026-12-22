@@ -306,6 +306,20 @@ button(idle,"Run stale checks").attrs.onclick();
 await button(context.dialog,"Run 1 command").attrs.onclick({currentTarget:{}});
 assert.equal(context.replies,0);
 vm.runInContext("state.digest='project'",context);
+// An earlier load that ends last does not take the hooks of the shown page.
+context.projectApi=(path,options)=>path==="health"?new Promise(done=>{context.finishHealth=()=>done({records:[],source_batch_max:6,maintenance});}):answer(path,options);
+const obsolete=context.healthView();
+vm.runInContext("state.renderCount++;globalThis.follow=state.followChecks",context);
+context.finishHealth();
+await obsolete;
+assert.equal(vm.runInContext("state.followChecks===follow",context),true);
+context.projectApi=answer;
+// A failed Git query shows its reason, and the page still opens.
+const commands=maintenance.checks;
+maintenance.checks={version:"",commands:[],error:"git failed"};
+const broken=await context.healthView();
+assert.match(text(broken),/could not look for stale checks: git failed/);
+maintenance.checks=commands;
 // A page keeps no paint function of an earlier page.
 maintenance.uncovered_modules=[];
 await context.healthView();

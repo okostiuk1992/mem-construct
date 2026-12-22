@@ -5497,11 +5497,13 @@ const healthViews = new Map();
 async function healthView() {
   const entry = historyEntry();
   const digest = state.digest;
+  // An earlier load of this page can end after a later one. It must not take the page hooks.
+  const run = state.renderCount;
   const { records, source_batch_max: limit, maintenance } = await projectApi("health");
-  if (state.digest !== digest) return h("section");
+  if (state.digest !== digest || state.renderCount !== run) return h("section");
   // A module takes a domain of the catalog, so the choice needs the current domains.
   const catalog = maintenance.uncovered_modules.length ? await loadCatalog(true) : null;
-  if (state.digest !== digest) return h("section");
+  if (state.digest !== digest || state.renderCount !== run) return h("section");
   const active = records.filter(r => r.status === "active");
   const proposals = records.filter(r => r.status === "candidate");
   const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
@@ -5750,10 +5752,11 @@ function staleChecks({ checks, run }, digest) {
     h("h2", {}, "Stale checks ", tag(String(count))),
     h("p", { class: "muted" }, count
       ? "These checks last ran 20 or more commits ago, and the code that they cover changed since then. A run shows whether they still pass."
-      : "No saved check is stale."),
+      : checks.error ? "MemConstruct could not look for stale checks: " + checks.error
+        : "No saved check is stale."),
     count ? h("div", { class: "actions" }, start) : null, status,
     h("label", { class: "row-meta" }, auto, " Run stale checks automatically while MemConstruct is open"),
-    h("p", { class: "muted" }, "An automatic run needs a worktree without uncommitted changes. It skips a check that failed last time."),
+    h("p", { class: "muted" }, "An automatic run needs tracked files without uncommitted changes. It skips a check that failed last time."),
     checks.commands.map(({ command, memories }) => h("div", { class: "result" }, h("code", { class: "command" }, shellLine(command)),
       h("div", { class: "actions" }, memories.map(id =>
         h("a", { href: "#/" + digest + "/records?record=" + id + "&tab=verification" }, "#" + id))))));

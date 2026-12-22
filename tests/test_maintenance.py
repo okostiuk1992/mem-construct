@@ -268,6 +268,10 @@ class MaintenanceTests(ServerFixture):
         with patch.object(subprocess, "run", refuse):
             with self.assertRaises(subprocess.CalledProcessError):
                 stale_checks(self.s)
+            # The Health center still opens and names the problem.
+            checks = self.maintenance()["checks"]
+        self.assertEqual(checks["commands"], [])
+        self.assertIn("no-such-command", checks["error"])
 
     def test_a_module_that_another_process_placed_is_refused(self) -> None:
         self.s.assign_module("ledger.py", "r")
@@ -318,6 +322,38 @@ class MaintenanceTests(ServerFixture):
         self.stale("Refunds round down.", self.marking())
         self.poll()
         self.assertEqual(self.finished_run()["passed"], 1)
+
+    def test_a_run_that_stops_before_its_first_command_keeps_the_commit(self) -> None:
+        self.stale("Refunds round down.", self.marking())
+        self.api("POST", "preferences", {"autoStaleChecks": "on"})
+        # The file changes after the plan and before the first command.
+        with patch.object(check_runs, "has_changes", side_effect=[False, True]):
+            self.poll()
+            self.assertIn("Tracked files changed", self.finished_run()["problems"][0])
+        self.assertFalse(self.marker.exists())
+        self.poll()
+        self.assertEqual(self.finished_run()["passed"], 1)
+
+    def test_a_thread_that_does_not_start_blocks_no_later_run(self) -> None:
+        self.stale("Refunds round down.", self.marking())
+        version = self.maintenance()["checks"]["version"]
+        with patch.object(threading.Thread, "start", side_effect=RuntimeError("full")):
+            with self.assertRaises(RuntimeError):
+                self.server.check_runs.start(self.digest, version)
+        self.server.check_runs.start(self.digest, version)
+        self.assertEqual(self.finished_run()["passed"], 1)
+
+    def test_a_selector_failure_leaves_no_process(self) -> None:
+        with patch("selectors.DefaultSelector", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                run_saved_check(
+                    self.marking(),
+                    self.root,
+                    lambda _: None,
+                    unattended=UnattendedRun(os.environ, 30, threading.Event()),
+                )
+        time.sleep(0.5)
+        self.assertFalse(self.marker.exists())
 
     def test_a_finished_check_leaves_no_process(self) -> None:
         late = self.base / "late"

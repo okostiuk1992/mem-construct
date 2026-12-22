@@ -77,23 +77,26 @@ def run_saved_check(
         **(unattended.environment if unattended else os.environ),
         "PYTHONUNBUFFERED": "1",
     }
-    with subprocess.Popen(
-        command,
-        cwd=root,
-        stdin=subprocess.DEVNULL if unattended else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        env=env,
-        # A group of its own lets a time limit also stop the processes that the check started.
-        start_new_session=unattended is not None,
-    ) as process:
+    # A selector has no descriptor limit, unlike select.select. It opens before the process
+    # starts, so a failure here leaves no process.
+    with (
+        selectors.DefaultSelector() as selector,
+        subprocess.Popen(
+            command,
+            cwd=root,
+            stdin=subprocess.DEVNULL if unattended else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            env=env,
+            # A group of its own lets a time limit also stop the processes that the check started.
+            start_new_session=unattended is not None,
+        ) as process,
+    ):
         assert process.stdout is not None
         fd = process.stdout.fileno()
         exited_at = None
-        # A selector has no descriptor limit, unlike select.select.
-        selector = selectors.DefaultSelector()
-        selector.register(fd, selectors.EVENT_READ)
         try:
+            selector.register(fd, selectors.EVENT_READ)
             # A background process of the check can keep the pipe open after the check exits.
             while exited_at is None or time.monotonic() - exited_at < DRAIN_SECONDS:
                 if exited_at is None and process.poll() is not None:
@@ -122,7 +125,6 @@ def run_saved_check(
                 process.kill()
             raise
         finally:
-            selector.close()
             if unattended:
                 # The group can outlive the command, and no user sees the processes that stay.
                 # macOS refuses a signal to an ended group.

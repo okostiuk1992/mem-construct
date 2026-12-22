@@ -768,10 +768,16 @@ class Handler(BaseHTTPRequestHandler):
                     "stale_shared_modules": [],
                 }
             )
-            plan = plan_stale_checks(store)
+            checks: dict[str, object]
+            try:
+                plan = plan_stale_checks(store)
+                checks = {"version": plan["version"], "commands": plan["commands"]}
+            except (OSError, subprocess.CalledProcessError) as exc:
+                # The other tabs of the Health center do not need the Git history.
+                checks = {"version": "", "commands": [], "error": str(exc)}
         return {
             **coverage,
-            "checks": {"version": plan["version"], "commands": plan["commands"]},
+            "checks": checks,
             "run": self.server.check_runs.progress(digest),
         }
 

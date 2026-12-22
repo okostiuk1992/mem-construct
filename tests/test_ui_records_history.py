@@ -294,6 +294,33 @@ context.projectApi=api;
 vm.runInContext("moduleChoices.clear()",context);
 sent();
 maintenance.uncovered_modules=["src/sync_nextiva.py","src/other.py"];
+// Without a domain that fits, the row offers a new one. Creating it selects it and saves no module.
+vm.runInContext('moduleChoices.clear();globalThis.newDomainDialog=(...args)=>{globalThis.opened=args;}',context);
+const fits=context.projectApi;
+context.projectApi=(path,options)=>path==="catalog/modules/suggest"?{suggestions:[]}:fits(path,options);
+const unplaced=await context.healthView();
+const offer=()=>button(unplaced,"Propose new domain");
+assert.equal(offer().hidden??offer().attrs.hidden,true);
+const suggesting=button(unplaced,"Suggest domains").attrs.onclick({currentTarget:{}});
+assert.ok(offer().disabled&&button(unplaced,"New domain").disabled);
+await suggesting;
+assert.ok(!offer().disabled&&!button(unplaced,"New domain").disabled);
+assert.equal(offer().hidden,false);
+offer().attrs.onclick();
+const [,created,source]=context.opened;
+assert.deepEqual(JSON.parse(JSON.stringify(source.body)),{module:"src/sync_nextiva.py"});
+assert.equal(source.start,true);
+sent();
+created({id:"calls",name:"Calls"});
+assert.equal(vm.runInContext('moduleChoices.get("project:src/sync_nextiva.py").value',context),"calls");
+assert.deepEqual(sent(),[]);
+// The new domain can fit the other file too, so its earlier reply is gone.
+assert.equal(vm.runInContext('moduleChoices.has("project:src/other.py")',context),false);
+const chosen=await context.healthView();
+assert.equal(button(chosen,"Propose new domain").hidden,true);
+assert.equal(button(chosen,"Save").disabled,false);
+context.projectApi=fits;
+vm.runInContext("moduleChoices.clear()",context);
 // A repaint while the judge reads shows the reply on the new row.
 vm.runInContext("moduleChoices.clear()",context);
 const old=button(await context.healthView(),"Suggest domains").attrs.onclick({currentTarget:{}});
@@ -931,6 +958,38 @@ context.dialog=editor;
 assert.ok(!editor.closed);
 await save();
 assert.deepEqual(plain(context.calls),[["scope",{scopes:["food","training"],expect:"active",record_version:"v1"},"project"]]);
+""")
+
+    def test_a_module_draft_starts_with_the_dialog(self) -> None:
+        self.edit_form(r"""
+const requests=[];
+let draft={id:"nextiva",name:"Nextiva",description:"Calls",reason:"It syncs calls."};
+context.projectApi=async(path,{body})=>{requests.push([path,body]);return path.endsWith("/propose")?{draft}:body;};
+vm.runInContext('state.judge="Codex";globalThis.said="";say=text=>{said=text;};globalThis.renders=0;render=()=>{renders++;};moduleChoices.set("project:b.py",{value:"",unplaced:true});moduleChoices.set("other:b.py",{value:"",unplaced:true})',context);
+const settle=()=>new Promise(resolve=>setTimeout(resolve));
+context.moduleDomainDialog("project","a.py");
+await settle();
+assert.deepEqual(plain(requests.splice(0)),[["catalog/domains/propose",{module:"a.py"}]]);
+assert.equal(input("Domain ID").value,"nextiva");
+assert.match(text(context.dialog),/Codex receives the first 200 lines of a\.py\.[^]*It syncs calls\./);
+input("Domain name").value="Nextiva calls";
+await button("Create domain").onclick();
+assert.deepEqual(plain(requests.splice(0)),[["catalog/domains",{id:"nextiva",name:"Nextiva calls",description:"Calls"}]]);
+assert.ok(context.dialog.closed);
+assert.equal(vm.runInContext('[...moduleChoices].map(([key,choice])=>key+"="+choice.value).join()',context),"other:b.py=,project:a.py=nextiva");
+assert.equal(context.renders,1);
+assert.match(context.said,/Added Nextiva calls/);
+// The judge can find no need. The dialog stays open for a domain that the user writes.
+draft=null;
+context.moduleDomainDialog("project","a.py");
+await settle();
+assert.match(text(context.dialog),/found no need for a new domain/);
+assert.ok(!context.dialog.closed);
+// Without a file, nothing goes to the judge.
+requests.length=0;
+context.moduleDomainDialog("project");
+await settle();
+assert.deepEqual(requests,[]);
 """)
 
     def test_new_domain_uses_saved_evidence_and_waits_for_memory_save(self) -> None:

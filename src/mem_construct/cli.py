@@ -15,6 +15,7 @@ import sys
 from collections.abc import Callable
 from contextlib import closing, nullcontext
 from dataclasses import dataclass
+from typing import Any, NamedTuple
 from pathlib import Path
 
 from mem_construct.agents.application.summarize_task import draft_summary
@@ -1007,87 +1008,42 @@ UNSAVED_RECHECK = (
 )
 
 
+class RecheckOutcome(NamedTuple):
+    exit_code: int
+    output: str
+    # Whether the command ran on the files of the commit.
+    on_commit: bool
+
+
 def run_recheck(c: StoreCommand) -> None:
     if c.args.stale and c.args.memory:
         c.parser.error("Use --stale without memory IDs.")
-    store = c.store
     # Read the commit before the selection. A later branch change then saves no result.
-    head = store.head()
+    head = c.store.head()
     checks = (
-        store.stale_checks() if c.args.stale else store.stored_checks(c.args.memory)
+        c.store.stale_checks()
+        if c.args.stale
+        else checks_with_same_command(c.store, c.args.memory)
     )
-    if c.args.memory:
-        # One run gives the result of each memory that shares the command.
-        commands_to_run = [check["command"] for check in checks]
-        checks += [
-            check
-            for check in store.stored_checks()
-            if check["memory"] not in c.args.memory
-            and check["command"] in commands_to_run
-        ]
     if c.args.dry_run:
-        commands: dict[tuple[str, ...], list[int]] = {}
-        preview_checks = []
-        for check in checks:
-            key = tuple(check["command"])
-            commands.setdefault(key, []).append(int(check["memory"]))
-            preview_checks.append(
-                {
-                    "id": check["memory"],
-                    "command": shlex.join(check["command"]),
-                    "verified_revision": check["revision"],
-                }
-            )
-        print(
-            json.dumps(
-                {
-                    "dry_run": True,
-                    "current_revision": head,
-                    "checks": preview_checks,
-                    "commands": [
-                        {"command": shlex.join(list(cmd)), "memory_ids": ids}
-                        for cmd, ids in commands.items()
-                    ],
-                },
-                ensure_ascii=False,
-            )
-        )
+        print(json.dumps(recheck_preview(checks, head), ensure_ascii=False))
         return
+
     versions = {
-        check["memory"]: store.inspect(check["memory"])["record_version"]
+        check["memory"]: c.store.inspect(check["memory"])["record_version"]
         for check in checks
     }
-
-    def matches_commit() -> bool:
-        return store.head() == head and not has_tracked_changes(store.root)
-
-    clean = matches_commit()
-    if checks and not clean:
-        print(UNSAVED_RECHECK, file=sys.stderr)
-    # The last value says whether the command ran on the files of the commit.
-    outcomes: dict[tuple[str, ...], tuple[int, str, bool]] = {}
-    for check in checks:
-        key = tuple(check["command"])
-        if key not in outcomes:
-            code, output = run_saved_check(
-                check["command"], store.root, echo_check_output
-            )
-            # A command can change the files that the next command reads.
-            clean_before, clean = clean, matches_commit()
-            if clean_before and not clean:
-                print(UNSAVED_RECHECK, file=sys.stderr)
-            outcomes[key] = code, output, clean_before and clean
-
+    outcomes = recheck_outcomes(c.store, checks, head)
     result = []
     for check in checks:
-        code, output, on_commit = outcomes[tuple(check["command"])]
+        outcome = outcomes[tuple(check["command"])]
         # A result belongs to the commit that it names, so changed files give no saved result.
-        saved = on_commit and store.record_recheck(
+        saved = outcome.on_commit and c.store.record_recheck(
             check["memory"],
             check["command"],
             versions[check["memory"]],
-            exit_code=code,
-            output=output,
+            exit_code=outcome.exit_code,
+            output=outcome.output,
             revision=head,
         )
         result.append(
@@ -1096,9 +1052,9 @@ def run_recheck(c: StoreCommand) -> None:
                 "command": shlex.join(check["command"]),
                 "verified_revision": check["revision"],
                 "current_revision": head,
-                "passed": code == 0,
-                "outdated": is_check_out_of_date(check["command"], code),
-                "exit_code": code,
+                "passed": outcome.exit_code == 0,
+                "outdated": is_check_out_of_date(check["command"], outcome.exit_code),
+                "exit_code": outcome.exit_code,
                 "saved": saved,
             }
         )
@@ -1107,6 +1063,65 @@ def run_recheck(c: StoreCommand) -> None:
     # A failed recheck reports drift. The operator decides whether to forget or replace the record.
     if not all(r["passed"] for r in result):
         raise SystemExit(1)
+
+
+def checks_with_same_command(store: Store, memories: list[int]) -> list[dict[str, Any]]:
+    """Return the selected checks, then the others that one run of their commands covers."""
+    checks = store.stored_checks(memories)
+    if not memories:
+        return checks
+    commands = [check["command"] for check in checks]
+    return checks + [
+        check
+        for check in store.stored_checks()
+        if check["memory"] not in memories and check["command"] in commands
+    ]
+
+
+def recheck_preview(checks: list[dict[str, Any]], head: str) -> dict[str, object]:
+    commands: dict[str, list[int]] = {}
+    preview = []
+    for check in checks:
+        command = shlex.join(check["command"])
+        commands.setdefault(command, []).append(check["memory"])
+        preview.append(
+            {
+                "id": check["memory"],
+                "command": command,
+                "verified_revision": check["revision"],
+            }
+        )
+    return {
+        "dry_run": True,
+        "current_revision": head,
+        "checks": preview,
+        "commands": [
+            {"command": command, "memory_ids": ids} for command, ids in commands.items()
+        ],
+    }
+
+
+def recheck_outcomes(
+    store: Store, checks: list[dict[str, Any]], head: str
+) -> dict[tuple[str, ...], RecheckOutcome]:
+    """Run each distinct command once. A command can change the files that the next one reads."""
+
+    def matches_commit() -> bool:
+        return store.head() == head and not has_tracked_changes(store.root)
+
+    outcomes: dict[tuple[str, ...], RecheckOutcome] = {}
+    if not checks:
+        return outcomes
+    clean = matches_commit()
+    if not clean:
+        print(UNSAVED_RECHECK, file=sys.stderr)
+    for command in dict.fromkeys(tuple(check["command"]) for check in checks):
+        code, output = run_saved_check(list(command), store.root, echo_check_output)
+        clean_before, clean = clean, matches_commit()
+        if clean_before and not clean:
+            print(UNSAVED_RECHECK, file=sys.stderr)
+        outcomes[command] = RecheckOutcome(code, output, clean_before and clean)
+    return outcomes
 
 
 def run_review(c: StoreCommand) -> None:

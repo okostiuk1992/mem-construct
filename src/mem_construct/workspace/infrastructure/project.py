@@ -379,13 +379,20 @@ def commits_since(root: str | Path, start: str, head: str) -> int | None:
     The start can be on another branch, for example the branch of a linked worktree.
     """
     try:
-        git(root, "rev-parse", "--verify", "-q", f"{start}^{{commit}}")
-    except subprocess.CalledProcessError as exc:
-        # Git exits with 1 only for a missing commit. Report each other failure.
-        if exc.returncode == 1:
+        return int(git(root, "rev-list", "--count", f"{start}..{head}"))
+    except subprocess.CalledProcessError:
+        if is_missing_commit(root, start):
             return None
         raise
-    return int(git(root, "rev-list", "--count", f"{start}..{head}"))
+
+
+def is_missing_commit(root: str | Path, commit: str) -> bool:
+    try:
+        git(root, "rev-parse", "--verify", "-q", f"{commit}^{{commit}}")
+    except subprocess.CalledProcessError as exc:
+        # Git exits with 1 only for a missing commit. Another code is another failure.
+        return exc.returncode == 1
+    return False
 
 
 def committed_changed_files(root: str | Path, start: str, head: str) -> set[str] | None:

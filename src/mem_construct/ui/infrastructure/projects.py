@@ -78,7 +78,20 @@ def view_preferences(folder: Path, changes: dict | None) -> ViewPreferences:
     return saved
 
 
-class Project(TypedDict):
+class WorkCounts(TypedDict):
+    """The work that waits for the user in a project. None means not counted."""
+
+    # The memories in Needs attention.
+    open_reviews: int | None
+    # The open reviews themselves. A page repaints when they change, also when the count stays.
+    open_reviews_version: str | None
+    # Accepted aliases that are not in the catalog file yet.
+    unshared_aliases: int | None
+    # Updates to make in the domain catalog.
+    maintenance: int | None
+
+
+class Project(WorkCounts):
     digest: str
     name: str | None
     root: str | None
@@ -91,16 +104,8 @@ class Project(TypedDict):
     pending_verdicts: int
     linked_sessions: bool
     changed: float
-    # The memories in Needs attention. The UI server counts them. None means not counted.
-    open_reviews: int | None
-    # The open reviews themselves. A page repaints when they change, also when the count stays.
-    open_reviews_version: str | None
-    # Why the count failed.
+    # Why the UI server could not count the work.
     open_reviews_error: str | None
-    # Accepted aliases that are not in the catalog file yet. None means not counted.
-    unshared_aliases: int | None
-    # Updates to make in the domain catalog. None means not counted.
-    maintenance: int | None
 
 
 def last_change(folder: Path) -> float:

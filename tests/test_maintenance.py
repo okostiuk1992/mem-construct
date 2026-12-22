@@ -10,7 +10,7 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_ui import ServerFixture
 
-from mem_construct.classification.infrastructure.catalog_files import catalog_coverage
+from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
 from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
 
 
@@ -145,14 +145,71 @@ class MaintenanceTests(ServerFixture):
         )
         self.assertIn("ledger.py", self.maintenance()["uncovered_modules"])
 
-    def test_a_git_failure_during_a_save_changes_nothing(self) -> None:
+    def test_a_save_reads_the_tracked_files_once_before_it_writes(self) -> None:
         catalog = self.root / ".memory/domains.json"
         before = catalog.read_text()
-        first = catalog_coverage(self.root, self.s.nodes, [])
-        with patch(
-            "mem_construct.memory.application.store_catalog.catalog_coverage",
-            side_effect=[first, subprocess.CalledProcessError(128, "git")],
-        ):
+        listing = "mem_construct.memory.application.store_catalog.tracked_code_files"
+        with patch(listing, side_effect=subprocess.CalledProcessError(128, "git")):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.s.assign_module("ledger.py", "r")
         self.assertEqual(catalog.read_text(), before)
+        with patch(listing, wraps=tracked_code_files) as calls:
+            self.assertEqual(self.s.assign_module("ledger.py", "r"), [])
+        calls.assert_called_once()
+
+    def test_no_draft_starts_for_a_name_that_no_new_domain_can_take(self) -> None:
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        catalog["domains"].append({"id": "books", "name": "Books"})
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        for name in ("service.py", "store_books.py"):
+            (self.root / name).write_text("")
+        git(self.root, "add", ".")
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        ) as judge:
+            for name, reason in (
+                ("service.py", "generic words"),
+                ("store_books.py", "overlaps domain books"),
+            ):
+                reply = self.api("POST", "catalog/domains/propose", {"module": name})
+                self.assertEqual(reply.status, 400)
+                self.assertIn(reason, reply.json()["error"])
+        judge.assert_not_called()
+
+    def test_the_judge_drafts_a_domain_for_a_module(self) -> None:
+        catalog = (self.root / ".memory/domains.json").read_text()
+        draft = {
+            "id": "books",
+            "name": "Books",
+            "description": "Rates.",
+            "reason": "RATE",
+        }
+        path = "catalog/domains/propose"
+        with patch(
+            "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
+            return_value=json.dumps({"draft": draft}),
+        ) as judge:
+            reply = self.api("POST", path, {"module": "ledger.py"})
+            self.assertEqual((reply.status, reply.json()), (200, {"draft": draft}))
+            prompt = judge.call_args.args[1]
+            self.assertIn("RATE = 1", prompt)
+            self.assertIn("The item is a source file.", prompt)
+            for refused in (
+                {},
+                {"module": None},
+                {"module": "../outside.py"},
+                {"module": "ledger.py", "task": "old"},
+                {"module": "ledger.py", "record": 1},
+            ):
+                with self.subTest(body=refused):
+                    self.assertEqual(self.api("POST", path, refused).status, 400)
+            judge.assert_called_once()
+            # An existing domain is no new domain.
+            judge.return_value = json.dumps({"draft": {**draft, "id": "r"}})
+            self.assertNotEqual(
+                self.api("POST", path, {"module": "ledger.py"}).status, 200
+            )
+            judge.return_value = '{"draft":null}'
+            reply = self.api("POST", path, {"module": "ledger.py"})
+            self.assertEqual(reply.json(), {"draft": None})
+        self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)

@@ -22,9 +22,11 @@ from mem_construct.classification.infrastructure.catalog_files import (
     judged_catalog_version,
     catalog_write_lock,
     format_catalog,
+    module_coverage,
     module_name,
     read_catalog,
     shared_modules,
+    tracked_code_files,
 )
 from mem_construct.memory.domain.tasks import (
     DomainReview,
@@ -141,33 +143,46 @@ class CatalogStore(StoreConnection):
         nodes = checked_catalog(data)
         effective = self._merge_local_aliases(nodes)
         # Another process can place the module first. The save compares the same catalog text.
-        coverage = catalog_coverage(
-            self.root, effective, data.get("shared_modules", [])
-        )
+        files = tracked_code_files(self.root)
+        coverage = module_coverage(files, effective, data.get("shared_modules", []))
         if path_of_module not in coverage["uncovered_modules"]:
             raise ValueError("Select a module without a domain. Reload the page.")
         if domain is None:
-            names = data.setdefault("shared_modules", [])
-        elif domain not in nodes:
-            raise ValueError("Select an existing catalog domain.")
+            data.setdefault("shared_modules", []).append(module)
         else:
-            words = frozenset(terms(module))
-            # The coverage compares the exact module name. An alias with the same words is not enough.
-            if words not in label_words(effective[domain]):
-                reason = self.alias_conflict(effective, domain, words)
-                if reason:
-                    raise ValueError(f"{module} cannot name {domain}: {reason}.")
-            names = nodes[domain].setdefault("aliases", [])
-        names.append(module)
-        # Compare before the save, so a Git failure cannot follow a saved change.
-        left = catalog_coverage(
-            self.root,
-            self._merge_local_aliases(checked_catalog(data)),
-            data.get("shared_modules", []),
-        )["uncovered_modules"]
+            self._require_module_alias(effective, domain, module)
+            nodes[domain].setdefault("aliases", []).append(module)
         if not self._save_catalog(path, previous, data):
             raise ValueError("The catalog changed during the save. Try again.")
-        return left
+        # The save also read the new catalog into the store.
+        left = module_coverage(files, self.nodes, data.get("shared_modules", []))
+        return left["uncovered_modules"]
+
+    def _require_module_alias(
+        self, nodes: dict[str, dict[str, Any]], domain: str, module: str
+    ) -> None:
+        if domain not in nodes:
+            raise ValueError("Select an existing catalog domain.")
+        words = frozenset(terms(module))
+        # The coverage compares the exact module name. An alias with the same words is not enough.
+        if words in label_words(nodes[domain]):
+            return
+        if reason := self.alias_conflict(nodes, domain, words):
+            raise ValueError(f"{module} cannot name {domain}: {reason}.")
+
+    def require_new_domain_alias(self, path_of_module: str) -> None:
+        """Refuse a module whose name cannot be an alias of a new domain."""
+        module = module_name(path_of_module)
+        # An empty domain stands for the new one, so only the other domains can conflict.
+        new = {"id": "", "name": ""}
+        reason = self.alias_conflict(
+            {**self.nodes, "": new}, "", frozenset(terms(module))
+        )
+        if reason:
+            raise ValueError(
+                f"{module} cannot name a new domain: {reason}. "
+                "Mark the module as shared, or select the domain that it overlaps."
+            )
 
     def mark_domain_background(self, domain: str, expected_version: str) -> None:
         self.set_domain_priorities({domain: True}, expected_version)

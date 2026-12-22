@@ -289,7 +289,9 @@ function domainPicker(selected) {
   };
 }
 
-function newDomainDialog(digest, onCreated, memory = null) {
+// A source lets the judge draft the domain. It holds the request body, the judge, what the judge
+// receives, and the step after the domain exists. With start, the judge drafts at once.
+function newDomainDialog(digest, onCreated, source = null) {
   const request = (suffix, body) => projectApi(`catalog/domains${suffix}`, { body }, digest);
   const id = textField("Domain ID", "");
   const name = textField("Domain name", "");
@@ -308,9 +310,9 @@ function newDomainDialog(digest, onCreated, memory = null) {
     h("div", { class: "dialog-body" },
       h("h2", { id: "new-domain-title" }, "New domain"),
       h("p", { class: "muted" }, "The project catalog changes as soon as you create the domain.",
-        memory && " Select Save changes in the memory editor to assign it."),
-      memory && h("div", { class: "actions" }, propose,
-        h("small", { class: "muted" }, `${memory.judge} receives the saved evidence for this memory.`)),
+        source && " " + source.next),
+      source && h("div", { class: "actions" }, propose,
+        h("small", { class: "muted" }, `${source.judge} receives ${source.input}.`)),
       id.label, name.label, description.label, reason),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, create)));
   dialog.oncancel = event => { if (create.disabled) { event.preventDefault(); } };
@@ -332,11 +334,11 @@ function newDomainDialog(digest, onCreated, memory = null) {
     }
   }
 
-  propose.onclick = () => run(`${memory.judge} is reading the evidence…`, async () => {
-    const { draft } = await request("/propose", { record: memory.id });
+  propose.onclick = () => run(`${source.judge} is drafting a domain…`, async () => {
+    const { draft } = await request("/propose", source.body);
     if (!draft) {
       reason.hidden = true;
-      status.textContent = `${memory.judge} found no need for a new domain.`;
+      status.textContent = `${source.judge} found no need for a new domain.`;
       return;
     }
     id.input.value = draft.id;
@@ -361,6 +363,7 @@ function newDomainDialog(digest, onCreated, memory = null) {
   document.body.append(dialog);
   dialog.showModal();
   id.input.focus();
+  if (source?.start) { propose.onclick(); }
 }
 
 // Show the exact command and request, and send the request only when the user confirms it.
@@ -2015,7 +2018,8 @@ function memoryEditDialog(record, reload, replacement = null) {
     picker.addDomain(entry);
     outdated = true;
     status.textContent = "Domain created. Select Save changes to assign it to this memory.";
-  }, { id: record.id, judge }) }, "+ New domain");
+  }, { body: { record: record.id }, judge, input: "the saved evidence for this memory",
+    next: "Select Save changes in the memory editor to assign it." }) }, "+ New domain");
   const inputs = [text, evidence, example, check, lines, note].map(field => field.input);
 
   let version = record.record_version;
@@ -5633,6 +5637,7 @@ async function healthView() {
 // The domain that the user or the judge chose for each module. A repaint keeps it.
 const moduleChoices = new Map();
 const SHARED_MODULE = "\0shared";
+const moduleKey = (digest, path) => digest + ":" + path;
 
 function moduleGroup(modules, catalog, digest) {
   // The paint function of each shown row. A judge reply can arrive after a repaint.
@@ -5640,92 +5645,126 @@ function moduleGroup(modules, catalog, digest) {
   const painters = state.modulePainters = new Map();
   if (!modules.length) { return null; }
   // Another process can add or remove a domain. Save only a choice that the selector shows.
+  const offered = new Set([SHARED_MODULE, ...catalog.domains.map(d => d.id)]);
   const choiceOf = path => {
-    const value = moduleChoices.get(digest + ":" + path)?.value;
-    return value === SHARED_MODULE || catalog.domains.some(d => d.id === value) ? value : "";
+    const value = moduleChoices.get(moduleKey(digest, path))?.value;
+    return offered.has(value) ? value : "";
   };
   for (const path of modules) {
-    if (moduleChoices.get(digest + ":" + path)?.value && !choiceOf(path)) { moduleChoices.delete(digest + ":" + path); }
+    const key = moduleKey(digest, path);
+    if (moduleChoices.get(key)?.value && !choiceOf(path)) { moduleChoices.delete(key); }
   }
 
-  async function save(paths) {
-    let saved = 0;
-    let left = paths;
-    const covered = [];
-    try {
-      for (const path of paths) {
-        // An earlier save placed this file too, because the catalog holds module names.
-        if (!left.includes(path)) {
-          covered.push(path);
-          moduleChoices.delete(digest + ":" + path);
-          continue;
-        }
-        const domain = choiceOf(path);
-        ({ uncovered_modules: left } = await projectApi("catalog/modules/assign", { body: { module: path, domain: domain === SHARED_MODULE ? null : domain } }, digest));
-        moduleChoices.delete(digest + ":" + path);
-        saved++;
-      }
-      say("Saved in the domain catalog. Commit the catalog file to share it."
-        + (covered.length ? " An earlier choice with the same module or folder name also covers " + covered.join(", ") + "." : ""));
-    } finally {
-      // A failed save keeps the earlier ones, so the page shows what is left.
-      if (saved && state.digest === digest && state.view === "health") { state.catalog = null; render(false); }
-    }
-  }
+  const save = paths => saveModules(paths, choiceOf, digest);
   const saveAll = h("button", { type: "button", onclick: event => act(event.currentTarget, () => save(modules.filter(choiceOf))) }, "Save all");
-  const rows = modules.map(path => {
-    const key = digest + ":" + path;
-    const reason = h("p", { class: "muted", role: "status" });
-    const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
-      onclick: event => act(event.currentTarget, () => save([path])) }, "Save");
-    const select = h("select", { "aria-label": "Domain of " + path, onchange: () => {
-      moduleChoices.set(key, { value: select.value, reason: "" });
-      paint();
-    } }, h("option", { value: "" }, "Select a domain"),
-      h("option", { value: SHARED_MODULE }, "Shared by many domains"),
-      catalog.domains.map(d => h("option", { value: d.id }, d.name)));
-    function paint() {
-      const choice = moduleChoices.get(key);
-      select.value = choiceOf(path);
-      reason.textContent = choice?.reason || "";
-      add.disabled = !select.value;
-      saveAll.disabled = !modules.some(choiceOf);
-    }
-    painters.set(key, paint);
-    paint();
-    async function suggest() {
-      reason.textContent = state.judge + " is reading the file…";
-      let choice;
-      try {
-        const { suggestions: [best] } = await projectApi("catalog/modules/suggest", { body: { module: path } }, digest);
-        choice = best ? { value: best.id, reason: best.reason }
-          : { value: "", reason: state.judge + " found no domain that fits. Create a domain, or mark the module as shared." };
-      } catch (error) {
-        choice = { value: "", reason: error.message };
-      }
-      // The user can choose a domain while the judge reads.
-      if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
-      // A live render that does not paint also registers its rows, so update this row too.
-      paint();
-      state.modulePainters.get(key)?.();
-    }
-    return { path, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason) };
-  });
+  const updateSaveAll = () => { saveAll.disabled = !modules.some(choiceOf); };
+  const rows = modules.map(path => moduleRow(path, { digest, domains: catalog.domains, choiceOf, save, updateSaveAll }));
+  for (const row of rows) { painters.set(moduleKey(digest, row.path), row.paint); }
   const suggestAll = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
-    // One judge run at a time. A choice that the user made stays.
-    for (const row of rows) {
-      if (!choiceOf(row.path)) { await row.suggest(); }
+    // One judge run at a time, on one version of the catalog. A choice that the user made stays.
+    const creators = [create, ...rows.map(row => row.propose)];
+    for (const creator of creators) { creator.disabled = true; }
+    try {
+      for (const row of rows) {
+        if (!choiceOf(row.path)) { await row.suggest(); }
+      }
+    } finally {
+      for (const creator of creators) { creator.disabled = false; }
     }
   }) }, "Suggest domains");
-  const create = h("button", { type: "button", onclick: () => newDomainDialog(digest, () => {
-    if (state.digest === digest) { render(false); }
-  }) }, "New domain");
+  const create = h("button", { type: "button", onclick: () => moduleDomainDialog(digest) }, "New domain");
   return h("section", { class: "health-group" },
     h("h2", {}, "Modules without a domain ", tag(String(modules.length))),
     h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. For suggestions, "
       + state.judge + " receives the first 200 lines of each file."),
     h("div", { class: "actions" }, suggestAll, modules.length > 1 && saveAll, create),
     h("div", { class: "module-rows" }, rows.map(row => row.node)));
+}
+
+async function saveModules(paths, choiceOf, digest) {
+  let saved = 0;
+  let left = paths;
+  const covered = [];
+  try {
+    for (const path of paths) {
+      // An earlier save placed this file too, because the catalog holds module names.
+      if (left.includes(path)) {
+        const choice = choiceOf(path);
+        const body = { module: path, domain: choice === SHARED_MODULE ? null : choice };
+        ({ uncovered_modules: left } = await projectApi("catalog/modules/assign", { body }, digest));
+        saved++;
+      } else {
+        covered.push(path);
+      }
+      moduleChoices.delete(moduleKey(digest, path));
+    }
+    say("Saved in the domain catalog. Commit the catalog file to share it."
+      + (covered.length ? " An earlier choice with the same module or folder name also covers " + covered.join(", ") + "." : ""));
+  } finally {
+    // A failed save keeps the earlier ones, so the page shows what is left.
+    if (saved && state.digest === digest && state.view === "health") { state.catalog = null; render(false); }
+  }
+}
+
+function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
+  const key = moduleKey(digest, path);
+  const reason = h("p", { class: "muted", role: "status" });
+  const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
+    onclick: event => act(event.currentTarget, () => save([path])) }, "Save");
+  const select = h("select", { "aria-label": "Domain of " + path, onchange: () => {
+    moduleChoices.set(key, { value: select.value, reason: "" });
+    paint();
+  } }, h("option", { value: "" }, "Select a domain"),
+    h("option", { value: SHARED_MODULE }, "Shared by many domains"),
+    domains.map(d => h("option", { value: d.id }, d.name)));
+  // Offered only after the judge found no domain that fits, so files do not get a domain each.
+  const propose = h("button", { type: "button", class: "quiet", hidden: true, "aria-label": "Propose a new domain for " + path,
+    onclick: () => moduleDomainDialog(digest, path) }, "Propose new domain");
+
+  function paint() {
+    const choice = moduleChoices.get(key);
+    select.value = choiceOf(path);
+    reason.textContent = choice?.reason || "";
+    propose.hidden = !choice?.unplaced;
+    add.disabled = !select.value;
+    updateSaveAll();
+  }
+  async function suggest() {
+    reason.textContent = state.judge + " is reading the file…";
+    const choice = await suggestedChoice(path, digest);
+    // The user can choose a domain while the judge reads.
+    if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
+    // A live render that does not paint also registers its rows, so update this row too.
+    paint();
+    state.modulePainters.get(key)?.();
+  }
+
+  paint();
+  return { path, propose, paint, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason, propose) };
+}
+
+async function suggestedChoice(path, digest) {
+  try {
+    const { suggestions: [best] } = await projectApi("catalog/modules/suggest", { body: { module: path } }, digest);
+    return best ? { value: best.id, reason: best.reason }
+      : { value: "", unplaced: true, reason: state.judge + " found no domain that fits. Propose a new domain, or mark the module as shared." };
+  } catch (error) {
+    return { value: "", reason: error.message };
+  }
+}
+
+// With a path, the judge drafts the domain from that file.
+function moduleDomainDialog(digest, path = null) {
+  newDomainDialog(digest, entry => {
+    // The new domain can fit the other files too, so their earlier replies no longer count.
+    for (const [key, choice] of moduleChoices) {
+      if (choice.unplaced && key.startsWith(digest + ":")) { moduleChoices.delete(key); }
+    }
+    if (path) { moduleChoices.set(moduleKey(digest, path), { value: entry.id, reason: "" }); }
+    if (state.digest === digest) { render(false); }
+    say(`Added ${entry.name} to the domain catalog. A file with the same name is already placed.`);
+  }, path && { body: { module: path }, judge: state.judge, input: "the first 200 lines of " + path, start: true,
+    next: "The page then selects it for this file. Select Save to place the file, unless the domain has the same name." });
 }
 
 // The catalog names almost no module, so an agent proposes domains for the whole repository first.

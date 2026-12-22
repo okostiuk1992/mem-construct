@@ -612,8 +612,18 @@ class Store(EvidenceStore):
         if warnings:
             result["evidence_warnings"] = warnings
         # A failed check already has a warning, so the agent does not run it again.
+        stale = [
+            memory
+            for memory in self._stale_delivered_checks(ids)
+            if str(memory) not in warnings
+        ]
+        if stale:
+            result["stale_checks"] = stale
+        return result
+
+    def _stale_delivered_checks(self, memories: list[int]) -> list[int]:
         try:
-            checks = self.stale_checks(ids)
+            return [check["memory"] for check in self.stale_checks(memories)]
         except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
             # The store already counts these records as delivered, so return them.
             print(
@@ -621,13 +631,7 @@ class Store(EvidenceStore):
                 "The recall does not list stale checks.",
                 file=sys.stderr,
             )
-            checks = []
-        stale = [
-            check["memory"] for check in checks if str(check["memory"]) not in warnings
-        ]
-        if stale:
-            result["stale_checks"] = stale
-        return result
+            return []
 
     def _record_lookup(
         self, task: str, query: str, event: str | None, stuck: bool

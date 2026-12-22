@@ -283,6 +283,7 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .module-row code { overflow-wrap: anywhere; }
 .module-row p { grid-column: 1 / -1; margin: 0; }
 .module-row p:empty { display: none; }
+.module-row p ~ button { justify-self: start; }
 @media (max-width: 720px) {
   .module-row { grid-template-columns: minmax(0, 1fr) auto; }
   .module-row code { grid-column: 1 / -1; }

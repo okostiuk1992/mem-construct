@@ -2822,6 +2822,15 @@ class RecordStore(SourceLineStore):
             if not wanted or r["memory"] in wanted
         ]
 
+    def _is_old_revision(self, revision: str, head: str) -> bool:
+        """Whether a check of this commit is old. A missing commit is old.
+
+        Count from the commit of the check. A merge can bring in many commits at once,
+        and a linked worktree can save the commit of another branch.
+        """
+        age = commits_since(self.root, revision, head)
+        return age is None or age >= OLD_CHECK_COMMITS
+
     def stale_checks(
         self, memories: Iterable[int] | None = None
     ) -> list[dict[str, Any]]:
@@ -2836,16 +2845,10 @@ class RecordStore(SourceLineStore):
         # Without a commit, no check can be old.
         if head == "unborn":
             return []
-        # Count from the commit of each check. A merge can bring in many commits at once,
-        # and a linked worktree can save the commit of another branch.
-        ages = {
-            revision: commits_since(self.root, revision, head)
-            for revision in {check["revision"] for check in checks} - {head}
-        }
         old_revisions = {
             revision
-            for revision, age in ages.items()
-            if age is None or age >= OLD_CHECK_COMMITS
+            for revision in {check["revision"] for check in checks} - {head}
+            if self._is_old_revision(revision, head)
         }
         old_checks = [check for check in checks if check["revision"] in old_revisions]
         if not old_checks:

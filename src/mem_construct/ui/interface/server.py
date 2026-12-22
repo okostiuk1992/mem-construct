@@ -31,7 +31,11 @@ from mem_construct.memory.application.store import (
 )
 
 from mem_construct.memory.application.store_catalog import maintenance_count
-from mem_construct.ui.infrastructure.projects import Project, describe_project
+from mem_construct.ui.infrastructure.projects import (
+    Project,
+    WorkCounts,
+    describe_project,
+)
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
@@ -53,6 +57,21 @@ CONFIRMATIONS_MAX = 64
 OPEN_REVIEWS_SECONDS = 60
 # The stdin watcher reads and drops at most this many bytes at a time.
 STDIN_READ_SIZE = 4096
+
+
+def count_work(store: Store, project: Project) -> WorkCounts:
+    reviews = [r for r in store.overview_reviews() if r["review"] != "candidate"]
+    # The version changes when a review changes, also when the count stays.
+    version = json.dumps([[r["id"], r["review"], r["created"]] for r in reviews])
+    return {
+        "open_reviews": len(reviews),
+        "open_reviews_version": hashlib.sha256(version.encode()).hexdigest()[:16],
+        "unshared_aliases": len(store.local_aliases()),
+        # Without a memory, a domain has nothing to select.
+        "maintenance": maintenance_count(store.module_gaps())
+        if project["records"]["active"]
+        else 0,
+    }
 
 
 class UIServer(ThreadingHTTPServer):
@@ -84,9 +103,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_record_assistance: dict[str, PendingRecordAssistance] = {}
         self.pending_lock = threading.Lock()
         # The work counts of each project: the store change and the count time they belong to.
-        self.project_work_counts: dict[
-            str, tuple[float, float, tuple[int, str, int, int]]
-        ] = {}
+        self.project_work_counts: dict[str, tuple[float, float, WorkCounts]] = {}
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -108,40 +125,14 @@ class UIServer(ThreadingHTTPServer):
         cached = self.project_work_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:
-            (
-                project["open_reviews"],
-                project["open_reviews_version"],
-                project["unshared_aliases"],
-                project["maintenance"],
-            ) = cached[2]
+            project.update(cached[2])
             return
         try:
             with self.open_store(digest, vectors=False) as store:
-                reviews = [
-                    review
-                    for review in store.overview_reviews()
-                    if review["review"] != "candidate"
-                ]
-                unshared = len(store.local_aliases())
-                # Without a memory, a domain has nothing to select.
-                maintenance = (
-                    maintenance_count(store.module_gaps())
-                    if project["records"]["active"]
-                    else 0
-                )
-                # The version changes when a review changes, also when the count stays.
-                version = hashlib.sha256(
-                    json.dumps(
-                        [[r["id"], r["review"], r["created"]] for r in reviews]
-                    ).encode()
-                ).hexdigest()[:16]
+                counts = count_work(store, project)
                 # Keep the counts under the store lock. A promotion then cannot clear
                 # the cache before older counts fill it.
-                self.project_work_counts[digest] = (
-                    changed,
-                    now,
-                    (len(reviews), version, unshared, maintenance),
-                )
+                self.project_work_counts[digest] = (changed, now, counts)
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -154,9 +145,7 @@ class UIServer(ThreadingHTTPServer):
         ) as exc:
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
-        project["open_reviews"], project["open_reviews_version"] = len(reviews), version
-        project["unshared_aliases"] = unshared
-        project["maintenance"] = maintenance
+        project.update(counts)
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

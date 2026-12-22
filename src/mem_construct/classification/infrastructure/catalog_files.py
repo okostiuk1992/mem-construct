@@ -240,14 +240,14 @@ def main_extension_first(files: list[str]) -> list[str]:
     return sorted(files, key=lambda f: (-counts[f.rpartition(".")[2]], f))
 
 
-def project_modules(root: Path) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Return each tracked source file that can hold project rules.
+def project_modules(files: list[str]) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Return each of the tracked source files that can hold project rules.
 
     Each item is the file, the module name, and the subpackage folders below the
     package. Tests, migrations, scripts, and private files are left out.
     """
     modules = []
-    for file in main_extension_first(tracked_code_files(root)):
+    for file in main_extension_first(files):
         parts = Path(file).parts
         if parts[0] == "src":
             parts = parts[1:]
@@ -273,8 +273,9 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     """
     domains: dict[str, dict[str, Any]] = {}
     skipped: list[str] = []
+    files = tracked_code_files(root)
 
-    for file, module, folders in project_modules(root):
+    for file, module, folders in project_modules(files):
         if not usable_domain_id(module):
             skipped.append(file)
             continue
@@ -306,7 +307,7 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     # surface of the project. Most tasks there name it, so its domain labels a task only
     # when no other domain matches. A flat feature package, such as billing/billing.go,
     # has no subfolder and stays a feature domain.
-    surfaces = {Path(f).parts[0] for f in tracked_code_files(root) if f.count("/") > 1}
+    surfaces = {Path(f).parts[0] for f in files if f.count("/") > 1}
     for key in surfaces.intersection(domains):
         domains[key]["background"] = True
 
@@ -316,13 +317,13 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     return draft
 
 
-def tracked_code_names(root: Path) -> set[str]:
-    """Return the casefolded names of all tracked code files and their folders.
+def code_names(files: list[str]) -> set[str]:
+    """Return the casefolded names of the tracked code files and their folders.
 
     Tests and scripts count, because an alias can name them.
     """
     names: set[str] = set()
-    for file in tracked_code_files(root):
+    for file in files:
         names.update(part.casefold() for part in Path(file).parent.parts)
         names.add(module_name(file).casefold())
     return names
@@ -330,6 +331,13 @@ def tracked_code_names(root: Path) -> set[str]:
 
 def catalog_coverage(
     root: Path, nodes: dict[str, dict[str, Any]], shared: list[str]
+) -> dict[str, list[Any]]:
+    """Compare the catalog with the code files that Git tracks."""
+    return module_coverage(tracked_code_files(root), nodes, shared)
+
+
+def module_coverage(
+    files: list[str], nodes: dict[str, dict[str, Any]], shared: list[str]
 ) -> dict[str, list[Any]]:
     """Find modules that no domain names, and module names that no module has.
 
@@ -342,12 +350,12 @@ def catalog_coverage(
     names = set(module_names(nodes))
     shared_names = {m.casefold() for m in shared}
     known = names | shared_names
-    present = tracked_code_names(root)
+    present = code_names(files)
 
     return {
         "uncovered_modules": [
             file
-            for file, module, folders in project_modules(root)
+            for file, module, folders in project_modules(files)
             if not known.intersection(n.casefold() for n in (module, *folders))
         ],
         "stale_module_aliases": [

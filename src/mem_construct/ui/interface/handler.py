@@ -63,6 +63,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     domain_usage,
     replay_tasks,
     preview_priorities,
+    propose_module_domain,
     propose_new_domain,
     suggest_module_domains,
     suggest_record_domains,
@@ -96,7 +97,6 @@ from mem_construct.agents.infrastructure.judge import (
     run_record_advice,
     GAP_FIELDS,
 )
-from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_records import ProposedReview
 from mem_construct.memory.application.store_evidence import (
     TaskListItem,
@@ -750,21 +750,21 @@ class Handler(BaseHTTPRequestHandler):
             "needs_more_domains": needs_more_domains(gaps),
         }
 
-    @staticmethod
-    def uncovered_module(store: Store, body: dict) -> str:
-        """Return the file of the request when the catalog still has no domain for it."""
+    def module_request(
+        self, digest: str, body: dict, *, for_new_domain: bool = False
+    ) -> tuple[RepositoryAccess, str, dict[str, dict[str, Any]], JudgeAgent]:
+        """Return the judge input for a module. The judge runs outside the store lock."""
         path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
-        if path is None or path not in store.module_gaps()["uncovered_modules"]:
-            raise ValueError("Select a module without a domain. Reload the page.")
-        return path
+        with self.server.open_store(digest, vectors=False) as store:
+            if path is None or path not in store.module_gaps()["uncovered_modules"]:
+                raise ValueError("Select a module without a domain. Reload the page.")
+            if for_new_domain:
+                store.require_new_domain_alias(path)
+            repository = RepositoryAccess(store.root, store.head())
+            return repository, path, store.nodes, judge_agent_setting()
 
     def suggest_module_domains(self, digest: str, body: dict) -> dict[str, object]:
-        """Ask the judge for the domains of a module. The judge runs outside the store lock."""
-        with self.server.open_store(digest, vectors=False) as store:
-            path = self.uncovered_module(store, body)
-            repository = RepositoryAccess(store.root, store.head())
-            nodes = store.nodes
-            judge = judge_agent_setting()
+        repository, path, nodes, judge = self.module_request(digest, body)
         return {"suggestions": suggest_module_domains(judge, repository, path, nodes)}
 
     def assign_module(self, digest: str, body: dict) -> dict[str, object]:
@@ -798,10 +798,16 @@ class Handler(BaseHTTPRequestHandler):
         return created
 
     def propose_new_domain(self, digest: str, body: dict) -> dict[str, object]:
+        given = [k for k in ("task", "record", "module") if body.get(k) is not None]
+        if len(given) != 1:
+            raise ValueError("Select one task, record, or module.")
+        if given == ["module"]:
+            repository, path, nodes, judge = self.module_request(
+                digest, body, for_new_domain=True
+            )
+            return {"draft": propose_module_domain(judge, repository, path, nodes)}
         task = text_value(body, "task", 200)
         record = int_value(body, "record")
-        if (task is None) == (record is None):
-            raise ValueError("Select one task or record.")
         with self.server.open_store(digest, vectors=False) as store:
             evidence = (
                 store.inspect(record)

@@ -9,6 +9,8 @@ from mem_construct.memory.application.store import (
 
 
 SCOPES_MAX = 32
+# A draft can take over the replacements of several earlier drafts.
+RETIRE_MAX = 50
 # One bulk deletion holds at most this many tasks.
 TASKS_MAX = 500
 
@@ -58,6 +60,26 @@ def choice_value(body: dict, key: str, choices: tuple[str, ...]) -> str | None:
             HTTPStatus.BAD_REQUEST, f"{key} must be one of {', '.join(choices)}."
         )
     return value
+
+
+def retire_value(body: dict) -> dict[int, str]:
+    """Return the replaced memories that the user confirmed, with the versions shown."""
+    value = body.get("retire", [])
+    if (
+        not isinstance(value, list)
+        or len(value) > RETIRE_MAX
+        or not all(
+            isinstance(item, dict)
+            and type(item.get("id")) is int
+            and isinstance(item.get("record_version"), str)
+            for item in value
+        )
+    ):
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST,
+            f"retire must be at most {RETIRE_MAX} records with an id and a record_version.",
+        )
+    return {item["id"]: item["record_version"] for item in value}
 
 
 def scopes_value(body: dict) -> list[str]:

@@ -1651,6 +1651,47 @@ const stale=nodes(card({proposed_review:{...review,stale:true}})).find(n=>n.tag=
 assert.ok(!stale.attrs.open);
 """)
 
+    def test_replaced_memories_are_retired_only_when_selected(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.catalog={domains:[]};
+const field=textField;
+textField=(...args)=>{const entry=field(...args);entry.input.setSelectionRange=()=>{};entry.input.focus=()=>{};entry.input.value="";return entry;};
+act=(_,work)=>work();
+globalThis.calls=[];
+projectApi=async(path,options)=>{calls.push(options.body);return {id:7,status:"active"};};
+`,context);
+const record={id:7,kind:"fact",status:"candidate",scopes:"[]",record_version:"v1",text:"Retry 3 times.",evidence:"Seen.",
+  approval_needs_proof:false,related:[{id:2,relation:"conflict",text:"Retry 4 times."}],
+  replaces:[{id:2,text:"Retry 4 times.",status:"active",reason:"The limit changed.",record_version:"a",changed:false},
+    {id:3,text:"Wait.",status:"active",reason:"Moved.",record_version:"b",changed:true}]};
+const card=(change={})=>context.candidateCard({...record,...change},()=>{},()=>{});
+const boxes=view=>nodes(view).filter(n=>n.tag==="input"&&n.attrs?.type==="checkbox");
+const states=view=>boxes(view).map(box=>Boolean(box.checked??box.attrs.checked));
+const toggle=(box,on)=>{box.checked=on;box.attrs.onchange();};
+const approve=view=>nodes(view).find(n=>n.attrs?.["data-approve"]==="").attrs.onclick({});
+const plain=value=>JSON.parse(JSON.stringify(value));
+
+let view=card();
+assert.deepEqual(states(view),[true,false]);
+assert.match(text(view),/Possible conflict with #2/);
+assert.match(text(view),/Memory #3 changed after this proposal/);
+await approve(view);
+assert.deepEqual(plain(context.calls.pop().retire),[{id:2,record_version:"a"}]);
+
+toggle(boxes(view)[0],false);
+toggle(boxes(view)[1],true);
+const checks=nodes(view).find(n=>n.tag==="details"&&text(n).includes("Check the claim first"));
+assert.equal(checks.open,true);
+await assert.rejects(approve(view),/Enter what you checked/);
+// A repaint keeps both choices. After an edit, only the choice to keep a memory stays.
+view=card();
+assert.deepEqual(states(view),[false,true]);
+assert.deepEqual(states(card({record_version:"v2"})),[false,false]);
+toggle(boxes(view)[0],true);
+assert.deepEqual(states(card()),[true,true]);
+""")
+
     def test_memory_tabs_load_comparisons_only_on_demand(self) -> None:
         self.run_frontend(r"""
 const calls=[];

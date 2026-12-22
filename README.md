@@ -338,6 +338,7 @@ For each candidate, `review` shows the claim, the evidence, the proposed example
 An agent proposes a check with the `check` argument of the MCP tool `submit`, as an argument list. The CLI takes `submit --check-command`. The harness stores the command and runs it only when you press `c` in `review`. It runs without a shell, in the worktree root. The store refuses a check with a control character. `review` shows each other control character of the agent text as an escape sequence. If another process decides on a record while `review` waits, `review` changes nothing on that record.
 
 Use `--line PATH TEXT` to name a source line that the claim depends on. The review flags the memory when a commit removes the line.
+Use `--replaces ID REASON` to name a memory that the claim replaces. The approval of the new memory retires it. The MCP argument is `replaces`.
 Use `--applies-when` and `--exceptions` to include conditions and exceptions in the claim.
 Use `--rationale` for a reason that the evidence supports.
 The MCP tool `submit` accepts `applies_when`, `exceptions`, and `rationale`.

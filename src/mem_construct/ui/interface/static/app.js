@@ -1471,6 +1471,45 @@ function openChat(record) {
 
 const verificationDrafts = new Map();
 const exportSelections = new Map();
+// The choice for each replaced memory. A repaint keeps it. false keeps the memory, whatever changes later.
+// A choice to retire holds the versions of both memories that the user saw.
+const retireChoices = new Map();
+
+function replacementKey(record, old) {
+  return [state.digest, record.id, old.id].join("/");
+}
+
+function seenVersions(record, old) {
+  return [record.record_version, old.record_version].join("/");
+}
+
+// A memory that changed after the proposal needs a new comparison, so its box starts empty.
+function retiresMemory(record, old) {
+  const choice = retireChoices.get(replacementKey(record, old));
+  return choice !== false && (!old.changed || choice === seenVersions(record, old));
+}
+
+function replacementsNode(record, repaint) {
+  if (!record.replaces?.length) { return null; }
+  return h("fieldset", { class: "replacements" },
+    h("legend", {}, record.replaces.length === 1 ? "Replaces an earlier memory" : "Replaces earlier memories"),
+    record.replaces.map(old => {
+      const conflict = record.related?.some(match => match.id === old.id && match.relation === "conflict");
+      const box = h("input", { type: "checkbox", checked: retiresMemory(record, old), onchange: () => {
+        retireChoices.set(replacementKey(record, old), box.checked && seenVersions(record, old));
+        repaint();
+      } });
+      return h("div", {},
+        h("label", { class: "check-option" }, box, h("span", {}, `Retire #${old.id} when you approve`,
+          old.status === "candidate" ? " (a draft that waits for review)" : "")),
+        h("p", { class: "muted" }, inlineCode(old.reason)),
+        old.changed ? h("p", { class: "callout" }, `Memory #${old.id} changed after this proposal. Compare it before you select it.`) : null,
+        h("details", { class: conflict ? "similar-memory warn" : "similar-memory" },
+          h("summary", {}, (conflict ? "Possible conflict with #" : "Compare with #") + old.id),
+          h("div", { class: "memory-comparison" },
+            h("div", {}, recordReference(old.id), h("p", { class: "candidate-text" }, comparedClaim(old.text, record.text))))));
+    }));
+}
 
 function revisionComparison(record) {
   const box = h("div", { class: "revision-changes" });
@@ -1497,6 +1536,8 @@ async function reviewView(linkedRecord) {
   const linkedHash = location.hash;
   let advancing = false;
   let [candidates] = await Promise.all([projectApi("candidates"), loadCatalog()]);
+  // A newer draft replaces these drafts. A direct link still opens one.
+  candidates = candidates.filter(record => !record.held_by || record.id === linkedRecord);
   const section = h("section", {});
   const heading = memoriesHeading();
   const tabs = memoryTabs((tab) => {
@@ -2320,8 +2361,10 @@ function relatedMemories(record, records) {
 
 function comparisons(record, claimVisible = false) {
   const newer = record.newer_claim;
-  const matches = (record.related || []).filter(match => match.id !== newer?.id || match.relation === "conflict");
-  const vector = record.possible_duplicate?.id === newer?.id ? null : record.possible_duplicate;
+  // The card already compares the memories that this one replaces.
+  const replaced = claimVisible ? (record.replaces || []).map(old => old.id) : [];
+  const matches = (record.related || []).filter(match => !replaced.includes(match.id) && (match.id !== newer?.id || match.relation === "conflict"));
+  const vector = [newer?.id, ...replaced].includes(record.possible_duplicate?.id) ? null : record.possible_duplicate;
   return [
     ...(newer ? [similarMemory({ ...record, possible_duplicate: { ...newer, relation: "newer" } }, claimVisible)] : []),
     ...matches.map(match => similarMemory({ ...record, possible_duplicate: match }, claimVisible)),
@@ -2381,17 +2424,23 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   };
 
   const combined = record.revision_of && record.source_removed;
+  const retiring = () => (record.replaces || []).filter(old => retiresMemory(record, old));
+  // A conflict with a memory that stays active needs the proof of the user.
+  const needsProof = () => record.approval_needs_proof || (record.related || []).some(match =>
+    match.relation === "conflict" && !retiring().some(old => old.id === match.id));
   const approveRevision = event => act(event.currentTarget, () => reviewChangedRecord(digest, record));
   const verifyWith = async (proofBody) => {
     if (rule && !example) {
       memoryEditDialog(record, refresh);
       throw new Error("This rule needs an example. Add a concrete input and its expected result.");
     }
+    const retire = retiring().map(({ id, record_version }) => ({ id, record_version }));
     const updated = await projectApi(`records/${record.id}/verify`, {
-      body: { ...proofBody, example, expect: "candidate", record_version: record.record_version },
+      body: { ...proofBody, example, expect: "candidate", record_version: record.record_version,
+        ...(retire.length ? { retire } : {}) },
     }, digest);
     resolved(updated);
-    return finish(`Memory #${record.id} is active.`);
+    return finish(`Memory #${record.id} is active.${retire.length ? ` Retired ${retire.map(old => "#" + old.id).join(", ")}.` : ""}`);
   };
   const acceptRecommendation = h("button", {
     type: "button",
@@ -2402,7 +2451,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
     class: "primary", title: "Alt+A",
     onclick: combined ? approveRevision : (event) => act(event.currentTarget, async () => {
       const typed = proof.input.value.trim();
-      if (!typed && record.approval_needs_proof) {
+      if (!typed && needsProof()) {
         revealField(proof.input);
         throw new Error("This memory has a warning. Enter what you checked.");
       }
@@ -2459,7 +2508,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
   start?.();
   // Approve needs no text here, so the section opens only when the user must enter something.
   const checks = h("details", { class: "section-disclosure",
-    open: !combined && (Boolean(record.approval_needs_proof) || Boolean(proof.input.value)) },
+    open: !combined && (Boolean(needsProof()) || Boolean(proof.input.value)) },
     h("summary", {}, "Not sure? Check the claim first"),
     h("div", { class: "disclosure-body verification-fields" },
       h("div", { class: "actions" }, copyTask, ask),
@@ -2479,6 +2528,9 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         combined ? "Approve opens a combined review. You can inspect the request before sending it." : "The source stays active until you accept this candidate.")) : null,
       record.source_removed ? lines : null,
       domainNotice(record),
+      record.held_by ? h("p", { class: "callout" }, h("span", {}, "A newer draft replaces this one. ",
+        h("a", { href: `#/${digest}/review?record=${record.held_by}` }, `Review #${record.held_by} first`), ".")) : null,
+      replacementsNode(record, () => { if (needsProof()) { checks.open = true; } }),
       comparisons(record, true),
       record.revision_of ? revisionComparison(record) : null,
       example ? h("div", { class: "review-example" }, h("strong", {}, "Example"),
@@ -4248,7 +4300,9 @@ function producedMemories(task) {
   let selected = null;
   let request = 0;
   let started = false;
-  const pending = () => records.filter(item => item.status === "candidate");
+  const produced = () => projectApi(`tasks/produced?${new URLSearchParams({ task })}`, undefined, digest);
+  const waits = item => item.status === "candidate" && !item.held_by;
+  const pending = () => records.filter(waits);
   function counts() {
     const waiting = pending();
     heading.hidden = !waiting.length;
@@ -4279,7 +4333,7 @@ function producedMemories(task) {
     }
   }
   function advance(after, focus) {
-    const available = item => item.status === "candidate" && !skipped.has(item.id);
+    const available = item => waits(item) && !skipped.has(item.id);
     const next = records.slice(records.indexOf(after) + 1).find(available) || records.find(available);
     return show(next, focus);
   }
@@ -4310,10 +4364,15 @@ function producedMemories(task) {
       if (updated.status === "active" && source?.status === "active") source.status = "superseded";
       counts();
     };
-    const refresh = () => {
+    const refresh = async () => {
       if (!current()) return;
       if (item.status === "candidate") return show(item, moveFocus());
       refreshChrome();
+      // The decision can also retire other memories, or return a draft to the queue.
+      const rows = await produced();
+      if (!current()) return;
+      for (const row of records) { Object.assign(row, rows.find(({ id }) => id === row.id)); }
+      counts();
       return advance(item, moveFocus());
     };
     try {
@@ -4341,7 +4400,7 @@ function producedMemories(task) {
   async function read() {
     section.replaceChildren(h("p", { role: "status" }, "Loading created memories…"));
     try {
-      records = await projectApi(`tasks/produced?${new URLSearchParams({ task })}`, undefined, digest);
+      records = await produced();
       label.textContent = `Created (${records.length})`;
       counts();
       section.replaceChildren(resolvedList, heading, progress, layout);

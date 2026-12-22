@@ -39,7 +39,9 @@ from mem_construct.memory.domain.tasks import (
 from mem_construct.memory.domain.records import (
     NOTE_MAX_CHARS,
     RelatedMemory,
+    Replacement,
     approval_needs_proof,
+    checked_replacements,
     compose_claim,
     possible_relation,
     RecordImprovement,
@@ -71,6 +73,7 @@ from mem_construct.memory.domain.sources import (
     check_source,
 )
 from mem_construct.memory.domain.sharing import SECRET
+from mem_construct.memory.infrastructure.database import HELD_DRAFTS
 from mem_construct.memory.application.store_connection import (
     MAX_COSINE_DISTANCE,
     pack,
@@ -291,6 +294,16 @@ class PossibleDuplicate(TypedDict):
     similarity: float
 
 
+class ProposedReplacement(TypedDict):
+    id: int
+    text: str
+    status: str
+    reason: str
+    record_version: str
+    # The memory changed after the proposal, so the reason can be out of date.
+    changed: bool
+
+
 class NewerClaim(TypedDict):
     id: int
     text: str
@@ -377,7 +390,10 @@ class RecordStore(SourceLineStore):
             if relation:
                 matches.append(RelatedMemory(id=other, text=claim, relation=relation))
         matches.sort(key=lambda item: item["relation"] == "complement")
-        return matches[:RELATED_LIMIT]
+        # A conflict needs the proof of the user, so the limit never hides one.
+        conflicts = [item for item in matches if item["relation"] == "conflict"]
+        others = [item for item in matches if item["relation"] != "conflict"]
+        return conflicts + others[: max(RELATED_LIMIT - len(conflicts), 0)]
 
     def evidence_warnings(self, memories: list[int]) -> dict[str, str]:
         """Return warnings only for the records in this delivery."""
@@ -1389,11 +1405,72 @@ class RecordStore(SourceLineStore):
             "possible_duplicate": self.read_possible_duplicate(memory),
             "related": self.related_memories(memory, record["text"]),
             "newer_claim": self.read_newer_claim(memory),
+            "replaces": self.read_replacements(memory),
+            "held_by": self.held_drafts().get(memory),
             "task_title": self.task_title(record["task"]) if record["task"] else None,
             "chat": self.task_chat(record["task"]) if record["task"] else None,
         }
-        review["approval_needs_proof"] = approval_needs_proof(review)
+        # The page adds each conflict with a memory that the user does not retire.
+        review["approval_needs_proof"] = approval_needs_proof(
+            review, [item["id"] for item in review["replaces"]]
+        )
         return review
+
+    def read_replacements(self, memory: int) -> list[ProposedReplacement]:
+        """Return the memories that a candidate proposes to retire when the user approves it."""
+        rows = self.db.execute(
+            """SELECT r.replaced,r.reason,r.record_version FROM record_replacements r
+            JOIN memories m ON m.id=r.memory JOIN memories o ON o.id=r.replaced
+            WHERE r.memory=? AND m.status='candidate' AND o.status IN ('active','candidate')
+            ORDER BY r.replaced""",
+            (memory,),
+        ).fetchall()
+        replacements = []
+        for row in rows:
+            record = self.inspect(row["replaced"])
+            replacements.append(
+                ProposedReplacement(
+                    id=record["id"],
+                    text=record["text"],
+                    status=record["status"],
+                    reason=row["reason"],
+                    record_version=record["record_version"],
+                    changed=record["record_version"] != row["record_version"],
+                )
+            )
+        return replacements
+
+    def held_drafts(self) -> dict[int, int]:
+        """Return each candidate that waits behind a newer draft, and that draft."""
+        return dict(self.db.execute(HELD_DRAFTS).fetchall())
+
+    def _propose_replacements(
+        self, memory: int, replacements: list[Replacement]
+    ) -> None:
+        """Save the proposals inside the caller's transaction. The old memories stay unchanged."""
+        for item in replacements:
+            old = self.inspect(item["memory"])
+            if old["id"] == memory or old["status"] not in ("active", "candidate"):
+                raise ValueError(
+                    f"Memory {old['id']} is not another active memory or candidate, "
+                    "so do not list it in replaces."
+                )
+            # An identical retry keeps the version, so a changed memory stays marked.
+            self.db.execute(
+                """INSERT INTO record_replacements(memory,replaced,reason,record_version)
+                VALUES(?,?,?,?) ON CONFLICT(memory,replaced) DO UPDATE
+                SET reason=excluded.reason,record_version=excluded.record_version
+                WHERE excluded.reason<>record_replacements.reason""",
+                (memory, old["id"], item["reason"], old["record_version"]),
+            )
+            if old["status"] == "candidate":
+                # The new draft takes over what the old draft proposed to replace.
+                self.db.execute(
+                    """INSERT OR IGNORE INTO record_replacements(memory,replaced,reason,record_version)
+                    SELECT ?,replaced,reason,record_version FROM record_replacements
+                    WHERE memory=? AND replaced<>?""",
+                    (memory, old["id"], memory),
+                )
 
     def read_possible_duplicate(self, memory: int) -> PossibleDuplicate | None:
         """Return the active record that a candidate can repeat, or None."""
@@ -1504,10 +1581,11 @@ class RecordStore(SourceLineStore):
         )
 
     def candidate_count(self) -> int:
-        """Count the records that wait for review."""
-        return self.one("SELECT count(*) AS n FROM memories WHERE status='candidate'")[
-            "n"
-        ]
+        """Count the candidates that need a decision now."""
+        return self.one(
+            f"""SELECT count(*) AS n FROM memories WHERE status='candidate'
+            AND id NOT IN (SELECT id FROM ({HELD_DRAFTS}))"""
+        )["n"]
 
     def record_summaries(self) -> list[dict]:
         """Return the ID, task, claim, status, and domains of each record, oldest first."""
@@ -1715,11 +1793,14 @@ class RecordStore(SourceLineStore):
         exceptions: str | None = None,
         rationale: str | None = None,
         source_lines: list[dict[str, str]] | None = None,
+        replaces: list[dict[str, int | str]] | None = None,
     ) -> dict[str, Any]:
         """Record a candidate. A proposed check is stored, and only the user runs it.
 
         The source lines are the lines of the project that the claim depends on. When a
         commit removes one, the review shows it.
+
+        The memories in replaces stay unchanged until the user approves the candidate.
 
         A record with a source is one part of a longer document, for example a past
         conversation. A lookup that delivers one part then delivers the other parts too.
@@ -1736,6 +1817,7 @@ class RecordStore(SourceLineStore):
         if command is not None:
             self._check_portable_command(command)
         lines = self.existing_source_lines(source_lines or [])
+        replacements = checked_replacements(replaces or [])
         if scopes is None:
             # A record without scopes takes the domains of the task, so label it first.
             self.label_from_changes(task)
@@ -1819,6 +1901,14 @@ class RecordStore(SourceLineStore):
                     "INSERT OR IGNORE INTO proposed_checks(memory,command) VALUES(?,?)",
                     (row["id"], json.dumps(command)),
                 )
+
+            if replacements:
+                if row["status"] != "candidate":
+                    raise ValueError(f"Memory {row['id']} is no longer a candidate.")
+                self._propose_replacements(row["id"], replacements)
+                row["replaces"] = [
+                    item["id"] for item in self.read_replacements(row["id"])
+                ]
 
             if command is not None:
                 stored = self.db.execute(
@@ -2035,7 +2125,7 @@ class RecordStore(SourceLineStore):
             )
             return self.inspect(memory)
 
-    def _advance_team_head(self, memory: int, replaces: int | None) -> None:
+    def _advance_team_head(self, memory: int, superseded: list[int]) -> None:
         """Continue the shared lineage only after local verification."""
         pending = self.db.execute(
             "SELECT * FROM team_events WHERE memory=? AND action='candidate' ORDER BY seq DESC LIMIT 1",
@@ -2047,7 +2137,7 @@ class RecordStore(SourceLineStore):
             ).fetchone()
             if (
                 current
-                and current["memory"] != replaces
+                and current["memory"] not in superseded
                 and self.inspect(current["memory"])["status"] == "active"
             ):
                 raise RecordChangedError(
@@ -2070,10 +2160,11 @@ class RecordStore(SourceLineStore):
                 "UPDATE team_events SET action='verified' WHERE seq=?",
                 (pending["seq"],),
             )
-        elif replaces is not None:
+            return
+        for old in superseded:
             self.db.execute(
                 "UPDATE team_heads SET memory=? WHERE memory=? AND NOT EXISTS (SELECT 1 FROM team_heads WHERE memory=?)",
-                (memory, replaces, memory),
+                (memory, old, memory),
             )
 
     def _retire_record(self, memory: int, contradicted: bool) -> None:
@@ -2100,8 +2191,15 @@ class RecordStore(SourceLineStore):
         expected_version: str | None = None,
         *,
         review_revision_sources: bool = False,
+        retire: Mapping[int, str] | None = None,
     ) -> dict[str, Any]:
-        """Change a record. With expect, refuse when another process changed its status."""
+        """Change a record. With expect, refuse when another process changed its status.
+
+        With verify, retire holds the proposed replacements that the user confirmed, and
+        the version of each one that the user saw.
+        """
+        if retire and operation != "verify":
+            raise ValueError("Only a verification can retire replaced memories.")
         if expected_version is not None and (
             not isinstance(expected_version, str) or not expected_version
         ):
@@ -2152,6 +2250,7 @@ class RecordStore(SourceLineStore):
                 example,
                 expect,
                 expected_version,
+                retire or {},
             )
             if operation == "verify":
                 # The proof finishes the review of the changed sources.
@@ -2172,6 +2271,7 @@ class RecordStore(SourceLineStore):
         example: str | None = None,
         expect: str | None = None,
         expected_version: str | None = None,
+        retire: Mapping[int, str] | None = None,
     ) -> dict[str, Any]:
         """Apply one edit inside the caller's write transaction."""
         row = self.inspect(memory)
@@ -2214,21 +2314,13 @@ class RecordStore(SourceLineStore):
 
             if not proof.strip() or row["status"] not in VERIFIABLE_STATUSES:
                 raise ValueError("Verification needs evidence and an eligible record.")
-            if replaces is not None:
-                old = self.inspect(replaces)
-                if replaces == memory or old["status"] != "active":
-                    raise ValueError("Select a different active record to supersede.")
-                self.db.execute(
-                    "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
-                    (memory, replaces),
-                )
-
+            superseded = self._retire_replaced(memory, replaces, retire or {})
             self.db.execute(
                 "UPDATE memories SET status='active',proof=? WHERE id=?",
                 (proof, memory),
             )
-            if row["status"] == "candidate" or replaces is not None:
-                self._advance_team_head(memory, replaces)
+            if row["status"] == "candidate" or superseded:
+                self._advance_team_head(memory, superseded)
         elif operation == "scope":
             normalized = foreground(self.nodes, scope_ids(self.nodes, scopes))
             self.db.execute(
@@ -2279,10 +2371,50 @@ class RecordStore(SourceLineStore):
                     ),
                 ),
             )
-        if replaces is not None and operation == "verify":
-            self._drop_vector(replaces)
-
         return self.inspect(memory)
+
+    def _retire_replaced(
+        self, memory: int, replaces: int | None, retire: Mapping[int, str]
+    ) -> list[int]:
+        """Retire what an approved memory replaces. Return the superseded records."""
+        if replaces is not None:
+            if retire:
+                raise ValueError("Supply a replaced record or proposals, not both.")
+            if replaces == memory or self.inspect(replaces)["status"] != "active":
+                raise ValueError("Select a different active record to supersede.")
+            self._supersede(replaces, memory)
+            return [replaces]
+
+        superseded = []
+        for item in self._confirmed_replacements(memory, retire):
+            if item["status"] == "active":
+                self._supersede(item["id"], memory)
+                superseded.append(item["id"])
+            else:
+                self._edit_record(
+                    item["id"], "forget", f"Memory #{memory} replaces this draft."
+                )
+        return superseded
+
+    def _supersede(self, old: int, memory: int) -> None:
+        """Retire an active record in favor of the memory that replaces it."""
+        self.db.execute(
+            "UPDATE memories SET status='superseded',replaced_by=? WHERE id=?",
+            (memory, old),
+        )
+        self._drop_vector(old)
+
+    def _confirmed_replacements(
+        self, memory: int, retire: Mapping[int, str]
+    ) -> list[ProposedReplacement]:
+        """Return the proposals that the user confirmed, in the versions that the user saw."""
+        proposed = {item["id"]: item for item in self.read_replacements(memory)}
+        for old, version in retire.items():
+            if old not in proposed or proposed[old]["record_version"] != version:
+                raise RecordChangedError(
+                    f"Memory #{old} changed. Compare it again before you approve."
+                )
+        return [proposed[old] for old in retire]
 
     def _restored_record_status(self, record: dict[str, Any]) -> str:
         if record["previous"] == "contradicted":
@@ -2375,6 +2507,7 @@ class RecordStore(SourceLineStore):
                 "record_sources",
                 "record_source_lines",
                 "record_duplicates",
+                "record_replacements",
                 "vector_sources",
             )
         }
@@ -2515,6 +2648,7 @@ class RecordStore(SourceLineStore):
                 "record_sources",
                 "record_source_lines",
                 "record_duplicates",
+                "record_replacements",
                 "record_scope_catalogs",
                 "record_domain_reviews",
                 "vectors",

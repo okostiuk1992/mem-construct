@@ -248,17 +248,21 @@ vm.runInContext(`
 const field=textField;
 textField=(...args)=>{const entry=field(...args);entry.input.setSelectionRange=()=>{};return entry;};
 state.catalog={domains:[]};
+// Draft 2 replaces draft 5, so draft 5 waits until the rejection of draft 2.
+let rejected=false;
 projectApi=async path=>{
-  if(path.startsWith("tasks/produced"))return [1,2,3,4].map(id=>({
-    id,status:id%2?"active":"candidate",preview:"Claim "+id
+  if(path.startsWith("tasks/produced"))return [1,2,3,4,5].map(id=>({
+    id,status:id===2&&rejected?"forgotten":id%2&&id<5?"active":"candidate",preview:"Claim "+id,
+    held_by:id===5&&!rejected?2:null
   }));
   if(path==="records/2/review")return {id:2,status:"candidate",kind:"fact",text:"Claim",preview:"Claim 2",scopes:"[]"};
   if(path==="records/4/review")return {id:4,status:"candidate",kind:"fact",text:"Next",preview:"Next",scopes:"[]"};
-  if(path==="records/2/forget")return {id:2,status:"forgotten"};
+  if(path==="records/2/forget"){rejected=true;return {id:2,status:"forgotten"};}
   throw Error(path);
 };`,context);
 const review=context.producedMemories("task");
 await review.start();
+assert.match(text(review.section),/Proposed\s+memories \(2\)/);
 const section=review.section;
 const reviewed=section.children[0];
 assert.match(text(reviewed),/Reviewed memories \(2\)/);
@@ -266,8 +270,9 @@ assert.ok(!reviewed.open);
 assert.match(text(section),/Memory #2/);
 const reject=nodes(section).find(n=>n.tag==="button"&&text(n).trim()==="Reject");
 await reject.attrs.onclick({currentTarget:reject});
-assert.match(text(review.section),/Proposed\s+memories \(1\)/);
+assert.match(text(review.section),/Proposed\s+memories \(2\)/);
 assert.match(text(section),/Memory #4/);
+assert.match(text(section),/#5\s+Claim 5/);
 assert.match(text(section),/Memory #2\s+Archived/);
 assert.ok(!reviewed.open);
 """)
@@ -760,19 +765,19 @@ const makeField=textField;
 textField=(...args)=>{const field=makeField(...args);field.input.setSelectionRange=()=>{};return field;};
 state.catalog={domains:[]};
 loadCatalog=async()=>state.catalog;
-let improved=false;
+let improved=false,approved=false;
 recordAssistanceDialog=(_record,_reviewed,options)=>{improved=true;return options.reload();};
 projectApi=async(path,options)=>{
   calls.push([path,options?.body]);
   if(path==="tasks?visibility=all")return [{id:"task",delivered:[],scopes:[]}];
   if(path.startsWith("tasks/produced"))return [
-    {id:7,status:"candidate",preview:"Verify this claim."},
+    {id:7,status:approved?"active":"candidate",preview:improved?"Improved claim.":"Verify this claim."},
     {id:8,status:"candidate",preview:"Leave this claim pending."},
-    {id:9,status:"active",preview:"Prior claim."}
+    {id:9,status:approved?"superseded":"active",preview:"Prior claim."}
   ];
   if(path==="records/7/review")return {id:7,status:"candidate",kind:"fact",text:improved?"Improved claim. Full text.":"Verify this claim.",preview:improved?"Improved claim.":"Verify this claim.",scopes:"[]",record_version:improved?"v2":"v1"};
   if(path==="records/8/review")return {id:8,status:"candidate",kind:"fact",text:"Leave this claim pending.",preview:"Leave this claim pending.",scopes:"[]"};
-  if(path==="records/7/verify")return {id:7,status:"active",text:"Improved claim.",revision_of:9};
+  if(path==="records/7/verify"){approved=true;return {id:7,status:"active",text:"Improved claim.",revision_of:9};}
 };
 `,context);
 const task=await vm.runInContext('tasksView("task")',context);
@@ -795,7 +800,7 @@ const accept=findButton("Approve");
 await accept.attrs.onclick({currentTarget:accept});
 assert.deepEqual(calls.map(([path])=>path),[
   "tasks?visibility=all","tasks/produced?task=task","records/7/review","records/7/review",
-  "records/7/verify","records/8/review"
+  "records/7/verify","tasks/produced?task=task","records/8/review"
 ]);
 assert.equal(calls[4][1].record_version,"v2");
 assert.equal(calls[4][1].proof,"Checked against the source.");

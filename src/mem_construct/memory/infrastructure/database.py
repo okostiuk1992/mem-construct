@@ -32,6 +32,23 @@ SOURCE_LINES_SCHEMA = """CREATE TABLE IF NOT EXISTS record_source_lines(
  path TEXT NOT NULL, line TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(memory,path,line));"""
 
 
+# The memories that a candidate proposes to replace, and their versions at that time.
+# The cascades serve an earlier version that still runs.
+RECORD_REPLACEMENTS_SCHEMA = """CREATE TABLE IF NOT EXISTS record_replacements(
+ memory INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ replaced INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+ reason TEXT NOT NULL, record_version TEXT NOT NULL, PRIMARY KEY(memory,replaced));
+CREATE INDEX IF NOT EXISTS record_replacements_replaced ON record_replacements(replaced);"""
+
+
+# Each draft that waits behind a newer draft, and the ID of the newest one. The user decides
+# on the newer draft first. A rejection of the newer draft returns the older one to the queue.
+HELD_DRAFTS = """SELECT r.replaced AS id,max(r.memory) AS held_by FROM record_replacements r
+ JOIN memories n ON n.id=r.memory JOIN memories o ON o.id=r.replaced
+ WHERE n.status='candidate' AND o.status='candidate' AND r.memory>r.replaced
+ GROUP BY r.replaced"""
+
+
 MEMORY_CHANGED_TRIGGER = """CREATE TRIGGER IF NOT EXISTS memory_changed AFTER UPDATE OF scopes,pinned,status ON memories
  WHEN (new.status!=old.status AND NOT (new.status='active' AND old.status='candidate'))
  OR new.scopes!=old.scopes OR new.pinned!=old.pinned BEGIN
@@ -167,6 +184,7 @@ CREATE INDEX IF NOT EXISTS record_sources_source ON record_sources(source,part);
 """
     + RECORD_DUPLICATES_SCHEMA
     + SOURCE_LINES_SCHEMA
+    + RECORD_REPLACEMENTS_SCHEMA
     + """
 CREATE INDEX IF NOT EXISTS memories_task ON memories(task);
 CREATE INDEX IF NOT EXISTS memories_text ON memories(text);
@@ -256,6 +274,8 @@ class StoreSummary(TypedDict):
 def store_summary(folder: Path) -> StoreSummary:
     """Count records by status and pending alias proposals.
 
+    The key held counts the candidates that wait behind a newer draft.
+
     Read without the Store class, because a store without a project record has no
     known repository. The read creates no file.
     """
@@ -279,6 +299,12 @@ def store_summary(folder: Path) -> StoreSummary:
                 "SELECT status,count(*) FROM memories GROUP BY status"
             ):
                 summary["by_status"][status] = n
+        if "record_replacements" in tables:
+            held = db.execute(f"SELECT count(*) FROM ({HELD_DRAFTS})").fetchone()[0]
+            if held:
+                # These drafts need no decision now, so no candidate count includes them.
+                summary["by_status"]["candidate"] -= held
+                summary["by_status"]["held"] = held
         if "alias_proposals" in tables:
             summary["pending_aliases"] = db.execute(
                 "SELECT count(*) FROM alias_proposals WHERE status='pending'"
@@ -682,6 +708,11 @@ def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
         )
     ) as db:
         db.execute("BEGIN")
+        held = set()
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='record_replacements'"
+        ).fetchone():
+            held = {row[0] for row in db.execute(HELD_DRAFTS)}
         for task, mid in db.execute(
             """SELECT DISTINCT e.task,j.value FROM events e,json_each(e.records) j
           WHERE e.task IN (SELECT value FROM json_each(?)) ORDER BY e.task,j.value""",
@@ -696,7 +727,7 @@ def task_memory(folder: Path, tasks: set[str]) -> dict[str, TaskMemory]:
             result[task]["created"].append(mid)
             if status == "active":
                 result[task]["verified"].append(mid)
-            elif status == "candidate":
+            elif status == "candidate" and mid not in held:
                 result[task]["candidates"].append(mid)
     return result
 

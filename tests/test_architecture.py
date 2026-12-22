@@ -214,3 +214,23 @@ class LayerTests(unittest.TestCase):
                 self.assertNotEqual(root, "laya", f"{module}:{node.lineno}")
                 if root in {"torch", "transformers"}:
                     self.assertIn(node, worker_imports, f"{module}:{node.lineno}")
+
+    def test_mcp_tools_take_only_builtin_types(self) -> None:
+        """Pydantic refuses typing.TypedDict on Python 3.11, and the server then never starts."""
+        allowed = {"str", "int", "float", "bool", "list", "dict", "object"}
+        tools = [
+            node
+            for node in ast.walk(tree_of("agents.interface.mcp_server"))
+            if isinstance(node, ast.FunctionDef)
+            and any("server.tool" in ast.unparse(d) for d in node.decorator_list)
+        ]
+        self.assertTrue(tools)
+        for tool in tools:
+            for argument in tool.args.args:
+                assert argument.annotation is not None
+                names = {
+                    node.id
+                    for node in ast.walk(argument.annotation)
+                    if isinstance(node, ast.Name)
+                }
+                self.assertLessEqual(names, allowed, f"{tool.name}: {argument.arg}")

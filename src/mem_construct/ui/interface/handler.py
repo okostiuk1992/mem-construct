@@ -43,6 +43,7 @@ from mem_construct.memory.domain.records import (
     CHECK_VERDICT_FAILED,
     RecordChangedError,
     CheckVerdict,
+    approval_needs_proof,
     RecordImprovement,
     checked_arguments,
 )
@@ -116,6 +117,7 @@ from mem_construct.ui.interface.requests import (
     find_record,
     int_value,
     matches,
+    retire_value,
     scopes_value,
     tasks_value,
     text_value,
@@ -1878,6 +1880,7 @@ class Handler(BaseHTTPRequestHandler):
         )
         example = text_value(body, "example", 4000) if operation == "verify" else None
         replaces = int_value(body, "replaces") if operation == "verify" else None
+        retire = retire_value(body) if operation == "verify" else {}
         scopes = scopes_value(body) if operation == "scope" else None
         expected_version = text_value(body, "record_version", 128)
 
@@ -1912,7 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
                         "The recommendation changed. Request a fresh assessment."
                     )
             if submitted:
-                if current.get("approval_needs_proof", True):
+                if "related" not in current or approval_needs_proof(current, retire):
                     raise RecordChangedError(
                         "This memory has a warning. Enter what you checked."
                     )
@@ -1927,6 +1930,7 @@ class Handler(BaseHTTPRequestHandler):
                 expect,
                 expected_version=expected_version,
                 review_revision_sources=True,
+                retire=retire,
             )
             return find_record(store, memory)
 

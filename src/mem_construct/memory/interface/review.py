@@ -68,6 +68,10 @@ def show(record: dict) -> str:
         lines.append(
             f"Possible {match['relation']} with #{match['id']}: {visible(match['text'])}"
         )
+    for old in record.get("replaces", []):
+        lines.append(
+            f"Replaces #{old['id']} ({visible(old['reason'])}): {visible(old['text'])}"
+        )
     newer = record.get("newer_claim")
     if newer:
         lines.append(
@@ -99,12 +103,27 @@ def review(
     counts = {"accepted": 0, "rejected": 0, "skipped": 0}
     try:
         for record in store.candidates():
+            # The user decides on the newer draft first.
+            if record["held_by"]:
+                continue
             if not decide(store, record, ask, say, counts):
                 break
     except (EOFError, KeyboardInterrupt):
         # The user stopped. The decisions so far are saved.
         say("")
     return counts
+
+
+def ask_replacements(record: dict, ask: Callable[[str], str]) -> dict[int, str]:
+    """Return the replaced memories that the user retires, with the versions shown."""
+    retire = {}
+    for old in record["replaces"]:
+        changed = " It changed after the proposal." if old["changed"] else ""
+        default = "y/N" if old["changed"] else "Y/n"
+        answer = ask(f"Retire #{old['id']}?{changed} [{default}]: ").strip().lower()
+        if answer in ("y", "yes") or (not answer and not old["changed"]):
+            retire[old["id"]] = old["record_version"]
+    return retire
 
 
 def decide(
@@ -168,6 +187,7 @@ def decide(
                     example = ask("A rule needs an example. Example: ").strip()
                     if not example:
                         continue
+                retire = ask_replacements(record, ask)
                 if choice == "c":
                     current = store.inspect(memory)
                     if current["status"] != "candidate":
@@ -185,6 +205,7 @@ def decide(
                         example,
                         "candidate",
                         expected_version=version,
+                        retire=retire,
                     )
                     if code:
                         say(f"The check failed with exit code {code}.")
@@ -200,6 +221,7 @@ def decide(
                         example=example,
                         expect="candidate",
                         expected_version=version,
+                        retire=retire,
                     )
                 counts["accepted"] += 1
                 return True

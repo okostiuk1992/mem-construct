@@ -14,7 +14,7 @@ from mem_construct.memory.domain.tasks import (
     Milestone,
     TaskSummary,
 )
-from mem_construct.memory.infrastructure.database import DISMISSED_TASKS
+from mem_construct.memory.infrastructure.database import DISMISSED_TASKS, HELD_DRAFTS
 from mem_construct.memory.application.store_tasks import query_preview, query_title
 from mem_construct.memory.application.store_records import (
     CHECK_RUN_ACTIONS,
@@ -36,6 +36,8 @@ class ProducedMemory(TypedDict):
     id: int
     status: str
     preview: str
+    # The newer draft that the user decides on first.
+    held_by: int | None
 
 
 class TaskListItem(TypedDict):
@@ -177,7 +179,8 @@ class EvidenceStore(SummaryStore):
             LEFT JOIN check_verdicts v ON v.seq=(SELECT max(seq) FROM memory_activity
                 WHERE memory=m.id AND action IN ({CHECK_RUN_ACTIONS}))
             LEFT JOIN record_domain_reviews r ON r.memory=m.id
-            WHERE m.status IN ('candidate','contradicted') OR (m.status='active' AND
+            WHERE (m.status IN ('candidate','contradicted') AND
+                m.id NOT IN (SELECT id FROM ({HELD_DRAFTS}))) OR (m.status='active' AND
                 m.id IN (SELECT value FROM json_each(?)))""",
             (
                 PRODUCED_MEMORY_PREVIEW + 1,
@@ -236,13 +239,19 @@ class EvidenceStore(SummaryStore):
 
     def list_produced_memories(self, task: str) -> list[ProducedMemory]:
         """Return previews of the memories submitted by a task."""
+        held = self.held_drafts()
         produced = []
         for memory, status, text in self.db.execute(
             "SELECT id,status,substr(text,1,?) FROM memories WHERE task=? ORDER BY id",
             (PRODUCED_MEMORY_PREVIEW + 1, task),
         ):
             produced.append(
-                ProducedMemory(id=memory, status=status, preview=record_preview(text))
+                ProducedMemory(
+                    id=memory,
+                    status=status,
+                    preview=record_preview(text),
+                    held_by=held.get(memory),
+                )
             )
         return produced
 

@@ -2604,11 +2604,17 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertEqual(
             self.api("GET", "tasks/produced?task=old").json(),
             [
-                {"id": verified, "status": "active", "preview": "Refunds round down."},
+                {
+                    "id": verified,
+                    "status": "active",
+                    "preview": "Refunds round down.",
+                    "held_by": None,
+                },
                 {
                     "id": pending["id"],
                     "status": "candidate",
                     "preview": "Refund totals exclude fees.",
+                    "held_by": None,
                 },
             ],
         )

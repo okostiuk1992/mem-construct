@@ -175,6 +175,9 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .source-select { display: flex; align-items: baseline; gap: 8px; flex: 1 1 32ch; overflow-wrap: anywhere; }
 .source-select input { width: auto; }
 .source-choice code { flex: 1 1 24ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.replacements { display: grid; gap: 14px; border: 1px solid var(--rule); border-radius: 5px; padding: 12px 16px; min-width: 0; }
+.replacements > div { display: grid; gap: 6px; }
+.replacements legend { font-weight: 600; padding-inline: 4px; }
 .similar-memory { border-inline-start: 3px solid var(--rule); padding-inline-start: 12px; }
 .similar-memory > summary { padding-block: 5px; }
 .similar-memory > summary span { display: inline-block; color: var(--ours); margin-inline-start: 12px; }

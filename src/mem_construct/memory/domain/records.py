@@ -7,7 +7,7 @@ standard library, so a test or an adapter can check a value without a store.
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, NotRequired, TypedDict
 
@@ -145,6 +145,7 @@ EVIDENCE_MAX_CHARS = 4000
 EXAMPLE_MAX_CHARS = 320
 # A proposed check is an argument list. The user reads it before it runs.
 CHECK_MAX_PARTS, CHECK_MAX_CHARS = 32, 2000
+REPLACEMENTS_MAX, REPLACEMENT_REASON_MAX_CHARS = 5, 300
 
 
 def compose_claim(
@@ -162,6 +163,36 @@ def compose_claim(
     if rationale and rationale.strip():
         evidence = f"{evidence.strip()}\nRationale: {rationale.strip()}"
     return text, evidence
+
+
+class Replacement(TypedDict):
+    """A memory that a new claim replaces, as an agent names it."""
+
+    memory: int
+    reason: str
+
+
+def checked_replacements(value: object) -> list[Replacement]:
+    """Validate the memories that a submission replaces."""
+    if not isinstance(value, list) or len(value) > REPLACEMENTS_MAX:
+        raise ValueError(f"Name at most {REPLACEMENTS_MAX} memories to replace.")
+    checked: dict[int, Replacement] = {}
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"memory", "reason"}
+            or type(item["memory"]) is not int
+            or not isinstance(item["reason"], str)
+            or not 1 <= len(item["reason"].strip()) <= REPLACEMENT_REASON_MAX_CHARS
+        ):
+            raise ValueError(
+                "Give each replaced memory as its memory ID and a reason of at most "
+                f"{REPLACEMENT_REASON_MAX_CHARS} characters."
+            )
+        checked[item["memory"]] = Replacement(
+            memory=item["memory"], reason=item["reason"].strip()
+        )
+    return list(checked.values())
 
 
 class RelatedMemory(TypedDict):
@@ -198,11 +229,14 @@ def shares_subject(first: str, second: str) -> bool:
     return overlap >= 2 and overlap * 3 >= min(len(left), len(right))
 
 
-def approval_needs_proof(record: Mapping[str, Any]) -> bool:
+def approval_needs_proof(
+    record: Mapping[str, Any], retired: Collection[int] = ()
+) -> bool:
     """Whether the submitted evidence is not enough to approve this candidate.
 
     A new commit makes a recommendation stale, but it does not settle an objection.
-    Only a change of the memory does.
+    Only a change of the memory does. The approval also retires the memories in retired,
+    so a conflict with one of them ends.
     """
     review = record["proposed_review"]
     disputed = bool(
@@ -210,7 +244,10 @@ def approval_needs_proof(record: Mapping[str, Any]) -> bool:
         and review["record_version"] in (None, record["record_version"])
         and (review.get("needs_verification") or not review["accept"])
     )
-    conflict = any(item["relation"] == "conflict" for item in record["related"])
+    conflict = any(
+        item["relation"] == "conflict" and item["id"] not in retired
+        for item in record["related"]
+    )
     return disputed or conflict or bool(record.get("source_removed"))
 
 

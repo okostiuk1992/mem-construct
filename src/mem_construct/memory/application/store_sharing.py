@@ -162,14 +162,15 @@ class SharingStore(RecordStore):
 
     def _exports(self, redacted: bool) -> Iterator[tuple[ExportItem, SharedRecord]]:
         rows = self.db.execute("""SELECT m.id,m.status,h.* FROM memories m LEFT JOIN team_heads h ON h.memory=m.id
-            WHERE m.status='active' OR (m.status='forgotten' AND h.digest IS NOT NULL) ORDER BY m.id""")
+            WHERE m.status='active' OR (m.status IN ('forgotten','superseded') AND h.digest IS NOT NULL) ORDER BY m.id""")
         for row in rows:
             memory = row["id"]
             original = content(self.inspect(memory))
             digest = record_digest(original)
             lineage = row["lineage"]
             record: SharedRecord | None = original
-            if row["status"] == "forgotten":
+            # A superseded memory keeps its head when its replacement continues another lineage.
+            if row["status"] != "active":
                 status = "retracted"
                 record = None
             elif not row["lineage"]:
@@ -291,8 +292,11 @@ class SharingStore(RecordStore):
                         "The export baseline changed. Review the export again."
                     )
                 row = self.inspect(memory)
+                expected = (
+                    ("active",) if item["record"] else ("forgotten", "superseded")
+                )
                 if (
-                    row["status"] != ("active" if item["record"] else "forgotten")
+                    row["status"] not in expected
                     or record_digest(content(row)) != entry["local_digest"]
                 ):
                     raise ValueError(

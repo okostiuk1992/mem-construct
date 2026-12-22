@@ -24,6 +24,8 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
 - Prefer a boundary case that distinguishes the correct result from a plausible mistake.
 - If the claim depends on specific code or configuration, copy up to five whole lines into `source_lines`.
   Choose a line that must change when the claim becomes wrong. Give each `path` from the repository root.
+- If the claim corrects or replaces earlier memories or drafts, list each ID and the reason in `replaces`.
+  Do not write these IDs in the claim. The earlier memories stay unchanged until the user approves the new one.
 - If a test proves the claim, propose its exact command. Use individual arguments without shell operators.
   Use repository-relative paths and `PATH` executables instead of absolute, worktree, or version-manager paths such as `.nvm/`.
 
@@ -33,7 +35,7 @@ Reuse the task ID from the prompt hook or a previous CLI lookup.
 With the project's `mem-construct` MCP server, call `submit` with `task`, `text`, `evidence`, and `kind`.
 Include `example` for a rule. Pass a proposed test as an argument list in `check`.
 Omit `scopes` to use the task domains. MemConstruct strips background domains automatically when paired with a foreground domain. If the task lacks a domain, MemConstruct checks the claim and then the example.
-MemConstruct 0.5.0 adds `applies_when`, `exceptions` and `rationale` to MCP submission. Its CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. Later versions add `source_lines` to MCP submission and `--line PATH TEXT` to the CLI. With older clients, include the conditions and exceptions in the claim.
+MemConstruct 0.5.0 adds `applies_when`, `exceptions` and `rationale` to MCP submission. Its CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. Later versions add `source_lines` and `replaces` to MCP submission, and `--line PATH TEXT` and `--replaces ID REASON` to the CLI. With older clients, include the conditions and exceptions in the claim.
 Keep the reason in the evidence.
 
 For CLI access, run `memc` in the target repository.

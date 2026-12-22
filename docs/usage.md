@@ -165,6 +165,14 @@ Other candidates require your own proof in the following cases.
 - The claim can conflict with an active memory.
 - The latest recommendation for this version of the memory is **Reject** or **Needs verification**. A new commit does not remove this warning.
 
+A new memory can name the memories that it replaces. The card shows each one with the reason of the agent under **Replaces an earlier memory**.
+**Approve** then retires each selected memory. An active memory becomes superseded, and a draft that waits for review is rejected.
+Clear **Retire #ID when you approve** to keep a memory. You can restore a retired memory later.
+If you reject the new memory, the earlier memories stay unchanged.
+If an earlier memory changed after the proposal, its box starts empty. Compare it before you select it.
+A draft that a newer draft replaces does not wait in **To review**, and no count includes it.
+It returns to the queue if you reject the newer draft, or if you approve that draft without retiring it.
+
 **Possibly out of date** means that the same task later submitted a similar claim with the same check. Compare the two claims before you approve the first one.
 Recommendations that no longer apply stay closed under **Earlier Codex recommendation** or **Earlier Claude recommendation**.
 
@@ -275,7 +283,7 @@ If the judge suggests no domains, this action makes the memory **Unclassified**.
 Select **Keep current** to retain the existing domains for the current catalog.
 After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
 
-In the table, the counts of **Active**, **Archived**, and **All** follow the search, kind, and domain filters. **To review** counts all candidates.
+In the table, the counts of **Active**, **Archived**, and **All** follow the search, kind, and domain filters. **To review** counts the candidates that wait for you, without the drafts that a newer draft replaces.
 Select **Archive** to move a record to **Archived** without deleting it. The API operation remains `forget`.
 **Restore** returns an archived record to **Active**. **Restore as candidate** returns an archived candidate or a superseded record to **To review**.
 Follow **Revision of** or **Replaced by** to open the related record.
@@ -317,6 +325,7 @@ memc verify 4 'Confirmed with the billing team.'
 
 - `check` runs the command. When it passes, the record becomes active, and the store keeps the command.
 - `verify` records your own verdict. Add `--replaces OLD_ID` to replace an older record.
+- `check` and `verify` do not retire the memories that a submission proposes to replace. They print the IDs that stay. `memc review` asks about each one.
 - For a rule, give the example that you checked: `memc check --example '18 refund cents settle to 17 cents.' 4 -- python -m unittest tests.test_refund_boundary`.
 
 ## Share selected memories with a teammate

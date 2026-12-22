@@ -106,6 +106,7 @@ from mem_construct.workspace.infrastructure.settings import (
     retired_setting_warnings,
 )
 from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_records import ProposedReplacement
 
 # A hook reports these failures and skips recall. It never fails the prompt.
 HOOK_ERRORS = (
@@ -485,6 +486,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--check-command",
         help="A test command that proves the claim. The user reviews it before it runs.",
+    )
+    p.add_argument(
+        "--replaces",
+        nargs=2,
+        action="append",
+        metavar=("ID", "REASON"),
+        help="A memory that this claim replaces, and why it is out of date. The approval "
+        "of the new memory retires it.",
     )
     add_source_line_option(p)
 
@@ -946,6 +955,10 @@ def run_submit(c: StoreCommand) -> object:
             exceptions=a.exceptions,
             rationale=a.rationale,
             source_lines=source_line_values(a.line),
+            replaces=[
+                {"memory": int(old), "reason": reason}
+                for old, reason in a.replaces or []
+            ],
         )
     except ValueError as exc:
         c.parser.error(str(exc))
@@ -987,12 +1000,14 @@ def run_check_command(c: StoreCommand) -> object:
             "prefer a PATH executable name.",
             file=sys.stderr,
         )
+    replacements = store.read_replacements(a.memory)
     try:
         code, result = run_check(store, a.memory, cmd, a.example)
     except ValueError as exc:
         c.parser.exit(1, f"mem-construct check: {exc}\n")
     if code:
         raise SystemExit(code)
+    report_open_replacements(replacements)
     return result
 
 
@@ -1128,7 +1143,7 @@ def run_review(c: StoreCommand) -> None:
     counts = review(c.store, input, print)
     print(
         f"Accepted {counts['accepted']}, rejected {counts['rejected']}, "
-        f"skipped {counts['skipped']}. {len(c.store.candidates())} candidates wait."
+        f"skipped {counts['skipped']}. {c.store.candidate_count()} candidates wait."
     )
 
 
@@ -1457,9 +1472,20 @@ def run_doctor(c: StoreCommand) -> object:
     }
 
 
+def report_open_replacements(replacements: list[ProposedReplacement]) -> None:
+    """Name the replaced memories that this command does not retire."""
+    for old in replacements:
+        print(
+            f"mem-construct: #{old['id']} stays {old['status']}, although this memory "
+            f"proposes to replace it. To archive it, run memc forget {old['id']}.",
+            file=sys.stderr,
+        )
+
+
 def run_edit(c: StoreCommand) -> object:
     a = c.args
-    return c.store.edit(
+    replacements = c.store.read_replacements(a.memory) if a.op == "verify" else []
+    result = c.store.edit(
         a.memory,
         a.op,
         getattr(a, "proof", ""),
@@ -1467,6 +1493,8 @@ def run_edit(c: StoreCommand) -> object:
         getattr(a, "scopes", None),
         getattr(a, "example", None),
     )
+    report_open_replacements([old for old in replacements if old["id"] != a.replaces])
+    return result
 
 
 # Each handler returns the result to print as JSON, or None when it printed its output.

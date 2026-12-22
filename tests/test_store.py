@@ -345,6 +345,49 @@ class MemoryTests(ProjectFixture):
             catalog_overlaps(nodes),
         )
 
+    def test_an_id_overlaps_only_an_alias_with_the_same_words(self):
+        nodes = {
+            "patient": {"id": "patient", "name": "Patients", "aliases": ["patient"]},
+            "patient_visits": {"id": "patient_visits", "name": "Upcoming visits"},
+        }
+        # The keyword rules do not read the ID, so part of it labels no domain.
+        self.assertEqual(rule_labels("Fix the patient page.", nodes)[1], ["patient"])
+        self.assertEqual(catalog_overlaps(nodes), [])
+        for alias, conflict in (
+            ("patient visits page", None),
+            ("patient visits", "it overlaps domain patient_visits"),
+        ):
+            words = frozenset(alias.split())
+            self.assertEqual(
+                Store.alias_conflict(nodes, "patient", words), conflict, alias
+            )
+        # An ID inside a longer alias is not an overlap.
+        nodes["patient"]["aliases"].append("patient visits page")
+        self.assertEqual(catalog_overlaps(nodes), [])
+        # The module classifier matches the whole ID.
+        nodes["patient"]["aliases"].append("patient_visits")
+        self.assertEqual(
+            catalog_overlaps(nodes),
+            [
+                {
+                    "domain": "patient",
+                    "alias": "patient_visits",
+                    "also_labels": "patient_visits",
+                }
+            ],
+        )
+        # Neither a family nor a background domain makes the same words safe.
+        for fields in ({"parent": "patient"}, {"background": True}):
+            with self.subTest(fields=fields):
+                related = {
+                    **nodes,
+                    "patient_visits": {**nodes["patient_visits"], **fields},
+                }
+                self.assertEqual(
+                    [row["alias"] for row in catalog_overlaps(related)],
+                    ["patient_visits"],
+                )
+
     def test_a_task_that_names_a_child_and_its_parent_gets_both(self):
         nodes = self.s.nodes
         self.assertEqual(

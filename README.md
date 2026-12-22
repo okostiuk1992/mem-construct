@@ -139,7 +139,7 @@ Check the catalog after each change:
 mem-construct catalog-check --prompt "Fix the refund rounding."
 ```
 
-The report names each ID, name, or alias that also labels another domain. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
+The report names each name or alias that also labels another domain. It compares an ID as a whole: an alias that shares only some words with an ID does not overlap that ID. The name and the aliases of that domain can still overlap. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
 
 Consider `"background": true` for technical layers or data model terms that often match unrelated tasks.
 A background domain matches automatically only when no foreground domain matches.

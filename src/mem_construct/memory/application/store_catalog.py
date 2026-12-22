@@ -9,6 +9,7 @@ from typing import Any, TypedDict
 from mem_construct.classification.domain.catalog import (
     checked_catalog,
     KINDS as KIND_WORDS,
+    catalog_words,
     label_words,
     overlapping_domain,
     terms,
@@ -317,7 +318,7 @@ class CatalogStore(StoreConnection):
             return "it holds only generic words"
         if words in label_words(nodes[domain]):
             return "the domain already has it"
-        other = overlapping_domain(nodes, domain, words)
+        other = overlapping_domain(nodes, catalog_words(nodes), domain, words)
         return f"it overlaps domain {other}" if other else None
 
     def recent_prompts(self, limit: int) -> list[str]:

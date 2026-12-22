@@ -106,15 +106,27 @@ def same_family(nodes: dict[str, dict[str, Any]], a: str, b: str) -> bool:
     return a == b or nodes[a].get("parent") == b or nodes[b].get("parent") == a
 
 
-def label_words(node: dict[str, Any]) -> list[frozenset[str]]:
-    """The word sets that label the domain. The keyword rules read the name and the
-    aliases. The module classifier also reads the ID."""
-    names = [node["id"], node["name"], *node.get("aliases", [])]
+def rule_words(node: dict[str, Any]) -> list[frozenset[str]]:
+    """The word sets of the name and the aliases, which the keyword rules read."""
+    names = [node["name"], *node.get("aliases", [])]
     return [frozenset(terms(name)) for name in names if terms(name)]
 
 
+def catalog_words(nodes: dict[str, dict[str, Any]]) -> dict[str, list[frozenset[str]]]:
+    """The rule words of each domain. An overlap check reads them for each alias."""
+    return {key: rule_words(node) for key, node in nodes.items()}
+
+
+def label_words(node: dict[str, Any]) -> list[frozenset[str]]:
+    """The word sets that label the domain. The module classifier also reads the ID."""
+    return [frozenset(terms(node["id"])), *rule_words(node)]
+
+
 def overlapping_domain(
-    nodes: dict[str, dict[str, Any]], domain: str, words: frozenset[str]
+    nodes: dict[str, dict[str, Any]],
+    labels: Mapping[str, list[frozenset[str]]],
+    domain: str,
+    words: frozenset[str],
 ) -> str | None:
     """Return another domain that a prompt with these words would also label.
 
@@ -123,14 +135,19 @@ def overlapping_domain(
     a parent label. The rules then keep the parent only when the prompt names it with
     other words. A child label inside a parent label would take the prompts that name
     only the parent.
+
+    An ID clashes only when it has the same words. The keyword rules do not read IDs,
+    and the module classifier matches a whole ID.
     """
     for key, node in nodes.items():
         if key == domain:
             continue
+        if words == frozenset(terms(key)):
+            return key
         parent_of_words = nodes[domain].get("parent") == key
         child_of_words = node.get("parent") == domain
 
-        for other in label_words(node):
+        for other in labels[key]:
             if parent_of_words:
                 clash = words <= other
             elif child_of_words:
@@ -152,11 +169,12 @@ def overlapping_domain(
 
 def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     """Return each name or alias that makes the rules label two unrelated domains."""
+    labels = catalog_words(nodes)
     rows = []
     for key, node in nodes.items():
         for alias in [node["name"], *node.get("aliases", [])]:
             words = frozenset(terms(alias))
-            other = overlapping_domain(nodes, key, words) if words else None
+            other = overlapping_domain(nodes, labels, key, words) if words else None
             if other:
                 rows.append({"domain": key, "alias": alias, "also_labels": other})
     return rows

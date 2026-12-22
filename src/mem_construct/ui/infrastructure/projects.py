@@ -32,7 +32,6 @@ class ViewPreferences(TypedDict, total=False):
     status: str
     kind: str
     autoDomainCheck: str
-    autoStaleChecks: str
     domain: str
     issue: str
 
@@ -44,8 +43,6 @@ VIEW_OPTIONS = {
     "status": ("", *STATUSES),
     "kind": ("", *KINDS),
     "autoDomainCheck": ("on", "off"),
-    # A check runs with the permissions of the user, so only "on" starts it without a click.
-    "autoStaleChecks": ("on", "off"),
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }
@@ -102,6 +99,8 @@ class Project(TypedDict):
     open_reviews_error: str | None
     # Accepted aliases that are not in the catalog file yet. None means not counted.
     unshared_aliases: int | None
+    # Updates to make in the domain catalog. None means not counted.
+    maintenance: int | None
 
 
 def last_change(folder: Path) -> float:
@@ -139,6 +138,7 @@ def describe_project(folder: Path) -> Project:
         open_reviews_version=None,
         open_reviews_error=None,
         unshared_aliases=None,
+        maintenance=None,
     )
 
     try:

@@ -16,6 +16,8 @@ from mem_construct.classification.domain.catalog import (
     domain_text,
     foreground,
     missing_domains,
+    module_names,
+    path_domains,
     rule_labels,
     scope_ids,
     terms,
@@ -54,6 +56,7 @@ from mem_construct.memory.domain.records import (
     CheckVerdict,
     describe_check_failure,
     is_check_out_of_date,
+    check_command_paths,
     check_shared_record,
     check_submission,
     checked_arguments,
@@ -75,6 +78,9 @@ from mem_construct.memory.application.store_connection import (
 )
 from mem_construct.workspace.infrastructure.settings import vector_min_similarity
 from mem_construct.workspace.infrastructure.project import (
+    commits_since,
+    committed_changed_files,
+    git,
     non_portable_check_argument,
 )
 from mem_construct.workspace.infrastructure.source_lines import (
@@ -93,6 +99,8 @@ RELATED_LIMIT = 3
 RELATION_CANDIDATES = 20
 RELATION_TERM_LIMIT = 80
 PRODUCED_MEMORY_PREVIEW = 180
+# A saved check counts as old when this many commits came after the run that saved it.
+OLD_CHECK_COMMITS = 20
 # A new candidate at least this similar to an active record names it as a possible
 # duplicate. With the shipped embedder, duplicates and distinct records can score alike,
 # so the review shows the match and the user decides.
@@ -2814,6 +2822,72 @@ class RecordStore(SourceLineStore):
             for r in rows
             if not wanted or r["memory"] in wanted
         ]
+
+    def stale_checks(
+        self, memories: Iterable[int] | None = None
+    ) -> list[dict[str, Any]]:
+        """Return active saved checks whose covered files or domains changed since their last run."""
+        checks = self.stored_checks()
+        if memories is not None:
+            wanted = set(memories)
+            checks = [check for check in checks if check["memory"] in wanted]
+        if not checks:
+            return []
+        head = self.head()
+        # Without a commit, no check can be old.
+        if head == "unborn":
+            return []
+        recent = git(self.root, "rev-list", "-n", str(OLD_CHECK_COMMITS), head).split()
+        # A linked worktree can save the commit of another branch, so count from that commit.
+        ages = {
+            revision: commits_since(self.root, revision, head)
+            for revision in {check["revision"] for check in checks}.difference(recent)
+        }
+        old_revisions = {
+            revision
+            for revision, age in ages.items()
+            if age is None or age >= OLD_CHECK_COMMITS
+        }
+        old_checks = [check for check in checks if check["revision"] in old_revisions]
+        if not old_checks:
+            return []
+
+        lines_by_memory = self.source_line_paths(
+            [check["memory"] for check in old_checks]
+        )
+        names = module_names(self.nodes) if self.nodes else {}
+        changed_cache: dict[str, set[str] | None] = {}
+        domains_cache: dict[str, set[str]] = {}
+        stale: list[dict[str, Any]] = []
+
+        for check in old_checks:
+            lines = lines_by_memory.get(int(check["memory"]), set())
+            domains = {s for s in check["scopes"] if s in self.nodes}
+            cmd_paths = set(check_command_paths(check["command"]))
+            if not lines and not domains and not cmd_paths:
+                stale.append(check)
+                continue
+
+            rev = check["revision"]
+            if rev not in changed_cache:
+                changed = committed_changed_files(self.root, rev, head)
+                changed_cache[rev] = changed
+                domains_cache[rev] = {
+                    domain
+                    for path in changed or ()
+                    for domain in path_domains(path, self.nodes, names)
+                }
+
+            changed = changed_cache[rev]
+            if changed is None:
+                stale.append(check)
+                continue
+            if lines:
+                if (lines & changed) or (cmd_paths & changed):
+                    stale.append(check)
+            elif (cmd_paths & changed) or (domains & domains_cache[rev]):
+                stale.append(check)
+        return stale
 
     def propose_review(
         self,

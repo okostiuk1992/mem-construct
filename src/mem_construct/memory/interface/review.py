@@ -8,9 +8,8 @@ import hashlib
 import json
 import re
 import shlex
-import subprocess
 from collections.abc import Callable
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from mem_construct.classification.domain.catalog import (
     BackgroundScopedRecord,
@@ -18,8 +17,6 @@ from mem_construct.classification.domain.catalog import (
     background_scoped_records,
     broad_domains,
     classify,
-    module_names,
-    path_domains,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
@@ -28,13 +25,9 @@ from mem_construct.classification.infrastructure.catalog_files import (
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import TaskLookup
-from mem_construct.memory.domain.records import (
-    VERIFIABLE_STATUSES,
-    check_command_paths,
-)
+from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES, TEAM_FILE
 from mem_construct.memory.interface.team import team_file
-from mem_construct.workspace.infrastructure.project import committed_changed_files
 
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
 RECENT_TASKS = 50
@@ -220,10 +213,6 @@ def decide(
                 return True
 
 
-# A saved check counts as old when this many commits came after the run that saved it.
-OLD_CHECK_COMMITS = 20
-
-
 def catalog_labels(store: Store, text: str) -> list[str]:
     """Return the domains that the catalog in effect gives the text."""
     # A domain tag skips the catalog words, and it can name an old domain.
@@ -326,13 +315,6 @@ def reminder(store: Store) -> str:
             f"{team_updates} team memory changes to review (mem-construct sync pull)"
         )
 
-    old = len(stale_checks(store))
-
-    if old:
-        parts.append(
-            f"{old} saved checks ran {OLD_CHECK_COMMITS}+ commits ago (mem-construct recheck --stale)"
-        )
-
     return "mem-construct: " + "; ".join(parts) if parts else ""
 
 
@@ -356,106 +338,3 @@ def pending_team_changes(store: Store) -> int:
     except ValueError:
         return 0
     return sum(item["status"] != "unchanged" for item in plan["items"])
-
-
-class CheckCommand(TypedDict):
-    command: list[str]
-    memories: list[int]
-
-
-class CheckPlan(TypedDict):
-    # The fingerprint of the commit, the commands, and the records that the user saw.
-    version: str
-    head: str
-    commands: list[CheckCommand]
-    record_versions: dict[int, str]
-
-
-def plan_stale_checks(store: Store, *, skip_failed: bool = False) -> CheckPlan:
-    """Group the stale checks by command, so each command runs once."""
-    commands: dict[tuple[str, ...], CheckCommand] = {}
-    versions: dict[int, str] = {}
-    # The user can change the branch now, so each comparison uses the commit that the plan names.
-    head = store.head()
-    for check in stale_checks(store, head):
-        memory = int(check["memory"])
-        if skip_failed and store.latest_check_failure(memory) is not None:
-            continue
-        versions[memory] = store.inspect(memory)["record_version"]
-        commands.setdefault(
-            tuple(check["command"]), CheckCommand(command=check["command"], memories=[])
-        )["memories"].append(memory)
-    plan = list(commands.values())
-    content = json.dumps([head, plan, sorted(versions.items())])
-    return CheckPlan(
-        version=hashlib.sha256(content.encode()).hexdigest(),
-        head=head,
-        commands=plan,
-        record_versions=versions,
-    )
-
-
-def stale_checks(store: Store, head: str | None = None) -> list[dict[str, Any]]:
-    """Return active saved checks whose covered files or domains changed since their last run."""
-    checks = store.stored_checks()
-    head = head or store.head()
-    # Without a commit, no check can be old.
-    if not checks or head == "unborn":
-        return []
-    # A failed query must not make each check look old, because an old check can run by itself.
-    recent = subprocess.run(
-        [
-            "git",
-            "-C",
-            str(store.root),
-            "rev-list",
-            "-n",
-            str(OLD_CHECK_COMMITS),
-            head,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.split()
-    old_checks = [check for check in checks if check["revision"] not in recent]
-    if not old_checks:
-        return []
-
-    lines_by_memory = store.source_line_paths([check["memory"] for check in old_checks])
-    names = module_names(store.nodes) if store.nodes else {}
-    changed_cache: dict[str, set[str] | None] = {}
-    domains_cache: dict[str, set[str]] = {}
-    stale: list[dict[str, Any]] = []
-
-    for check in old_checks:
-        memory = int(check["memory"])
-        lines = lines_by_memory.get(memory, set())
-        domains = {s for s in check.get("scopes", []) if s in store.nodes}
-        cmd_paths = set(check_command_paths(check["command"]))
-        if not lines and not domains and not cmd_paths:
-            stale.append(check)
-            continue
-
-        rev = check["revision"]
-        if rev not in changed_cache:
-            changed = committed_changed_files(store.root, rev, head)
-            changed_cache[rev] = changed
-            if changed is not None and store.nodes:
-                touched: set[str] = set()
-                for path in changed:
-                    touched.update(path_domains(path, store.nodes, names))
-                domains_cache[rev] = touched
-            else:
-                domains_cache[rev] = set()
-
-        changed = changed_cache[rev]
-        if changed is None:
-            stale.append(check)
-            continue
-        if lines:
-            if (lines & changed) or (cmd_paths & changed):
-                stale.append(check)
-        elif (cmd_paths & changed) or (domains & domains_cache[rev]):
-            stale.append(check)
-
-    return stale

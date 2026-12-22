@@ -206,7 +206,10 @@ def tracked_code_files(root: Path) -> list[str]:
     Git leaves out ignored files, such as build output and dependencies.
     """
     rows = subprocess.check_output(
-        ["git", "-C", str(root), "ls-files", "-z", "--eol"], text=True
+        ["git", "-C", str(root), "ls-files", "-z", "--eol"],
+        text=True,
+        # One name that is not UTF-8 must not hide the other files.
+        errors="replace",
     ).split("\0")
     files = []
     for row in rows:

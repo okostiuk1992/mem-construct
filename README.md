@@ -182,7 +182,7 @@ mem-construct install --link-command
 mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)
 ```
 
-The line can also name modules without a domain, catalog entries for removed modules, and saved checks that ran 20 or more commits ago. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine.
+The line can also name modules without a domain and catalog entries for removed modules. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine.
 
 The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. A refusal stops the install before the first write. Add the `remind` line to that hook yourself, and install with `--no-git-hooks`. `uninstall` removes the hooks that install wrote. Use `uninstall --no-git-hooks` to keep them.
 
@@ -305,7 +305,7 @@ mem-construct recheck
 mem-construct stats
 ```
 
-The `check` command stores its command when the check passes. The `recheck` command runs the stored command again for each active record, or for the IDs that you supply. It runs in the repository root and writes command output to standard error. It prints one JSON result per record and exits with status 1 when a check fails. A failed recheck does not change the record. Forget or replace the record after you review the failure. Run `recheck` after a contract change or before a release. Each stored command runs with your permissions, so review it with `inspect` first.
+The `check` command stores its command when the check passes. The `recheck` command runs the stored command again for each active record, or for the IDs that you supply. It runs in the repository root and writes command output to standard error. It prints one JSON result per record and exits with status 1 when a check fails. It saves a result only when tracked files have no uncommitted changes. A recheck of an ID also updates the other active records that share the command. A failed recheck does not change the record. Forget or replace the record after you review the failure. Run `recheck` after a contract change or before a release. Each stored command runs with your permissions, so review it with `inspect` first.
 
 The `stats` command counts the distinct tasks that received each memory. Multiple deliveries to one task count once.
 
@@ -407,13 +407,13 @@ Connect it to review a chat and its memories. See [Review a chat with Agent Sess
 
 ### Menu bar app
 
-On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: memories to review, open reviews and alias proposals. The open review count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: memories to review, open reviews and alias proposals. The open review count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Maintenance**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 
 The server listens on `127.0.0.1` only. The address that `memc ui` prints contains a random token for the session. The server refuses each request without the token. It also refuses a request whose `Host` or `Origin` header names another server. Keep the address private. Press Ctrl+C to stop the server.
 
-The UI runs stale checks from **Health center** > **Maintenance**. It lists the commands and asks you to confirm them. Automatic runs are off until you select them for a project. See [Run saved checks](docs/usage.md#run-saved-checks). For one active memory, the UI shows a `memc check` or `memc recheck` command that you run in a terminal in the project. Each command runs with your permissions, so read it first.
+The UI does not run checks. For an active memory, it shows a `memc check` or `memc recheck` command that you copy and run in a terminal in the project. The command runs with your permissions, so read it first.
 
 The **Metrics** page shows only the data of the store. The benchmark results are in [memory-harness](https://github.com/okostiuk1992/memory-harness). To link its report, run `make final-report` in memory-harness. Then start the UI with `--benchmark-report` and the path of `runs/report/index.html`. The report opens in a sandbox, so it cannot use the API of the UI.
 

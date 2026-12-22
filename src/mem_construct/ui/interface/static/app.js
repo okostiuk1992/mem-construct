@@ -508,6 +508,7 @@ function updateNavigationCounts(project) {
     review: project.records.candidate,
     aliases: project.pending_aliases + (project.unshared_aliases || 0),
     sharing: teamCounts.get(project.digest),
+    health: project.maintenance,
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
     const key = badge.dataset.count;
@@ -723,7 +724,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.unshared_aliases, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.unshared_aliases, p.maintenance, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -762,14 +763,12 @@ function canRepaint() {
 
 // The renderer of a page sets these hooks. A live render that does not paint gives the shown page its hooks back.
 function pageHooks() {
-  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, followChecks: state.followChecks,
-    modulePainters: state.modulePainters };
+  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, modulePainters: state.modulePainters };
 }
 
 function restorePageHooks(hooks) {
   state.repaintMemoryTabs = hooks.repaintMemoryTabs;
   state.repaintDomains = hooks.repaintDomains;
-  state.followChecks = hooks.followChecks;
   state.modulePainters = hooks.modulePainters;
 }
 
@@ -874,6 +873,12 @@ function projectIcon(d) {
   return h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, h("path", { d }));
 }
 
+const MAINTENANCE_PATH = "health?tab=maintenance";
+
+function maintenanceText(n) {
+  return counted(n, "update", "updates") + " to make in the domain catalog";
+}
+
 function projectHealth(p) {
   if (p.problem) {
     return h("span", { class: "project-health problem", title: p.problem }, "Store issue");
@@ -884,8 +889,11 @@ function projectHealth(p) {
   if (p.open_reviews === null) {
     return h("span", { class: "project-health", title: "The reviews of this project did not load." }, "Reviews unknown");
   }
+  if (p.maintenance) {
+    return h("a", { class: "project-health", href: "#/" + p.digest + "/" + MAINTENANCE_PATH, title: maintenanceText(p.maintenance) }, "Maintenance due");
+  }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No memory reviews, open reviews or alias proposals." }, "All clear")
+    title: "No memory reviews, open reviews, alias proposals or catalog maintenance." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -1029,11 +1037,13 @@ function overviewPanels(projects, feeds, scoped, filter) {
     if (data.unshared_aliases) {
       add("unshared", "aliases?tab=promote", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
     }
+    if (project.maintenance) { add("maintenance", MAINTENANCE_PATH, maintenanceText(project.maintenance)); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
     domain_check_failed: "Domain check failed", removed_domain: "Removed domain", source: "Source review",
-    review: "Memory review", aliases: "Alias", unshared: "Alias to promote" };
+    review: "Memory review", aliases: "Alias", unshared: "Alias to promote",
+    maintenance: "Maintenance" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
     ["Priority", "Project", "Age"].map(key => h("option", { value: key }, key)));
@@ -1050,10 +1060,10 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
-        tag(names[item.kind], ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
+        tag(names[item.kind], item.kind === "maintenance" ? "" : ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
-        h("small", { class: "muted" }, item.day));
+        item.kind !== "maintenance" && h("small", { class: "muted" }, item.day));
       (index < VISIBLE_REVIEWS ? rows : more).append(row);
     });
     if (items.length > VISIBLE_REVIEWS) { rows.append(more); }
@@ -2860,7 +2870,7 @@ function checkFact(record) {
   return h("div", {}, label, terminalCommand(`memc recheck ${record.id}`),
     h("p", { class: "muted" }, !openCheckFailure(record) ? "Run the command in a terminal in this project for a current result."
       : record.check_outdated ? `${exited}Pytest reported a usage error, for example a test ID that it did not find. The claim is not disproved. ${next}`
-      : `${exited}Run the command in a terminal in this project. A pass ends the warning. ${next}`),
+      : `${exited}Run the command in a terminal in this project. A pass ends the warning when tracked files have no uncommitted changes. ${next}`),
     openCheckFailure(record) && record.check_output
       ? h("details", {}, h("summary", {}, "End of the failed output"), h("code", { class: "command check-output" }, record.check_output))
       : null);
@@ -5502,7 +5512,7 @@ async function healthView() {
   const { records, source_batch_max: limit, maintenance } = await projectApi("health");
   if (state.digest !== digest || state.renderCount !== run) return h("section");
   // A module takes a domain of the catalog, so the choice needs the current domains.
-  const catalog = maintenance.uncovered_modules.length ? await loadCatalog(true) : null;
+  const catalog = maintenance.uncovered_modules.length && !maintenance.needs_more_domains ? await loadCatalog(true) : null;
   if (state.digest !== digest || state.renderCount !== run) return h("section");
   const active = records.filter(r => r.status === "active");
   const proposals = records.filter(r => r.status === "candidate");
@@ -5578,11 +5588,10 @@ async function healthView() {
         r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
     ["Domains", outdated.length, () => [
       healthGroup("Outdated domains", outdated, "Select Edit to update the domains.", r => link(r, "Review domains"))]],
-    ["Maintenance", maintenance.uncovered_modules.length + maintenance.checks.commands.length
-      + maintenance.stale_module_aliases.length + maintenance.stale_shared_modules.length, () => [
-      moduleGroup(maintenance.uncovered_modules, catalog, digest),
-      removedModules(maintenance),
-      staleChecks(maintenance, digest)]],
+    ["Maintenance", maintenance.count, () => [
+      maintenance.needs_more_domains ? catalogGroup(maintenance.uncovered_modules.length)
+        : moduleGroup(maintenance.uncovered_modules, catalog, digest),
+      removedModules(maintenance)]],
     ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
       healthGroup("Failed checks", quietFailures,
         "Agents get a warning. Run each command in a terminal in this project.",
@@ -5614,8 +5623,9 @@ async function healthView() {
     }
     content.replaceChildren(...built.get(view));
   }
-  // The page opens the tab of this entry, then the tab the user chose last, then the first tab with work.
-  show(history.state?.healthTab || healthViews.get(digest)
+  // The page opens the tab of this entry, then the tab of its link, then the tab the user chose last, then the first tab with work.
+  const linked = new URLSearchParams(location.hash.split("?")[1]).get("tab") === "maintenance" && "Maintenance";
+  show(history.state?.healthTab || linked || healthViews.get(digest)
     || views.find(([label, count]) => HEALTH_ACTION_TABS.includes(label) && count)?.[0] || "Signals");
   return section;
 }
@@ -5629,16 +5639,38 @@ function moduleGroup(modules, catalog, digest) {
   // Each page has its own map, so an earlier page does not stay in memory.
   const painters = state.modulePainters = new Map();
   if (!modules.length) { return null; }
+  const choiceOf = path => moduleChoices.get(digest + ":" + path)?.value;
+
+  async function save(paths) {
+    let saved = 0;
+    let left = paths;
+    const covered = [];
+    try {
+      for (const path of paths) {
+        // An earlier save placed this file too, because the catalog holds module names.
+        if (!left.includes(path)) {
+          covered.push(path);
+          moduleChoices.delete(digest + ":" + path);
+          continue;
+        }
+        const domain = choiceOf(path);
+        ({ uncovered_modules: left } = await projectApi("catalog/modules/assign", { body: { module: path, domain: domain === SHARED_MODULE ? null : domain } }, digest));
+        moduleChoices.delete(digest + ":" + path);
+        saved++;
+      }
+      say("Saved in the domain catalog. Commit the catalog file to share it."
+        + (covered.length ? " An earlier choice with the same module or folder name also covers " + covered.join(", ") + "." : ""));
+    } finally {
+      // A failed save keeps the earlier ones, so the page shows what is left.
+      if (saved && state.digest === digest && state.view === "health") { state.catalog = null; render(false); }
+    }
+  }
+  const saveAll = h("button", { type: "button", onclick: event => act(event.currentTarget, () => save(modules.filter(choiceOf))) }, "Save all");
   const rows = modules.map(path => {
     const key = digest + ":" + path;
     const reason = h("p", { class: "muted", role: "status" });
-    const add = h("button", { type: "button", "aria-label": "Save the domain of " + path, onclick: event => act(event.currentTarget, async () => {
-      const domain = select.value === SHARED_MODULE ? null : select.value;
-      await projectApi("catalog/modules/assign", { body: { module: path, domain } }, digest);
-      moduleChoices.delete(key);
-      say("Saved in the domain catalog. Commit the catalog file to share it.");
-      if (state.digest === digest) { state.catalog = null; render(false); }
-    }) }, "Save");
+    const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
+      onclick: event => act(event.currentTarget, () => save([path])) }, "Save");
     const select = h("select", { "aria-label": "Domain of " + path, onchange: () => {
       moduleChoices.set(key, { value: select.value, reason: "" });
       paint();
@@ -5650,6 +5682,7 @@ function moduleGroup(modules, catalog, digest) {
       select.value = choice?.value || "";
       reason.textContent = choice?.reason || "";
       add.disabled = !select.value;
+      saveAll.disabled = !modules.some(choiceOf);
     }
     painters.set(key, paint);
     paint();
@@ -5669,13 +5702,12 @@ function moduleGroup(modules, catalog, digest) {
       paint();
       state.modulePainters.get(key)?.();
     }
-    return { path, suggest, node: h("div", { class: "result" }, h("strong", {}, h("code", {}, path)), reason,
-      h("div", { class: "actions" }, select, add)) };
+    return { path, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason) };
   });
   const suggestAll = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
     // One judge run at a time. A choice that the user made stays.
     for (const row of rows) {
-      if (!moduleChoices.get(digest + ":" + row.path)?.value) { await row.suggest(); }
+      if (!choiceOf(row.path)) { await row.suggest(); }
     }
   }) }, "Suggest domains");
   const create = h("button", { type: "button", onclick: () => newDomainDialog(digest, () => {
@@ -5683,9 +5715,20 @@ function moduleGroup(modules, catalog, digest) {
   }) }, "New domain");
   return h("section", { class: "health-group" },
     h("h2", {}, "Modules without a domain ", tag(String(modules.length))),
-    h("p", { class: "muted" }, "Save adds the module name to the aliases of the domain in the catalog file. For suggestions, "
+    h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. For suggestions, "
       + state.judge + " receives the first 200 lines of each file."),
-    h("div", { class: "actions" }, suggestAll, create), rows.map(row => row.node));
+    h("div", { class: "actions" }, suggestAll, modules.length > 1 && saveAll, create),
+    h("div", { class: "module-rows" }, rows.map(row => row.node)));
+}
+
+// The catalog names almost no module, so an agent proposes domains for the whole repository first.
+function catalogGroup(count) {
+  return h("section", { class: "health-group" },
+    h("h2", {}, "Extend the domain catalog"),
+    h("p", { class: "muted" }, count + " modules have no domain. That is too many to place one by one, so add domains first. "
+      + "Ask your agent to propose them. It shows you the catalog changes before it makes them."),
+    h("div", { class: "actions" }, copyButton("request for your agent",
+      "Use the mem-construct-maintain skill to propose more domains for this repository. Show me the catalog changes before you make them.")));
 }
 
 function removedModules({ stale_module_aliases: aliases, stale_shared_modules: shared }) {
@@ -5695,94 +5738,6 @@ function removedModules({ stale_module_aliases: aliases, stale_shared_modules: s
     h("p", { class: "muted" }, "No tracked module has these names. Remove them from the catalog file."),
     h("ul", {}, aliases.map(({ domain, alias }) => h("li", {}, h("code", {}, alias), " in domain " + domain)),
       shared.map(name => h("li", {}, h("code", {}, name), " in shared_modules"))));
-}
-
-function checkRunText(run) {
-  const counts = `${run.passed} passed, ${run.failed} failed`;
-  return (run.running ? `Running: ${run.finished} of ${counted(run.commands, "command", "commands")} done. `
-    : run.automatic ? "Last automatic run: " : "Last run: ") + counts + "." + run.problems.map(problem => " " + problem).join("");
-}
-
-// The one progress request that waits. A repaint replaces it.
-let checkRunTimer;
-function staleChecks({ checks, run }, digest) {
-  const status = h("p", { role: "status" });
-  const count = checks.commands.length;
-  const start = h("button", { type: "button", class: "primary",
-    onclick: () => confirmChecks(checks, digest, progress => {
-      // The user can open another project or page before the reply.
-      if (state.digest === digest && state.view === "health") { state.followChecks(progress); }
-    }) }, "Run stale checks");
-  const auto = h("input", { type: "checkbox", checked: state.preferences?.autoStaleChecks === "on",
-    onchange: () => {
-      rememberView({ autoStaleChecks: auto.checked ? "on" : "off" });
-      // The choice is saved, so it does not hold back the live updates.
-      state.touched.delete(auto);
-      auto.blur();
-    } });
-
-  // The run continues on the server, and an automatic run can start at any time.
-  // The page asks for the progress, also while another tab of it shows.
-  let shown = run;
-  function follow(progress) {
-    const ended = shown?.running && !progress?.running;
-    shown = progress;
-    status.textContent = progress ? checkRunText(progress) : "";
-    start.disabled = Boolean(progress?.running) || !count;
-    clearTimeout(checkRunTimer);
-    const timer = checkRunTimer = setTimeout(async () => {
-      // The user can open another project or page before or during the request.
-      const left = () => checkRunTimer !== timer || state.digest !== digest || state.view !== "health";
-      if (left()) { return; }
-      let next = shown;
-      let problem = "";
-      try {
-        ({ run: next } = await projectApi("checks/run", undefined, digest));
-      } catch (error) { problem = error.message; }
-      if (left()) { return; }
-      state.followChecks(next);
-      if (problem) { status.textContent = problem; }
-    }, LIVE_SECONDS * 1000);
-    if (ended && canRepaint()) { render(null, true); }
-  }
-  state.followChecks = follow;
-  follow(run);
-
-  return h("section", { class: "health-group" },
-    h("h2", {}, "Stale checks ", tag(String(count))),
-    h("p", { class: "muted" }, count
-      ? "These checks last ran 20 or more commits ago, and the code that they cover changed since then. A run shows whether they still pass."
-      : checks.error ? "MemConstruct could not look for stale checks: " + checks.error
-        : "No saved check is stale."),
-    count ? h("div", { class: "actions" }, start) : null, status,
-    h("label", { class: "row-meta" }, auto, " Run stale checks automatically while MemConstruct is open"),
-    h("p", { class: "muted" }, "An automatic run needs tracked files without uncommitted changes. It skips a check that failed last time."),
-    checks.commands.map(({ command, memories }) => h("div", { class: "result" }, h("code", { class: "command" }, shellLine(command)),
-      h("div", { class: "actions" }, memories.map(id =>
-        h("a", { href: "#/" + digest + "/records?record=" + id + "&tab=verification" }, "#" + id))))));
-}
-
-// A check runs with the permissions of the user, so the user reads each command first.
-function confirmChecks(checks, digest, started) {
-  const count = counted(checks.commands.length, "command", "commands");
-  const problem = h("p", { role: "status" });
-  const cancel = h("button", { type: "button", onclick: () => dialog.close() }, "Cancel");
-  const run = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
-    try {
-      const { run: progress } = await projectApi("checks/run", { body: { version: checks.version } }, digest);
-      dialog.close();
-      started(progress);
-    } catch (error) { problem.textContent = error.message; }
-  }) }, "Run " + count);
-  const dialog = h("dialog", { "aria-label": "Run stale checks", onclose: () => dialog.remove() },
-    h("div", { class: "dialog-body" }, h("h2", {}, "Run " + count + "?"),
-      h("p", {}, "The commands run one after another in ", h("code", {}, currentProject()?.root || "the project"),
-        " with your permissions. They use the files on disk, including uncommitted changes."),
-      h("ol", { class: "args" }, checks.commands.map(({ command }) => h("li", {}, h("code", {}, shellLine(command))))),
-      problem, h("div", { class: "actions" }, cancel, run)));
-  document.body.append(dialog);
-  dialog.showModal();
-  cancel.focus();
 }
 
 // One group of the Health center: a heading with its count, a hint, and its memories. An empty group shows nothing.

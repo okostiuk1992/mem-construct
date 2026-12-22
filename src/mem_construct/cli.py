@@ -58,6 +58,7 @@ from mem_construct.agents.infrastructure.install import (
 )
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
+    has_tracked_changes,
     git,
     host_specific_executable,
     record_project,
@@ -88,7 +89,6 @@ from mem_construct.memory.interface.review import (
     reminder,
     review,
     sample_fingerprint,
-    stale_checks,
     visible,
 )
 from mem_construct.workspace.infrastructure.settings import (
@@ -1001,11 +1001,28 @@ def echo_check_output(chunk: bytes) -> None:
     sys.stderr.buffer.flush()
 
 
+UNSAVED_RECHECK = (
+    "The results are not saved, because tracked files have uncommitted changes "
+    "or the commit changed. Commit the changes and run the check again."
+)
+
+
 def run_recheck(c: StoreCommand) -> None:
     if c.args.stale and c.args.memory:
         c.parser.error("Use --stale without memory IDs.")
     store = c.store
-    checks = stale_checks(store) if c.args.stale else store.stored_checks(c.args.memory)
+    checks = (
+        store.stale_checks() if c.args.stale else store.stored_checks(c.args.memory)
+    )
+    if c.args.memory:
+        # One run gives the result of each memory that shares the command.
+        commands_to_run = [check["command"] for check in checks]
+        checks += [
+            check
+            for check in store.stored_checks()
+            if check["memory"] not in c.args.memory
+            and check["command"] in commands_to_run
+        ]
     head = store.head()
     if c.args.dry_run:
         commands: dict[tuple[str, ...], list[int]] = {}
@@ -1039,6 +1056,9 @@ def run_recheck(c: StoreCommand) -> None:
         check["memory"]: store.inspect(check["memory"])["record_version"]
         for check in checks
     }
+    clean = not has_tracked_changes(store.root)
+    if checks and not clean:
+        print(UNSAVED_RECHECK, file=sys.stderr)
     outcomes: dict[tuple[str, ...], tuple[int, str]] = {}
     for check in checks:
         key = tuple(check["command"])
@@ -1047,10 +1067,14 @@ def run_recheck(c: StoreCommand) -> None:
                 check["command"], store.root, echo_check_output
             )
 
+    if clean and (store.head() != head or has_tracked_changes(store.root)):
+        clean = False
+        print(UNSAVED_RECHECK, file=sys.stderr)
     result = []
     for check in checks:
         code, output = outcomes[tuple(check["command"])]
-        store.record_recheck(
+        # A result belongs to the commit that it names, so changed files give no saved result.
+        saved = clean and store.record_recheck(
             check["memory"],
             check["command"],
             versions[check["memory"]],
@@ -1067,6 +1091,7 @@ def run_recheck(c: StoreCommand) -> None:
                 "passed": code == 0,
                 "outdated": is_check_out_of_date(check["command"], code),
                 "exit_code": code,
+                "saved": saved,
             }
         )
 

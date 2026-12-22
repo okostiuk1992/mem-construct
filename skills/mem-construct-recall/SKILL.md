@@ -54,6 +54,9 @@ Inspect IDs in `omitted_note_ids` only if the task needs the missing context.
 Compare suggested relationships against the claims and their evidence before concluding that rules conflict.
 If evidence conflicts, use MCP `inspect(memory)` or `memc inspect ID` to check provenance.
 Report the relevant record IDs and any unresolved conflict.
+Use records in `stale_checks` as usual. Their saved check did not run for a long time.
+If the task relies on one of them, run `memc recheck ID` when tracked files have no uncommitted changes.
+Run at most one for each task. Tell the user if it fails.
 An empty result means this lookup returned no records. Continue with repository evidence where appropriate.
 
 If unrelated memories recur across separate tasks, identify the affected record IDs and domains.

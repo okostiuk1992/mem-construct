@@ -26,8 +26,11 @@ from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
-    plan_stale_checks,
     sample_fingerprint,
+)
+from mem_construct.memory.application.store_catalog import (
+    maintenance_count,
+    needs_more_domains,
 )
 from mem_construct.memory.domain.records import (
     EVIDENCE_MAX_CHARS as RECORD_EVIDENCE_MAX_CHARS,
@@ -66,10 +69,6 @@ from mem_construct.agents.application.suggest_task_domains import (
     suggest_task_domains,
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
-from mem_construct.classification.infrastructure.catalog_files import (
-    catalog_coverage,
-    shared_modules,
-)
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
@@ -382,18 +381,6 @@ class Handler(BaseHTTPRequestHandler):
                     "source_batch_max": SOURCE_BATCH_MAX,
                     "maintenance": self.maintenance(digest),
                 },
-            )
-        if parts == ["checks", "run"] and get:
-            return self.send_json(
-                HTTPStatus.OK, {"run": self.server.check_runs.progress(digest)}
-            )
-        if parts == ["checks", "run"] and not get:
-            reviewed = text_value(self.body(), "version", 64)
-            if not reviewed:
-                raise ValueError("Supply the version of the reviewed commands.")
-            return self.send_json(
-                HTTPStatus.ACCEPTED,
-                {"run": self.server.check_runs.start(digest, reviewed)},
             )
         if len(parts) == 2 and parts[0] == "source-reviews" and method == "POST":
             return self.send_json(
@@ -754,41 +741,20 @@ class Handler(BaseHTTPRequestHandler):
             }
 
     def maintenance(self, digest: str) -> dict[str, object]:
-        """List the catalog gaps and the stale checks that the reminder counts."""
+        """List the module names that the user adds to or removes from the catalog."""
         with self.server.open_store(digest, vectors=False) as store:
-            # Without a catalog, each module has no domain. The reminder skips this case too.
-            coverage = (
-                catalog_coverage(
-                    store.root, store.nodes, shared_modules(store.catalog_path())
-                )
-                if store.nodes
-                else {
-                    "uncovered_modules": [],
-                    "stale_module_aliases": [],
-                    "stale_shared_modules": [],
-                }
-            )
-            checks: dict[str, object]
-            try:
-                plan = plan_stale_checks(store)
-                checks = {"version": plan["version"], "commands": plan["commands"]}
-            except (OSError, subprocess.CalledProcessError) as exc:
-                # The other tabs of the Health center do not need the Git history.
-                checks = {"version": "", "commands": [], "error": str(exc)}
+            gaps = store.module_gaps()
         return {
-            **coverage,
-            "checks": checks,
-            "run": self.server.check_runs.progress(digest),
+            **gaps,
+            "count": maintenance_count(gaps),
+            "needs_more_domains": needs_more_domains(gaps),
         }
 
     @staticmethod
     def uncovered_module(store: Store, body: dict) -> str:
         """Return the file of the request when the catalog still has no domain for it."""
         path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
-        coverage = catalog_coverage(
-            store.root, store.nodes, shared_modules(store.catalog_path())
-        )
-        if path is None or path not in coverage["uncovered_modules"]:
+        if path is None or path not in store.module_gaps()["uncovered_modules"]:
             raise ValueError("Select a module without a domain. Reload the page.")
         return path
 
@@ -801,7 +767,7 @@ class Handler(BaseHTTPRequestHandler):
             judge = judge_agent_setting()
         return {"suggestions": suggest_module_domains(judge, repository, path, nodes)}
 
-    def assign_module(self, digest: str, body: dict) -> dict[str, str]:
+    def assign_module(self, digest: str, body: dict) -> dict[str, object]:
         """Save the choice of the user in the catalog. A null domain marks a shared module."""
         domain = text_value(body, "domain", BODY_MAX_BYTES)
         if "domain" not in body or (domain is None and body["domain"] is not None):
@@ -811,7 +777,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Select a module.")
         with self.server.open_store(digest, vectors=False) as store:
             store.assign_module(path, domain)
-        return {"module": path}
+            # The save writes no store, so the counts would stay for a minute.
+            self.server.project_work_counts.pop(digest, None)
+            # One module name can place many files.
+            left = store.module_gaps()["uncovered_modules"]
+        return {"module": path, "uncovered_modules": left}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:
         domain = text_value(body, "id", DOMAIN_FIELD_LIMITS["id"])
@@ -822,9 +792,12 @@ class Handler(BaseHTTPRequestHandler):
         if not domain or not name:
             raise ValueError("Enter a domain ID and name.")
         with self.server.open_store(digest, vectors=False) as store:
-            return store.create_domain(
+            created = store.create_domain(
                 domain, name, (description or "") if "description" in body else None
             )
+            # The ID or the name can place a module.
+            self.server.project_work_counts.pop(digest, None)
+        return created
 
     def propose_new_domain(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

@@ -8,6 +8,8 @@ import json
 import sqlite3
 from contextlib import closing
 import re
+import subprocess
+import sys
 import uuid
 from collections.abc import Collection, Iterable, Sequence
 from typing import Any, NotRequired, TypedDict, cast
@@ -110,6 +112,8 @@ class RecallResult(TypedDict):
     records: list[dict[str, Any]]
     mode: str
     evidence_warnings: NotRequired[dict[str, str]]
+    # The delivered records whose saved check is old and has no warning.
+    stale_checks: NotRequired[list[int]]
     guidance: NotRequired[str]
     omitted_note_ids: NotRequired[list[int]]
     # The cosine similarity of each record that the vector fallback delivered.
@@ -607,6 +611,22 @@ class Store(EvidenceStore):
         warnings = self.evidence_warnings(ids)
         if warnings:
             result["evidence_warnings"] = warnings
+        # A failed check already has a warning, so the agent does not run it again.
+        try:
+            checks = self.stale_checks(ids)
+        except (OSError, subprocess.CalledProcessError, UnicodeError) as exc:
+            # The store already counts these records as delivered, so return them.
+            print(
+                f"Git could not compare the saved checks ({type(exc).__name__}). "
+                "The recall does not list stale checks.",
+                file=sys.stderr,
+            )
+            checks = []
+        stale = [
+            check["memory"] for check in checks if str(check["memory"]) not in warnings
+        ]
+        if stale:
+            result["stale_checks"] = stale
         return result
 
     def _record_lookup(

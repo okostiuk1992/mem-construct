@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import subprocess
@@ -5,9 +6,11 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from test_store import ProjectFixture
 
+from mem_construct.agents.interface.hooks import context
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.infrastructure.check_process import (
@@ -20,7 +23,8 @@ from mem_construct.memory.domain.records import (
     describe_check_failure,
     is_check_out_of_date,
 )
-from mem_construct.memory.interface.review import OLD_CHECK_COMMITS, reminder
+from mem_construct.memory.application.store_records import OLD_CHECK_COMMITS
+from mem_construct.memory.interface.review import reminder
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -76,7 +80,8 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         for i in range(OLD_CHECK_COMMITS + 1):
             commit_file(self.root, "refund/logic.py", f"v = {i}\n", f"commit {i}")
 
-        self.assertIn("2 saved checks ran", reminder(self.s))
+        self.assertEqual(len(self.s.stale_checks()), 2)
+        self.assertNotIn("saved checks", reminder(self.s))
         rechecked = self.cli("recheck")
         self.assertEqual(rechecked.returncode, 0, rechecked.stderr)
         rows = json.loads(rechecked.stdout)
@@ -87,7 +92,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         head = git(self.root, "rev-parse", "HEAD")
         self.assertEqual(self.s.stored_checks([first])[0]["revision"], head)
         self.assertEqual(self.s.stored_checks([second])[0]["revision"], head)
-        self.assertNotIn("saved checks ran", reminder(self.s))
+        self.assertEqual(self.s.stale_checks(), [])
 
     def test_recheck_stale_runs_only_stale_and_rejects_ids(self) -> None:
         commit_file(self.root, "refund/a.py", "a = 1\n", "init")
@@ -109,6 +114,129 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
 
         bad = self.cli("recheck", "--stale", str(stale_id))
         self.assertNotEqual(bad.returncode, 0)
+
+    def age_checks(self) -> None:
+        for i in range(OLD_CHECK_COMMITS + 1):
+            commit_file(self.root, "refund/a.py", f"a = {i + 2}\n", f"refund {i}")
+
+    def test_recall_names_a_stale_check_until_a_run(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("A refund rounds down.", "r")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+
+        def lookup() -> dict:
+            return self.s.recall("new", "refund rounds down", "retry")
+
+        self.assertEqual([r["id"] for r in lookup()["records"]], [rule])
+        self.assertNotIn("stale_checks", lookup())
+        self.assertNotIn("stale_checks", context(lookup()))
+        self.age_checks()
+        self.assertEqual(lookup()["stale_checks"], [rule])
+        self.assertNotIn("evidence_warnings", lookup())
+        shown = context(lookup())
+        self.assertIn(f'"stale_checks":[{rule}]', shown)
+        self.assertIn("memc recheck ID", shown)
+        # The history keeps the delivery without the state of the check.
+        saved = self.s.one("SELECT result FROM events")["result"]
+        self.assertNotIn("stale_checks", saved)
+
+        self.assertEqual(self.cli("recheck", str(rule)).returncode, 0)
+        self.assertNotIn("stale_checks", lookup())
+
+    def test_a_check_of_another_branch_is_not_old(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("A refund rounds down.", "r")
+        main = git(self.root, "branch", "--show-current")
+        git(self.root, "checkout", "-q", "-b", "feature")
+        commit_file(self.root, "refund/b.py", "b = 1\n", "feature")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+        git(self.root, "checkout", "-q", main)
+        commit_file(self.root, "refund/a.py", "a = 0\n", "main")
+        self.assertEqual(self.s.stale_checks(), [])
+        # The branch check is old after 20 commits on main.
+        self.age_checks()
+        self.assertEqual([c["memory"] for c in self.s.stale_checks()], [rule])
+        # Git no longer has the commit of a deleted branch.
+        with self.s.db:
+            self.s.db.execute("UPDATE checks SET revision=?", ("0" * 39 + "1",))
+        self.assertEqual([c["memory"] for c in self.s.stale_checks()], [rule])
+
+    def test_a_git_failure_keeps_the_recalled_records(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("A refund rounds down.", "r")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+        self.age_checks()
+        error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        with (
+            patch(
+                "mem_construct.memory.application.store_records.committed_changed_files",
+                side_effect=error,
+            ),
+            patch("sys.stderr", new_callable=io.StringIO) as stderr,
+        ):
+            result = self.s.recall("new", "refund rounds down", "retry")
+        self.assertEqual([r["id"] for r in result["records"]], [rule])
+        self.assertNotIn("stale_checks", result)
+        self.assertIn("UnicodeDecodeError", stderr.getvalue())
+
+    def test_a_failed_check_warns_and_is_not_stale_in_a_recall(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("A refund rounds down.", "r")
+        self.s.save_check(rule, [sys.executable, "-c", "raise SystemExit(1)"])
+        self.age_checks()
+        self.assertEqual(self.cli("recheck", str(rule)).returncode, 1)
+        result = self.s.recall("new", "refund rounds down", "retry")
+        self.assertIn(str(rule), result["evidence_warnings"])
+        self.assertNotIn("stale_checks", result)
+
+    def test_a_recheck_with_changed_files_saves_no_result(self) -> None:
+        old = commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("Refund rule.", "r")
+        change = "open('refund/a.py', 'a').write('b = 1')"
+        commit = (
+            "import subprocess; subprocess.run(['git', '-c', 'user.name=t', '-c', "
+            "'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)"
+        )
+        for command, dirty in (
+            ("pass", True),
+            ("raise SystemExit(1)", True),
+            (change, False),
+            (commit, False),
+        ):
+            with self.subTest(command=command, dirty=dirty):
+                git(self.root, "checkout", "-q", "refund/a.py")
+                self.s.save_check(rule, [sys.executable, "-c", command])
+                with self.s.db:
+                    self.s.db.execute("UPDATE checks SET revision=?", (old,))
+                if dirty:
+                    (self.root / "refund/a.py").write_text("a = 3\n")
+                ran = self.cli("recheck", str(rule))
+                self.assertFalse(json.loads(ran.stdout)[0]["saved"])
+                self.assertIn("not saved", ran.stderr)
+                self.assertEqual(self.s.stored_checks([rule])[0]["revision"], old)
+                self.assertIsNone(self.s.latest_check_failure(rule))
+
+    def test_a_recheck_updates_each_memory_with_the_command(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        first, second = self.record("First rule.", "r"), self.record("Second.", "r")
+        for memory in (first, second):
+            self.s.save_check(memory, [sys.executable, "-c", "pass"])
+        self.age_checks()
+        rows = json.loads(self.cli("recheck", str(second)).stdout)
+        self.assertEqual([r["id"] for r in rows], [second, first])
+        self.assertTrue(all(r["saved"] for r in rows))
+        self.assertEqual(self.s.stale_checks(), [])
+
+    def test_a_failed_history_query_marks_no_check_as_stale(self) -> None:
+        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
+        rule = self.record("Refund rule.", "r")
+        self.s.save_check(rule, [sys.executable, "-c", "pass"])
+        error = subprocess.CalledProcessError(128, "git")
+        with patch(
+            "mem_construct.memory.application.store_records.git", side_effect=error
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.s.stale_checks()
 
     def test_failed_recheck_preserves_revision_and_exits_nonzero(self) -> None:
         old_rev = commit_file(self.root, "app.py", "x = 1\n", "init")
@@ -398,7 +526,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("host version manager", res.stderr)
 
-    def test_scoped_stale_check_reminders(self) -> None:
+    def test_stale_checks_follow_the_covered_code(self) -> None:
         commit_file(self.root, "refund/core.py", "def f():\n    return 1\n", "init")
         commit_file(self.root, "shipping/ship.py", "def g():\n    return 2\n", "ship")
         commit_file(self.root, "tests/test_refund.py", "pass\n", "test")
@@ -425,26 +553,23 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         # 21 unrelated commits: only unscoped fallback should be flagged.
         for i in range(OLD_CHECK_COMMITS + 1):
             commit_file(self.root, "docs/notes.txt", f"note {i}\n", f"docs {i}")
-        self.assertIn(
-            "1 saved checks ran 20+ commits ago (mem-construct recheck --stale)",
-            reminder(self.s),
-        )
+        self.assertEqual(len(self.s.stale_checks()), 1)
 
         # Touching shipping/ship.py flags m_domain too (now 2: m_unscoped + m_domain).
         commit_file(
             self.root, "shipping/ship.py", "def g():\n    return 3\n", "touch ship"
         )
-        self.assertIn("2 saved checks ran", reminder(self.s))
+        self.assertEqual(len(self.s.stale_checks()), 2)
 
         # Touching tests/test_refund.py flags m_cmd (now 3).
         commit_file(self.root, "tests/test_refund.py", "assert True\n", "touch test")
-        self.assertIn("3 saved checks ran", reminder(self.s))
+        self.assertEqual(len(self.s.stale_checks()), 3)
 
         # Touching refund/core.py flags m_line (now 4).
         commit_file(
             self.root, "refund/core.py", "def f():\n    return 2\n", "touch refund"
         )
-        self.assertIn("4 saved checks ran", reminder(self.s))
+        self.assertEqual(len(self.s.stale_checks()), 4)
 
     def test_domain_health_apply_succeeds_with_local_accepted_aliases(self) -> None:
         self.s.propose_aliases("old", "r", ["credit note"])

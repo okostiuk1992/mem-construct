@@ -83,6 +83,10 @@ code { overflow-wrap: anywhere; }
 }
 .count.to-approve, [data-count="aliases"] { --kind: var(--to-approve); --kind-ink: var(--to-approve-ink); }
 .count.to-resolve { --kind: var(--del); --kind-ink: var(--paper); }
+/* Maintenance can wait, so its count is quieter than the count of a review. */
+[data-count="health"] { --kind: var(--muted); --kind-ink: var(--paper); }
+/* Unshared changes are a state, not work. */
+[data-count="sharing"] { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--rule); }
 .count.zero { background: transparent; color: var(--muted); font-weight: 400; }
 @media (max-width: 520px) {
   .header-controls { width: 100%; gap: 12px; }
@@ -273,6 +277,16 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .domain-health .alias-list { display: grid; gap: 12px; }
 .health-center .domain-content { display: grid; gap: 24px; }
 .health-group { display: grid; gap: 8px; }
+.module-rows { border: 1px solid var(--rule); border-radius: 5px; background: var(--paper); }
+.module-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 260px) auto; gap: 6px 10px; align-items: center; padding: 10px 14px; }
+.module-row + .module-row { border-top: 1px solid var(--rule); }
+.module-row code { overflow-wrap: anywhere; }
+.module-row p { grid-column: 1 / -1; margin: 0; }
+.module-row p:empty { display: none; }
+@media (max-width: 720px) {
+  .module-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .module-row code { grid-column: 1 / -1; }
+}
 .alias-table td, .alias-table code, .metric-details td { overflow-wrap: anywhere; }
 .alias-table input { accent-color: var(--ours); }
 @media (max-width: 700px) {

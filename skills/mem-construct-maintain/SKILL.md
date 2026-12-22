@@ -139,6 +139,7 @@ Stop after the report unless the user explicitly approves specific actions.
   Show the user the stored check from `memc inspect ID` too.
   Ask them to review each record ID, working directory, and command before they run it.
   Passing rechecks run each unique command once and refresh `saved_check_revision`.
+  Run rechecks without uncommitted changes in tracked files. Otherwise the result has `"saved": false`, and the store does not change.
   If the check changes, request a new review.
   A failed recheck records the result and leaves verification unchanged.
   An outdated recheck (pytest status 4) reported a usage error, often a test ID that pytest did not find. Find the current test ID and ask the user to save it with `memc check`.

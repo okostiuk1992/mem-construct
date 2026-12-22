@@ -24,6 +24,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     format_catalog,
     module_name,
     read_catalog,
+    shared_modules,
 )
 from mem_construct.memory.domain.tasks import (
     DomainReview,
@@ -39,6 +40,21 @@ from mem_construct.memory.application.store_connection import StoreConnection
 
 # Older versions added these lines to a stored query. The rest is the words of the user.
 PROMPT_SUFFIXES = ("\nMatching verified rule: ", "\nVerified example reference: ")
+
+
+# With more modules than this, the catalog needs new domains before a user can place each module.
+UNPLACED_MODULES_MAX = 50
+
+
+def needs_more_domains(gaps: dict[str, list[Any]]) -> bool:
+    return len(gaps["uncovered_modules"]) > UNPLACED_MODULES_MAX
+
+
+def maintenance_count(gaps: dict[str, list[Any]]) -> int:
+    """Count the catalog updates that the user makes. A catalog without enough domains is one update."""
+    if needs_more_domains(gaps):
+        return 1
+    return sum(map(len, gaps.values()))
 
 
 # An alias is a short phrase that a task uses for a domain.
@@ -97,6 +113,19 @@ class CatalogStore(StoreConnection):
             data["domains"].append(entry)
             if self._save_catalog(path, previous, data):
                 return entry
+
+    def module_gaps(self) -> dict[str, list[Any]]:
+        """Compare the module names of the catalog with the tracked files."""
+        if not self.nodes:
+            # Without a catalog, each module has no domain. The reminder skips this case too.
+            return {
+                "uncovered_modules": [],
+                "stale_module_aliases": [],
+                "stale_shared_modules": [],
+            }
+        return catalog_coverage(
+            self.root, self.nodes, shared_modules(self.catalog_path())
+        )
 
     def assign_module(self, path_of_module: str, domain: str | None) -> None:
         """Name a module in the aliases of a domain, or in the shared modules without a domain."""

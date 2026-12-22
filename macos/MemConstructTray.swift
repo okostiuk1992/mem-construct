@@ -17,6 +17,8 @@ struct Project: Decodable {
     let open_reviews_error: String?
     // Accepted aliases that are not in the shared catalog yet. An older server leaves it out.
     let unshared_aliases: Int?
+    // Updates to make in the domain catalog. An older server leaves it out.
+    let maintenance: Int?
 }
 
 struct Work {
@@ -31,6 +33,9 @@ let works = [
     Work(heading: "Open reviews", view: "records?attention=1", color: NSColor(red: 0.94, green: 0.44, blue: 0.42, alpha: 1)) { $0.open_reviews ?? 0 },
     Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases + ($0.unshared_aliases ?? 0) },
 ]
+
+// Maintenance can wait, so the menu lists it, and the icon shows no count for it.
+let maintenance = Work(heading: "Maintenance", view: "health?tab=maintenance", color: .secondaryLabelColor) { $0.maintenance ?? 0 }
 
 // `memc ui` prints the address on a line with this prefix (mem_construct/ui/interface/server.py).
 let addressPrefix = "MemConstruct UI: "
@@ -196,7 +201,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let available = projects.filter { $0.available }
         item.button?.image = icon(works.map { work in (work.color, available.reduce(0) { $0 + work.count($1) }) })
         item.button?.title = ""
-        for work in works {
+        for work in works + [maintenance] {
             let waiting = available.filter { work.count($0) > 0 }
             if waiting.isEmpty { continue }
             menu.addItem(.separator())
@@ -214,7 +219,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let uncounted = available.filter { $0.open_reviews_error != nil }
         if !uncounted.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Open reviews and aliases could not be counted", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "Open reviews, aliases and maintenance could not be counted", action: nil, keyEquivalent: "")
             for project in uncounted {
                 let entry = action(project.name ?? project.digest.prefix(12).description, #selector(openProject(_:)))
                 entry.toolTip = project.open_reviews_error
@@ -222,7 +227,7 @@ final class Tray: NSObject, NSApplicationDelegate {
                 menu.addItem(entry)
             }
         }
-        if uncounted.isEmpty && works.allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
+        if uncounted.isEmpty && (works + [maintenance]).allSatisfy({ work in available.allSatisfy { work.count($0) == 0 } }) {
             menu.addItem(withTitle: "Nothing waits for you", action: nil, keyEquivalent: "")
         }
         finish(menu)

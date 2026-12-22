@@ -53,6 +53,14 @@ MEMORY_POLICY = (
 )
 
 
+# A result with uncommitted changes is not saved, so the run comes before the edits or after the commit.
+STALE_CHECK_USE = (
+    "IDs in stale_checks have a saved check that did not run for a long time. Use these records as usual. "
+    "If the task relies on one of them, run `memc recheck ID` when tracked files have no uncommitted changes. "
+    "Run at most one for each task. Tell the user if it fails."
+)
+
+
 def has_rule(result: RecallResult) -> bool:
     warnings = result.get("evidence_warnings", {})
     return any(
@@ -72,6 +80,8 @@ def memory_data(result: RecallResult) -> str:
     }
     if warnings := result.get("evidence_warnings"):
         packet["evidence_warnings"] = warnings
+    if stale := result.get("stale_checks"):
+        packet["stale_checks"] = stale
     if notes:
         packet["user_notes"] = notes
     if "omitted_note_ids" in result:
@@ -91,6 +101,13 @@ def note_guidance(result: RecallResult) -> str:
 
 
 def recall_guidance(result: RecallResult, *, include_rule: bool = False) -> str:
+    guidance = [claim_guidance(result, include_rule=include_rule)]
+    if result.get("stale_checks"):
+        guidance.append(STALE_CHECK_USE)
+    return " ".join(filter(None, guidance))
+
+
+def claim_guidance(result: RecallResult, *, include_rule: bool) -> str:
     if result.get("evidence_warnings"):
         guidance = (
             "For IDs in evidence_warnings, verify the claim against current evidence before using it. "

@@ -14,6 +14,7 @@ from test_repository_install import RepositoryFixture, git
 from test_task_tools import SUMMARY
 
 from mem_construct.memory.interface.review import reminder
+from mem_construct.workspace.infrastructure.project import git as run_git
 from mem_construct.workspace.infrastructure.settings import apply_settings
 from mem_construct.memory.application.store import Store
 
@@ -183,11 +184,13 @@ class ReminderTests(RepositoryFixture):
             store.save_check(memory, [sys.executable, "-c", "pass"])
         store.db.execute("UPDATE checks SET revision='0123' WHERE memory % 2 = 0")
         store.db.commit()
-        with patch("subprocess.run", wraps=subprocess.run) as calls:
-            with patch.dict(os.environ, {"MEMORY_STATE": self.env["MEMORY_STATE"]}):
-                line = reminder(Store(self.main))
-        self.assertIn("15 saved checks ran 20+ commits ago", line)
-        self.assertEqual(sum("rev-list" in c.args[0] for c in calls.call_args_list), 1)
+        with patch(
+            "mem_construct.memory.application.store_records.git", wraps=run_git
+        ) as calls:
+            self.assertEqual(len(store.stale_checks()), 15)
+        self.assertEqual(calls.call_count, 1)
+        # An agent runs an old check when it needs the memory, so the user gets no reminder.
+        self.assertEqual(reminder(store), "")
 
     def test_remind_lists_what_waits(self):
         self.assertEqual(self.cli(self.main, "remind").stdout, "")
@@ -208,7 +211,7 @@ class ReminderTests(RepositoryFixture):
         line = self.cli(self.main, "remind").stdout
         self.assertTrue(line.startswith("mem-construct: 1 candidates to review"), line)
         self.assertIn("modules without a domain: pkg/ledger.py", line)
-        self.assertIn("1 saved checks ran 20+ commits ago", line)
+        self.assertNotIn("saved checks", line)
         self.assertEqual(line.count("\n"), 1)
 
     def test_hook_runs_on_a_branch_change_and_never_fails_it(self):

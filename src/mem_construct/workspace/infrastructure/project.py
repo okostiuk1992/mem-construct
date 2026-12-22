@@ -40,6 +40,20 @@ def git_paths(cwd: str | Path, *args: str) -> list[str]:
     return [path for path in git(cwd, *args, "-z").split("\0") if path]
 
 
+def has_tracked_changes(cwd: str | Path) -> bool:
+    """Whether tracked files differ from the commit."""
+    # An index refresh here could block a Git command of the user.
+    return bool(
+        git(
+            cwd,
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        )
+    )
+
+
 def is_ancestor(cwd: str | Path, start: str, head: str) -> bool:
     """Whether start is an ancestor of head. A missing commit is not an ancestor."""
     try:
@@ -357,6 +371,17 @@ def host_specific_executable(command: list[str]) -> str | None:
     ):
         return program
     return None
+
+
+def commits_since(root: str | Path, start: str, head: str) -> int | None:
+    """Count the commits of head that start does not have, or return None without start.
+
+    The start can be on another branch, for example the branch of a linked worktree.
+    """
+    try:
+        return int(git(root, "rev-list", "--count", f"{start}..{head}"))
+    except subprocess.CalledProcessError:
+        return None
 
 
 def committed_changed_files(root: str | Path, start: str, head: str) -> set[str] | None:

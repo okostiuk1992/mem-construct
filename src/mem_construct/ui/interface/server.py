@@ -2,15 +2,13 @@
 
 The server binds to 127.0.0.1. Each session has a random token in the URL path, and
 each request must carry it. The server refuses a request whose Host or Origin header
-names another server. The server runs a saved check only when the user confirms the listed
-commands, or when the project preference autoStaleChecks is on.
+names another server. The server never runs the check of a record.
 """
 
 import hashlib
 import json
 import os
 import secrets
-import signal
 import sqlite3
 import subprocess
 import threading
@@ -21,7 +19,6 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from types import FrameType
 
 from mem_construct.workspace.infrastructure.project import (
     STORE_DIGEST,
@@ -33,8 +30,8 @@ from mem_construct.memory.application.store import (
     Store,
 )
 
+from mem_construct.memory.application.store_catalog import maintenance_count
 from mem_construct.ui.infrastructure.projects import Project, describe_project
-from mem_construct.ui.interface.check_runs import CheckRuns
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
@@ -78,9 +75,6 @@ class UIServer(ThreadingHTTPServer):
         # Repository settings go into the process environment while a store is open.
         # One store is open at a time.
         self.store_lock = threading.Lock()
-        self.check_runs = CheckRuns(
-            lambda digest: self.open_store(digest, vectors=False), self.store_lock
-        )
         self.pending_judges: dict[str, PendingJudge] = {}
         self.pending_deletions: dict[str, PendingDelete] = {}
         self.pending_task_deletions: dict[str, PendingTaskDelete] = {}
@@ -91,7 +85,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_lock = threading.Lock()
         # The work counts of each project: the store change and the count time they belong to.
         self.project_work_counts: dict[
-            str, tuple[float, float, tuple[int, str, int]]
+            str, tuple[float, float, tuple[int, str, int, int]]
         ] = {}
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -102,7 +96,8 @@ class UIServer(ThreadingHTTPServer):
         return page + (f"#/{digest}/overview" if digest else "")
 
     def count_project_work(self, project: Project) -> None:
-        """Set the work counts of a project: its open reviews and its unshared aliases.
+        """Set the work counts of a project: its open reviews, its unshared aliases,
+        and its module names to change in the catalog.
 
         The open reviews are the memories in Needs attention. Each poll of the project
         list asks. The counts stay until the store changes, or until OPEN_REVIEWS_SECONDS
@@ -117,6 +112,7 @@ class UIServer(ThreadingHTTPServer):
                 project["open_reviews"],
                 project["open_reviews_version"],
                 project["unshared_aliases"],
+                project["maintenance"],
             ) = cached[2]
             return
         try:
@@ -127,6 +123,12 @@ class UIServer(ThreadingHTTPServer):
                     if review["review"] != "candidate"
                 ]
                 unshared = len(store.local_aliases())
+                # Without a memory, a domain has nothing to select.
+                maintenance = (
+                    maintenance_count(store.module_gaps())
+                    if project["records"]["active"]
+                    else 0
+                )
                 # The version changes when a review changes, also when the count stays.
                 version = hashlib.sha256(
                     json.dumps(
@@ -138,9 +140,8 @@ class UIServer(ThreadingHTTPServer):
                 self.project_work_counts[digest] = (
                     changed,
                     now,
-                    (len(reviews), version, unshared),
+                    (len(reviews), version, unshared, maintenance),
                 )
-                self.check_runs.start_automatic(digest, store)
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -155,6 +156,7 @@ class UIServer(ThreadingHTTPServer):
             return
         project["open_reviews"], project["open_reviews_version"] = len(reviews), version
         project["unshared_aliases"] = unshared
+        project["maintenance"] = maintenance
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:
@@ -423,30 +425,17 @@ def serve(
         threading.Thread(
             target=stop_at_end_of_stdin, args=(server, stdin_failed), daemon=True
         ).start()
-
-    def stop_checks(number: int, _frame: FrameType | None) -> None:
-        """End the active check, then let the signal end this process."""
-        server.check_runs.stop()
-        signal.signal(number, signal.SIG_DFL)
-        os.kill(os.getpid(), number)
-
     url = server.url(digest)
     # The menu bar app in macos/MemConstructTray.swift reads the address from this line.
     print(f"MemConstruct UI: {url}", flush=True)
     print("The address holds the session token. Press Ctrl+C to stop.", flush=True)
     if open_browser:
         webbrowser.open(url)
-    # The menu bar app sends SIGTERM, and a closed terminal sends SIGHUP.
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        # nohup ignores SIGHUP. Keep that choice.
-        if signal.getsignal(number) is signal.SIG_DFL:
-            signal.signal(number, stop_checks)
     try:
         with server.companion.running():
             server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
-        server.check_runs.stop()
         server.server_close()
     return 1 if stdin_failed.is_set() else 0

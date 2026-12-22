@@ -552,6 +552,14 @@ class ModuleRequestTests(StopHookFixture):
         self.add("notes.txt")
         self.assertIn('["side.py"]', self.asked())
 
+    def test_a_file_that_needs_no_request_starts_no_scan(self) -> None:
+        self.prompt()
+        self.add("ledger.py", "notes.txt")
+        self.assertIn('["ledger.py"]', self.asked())
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            with patch.object(Store, "module_gaps", side_effect=AssertionError):
+                self.assertEqual(store.new_modules("s1"), [])
+
     def test_a_rewritten_commit_adds_no_module(self) -> None:
         self.prompt()
         self.add("ledger.py")

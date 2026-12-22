@@ -13,6 +13,7 @@ from mem_construct.classification.domain.catalog import (
     classify,
     path_scopes,
 )
+from mem_construct.classification.infrastructure.catalog_files import is_code_file
 from mem_construct.memory.domain.labels import (
     changed_files_label,
 )
@@ -328,16 +329,21 @@ class TaskStore(CatalogStore):
 
         A catalog that names almost no module needs new domains first, so it gives none.
         """
-        added = self._files_added_by_task(task)
+        asked = {
+            row[0] for row in self.db.execute("SELECT path FROM module_suggestions")
+        }
+        # The scan of the repository is slow, so do it only for a file that can be a module.
+        added = {
+            path
+            for path in self._files_added_by_task(task) - asked
+            if is_code_file(path, "")
+        }
         if not added:
             return []
         gaps = self.module_gaps(untracked=True)
         if needs_more_domains(gaps):
             return []
-        asked = {
-            row[0] for row in self.db.execute("SELECT path FROM module_suggestions")
-        }
-        return [path for path in gaps["uncovered_modules"] if path in added - asked]
+        return [path for path in gaps["uncovered_modules"] if path in added]
 
     def claim_module_request(self, task: str, modules: list[str]) -> list[str]:
         """Mark modules as asked. Return those that no other hook claimed first."""

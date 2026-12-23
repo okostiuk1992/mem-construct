@@ -6155,8 +6155,11 @@ async function settingsView() {
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
   const preference = (title, text, key, options) =>
     settingRow(title, text, optionList(options, state.preferences?.[key], value => rememberView({ [key]: value })));
+  const status = [h("h2", {}, "Status"), projectStatus(local, info, catalog)];
+  const first = Boolean(setupProblem(info.agents));
   return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
     h("div", { class: "actions muted" }, h("code", {}, local.root), copyButton("path", local.root)),
+    first && status,
     h("h2", {}, "Automation"),
     h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings" }, "Change the defaults for all projects"), "."),
     projectChoices(settings, digest),
@@ -6164,15 +6167,31 @@ async function settingsView() {
     h("div", { class: "choices" },
       preference("Memory sort order", "The order of the list on Memories.", "memorySort", memorySorts),
       preference("Task view", "The tab that Tasks opens first.", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]])),
-    h("h2", {}, "Status"), projectStatus(local, info, catalog));
+    !first && status);
+}
+
+// One connected agent is enough, because most projects use only one.
+function setupProblem(agents) {
+  const states = Object.values(agents);
+  if (states.includes("Check failed")) { return "MemConstruct could not check an agent. Run memc doctor in the repository to see the reason."; }
+  if (!states.includes("Configured")) { return "No agent has a current setup in this worktree. Run the command of your agent in the repository, then start a new agent session."; }
+  return "";
 }
 
 // The agent files, the catalog and the recall limits of one project, with the full check on demand.
 function projectStatus(local, info, catalog) {
   const { digest } = local;
   const agentNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
-  const agents = h("div", {});
-  const paint = data => agents.replaceChildren(facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value])));
+  const agents = h("div", { class: "choices" });
+  const setup = key => {
+    const command = "memc install --agent " + key;
+    return h("div", { class: "actions" }, "Missing or out of date", h("code", { class: "command" }, command), copyButton((agentNames[key] || key) + " command", command));
+  };
+  const paint = data => {
+    const problem = setupProblem(data.agents);
+    agents.replaceChildren(problem ? h("p", { class: "callout" }, problem) : "",
+      facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value === "Setup required" ? setup(key) : value])));
+  };
   const report = h("div", { role: "status" });
   const run = h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
     report.textContent = "Checking SQLite, agent files and the embedding worker…";
@@ -6209,17 +6228,23 @@ function optionList(options, selected, onselect) {
 function settingRow(title, text, control, mark = null, ...notes) {
   return h("div", { class: "choice-row" },
     h("label", {}, h("span", {}, h("strong", {}, title), " ", mark), control),
-    h("p", { class: "muted" }, text), notes);
+    typeof text === "string" ? h("p", { class: "muted" }, text) : text, notes);
 }
 
-// What each choice does. The server sends the keys, the options and the values.
+// What each choice does, in one line, and its details. The server sends the keys, the options and the values.
 const CHOICE_TEXT = {
-  MEMORY_AUTO_APPROVE: ["Automatic approval", "After an agent stops, run the test of a new fact or pitfall, and approve it when the test passes. Business rules, conflicts and duplicates always wait for you."],
-  MEMORY_SUMMARY_ON_PUSH: ["Task summary after a push", "When an agent pushes, the review agent drafts the task summary. It receives task evidence and transcript excerpts. You can undo the summary."],
-  MEMORY_SUBMIT_REMINDER: ["Reminder to submit a memory", "After validation, ask the agent once to submit what it learned or to explain why it skips it. Sends nothing to the review agent."],
-  MEMORY_DOMAIN_PROPOSALS: ["Domain suggestions from agents", "Ask the agent for a missing alias, or for the domain of a new module. You approve each suggestion. Sends nothing to the review agent."],
-  MEMORY_PLACE_MODULES: ["Add new modules to the catalog", "Let an agent add the name of its new module to an existing domain, so one commit holds the module and the catalog change. You can undo it under Domains, Modules. New domains and learned phrases always wait for you."],
-  MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent CLI that drafts summaries, gives second opinions and suggests domains. Its provider receives the requests."],
+  MEMORY_AUTO_APPROVE: ["Automatic approval", "Approve a new fact or pitfall when its test passes.",
+    "The test runs after the agent stops. Business rules, conflicts and duplicates always wait for you."],
+  MEMORY_SUMMARY_ON_PUSH: ["Task summary after a push", "When an agent pushes, the review agent drafts the task summary.",
+    "The review agent receives task evidence and transcript excerpts. You can undo the summary."],
+  MEMORY_SUBMIT_REMINDER: ["Reminder to submit a memory", "Ask the agent once to submit what it learned, or to explain why not.",
+    "The reminder comes after validation or at a later prompt. It sends nothing to the review agent."],
+  MEMORY_DOMAIN_PROPOSALS: ["Domain suggestions from agents", "Ask the agent for a missing alias, or for the domain of a new module.",
+    "You approve each alias and each new domain. Add new modules to the catalog controls the additions to existing domains. This sends nothing to the review agent."],
+  MEMORY_PLACE_MODULES: ["Add new modules to the catalog", "Let an agent add its new module to an existing domain.",
+    "One commit then holds the module and the catalog change. New domains and learned phrases always wait for you. You can undo an addition under Domains, Modules."],
+  MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent that drafts summaries, gives second opinions and suggests domains.",
+    "MemConstruct runs the command-line tool of this agent. Its provider receives the requests."],
 };
 const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;
 
@@ -6233,7 +6258,7 @@ async function saveChoice(key, value, projects) {
 }
 
 function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
-  const [title, text] = CHOICE_TEXT[choice.key] || [choice.key, ""];
+  const [title, text, details] = CHOICE_TEXT[choice.key] || [choice.key, "", ""];
   const select = h("select", { onchange: event => {
     const control = event.target;
     act(control, async () => {
@@ -6243,9 +6268,14 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
   } }, options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
   select.value = selected;
   const environment = choice.environment === null ? null
-    : h("span", { class: "tag candidate", title: `${choice.key}=${choice.environment} in the environment of this server wins over this choice.` },
-      "Set by environment: " + choiceName(choice.environment));
-  return settingRow(title, text, select, [mark, " ", environment], ...notes);
+    : h("p", { class: "choice-override" }, h("strong", {}, "In use on this server: " + choiceName(choice.environment)), ". Its environment sets ",
+      h("code", {}, choice.key), ". Agents without this variable use your choice.");
+  const modules = choice.key === "MEMORY_PLACE_MODULES" && projects
+    ? [" ", h("a", { href: `#/${projects[0]}/${MODULES_PATH}` }, "Open Modules")] : null;
+  // The description opens its details, so the row needs no more lines.
+  const about = details && h("details", { class: "choice-about" },
+    h("summary", {}, text, " ", h("span", {}, "More")), h("p", { class: "muted" }, details, modules));
+  return settingRow(title, about || text, select, mark, environment, ...notes);
 }
 
 function projectChoices(settings, digest) {
@@ -6277,6 +6307,7 @@ async function workspaceSettingsView() {
 
   function paint(data) {
     const projects = Object.entries(data.projects);
+    defaultsProblem.hidden = !data.problem;
     defaultsProblem.replaceChildren(data.problem ? h("p", { class: "callout" }, data.problem, " Correct or delete this file. Until then, no project loads its settings.") : "");
     choices.replaceChildren(...data.choices.map(choice => {
       const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);

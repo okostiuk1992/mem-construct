@@ -83,6 +83,11 @@ class ChoiceTests(ServerFixture):
             },
         )
 
+    def test_the_review_agent_comes_before_the_summary_that_needs_it(self):
+        keys = [c["key"] for c in self.request("GET", "api/settings").json()["choices"]]
+        judge = keys.index("MEMORY_JUDGE_PROVIDER")
+        self.assertEqual(keys[judge + 1], "MEMORY_SUMMARY_ON_PUSH")
+
     def test_a_wrong_change_writes_nothing(self):
         for key, value, projects in (
             ("MEMORY_CATALOG", "x", None),
@@ -213,7 +218,9 @@ const page=await context.workspaceSettingsView();
 assert.match(text(page),/1 project has its own value/);
 assert.match(text(page),/Demo/);
 assert.match(text(page),/Bad file\.\s+Correct or delete/);
-assert.match(text(page),/Review agent\s+Set by environment: Claude/);
+const row=nodes(page).find(n=>n.attrs?.class==="choice-row"&&/^\s*Review agent/.test(text(n)));
+assert.match(text(row),/In use on this server: Claude[\s\S]*MEMORY_JUDGE_PROVIDER[\s\S]*Agents without this variable use your choice/);
+assert.equal(text(page).match(/In use on this server:/g).length,1);
 assert.match(text(page),/Package version\s+1\.2\.3/);
 const select=nodes(page).filter(n=>n.tag==="select")[1];
 select.value="off";
@@ -262,13 +269,39 @@ vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();
 projectApi=async(path,options,digest)=>{calls.push([path,digest]);return {agents:{codex:"Configured"},integrity:[],problems:["Worker offline."]};};`,context);
 const status=context.projectStatus({digest:"d",linked_sessions:false},
  {agents:{codex:"Setup required"},budget:2048,threshold:0.35},{catalog:"/repo/domains.json",domains:[{id:"r"}]});
-assert.match(text(status),/Codex\s+Setup required[\s\S]*1 domain[\s\S]*2048 bytes/);
+assert.match(text(status),/No agent has a current setup[\s\S]*Codex\s+Missing or out of date\s+memc install --agent codex[\s\S]*1 domain[\s\S]*2048 bytes/);
+context.navigator={clipboard:{writeText:async value=>{context.copied=value;}}};
+await nodes(status).find(n=>n.tag==="button"&&text(n).trim()==="Copy Codex command").attrs.onclick({});
+assert.equal(context.copied,"memc install --agent codex");
 await nodes(status).find(n=>n.tag==="button"&&text(n).trim()==="Run diagnostics").attrs.onclick({});
+assert.doesNotMatch(text(status),/out of date|No agent/);
 assert.match(text(status),/Codex\s+Configured[\s\S]*SQLite quick check\s+Passed[\s\S]*Worker offline/);
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["diagnostics","d"]]);
 // The report holds the page, so a live repaint does not erase it.
 const [held]=vm.runInContext("[...state.touched]",context);
 assert.match(text(held),/SQLite quick check/);
+""")
+
+    def test_status_is_first_only_when_the_setup_needs_work(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`state.digest="d";state.projects=[{digest:"d",root:"/repo",available:true}];
+loadCatalog=async()=>({catalog:"/repo/domains.json",domains:[]});
+api=async()=>({choices:[{key:"MEMORY_PLACE_MODULES",options:["on","off"],value:"on",environment:null}],projects:{},problem:null});
+projectApi=async()=>({agents,budget:2048,threshold:0.35});`,context);
+const page=async agents=>{context.agents=agents;return context.settingsView();};
+const headings=async agents=>nodes(await page(agents)).filter(n=>n.tag==="h2").map(n=>text(n).trim());
+const last=["Automation","View","Status"],first=["Status","Automation","View"];
+assert.deepEqual(await headings({claude:"Setup required",codex:"Setup required"}),first);
+assert.deepEqual(await headings({claude:"Configured",codex:"Check failed"}),first);
+assert.deepEqual(await headings({claude:"Configured",codex:"Setup required"}),last);
+assert.match(text(await page({codex:"Check failed"})),/could not check an agent[\s\S]*memc doctor/);
+const link=nodes(await page({codex:"Configured"})).find(n=>n.tag==="a"&&text(n).trim()==="Open Modules");
+assert.equal(link.attrs.href,"#/d/aliases?tab=modules");
+// The page of all projects has no project to link to.
+vm.runInContext("document.documentElement={dataset:{}};api=async()=>({choices:[{key:'MEMORY_PLACE_MODULES',options:['on','off'],value:'on',environment:null}],projects:{},problem:null,standard_commands:[],state:'/state'});",context);
+const all=await context.workspaceSettingsView();
+assert.match(text(all),/under Domains, Modules/);
+assert.doesNotMatch(text(all),/Open Modules/);
 """)
 
 

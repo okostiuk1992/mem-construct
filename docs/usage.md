@@ -360,19 +360,21 @@ You can also press `⌘K` or `Ctrl+K` and search for a theme.
 | Setting | Variable | Default |
 |---|---|---|
 | Automatic approval | `MEMORY_AUTO_APPROVE` | `on` |
+| Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
 | Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
 | Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
 | Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `off` |
 | Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `on` |
-| Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
 
+Select **More** next to a description to see the details of a setting, such as the data that it sends.
 In Codex, turn off **Add new modules to the catalog** on this page. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
 Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.
 An environment variable wins over a project setting. A project setting wins over the default for all projects.
-The page marks a setting with **Set by environment** when a variable of the server sets it.
+When a variable of the server sets a value, the page shows **In use on this server** with that value and the name of the variable. An agent without this variable uses your choice.
 To change one project, open the project and select **Project settings**.
 The page marks a value that differs from the default with **Changed**.
 Its **Status** part shows the agent setup, the catalog file and the recall limits. Select **Run diagnostics** there to check the store.
+An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first part when no agent has a current setup, or when the check of an agent failed.
 **Projects with their own values** lists each project setting. The page shows it only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
 A later `memc install --profile` sets the submission reminder and the domain suggestions of the project again.

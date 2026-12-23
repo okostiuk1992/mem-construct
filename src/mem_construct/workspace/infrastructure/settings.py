@@ -70,14 +70,14 @@ HOOK_SETTINGS = (
     "MEMORY_PLACE_MODULES",
 )
 # The settings that the user can also choose for all projects, with their values. The first
-# value applies without a choice.
+# value applies without a choice. The settings pages keep this order.
 CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_AUTO_APPROVE": ("on", "off"),
+    "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
     "MEMORY_SUBMIT_REMINDER": ("on", "off"),
     "MEMORY_DOMAIN_PROPOSALS": ("off", "on"),
     "MEMORY_PLACE_MODULES": ("on", "off"),
-    "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
 }
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.

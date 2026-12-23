@@ -210,6 +210,22 @@ def source_ids(body: dict) -> list[int]:
     return ids
 
 
+def package_build() -> dict[str, str | None]:
+    """Return the package version, and the commit when the package runs from a checkout."""
+    source = Path(__file__).resolve().parents[4]
+    commit = None
+    if (source / ".git").exists() and (source / "src/mem_construct").is_dir():
+        try:
+            commit = git(source, "rev-parse", "--short=12", "HEAD")
+        except subprocess.CalledProcessError:
+            commit = None
+    try:
+        version = metadata.version("mem-construct")
+    except metadata.PackageNotFoundError:
+        version = None
+    return {"version": version, "commit": commit}
+
+
 class Handler(BaseHTTPRequestHandler):
     server: "UIServer"
     server_version = "mem-construct-ui"
@@ -322,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
                 if change is not None:
                     change_choice(self.server.state, *change)
                 overview = choices_overview(self.server.state)
-            return self.send_json(HTTPStatus.OK, overview)
+            return self.send_json(HTTPStatus.OK, {**overview, **package_build()})
 
         if parts[:2] == ["api", "projects"]:
             if len(parts) == 2 and method == "GET":
@@ -1211,25 +1227,12 @@ class Handler(BaseHTTPRequestHandler):
                     else "Setup required"
                 )
             budget, threshold = recall_token_budget(), vector_min_similarity()
-        source = Path(__file__).resolve().parents[4]
-        commit = None
-        if (source / ".git").exists() and (source / "src/mem_construct").is_dir():
-            try:
-                commit = git(source, "rev-parse", "--short=12", "HEAD")
-            except subprocess.CalledProcessError:
-                commit = None
-        try:
-            version = metadata.version("mem-construct")
-        except metadata.PackageNotFoundError:
-            version = None
         return {
             "agents": agents,
             "problems": problems,
             "integrity": integrity,
             "budget": budget,
             "threshold": threshold,
-            "version": version,
-            "commit": commit,
         }
 
     def metrics(self, digest: str, days: int | None) -> dict:

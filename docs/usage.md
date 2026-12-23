@@ -118,7 +118,7 @@ Within a project, each count opens the corresponding list.
 Under **Needs attention**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
-In **Project settings**, select **Last project** to reopen your previous project at startup.
+In **Settings**, set **Open at startup** to **Last project** to reopen your previous project.
 On **Overview**, select a memory health count to see the matching active memories.
 A memory can appear in several counts. A failed recheck adds a **Check failed** count and leaves the verification state unchanged.
 
@@ -142,7 +142,9 @@ Use **Project settings** to choose the memory sort order and task view for this 
 - The **Domains** badge in the sidebar counts these three tabs. The **Aliases** card on **Overview** counts the first two. A line above the tabs links to the memories with a domain decision.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
+  On **Activity**, select **More filters** to filter by day, task, memory or domain, or to group the events by session.
   **Current coverage** always describes the current store.
+- The app shows dates in your time zone. Point at the date of a task, a memory or an event to see the stored UTC time.
 
 The UI calls a record a memory. The CLI and the store use the word record.
 The app stores view preferences in each project’s local `ui-preferences.json` file.
@@ -295,7 +297,7 @@ Permanent deletion cannot be undone. **Reject** on **To review** still archives 
 
 Each row shows the main claim first. If the claim has a condition, the row shows it below the title.
 The **Status** column flags failed checks and changed source lines. **Needs attention** names this column **Reason**.
-Select **Show details** to open the memory tabs.
+Select the title to open the memory tabs.
 
 - **Summary** shows the full claim, exceptions, evidence, and source task.
 - **Verification** shows the proof, source lines, and checks. A previous success does not establish that the check passes now.
@@ -351,7 +353,9 @@ If the team file contains the memory, archive it instead.
 
 ## Settings
 
-Select **Settings** in the header to change the defaults for all projects on this computer. The page also explains how MemConstruct works.
+Select **Settings** in the header to change the theme, the startup page and the defaults for all projects on this computer.
+Its **Help** part explains how MemConstruct works. It also lists the keyboard shortcuts and the version.
+You can also press `⌘K` or `Ctrl+K` and search for a theme.
 
 | Setting | Variable | Default |
 |---|---|---|
@@ -365,8 +369,11 @@ Select **Settings** in the header to change the defaults for all projects on thi
 In Codex, turn off **Add new modules to the catalog** on this page. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
 Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.
 An environment variable wins over a project setting. A project setting wins over the default for all projects.
+The page marks a setting with **Set by environment** when a variable of the server sets it.
 To change one project, open the project and select **Project settings**.
-**Projects with their own values** lists each project setting. Select **Use default** to remove one.
+The page marks a value that differs from the default with **Changed**.
+Its **Status** part shows the agent setup, the catalog file and the recall limits. Select **Run diagnostics** there to check the store.
+**Projects with their own values** lists each project setting. The page shows it only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
 A later `memc install --profile` sets the submission reminder and the domain suggestions of the project again.
 The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.
@@ -899,7 +906,7 @@ You can clear individual checkboxes in the review dialog before you confirm.
 
 The app reports failures by task. It keeps failed tasks selected for another attempt.
 
-Select **Show details** to open a task.
+Select the title to open a task. Point at a row to show **Dismiss task**. A touch screen always shows it.
 **Summary** shows the goal, current state, and remaining work. Expand decisions, changes, or validation for details.
 **History** shows validation, milestones, task metadata, and up to 50 recent commits between the task start and the last recorded review.
 This range can include changes from other work in the same branch.

@@ -202,9 +202,10 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/un
 const D="d".repeat(64);
 const settings={choices:[{key:"MEMORY_AUTO_APPROVE",options:["on","off"],value:"on",environment:null},
  {key:"MEMORY_JUDGE_PROVIDER",options:["codex","claude"],value:"codex",environment:"claude"}],
- projects:{[D]:{values:{MEMORY_AUTO_APPROVE:"off"},problem:null}},problem:"Bad file.",standard_commands:["pytest"],state:"/state"};
+ projects:{[D]:{values:{MEMORY_AUTO_APPROVE:"off"},problem:null}},problem:"Bad file.",standard_commands:["pytest"],state:"/state",version:"1.2.3",commit:null};
 context.settings=settings;context.D=D;
 vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();
+document.documentElement={dataset:{}};
 state.projects=[{digest:D,name:"Demo",available:true}];
 api=async(path,options)=>{if(options)calls.push(options.body);return settings;};`,context);
 const plain=value=>JSON.parse(JSON.stringify(value));
@@ -212,8 +213,9 @@ const page=await context.workspaceSettingsView();
 assert.match(text(page),/1 project has its own value/);
 assert.match(text(page),/Demo/);
 assert.match(text(page),/Bad file\.\s+Correct or delete/);
-assert.match(text(page),/sets MEMORY_JUDGE_PROVIDER to claude/);
-const select=nodes(page).find(n=>n.tag==="select");
+assert.match(text(page),/Review agent\s+Set by environment: Claude/);
+assert.match(text(page),/Package version\s+1\.2\.3/);
+const select=nodes(page).filter(n=>n.tag==="select")[1];
 select.value="off";
 await select.attrs.onchange({target:select});
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:"off",projects:null});
@@ -221,11 +223,52 @@ await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Use default").attr
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:null,projects:[D]});
 
 const own=context.projectChoices(settings,D);
+assert.match(text(own),/Automatic approval\s+Changed/);
+assert.doesNotMatch(text(own),/Review agent\s+Changed/);
 const choice=nodes(own).find(n=>n.tag==="select");
 assert.equal(choice.value,"off");
 choice.value="";
 await choice.attrs.onchange({target:choice});
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:null,projects:[D]});
+""")
+
+    def test_settings_hold_the_theme_and_the_startup_page(self) -> None:
+        self.run_frontend(r"""
+const settings={choices:[],projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};
+context.settings=settings;
+vm.runInContext(`globalThis.calls=[];document.documentElement={dataset:{theme:"dark"}};document.querySelector=()=>null;
+api=async(path,options)=>{if(options)calls.push([path,options.body]);return settings;};`,context);
+const page=await context.workspaceSettingsView();
+// No project has its own value, so the page leaves out that part.
+assert.equal(nodes(page).find(n=>n.tag==="section"&&/own values/.test(text(n))&&n!==page).hidden,true);
+const themes=nodes(page).filter(n=>n.attrs?.type==="radio");
+assert.deepEqual(themes.map(n=>[n.attrs.value,n.attrs.checked]),[["auto",false],["light",false],["dark",true]]);
+themes[0].attrs.onchange();
+nodes(page).find(n=>n.tag==="select").attrs.onchange({target:{value:"resume"}});
+await vm.runInContext("workspaceWrites",context);
+assert.equal(vm.runInContext("document.documentElement.dataset.theme",context),undefined);
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),
+ [["workspace",{theme:"auto"}],["workspace",{startup:"resume"}]]);
+// The search command and the saved workspace change the theme from outside the page.
+context.radios=Object.fromEntries(themes.map(n=>["#"+n.attrs.id,n]));
+vm.runInContext('document.querySelector=id=>radios[id];applyTheme("light",false)',context);
+assert.equal(themes[1].checked,true);
+assert.equal(context.calls.length,2);
+""")
+
+    def test_project_settings_run_the_diagnostics_in_status(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();
+projectApi=async(path,options,digest)=>{calls.push([path,digest]);return {agents:{codex:"Configured"},integrity:[],problems:["Worker offline."]};};`,context);
+const status=context.projectStatus({digest:"d",linked_sessions:false},
+ {agents:{codex:"Setup required"},budget:2048,threshold:0.35},{catalog:"/repo/domains.json",domains:[{id:"r"}]});
+assert.match(text(status),/Codex\s+Setup required[\s\S]*1 domain[\s\S]*2048 bytes/);
+await nodes(status).find(n=>n.tag==="button"&&text(n).trim()==="Run diagnostics").attrs.onclick({});
+assert.match(text(status),/Codex\s+Configured[\s\S]*SQLite quick check\s+Passed[\s\S]*Worker offline/);
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["diagnostics","d"]]);
+// The report holds the page, so a live repaint does not erase it.
+const [held]=vm.runInContext("[...state.touched]",context);
+assert.match(text(held),/SQLite quick check/);
 """)
 
 

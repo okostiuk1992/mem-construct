@@ -791,6 +791,7 @@ function paintView(content, live, projects) {
   const view = $("#view");
   const focus = live ? focusedPlace(view) : null;
   view.replaceChildren(content);
+  view.querySelectorAll(".page-tabs").forEach(revealTab);
   state.touched.clear();
   state.painted = liveSignature(projects);
   state.liveError = null;
@@ -1000,9 +1001,9 @@ function queueMeta(queue, projects, waiting, count, scope) {
   const unknown = aliases && projects.some(p => p.unshared_aliases === null);
   const note = [unshared && counted(unshared, "alias", "aliases") + " not shared",
     unknown && "some projects did not load"].filter(Boolean).join(" · ");
-  if (scope) { return note ? "View list · " + note : "View list"; }
+  if (scope) { return note; }
   if (count) { return "In " + counted(waiting.length, "project", "projects") + (note ? " · " + note : ""); }
-  return note || "Nothing pending";
+  return note;
 }
 
 function advanceInbox(hash) {
@@ -1044,7 +1045,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const root = "#/" + project.digest + "/";
     const add = (kind, path, title, created) => {
       if (filter && filter.id !== inboxQueue(kind)) { return; }
-      items.push({ project, kind, title, day: created?.slice(0, 10) || "Date unknown", route: inboxRoute(project.digest, path) });
+      items.push({ project, kind, title, created, day: created ? localDay(created) : "Date unknown", route: inboxRoute(project.digest, path) });
     };
     for (const r of data.reviews) {
       if (r.review === "candidate") { add("review", "review?record=" + r.id, r.text, r.created); }
@@ -1081,7 +1082,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
         tag(names[item.kind], item.kind === "modules" ? "" : ["contradicted", "check", "source"].includes(item.kind) ? "forgotten" : "candidate"),
         h("span", { class: "overview-text" }, inlineCode(item.title)),
         !scoped && h("small", { title: item.project.root }, projectLabel(item.project)),
-        item.kind !== "modules" && h("small", { class: "muted" }, item.day));
+        item.created && timeNode(item.created, date => dayName(localDay(date))));
       (index < VISIBLE_REVIEWS ? rows : more).append(row);
     });
     if (items.length > VISIBLE_REVIEWS) { rows.append(more); }
@@ -1095,10 +1096,10 @@ function overviewPanels(projects, feeds, scoped, filter) {
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Needs attention ", tag(String(items.length))), items.length > 1 && group), rows),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent tasks"),
       scoped && h("a", { href: "#/" + projects[0].digest + "/tasks" }, "View all tasks")),
-      tasks.length ? tasks.slice(0, 5).map(task => h("a", { class: "inbox-row", href: task.route },
+      tasks.length ? h("div", {}, tasks.slice(0, 5).map(task => h("a", { class: "inbox-row", href: task.route },
         h("span", { class: "overview-text" }, inlineCode(task.title)),
         !scoped && h("small", { title: task.project.root }, projectLabel(task.project)),
-        h("small", { class: "muted" }, task.started ? task.started.slice(0, 16) + " UTC" : "Date unknown"))) :
+        timeNode(task.started)))) :
         h("p", { class: "muted" }, "No recent tasks.")));
 }
 
@@ -1144,7 +1145,7 @@ function projectRow(p, peers) {
       workCount(p, queue.path, queue.count(p), queue.kind, queue.name))),
     h("td", { "data-label": "Active" }, h("a", { href: route + "records?health=active", "aria-label": projectLabel(p) + " · Active memories (" + p.records.active + ")" }, String(p.records.active))),
     h("td", { "data-label": "Last change" }, p.changed ?
-      h("a", { href: route + "activity", "aria-label": projectLabel(p) + " · View activity · " + date.toLocaleString(), title: date.toLocaleString() },
+      h("a", { href: route + "activity", "aria-label": projectLabel(p) + " · View activity · " + showDate(date), title: showDate(date) },
         h("time", { datetime: date.toISOString(), "data-changed": p.changed }, changeAge(p.changed))) : "—"));
 }
 
@@ -1203,11 +1204,12 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
         projectList.queue = projectList.queue === queue ? null : queue;
         paint();
       } };
-    return h(scope ? "a" : "button", { class: "queue-card " + queue.kind, id: "filter-" + queue.id, ...control },
+    const meta = queueMeta(queue, projects, waiting, count, scope);
+    return h(scope ? "a" : "button", { class: "queue-card " + queue.kind + (count ? "" : " zero"), id: "filter-" + queue.id, ...control },
     h("span", { class: "queue-symbol" }, projectIcon(queue.icon)),
     h("span", { class: "queue-title" }, queue.name),
     h("span", { class: "queue-total" }, String(count)),
-    h("span", { class: "queue-meta" }, queueMeta(queue, projects, waiting, count, scope)));
+    meta && h("span", { class: "queue-meta" }, meta));
   });
   if (projects.length) { section.append(h("div", { class: "project-queues" }, cards)); }
   if (scope) {
@@ -1359,7 +1361,7 @@ function sourceFreshness(record) {
 function activityRows(entries, records) {
   const claims = new Map(records.map(record => [record.id, record]));
   return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
-    h("li", {}, h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"), tag(event.action),
+    h("li", {}, timeNode(event.created), tag(event.action),
       event.task ? h("a", { href: `#/${state.digest}/tasks?task=${encodeURIComponent(event.task)}` }, "Task " + event.task) :
       event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory)?.text || "Memory")) : "Team transfer",
       sessionSlot(event.task || claims.get(event.memory)?.task))))
@@ -1395,8 +1397,8 @@ async function projectDetails(project) {
 
 // The header and the tabs of the Memories page.
 
-function memoriesHeading() {
-  return h("h1", { tabindex: "-1" }, "Memories");
+function memoriesHeading(title = "Memories") {
+  return h("h1", { tabindex: "-1" }, title);
 }
 
 function helpSection(title, ...content) {
@@ -1428,10 +1430,10 @@ function memoryTabs(select) {
       : { memoryTab: tab, status: state.filters.status });
   } }));
   return {
-    node: h("div", { class: "record-views", role: "group", "aria-label": "Memory views" }, buttons),
+    node: h("div", { class: "page-tabs", role: "group", "aria-label": "Memory views" }, buttons),
     paint(current, count) {
       MEMORY_TABS.forEach(([tab, label], i) => {
-        buttons[i].textContent = `${label} (${count(tab)})`;
+        buttons[i].replaceChildren(...tabContent(label, count(tab), ["attention", "review"].includes(tab)));
         buttons[i].setAttribute("aria-pressed", String(tab === current));
       });
     },
@@ -1584,7 +1586,7 @@ async function reviewView(linkedRecord) {
   // A newer draft replaces these drafts. A direct link still opens one.
   candidates = candidates.filter(record => !record.held_by || record.id === linkedRecord);
   const section = h("section", {});
-  const heading = memoriesHeading();
+  const heading = memoriesHeading("Review queue");
   const tabs = memoryTabs((tab) => {
     if (tab === "review") {
       clearLink();
@@ -2849,19 +2851,19 @@ function automatedCheckLabel(record) {
   return record.proposed_check ? "Suggested check" : "No check";
 }
 
-function detailButton(kind, id, isOpen, toggle, openLabel = "Show details") {
+// The title of a row opens its details.
+function detailButton(kind, id, isOpen, toggle, title) {
   const key = encodeURIComponent(id);
   const buttonId = `${kind}-toggle-${key}`;
-  const label = isOpen ? "Hide details" : openLabel;
   return h("button", {
-    id: buttonId, type: "button", class: "quiet row-expand", "aria-expanded": String(isOpen),
-    "aria-controls": `${kind}-detail-${key}`, "aria-label": `${label} for ${kind === "record" ? "memory" : kind} ${id}`,
+    id: buttonId, type: "button", class: "row-expand", "aria-expanded": String(isOpen),
+    "aria-controls": `${kind}-detail-${key}`,
     onclick: (event) => {
       event.stopPropagation();
       toggle();
       document.getElementById(buttonId)?.focus({ preventScroll: true });
     },
-  }, label);
+  }, h("span", { class: "record-claim" }, title));
 }
 
 // A normal run stops after this many consecutive check failures. A retry continues.
@@ -2926,19 +2928,17 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
         if (event.currentTarget.checked) { selection.add(record.id); } else { selection.delete(record.id); }
         paintKeepingFocus(paint, boxId);
       } }) : null;
+    const nextStep = !verify ? "Review domains" : record.investigation_open ? "Resume investigation"
+      : record.proposal_ready ? "Review recommendation" : record.earlier_investigation ? "Investigate again"
+      : openCheckReview(record) ? "Review check verdict" : "Review contradiction";
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
       selection ? h("td", { class: "task-select" }, box) : null,
-      h("td", {}, h("p", { class: "record-claim" }, inlineCode(lead)),
+      h("td", {}, detailButton("record", record.id, isOpen, toggle, inlineCode(lead)),
         !isOpen && condition && h("div", { class: "evidence-preview muted" }, inlineCode(condition)),
         h("div", { class: "row-meta" },
           h("span", { class: "muted" }, h("code", {}, "#" + record.id), " · ",
             record.kind && record.kind + " · ", counted(record.deliveries ?? 0, "recall", "recalls")),
-          detailButton("record", record.id, isOpen, toggle, attention
-            ? !verify ? "Review domains" : record.investigation_open ? "Resume investigation" : record.proposal_ready ? "Review recommendation"
-              : record.earlier_investigation ? "Investigate again"
-              : openCheckReview(record) ? "Review check verdict"
-              : "Review contradiction"
-            : "Show details"))),
+          attention && !isOpen && h("span", { class: "row-hint" }, nextStep))),
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
@@ -3551,13 +3551,37 @@ const taskSelections = new Map();
 const agentName = task => ({ claude: "Claude Code", codex: "Codex" })[task.agent] || task.agent || "Unknown";
 const dateRanges = [["", "All time"], ["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"]];
 // Stored dates are UTC text. The UI shows them in the local time zone.
-function localTime(date) {
-  return new Date(date.replace(" ", "T") + "Z").toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+function utcDate(text) {
+  return new Date(text.replace(" ", "T") + "Z");
+}
+
+function showDate(date) {
+  return date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function localTime(text) {
+  return showDate(utcDate(text));
+}
+
+// The local day as YYYY-MM-DD, which sorts as text and fits in a link.
+function localDay(text) {
+  const date = utcDate(text);
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, "0")).join("-");
+}
+
+function dayName(day) {
+  return day === "Date unknown" ? day : new Date(day + "T00:00").toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+// The title keeps the exact stored time.
+function timeNode(text, show = localTime) {
+  return text ? h("time", { class: "muted", datetime: text.replace(" ", "T") + "Z", title: text + " UTC" }, show(text))
+    : h("span", { class: "muted" }, "Date unknown");
 }
 
 function lastRecalled(record) {
   if (!record.deliveries) { return "Never recalled"; }
-  return "Last recalled " + (record.last_recalled ? localTime(record.last_recalled) : "on an unknown date");
+  return ["Last recalled ", record.last_recalled ? timeNode(record.last_recalled) : "on an unknown date"];
 }
 
 function inRange(date, days) {
@@ -3586,7 +3610,7 @@ async function tasksView(linkedTask) {
   const section = h("section", {}, pageIntro(h("h1", {}, "Task history"), "How to review tasks", taskHelp()));
   const list = h("div", {});
   const outcome = h("div", { role: "status" });
-  const views = h("div", { class: "record-views", role: "group", "aria-label": "Task views" });
+  const views = h("div", { class: "page-tabs", role: "group", "aria-label": "Task views" });
   const filters = [
     ["all", "Current", (task) => !task.dismissed, "No current tasks."],
     ["dismissed", "Dismissed", (task) => task.dismissed, "No dismissed tasks."],
@@ -3652,7 +3676,7 @@ async function tasksView(linkedTask) {
     filters.forEach(([key, label, matches, message], index) => {
       const shown = tasks.filter(task => matches(task) && matchesFilters(task));
       const isSelected = key === state.taskFilter;
-      buttons[index].textContent = `${label} (${shown.length})`;
+      buttons[index].replaceChildren(...tabContent(label, shown.length));
       buttons[index].setAttribute("aria-pressed", String(isSelected));
       if (!isSelected) { return; }
       if (!shown.length) {
@@ -3802,7 +3826,6 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
     };
-    const details = detailButton("task", task.id, isOpen, toggle, "Show details");
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const boxId = `task-select-${task.id}`;
     const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select task ${task.id.slice(0, 8)}`,
@@ -3815,13 +3838,12 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
       } }) : null;
     const row = h("tr", { class: isOpen ? "selectable open" : "selectable" },
     box ? h("td", { class: "task-select" }, box) : null,
-    h("td", {}, h("p", { class: "record-claim" }, taskTitle(task)),
+    h("td", {}, detailButton("task", task.id, isOpen, toggle, taskTitle(task)),
       !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" },
-        h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
+        h("span", { class: "muted" }, agentName(task), " · ", task.started && "Started ", timeNode(task.started),
           " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled"),
-          " · ", `${task.created_count ?? 0} created`),
-        details)),
+          " · ", `${task.created_count ?? 0} created`))),
     h("td", { "data-label": "Domains" }, domainTags),
     h("td", { "data-label": "Status" }, h("span", { class: "tags" },
       task.chat_only ? tag("Chat only") : null),
@@ -3992,7 +4014,7 @@ function memoryToolbar(visible, selection, attention, review) {
     toolbar.append(h("button", { type: "button", class: "quiet", onclick: () => {
       state.revalidation = null;
       state.repaintDomains();
-      $(".memories .record-views [aria-pressed=true]")?.focus();
+      $(".memories .page-tabs [aria-pressed=true]")?.focus();
     } }, "Dismiss results"));
   }
   if (notes.length) { toolbar.append(h("span", { class: "row-meta", role: "status" }, notes.join(" "))); }
@@ -4158,7 +4180,7 @@ function domainSuggestionDialog(record, reload, triggerId, queue = null) {
     if (state.renderCount !== page || queue?.next()) { return; }
     if (document.activeElement === document.body) {
       const row = document.getElementById(`record-toggle-${record.id}`);
-      (row || $(".memory-table .domain-result") || $(".memories .record-views [aria-pressed=true]"))?.focus();
+      (row || $(".memory-table .domain-result") || $(".memories .page-tabs [aria-pressed=true]"))?.focus();
     }
   };
   apply.onclick = decide(() => api(`${path}/scope`, { body: {
@@ -4486,7 +4508,7 @@ function summaryDraft(task, reload) {
       h("div", { class: "actions" }, h("button", { type: "button",
         onclick: draftAction(task, reload, "discard", draft.started, "The failed draft was discarded.") }, "Discard draft")));
   }
-  const started = new Date(draft.started * 1000).toLocaleString();
+  const started = showDate(new Date(draft.started * 1000));
   return h("div", { class: "card inset" },
     h("div", { class: "card-head" }, h("h3", {}, `${state.judge} is drafting a summary`), tag("running", "candidate")),
     h("p", { class: "muted" }, `This draft started at ${started}. It becomes the task summary, unless the task changes first.`));
@@ -4498,7 +4520,7 @@ function automaticSummary(task, reload) {
   const { previous, run, warning } = saved;
   return h("div", { class: "card inset" },
     h("div", { class: "card-head" },
-      h("p", { class: "muted" }, `${state.judge} updated this summary from a draft of ${new Date(run * 1000).toLocaleString()}.`),
+      h("p", { class: "muted" }, `${state.judge} updated this summary from a draft of ${showDate(new Date(run * 1000))}.`),
       h("button", { type: "button", onclick: draftAction(task, reload, "undo", run,
         previous ? "The previous summary was restored." : "The summary was removed.") }, "Undo")),
     warning ? h("p", { role: "alert" }, warning) : null,
@@ -4676,7 +4698,7 @@ function activityContext(events, records, tasks) {
     if (rejected) archived.add(memory.id);
     const task = byTask.get(event.source_task);
     return { ...event, rejected, memoryRecord: memory, taskRecord: task, agent: task ? agentName(task) : "Unknown",
-      day: event.created?.slice(0, 10) || "Date unknown",
+      day: event.created ? localDay(event.created) : "Date unknown",
       scopes: event.domains || (memory ? domains(memory) : task?.scopes || []),
       claims: (event.delivered || []).map(id => memories.get(id)?.text),
       ids: event.delivered || (event.memory ? [event.memory] : []) };
@@ -4692,7 +4714,7 @@ function activityMatches(event, params) {
     matches("task", event.source_task) && (!params.get("domain") || event.scopes.includes(params.get("domain"))) &&
     (!params.get("memory") || event.ids.map(String).includes(params.get("memory"))) &&
     (!query || [event.action, event.agent, event.source_task, event.session, event.memoryRecord?.text,
-      event.taskRecord?.summary?.title, event.taskRecord?.query_title, event.taskRecord?.first_query, ...event.scopes, ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
+      event.taskRecord?.summary?.title, event.taskRecord?.query_title, event.taskRecord?.first_query, ...event.scopes, ...event.scopes.map(domainName), ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
 }
 
 function activityChange(event, records) {
@@ -4711,7 +4733,7 @@ async function activityView() {
   const digest = state.digest;
   const params = new URLSearchParams(location.hash.split("?")[1]);
   const days = reportRange();
-  const [events, records, tasks] = await Promise.all([projectApi("timeline"), projectApi("records?visibility=all"), projectApi("tasks")]);
+  const [events, records, tasks] = await Promise.all([projectApi("timeline"), projectApi("records?visibility=all"), projectApi("tasks"), loadCatalog()]);
   if (state.digest !== digest) return h("section");
   const memories = new Map(records.map(r => [r.id, r]));
   const all = activityContext(events, records, tasks);
@@ -4728,47 +4750,60 @@ async function activityView() {
   function filter(key, title, values) {
     const options = [...new Set(values.filter(Boolean).map(String))].sort();
     if (params.get(key) && !options.includes(params.get(key))) options.unshift(params.get(key));
+    const name = { memory: value => "#" + value, group: () => "Group by session", day: dayName, domain: domainName }[key] || String;
     return h("select", { "aria-label": title, onchange: e => change(key, e.target.value) },
       h("option", { value: "" }, title), options.map(value =>
-        h("option", { value, selected: params.get(key) === value }, key === "memory" ? "#" + value : key === "group" ? "Group by session" : value)));
+        h("option", { value, selected: params.get(key) === value }, name(value))));
   }
+  const moreKeys = ["series", "day", "task", "memory", "domain", "group"];
+  const moreTitle = h("summary", {});
   const filters = h("div", { class: "timeline-filters" },
     h("input", { type: "search", placeholder: "Search activity", "aria-label": "Search activity", value: params.get("q") || "", oninput: e => change("q", e.target.value) }),
-    filter("series", "All events", ["Lookups", "Rejected candidates"]),
-    filter("day", "All days", all.map(e => e.day)), filter("action", "All activity", all.map(e => e.action)), filter("agent", "All agents", all.map(e => e.agent)),
-    filter("task", "All tasks", all.map(e => e.source_task)), filter("memory", "All memories", all.flatMap(e => e.ids)),
-    filter("domain", "All domains", all.flatMap(e => e.scopes)), filter("group", "Group by day", ["Session"]),
-    h("button", { onclick: () => {
-      const path = "#/" + digest + "/activity";
-      if (location.hash === path) render("h1");
-      else location.hash = path;
-    } }, "Clear filters"));
+    filter("action", "All activity", all.map(e => e.action)), filter("agent", "All agents", all.map(e => e.agent)));
+  const more = h("details", { open: moreKeys.some(key => params.get(key)) }, moreTitle,
+    h("div", { class: "timeline-filters" },
+      filter("series", "All events", ["Lookups", "Rejected candidates"]), filter("day", "All days", all.map(e => e.day)),
+      filter("task", "All tasks", all.map(e => e.source_task)), filter("memory", "All memories", all.flatMap(e => e.ids)),
+      filter("domain", "All domains", all.flatMap(e => e.scopes)), filter("group", "Group by day", ["Session"])));
+  // The time range has its own buttons, so a reset keeps it.
+  function clearFilters() {
+    const path = "#/" + digest + "/activity" + (days ? "?days=" + days : "");
+    if (location.hash === path) { render("h1"); } else { location.hash = path; }
+  }
+  function eventRow(event, bySession) {
+    const [memory, ...others] = event.ids.map(id => recordReference(id, "#" + id + " · " + (memories.get(id)?.text || "Memory")));
+    const task = event.source_task && h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(event.source_task) },
+      event.taskRecord ? taskTitle(event.taskRecord, event.source_task) : event.source_task);
+    const subject = others.length ? h("details", {}, h("summary", {}, counted(event.ids.length, "memory", "memories")),
+      h("ul", {}, [memory, ...others].map(link => h("li", {}, link)))) : memory || task;
+    return h("li", {}, timeNode(event.created, bySession ? localTime
+      : text => utcDate(text).toLocaleTimeString(undefined, { timeStyle: "short" })),
+      h("div", {}, tag(event.action, ["check failed", "archived"].includes(event.action) ? "forgotten" : event.action === "verified" ? "active" : "")),
+      h("div", {}, subject, h("div", { class: "row-meta muted" }, memory && task, event.agent !== "Unknown" && h("span", {}, event.agent),
+        event.scopes.map(id => tag(domainName(id))), sessionSlot(event.source_task), activityChange(event, memories))));
+  }
   function paint() {
     const entries = all.filter(event => inRange(event.created, days) && activityMatches(event, params));
+    const bySession = params.get("group") === "Session";
+    const hiddenFilters = moreKeys.filter(key => params.get(key)).length;
+    moreTitle.textContent = "More filters" + (hiddenFilters ? ` (${hiddenFilters})` : "");
     const groups = new Map();
     for (const event of entries.slice(0, limit)) {
-      const key = params.get("group") === "Session" ? event.session ? event.agent + " · " + event.session : "No recorded session" : event.day;
+      const key = bySession ? event.session ? event.agent + " · " + event.session : "No recorded session" : event.day;
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(event);
     }
-    list.replaceChildren(h("p", { class: "muted" }, counted(entries.length, "event", "events") + (params.get("day") ? " · " + params.get("day") : "")));
+    list.replaceChildren(h("div", { class: "actions muted" }, counted(entries.length, "event", "events"),
+      [...params].some(([key, value]) => key !== "days" && value) && h("button", { class: "quiet", onclick: clearFilters }, "Clear filters")));
     if (!entries.length) list.append(empty("No activity matches these filters."));
     for (const [key, rows] of groups) {
-      list.append(h("h2", {}, key), h("ol", { class: "timeline-list" }, rows.map(event =>
-        h("li", {}, h("div", { class: "actions" },
-          h("time", { class: "muted" }, event.created ? event.created + " UTC" : "Date unknown"),
-          tag(event.action, ["check failed", "archived"].includes(event.action) ? "forgotten" : event.action === "verified" ? "active" : ""),
-          event.agent, event.scopes.map(id => tag(id))),
-          event.ids.map(id => h("p", {}, recordReference(id, "#" + id + " · " + (memories.get(id)?.text || "Memory")))),
-          event.source_task && h("div", { class: "actions" },
-            h("a", { href: "#/" + digest + "/tasks?task=" + encodeURIComponent(event.source_task) },
-              event.taskRecord ? taskTitle(event.taskRecord, event.source_task) : event.source_task), sessionSlot(event.source_task)),
-          activityChange(event, memories)))));
+      list.append(h("h2", {}, bySession ? key : dayName(key)),
+        h("ol", { class: "timeline-list" }, rows.map(event => eventRow(event, bySession))));
     }
     if (limit < entries.length) list.append(h("button", { onclick: () => { limit += 50; paint(); } }, "Show more"));
   }
   paint();
-  return h("section", { class: "timeline" }, reportHeader("Activity", days), filters, list);
+  return h("section", { class: "timeline" }, reportHeader("Activity", days), filters, more, list);
 }
 
 function isLookup(event) {
@@ -4818,10 +4853,20 @@ const domainReports = new Map();
 const domainWindows = new Map();
 const domainViews = new Map();
 
-// The tab buttons of a page with tabs. An action tab with work shows its count in color.
+// The label and the count of a page tab. An action tab with work shows its count in color.
+function tabContent(label, count, isAction = false) {
+  return count === undefined ? [label] : [label, tag(String(count), isAction && count ? "to-approve" : "")];
+}
+
 function tabButtons(views, view, actionTabs, choose) {
   return views.map(([label, count]) => h("button", { "aria-pressed": String(view === label), onclick: () => choose(label) },
-    label, count !== undefined && tag(String(count), actionTabs.includes(label) && count ? "to-approve" : "")));
+    tabContent(label, count, actionTabs.includes(label))));
+}
+
+// A narrow page scrolls its tabs, so the selected tab can start outside the view.
+function revealTab(tabs) {
+  const tab = $('[aria-pressed="true"]', tabs);
+  if (tab && tab.offsetLeft + tab.offsetWidth > tabs.clientWidth) { tabs.scrollLeft = tab.offsetLeft; }
 }
 
 // The token of the shown history entry. Two entries with the same link get different tokens.
@@ -4902,7 +4947,7 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
         + domain.name + " as aliases. Then " + domain.name + " leaves the catalog.")],
     remove: [h("p", {}, "Remove " + domain.name + " from the catalog. You can remove only a domain that no active or waiting memory uses.")],
   };
-  const modes = h("div", { class: "domain-tabs", role: "group", "aria-label": "Change" });
+  const modes = h("div", { class: "page-tabs", role: "group", "aria-label": "Change" });
   const form = h("div", { class: "domain-form" });
   const effect = h("section", { "aria-label": "Effect of the change" });
   const status = h("p", { role: "status" });
@@ -5136,7 +5181,7 @@ async function domainsView() {
   const analyze = h("button", { id: "domain-analyze", class: "primary", disabled: running || !catalog.domains.length },
     "Analyze with " + judge);
   const status = h("div", { role: "status", class: "actions muted" });
-  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Domains views" });
+  const tabs = h("div", { class: "page-tabs", role: "group", "aria-label": "Domains views" });
   const content = h("section", { class: "domain-content" });
   const aliasNote = h("p", { class: "muted" },
     "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain.");
@@ -5306,7 +5351,7 @@ async function domainsView() {
   function reviewStatus() {
     if (running) { return [spinner(), judge + " is reviewing domain matches…"]; }
     const parts = [counted(catalog.domains.filter(d => d.background).length, "background domain", "background domains")];
-    if (report) { parts.push(" · Last review by " + report.judge + " · " + new Date(report.date).toLocaleString()); }
+    if (report) { parts.push(" · Last review by " + report.judge + " · " + showDate(new Date(report.date))); }
     if (stale) {
       parts.push(h("p", { class: "domain-warning" }, "This report is out of date. Run the analysis again before changing priorities."));
     }
@@ -5414,7 +5459,7 @@ function metricCharts(events, memories, days, catalog) {
   const dailyRows = trend.map(([day, entries]) => {
     const row = lookupSummary(entries);
     const cell = (label, filters, count) => h("td", { "data-label": label }, count ? h("a", { href: href({ day, ...filters }) }, String(count)) : "0");
-    return h("tr", {}, h("th", { scope: "row" }, day),
+    return h("tr", {}, h("th", { scope: "row" }, dayName(day)),
       h("td", { "data-label": "Submitted" }, h("a", { class: "trend-value", href: href({ day, action: "submitted" }) },
         h("meter", { min: 0, max: peak, value: submitted(entries), "aria-hidden": "true" }), String(submitted(entries)))),
       cell("Verified", { action: "verified" }, entries.filter(e => e.action === "verified").length),
@@ -5437,7 +5482,7 @@ function metricCharts(events, memories, days, catalog) {
   }
   return h("div", { class: "metric-charts" }, summary,
     h("h2", {}, "Daily submissions and review outcomes"),
-    h("p", { class: "muted" }, "Each UTC day shows new submissions and verification events. Rejections count the latest archive of each candidate that remains archived. Delivery rate measures lookups that returned a memory."),
+    h("p", { class: "muted" }, "Each day shows new submissions and verification events. Rejections count the latest archive of each candidate that remains archived. Delivery rate measures lookups that returned a memory."),
     dailyRows.length ? h("div", { class: "table-wrap trend-table" }, h("table", {},
       h("thead", {}, h("tr", {}, ["Day", "Submitted", "Verified", "Rejected", "Delivery rate"].map(label => h("th", { scope: "col" }, label)))),
       h("tbody", {}, dailyRows))) : empty("No dated lookups or reviews in this period."),
@@ -5794,7 +5839,7 @@ async function healthView() {
   const unchecked = active.filter(r => !r.saved_check);
 
   const section = h("section", { class: "domain-health health-center" });
-  const tabs = h("div", { class: "domain-tabs", role: "group", "aria-label": "Health center views" });
+  const tabs = h("div", { class: "page-tabs", role: "group", "aria-label": "Health center views" });
   const content = h("section", { class: "domain-content" });
   section.append(
     h("section", {}, h("h1", {}, "Health center"),
@@ -5833,7 +5878,7 @@ async function healthView() {
       healthGroup("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
         r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
     ["Domains", outdated.length, () => [
-      healthGroup("Outdated domains", outdated, "Select Edit to update the domains.", r => link(r, "Review domains"))]],
+      healthGroup("Outdated domains", outdated, "Select Review domains to update the domains.", r => link(r, "Review domains"))]],
     ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
       healthGroup("Failed checks", quietFailures,
         "Agents get a warning. Run each command in a terminal in this project.",
@@ -6106,56 +6151,65 @@ function recallView() {
 
 async function settingsView() {
   const local = currentProject();
-  const preference = (title, key, options) => h("label", {}, h("span", {}, title),
-    h("select", { onchange: event => rememberView({ [key]: event.target.value }) },
-      options.map(([value, name]) => h("option", { value, selected: state.preferences?.[key] === value }, name))));
   const digest = local.digest;
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
-  const report = h("div", { role: "status" });
-  const agentNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
-  const agents = data => facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value]));
-  const installed = h("div", {}, agents(info));
-  const run = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
-    report.textContent = "Checking SQLite, agent files and the embedding worker…";
-    try {
-      const result = await projectApi("diagnostics", { body: {} }, digest);
-      installed.replaceChildren(agents(result));
-      report.replaceChildren(facts([
-        ["SQLite quick check", result.integrity.length ? result.integrity.join(" · ") : "Passed"],
-        ["Vector extension, worker and catalog", result.problems.length ? result.problems.join(" · ") : "Passed"],
-      ]), h("p", {}, "See Agents for the latest hook and MCP configuration checks."));
-    } catch (error) { report.textContent = error.message; }
-  }) }, "Run diagnostics");
-  const startup = h("select", { onchange: event => saveWorkspace({ startup: event.target.value }) },
-    [["projects", "Overview"], ["resume", "Last project"]].map(([value,label]) =>
-      h("option", { value, selected: value === (state.workspace.startup === "resume" ? "resume" : "projects") }, label)));
-  const panel = (name, ...items) => h("details", { class: "section-disclosure", open: name === "General" },
-    h("summary", {}, name), h("div", { class: "disclosure-body" }, items));
+  const preference = (title, text, key, options) =>
+    settingRow(title, text, optionList(options, state.preferences?.[key], value => rememberView({ [key]: value })));
   return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
-    facts([["Project", [local.root, " ", copyButton("path", local.root)]]]),
+    h("div", { class: "actions muted" }, h("code", {}, local.root), copyButton("path", local.root)),
     h("h2", {}, "Automation"),
     h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings" }, "Change the defaults for all projects"), "."),
     projectChoices(settings, digest),
-    panel("General", h("label", {}, "Open at startup", startup),
-      h("p", {}, "Select the theme in the header. Use Check for Updates and Restart to Update in the macOS menu bar."),
-      h("h3", {}, "Project preferences"), preference("Memory sort order", "memorySort", memorySorts),
-      preference("Task view", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]]),
-      h("h3", {}, "Keyboard shortcuts"), facts([["J / K", "Focus the next or previous row."],
-        ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
-        ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or leave the candidate for later."], ["Alt + N", "Open the next pending item."]])),
-    panel("Agents", installed, h("p", {}, "These checks inspect the hook and MCP files in this worktree. They cannot confirm a live agent session."),
-      h("p", {}, "Gemini CLI has no configuration check in this installer. Antigravity has its own integration.")),
-    panel("Memory", facts([["Verification", "Only active memories qualify for recall."],
-      ["Initial recall budget", info.budget + " bytes"], ["Minimum vector similarity", String(info.threshold)]]),
-      h("a", { href: "#/" + digest + "/recall" }, "Test a prompt")),
-    panel("Domains", h("code", {}, catalog.catalog), copyButton("catalog path", catalog.catalog),
-      h("p", {}, counted(catalog.domains.length, "domain", "domains") + " in the project catalog."),
-      h("a", { href: "#/" + digest + "/aliases" }, "View domains and aliases")),
-    panel("Integrations", h("p", {}, local.linked_sessions ? "Agent Sessions has linked chats." : "No recent linked chats were detected."),
-      projectSessions([local]), h("p", {}, "The Agents section shows the MCP configuration for each supported agent.")),
-    panel("Diagnostics", run, report, h("p", {}, "For a report on all worktrees, run memc doctor from the repository."), copyButton("command", "memc doctor")),
-    panel("About", facts([["Package version", info.version || "Unavailable"], ["Source checkout", info.commit || "No Git metadata"]]),
-      h("a", { href: "https://github.com/okostiuk1992/mem-construct/releases", target: "_blank", rel: "noopener noreferrer" }, "Release notes")));
+    h("h2", {}, "View"),
+    h("div", { class: "choices" },
+      preference("Memory sort order", "The order of the list on Memories.", "memorySort", memorySorts),
+      preference("Task view", "The tab that Tasks opens first.", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]])),
+    h("h2", {}, "Status"), projectStatus(local, info, catalog));
+}
+
+// The agent files, the catalog and the recall limits of one project, with the full check on demand.
+function projectStatus(local, info, catalog) {
+  const { digest } = local;
+  const agentNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+  const agents = h("div", {});
+  const paint = data => agents.replaceChildren(facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value])));
+  const report = h("div", { role: "status" });
+  const run = h("button", { type: "button", onclick: event => act(event.currentTarget, async () => {
+    report.textContent = "Checking SQLite, agent files and the embedding worker…";
+    try {
+      const result = await projectApi("diagnostics", { body: {} }, digest);
+      paint(result);
+      report.replaceChildren(facts([
+        ["SQLite quick check", result.integrity.length ? result.integrity.join(" · ") : "Passed"],
+        ["Vector extension, worker and catalog", result.problems.length ? result.problems.join(" · ") : "Passed"],
+      ]));
+    } catch (error) { report.textContent = error.message; }
+    // A live repaint would erase the report while the user reads it.
+    state.touched.add(report);
+  }) }, "Run diagnostics");
+  paint(info);
+  return h("div", { class: "choices" }, agents,
+    h("p", { class: "muted" }, "These checks read the hook and MCP files in this worktree. They cannot confirm a live agent session. Gemini CLI has no check here."),
+    facts([
+      ["Domains", [counted(catalog.domains.length, "domain", "domains") + " · ", h("a", { href: `#/${digest}/aliases` }, "View domains and aliases")]],
+      ["Catalog file", h("div", { class: "actions" }, h("code", {}, catalog.catalog), copyButton("catalog path", catalog.catalog))],
+      ["Recall limits", [`${info.budget} bytes at first · Minimum vector similarity ${info.threshold} · `, h("a", { href: `#/${digest}/recall` }, "Test a prompt")]],
+      ["Linked chats", projectSessions([local])],
+    ]),
+    h("div", { class: "actions" }, run), report,
+    h("div", { class: "actions muted" }, "For all worktrees, run ", h("code", {}, "memc doctor"), " in the repository.", copyButton("command", "memc doctor")));
+}
+
+function optionList(options, selected, onselect) {
+  return h("select", { onchange: event => onselect(event.target.value) },
+    options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
+}
+
+// One setting: its name and what it does on the left, and its control on the right.
+function settingRow(title, text, control, mark = null, ...notes) {
+  return h("div", { class: "choice-row" },
+    h("label", {}, h("span", {}, h("strong", {}, title), " ", mark), control),
+    h("p", { class: "muted" }, text), notes);
 }
 
 // What each choice does. The server sends the keys, the options and the values.
@@ -6178,7 +6232,7 @@ async function saveChoice(key, value, projects) {
   return saved;
 }
 
-function choiceRow(choice, options, selected, projects, repaint, ...notes) {
+function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
   const [title, text] = CHOICE_TEXT[choice.key] || [choice.key, ""];
   const select = h("select", { onchange: event => {
     const control = event.target;
@@ -6188,19 +6242,21 @@ function choiceRow(choice, options, selected, projects, repaint, ...notes) {
     });
   } }, options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
   select.value = selected;
-  return h("div", { class: "choice-row" },
-    h("label", {}, h("strong", {}, title), select), h("p", { class: "muted" }, text),
-    choice.environment === null ? null : h("p", { class: "callout" }, `The environment of this server sets ${choice.key} to ${choice.environment}. That value wins here.`),
-    notes);
+  const environment = choice.environment === null ? null
+    : h("span", { class: "tag candidate", title: `${choice.key}=${choice.environment} in the environment of this server wins over this choice.` },
+      "Set by environment: " + choiceName(choice.environment));
+  return settingRow(title, text, select, [mark, " ", environment], ...notes);
 }
 
 function projectChoices(settings, digest) {
   const box = h("div", { class: "choices" });
   const paint = data => {
     const own = data.projects[digest] || { values: {}, problem: null };
-    box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...data.choices.map(choice =>
-      choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(value => [value, choiceName(value)])],
-        own.values[choice.key] ?? "", [digest], paint)));
+    box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...data.choices.map(choice => {
+      const value = own.values[choice.key] ?? "";
+      return choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(option => [option, choiceName(option)])],
+        value, [digest], paint, value && value !== choice.value ? tag("Changed", "pinned") : null);
+    }));
   };
   paint(settings);
   return box;
@@ -6209,7 +6265,7 @@ function projectChoices(settings, digest) {
 // The settings of all projects, and a short guide.
 async function workspaceSettingsView() {
   const choices = h("div", { class: "choices" });
-  const differences = h("div", {});
+  const differences = h("section", {});
   const defaultsProblem = h("div", {});
   const settings = await api("settings");
   const nameOf = digest => {
@@ -6224,7 +6280,7 @@ async function workspaceSettingsView() {
     defaultsProblem.replaceChildren(data.problem ? h("p", { class: "callout" }, data.problem, " Correct or delete this file. Until then, no project loads its settings.") : "");
     choices.replaceChildren(...data.choices.map(choice => {
       const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);
-      return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint,
+      return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint, null,
         own.length ? h("div", { class: "actions" }, h("span", { class: "muted" }, counted(own.length, "project has its own value.", "projects have their own value.")),
           reset(choice.key, own, "Use the default everywhere")) : null);
     }));
@@ -6233,19 +6289,36 @@ async function workspaceSettingsView() {
         h("td", {}, choiceName(project.values[choice.key]), project.values[choice.key] === choice.value ? h("span", { class: "muted" }, " · same as the default") : null),
         h("td", {}, reset(choice.key, [digest], "Use default")))));
     const problems = projects.filter(([, project]) => project.problem);
-    differences.replaceChildren(
+    differences.hidden = !rows.length && !problems.length;
+    differences.replaceChildren(h("h2", {}, "Projects with their own values"),
       ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest), " · ", project.problem)),
       rows.length ? h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Project", "Setting", "Value", "Action"].map(name => h("th", { scope: "col" }, name)))),
-        h("tbody", {}, rows))) : h("p", { class: "muted" }, "Every project uses the defaults."));
+        h("tbody", {}, rows))) : "");
   }
 
   paint(settings);
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
-    h("p", { class: "muted" }, "These settings apply to every project on this computer. A project can set its own value."),
-    h("h2", {}, "Defaults for all projects"), defaultsProblem, choices,
-    h("h2", {}, "Projects with their own values"), differences,
-    h("h2", {}, "How MemConstruct works"), memoryGuide(settings));
+    h("h2", {}, "Appearance and startup"),
+    h("div", { class: "choices" }, themeRow(),
+      settingRow("Open at startup", "The page that shows when you open MemConstruct.",
+        optionList([["projects", "Overview"], ["resume", "Last project"]],
+          state.workspace.startup === "resume" ? "resume" : "projects", startup => saveWorkspace({ startup })))),
+    h("h2", {}, "Automation defaults"),
+    h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
+    defaultsProblem, choices, differences,
+    h("h2", {}, "Help"), memoryGuide(settings));
+}
+
+function themeRow() {
+  const current = document.documentElement.dataset.theme || "auto";
+  return h("div", { class: "choice-row theme-row", role: "radiogroup", "aria-labelledby": "theme-title" },
+    h("strong", { id: "theme-title" }, "Theme"),
+    h("p", { class: "muted" }, "System follows this device. ",
+      h("span", { class: "when-light" }, "It is light now."), h("span", { class: "when-dark" }, "It is dark now.")),
+    h("div", { class: "segments" }, [["auto", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, name]) =>
+      h("label", {}, h("input", { type: "radio", id: "theme-" + value, name: "theme", value, checked: value === current,
+        onchange: () => applyTheme(value) }), h("span", {}, name)))));
 }
 
 function memoryGuide(settings) {
@@ -6261,7 +6334,7 @@ function memoryGuide(settings) {
     ])),
     part("What runs without you", false, list("ul", [
       "Recall at each prompt of a connected agent.",
-      "The automations in Defaults for all projects that are on.",
+      "The automations under Automation defaults that are on.",
       "Checks of old memories, when an agent recalls them.",
     ])),
     part("What waits for you", false, list("ul", [
@@ -6278,6 +6351,13 @@ function memoryGuide(settings) {
       h("p", {}, h("code", {}, settings.state), " ", copyButton("path", settings.state)),
       h("p", {}, "A connected agent sends the memories that it recalls, with your notes, to its provider. The review agent sends its requests to its provider. Team sharing sends the memories that you select."),
       h("p", {}, "An environment variable wins over a project setting. A project setting wins over the defaults on this page.")),
+    part("Keyboard shortcuts", false, facts([["J / K", "Focus the next or previous row."],
+      ["Enter / Escape", "Open a row or close its details."], ["⌘K or Ctrl + K", "Search or run a command."],
+      ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or leave the candidate for later."], ["Alt + N", "Open the next pending item."]])),
+    part("Version and updates", false,
+      facts([["Package version", settings.version || "Unavailable"], ["Source checkout", settings.commit || "No Git metadata"]]),
+      h("p", {}, "To update, use Check for Updates in the macOS menu bar app."),
+      h("a", { href: "https://github.com/okostiuk1992/mem-construct/releases", target: "_blank", rel: "noopener noreferrer" }, "Release notes")),
     h("p", {}, h("a", { href: "https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md", target: "_blank", rel: "noopener noreferrer" }, "Read the usage guide")));
 }
 
@@ -6389,12 +6469,12 @@ function applyTheme(theme, persist = true) {
   } catch (error) {
     // The theme then lasts until the page closes.
   }
-  $("#theme-select").value = theme;
+  // Search can change the theme while Settings is open.
+  const option = $("#theme-" + theme);
+  if (option) { option.checked = true; }
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  $("#theme-select").value = document.documentElement.dataset.theme || "auto";
-  $("#theme-select").addEventListener("change", (event) => applyTheme(event.target.value));
   $("#project-select").addEventListener("change", (event) => {
     const digest = event.target.value;
     if (digest === MORE_PROJECTS) {
@@ -6631,7 +6711,7 @@ async function sharingView() {
     const events = model.activity;
     const recent = h("section", { class: "team-activity" }, h("h2", { tabindex: "-1" }, "Team activity"),
       history.map(activity), events.map(event => h("div", { class: "team-line" },
-        h("time", {}, event.created + " UTC"), tag(event.action),
+        timeNode(event.created), tag(event.action),
         event.memory && "#" + event.memory, h("code", {}, event.revision.slice(0, 10)))));
     if (!events.length && !history.length) { recent.append(note("Your imports and exports will appear here.")); }
     return [
@@ -6784,7 +6864,7 @@ async function sharingView() {
         record[key] && !affected.includes(key) && [h("dt", {}, fields[key]), h("dd", {}, record[key])])),
       item.status === "retracted" && note("The export contains a retraction. The claim and evidence stay local."),
       h("div", { class: "export-history" }, h("strong", {}, "Revision history"),
-        item.history?.length ? item.history.map(event => row(h("time", {}, event.created + " UTC"),
+        item.history?.length ? item.history.map(event => row(timeNode(event.created),
           event.action, h("code", {}, event.revision.slice(0, 10)))) : note("No previous team revisions.")));
   }
 
@@ -6834,7 +6914,7 @@ async function sharingView() {
       return [h("section", { class: "team-sheet export-empty" },
         h("h2", {}, last ? "All changes exported" : "No pending changes"),
         last && note("Your last export included " + last.total + (last.total === 1 ? " memory." : " memories.")),
-        last && h("time", {}, last.created + " UTC"),
+        last && timeNode(last.created),
         row(action("View activity", () => {
           go("Overview");
           section.querySelector(".team-activity h2")?.focus();

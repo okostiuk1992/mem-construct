@@ -188,7 +188,7 @@ context.projectApi=async path=>path==="health"?{records:[failedCheck],source_bat
 assert.match(text(await context.healthView()),/memc recheck 2/);
 // A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
 let health=await context.healthView();
-let tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
+let tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
 assert.match(text(tabs),/To fix\s*0[^]*Candidates\s*0[^]*Domains\s*0[^]*Signals\s*1[^]*Evidence files/);
 // The memory is in two Signals groups, and the tab counts it once.
 // A tab shows only the groups with memories.
@@ -200,7 +200,7 @@ const decided={...failedCheck,check_verdict:"disproved",check_review_open:true,s
 context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6}:[decided];
 vm.runInContext("healthViews.clear()",context);
 health=await context.healthView();
-tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
+tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
 assert.match(text(tabs),/To fix\s*1/);
 assert.match(text(health),/Check verdicts[^]*memc recheck 2[^]*Source reviews/);
 // Only a source review offers the review of its recommendations.
@@ -212,7 +212,7 @@ include.attrs.onchange();
 health=await context.healthView();
 assert.equal(nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2").checked,false);
 vm.runInContext("sourceChoices.clear()",context);
-tabs=nodes(health).find(n=>n.attrs.class==="domain-tabs");
+tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
 nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
 assert.match(text(health),/Check evidence files/);
 assert.doesNotMatch(text(health),/Failed checks/);
@@ -1285,7 +1285,7 @@ projectApi=async(path)=>({
 })[path];
 `,context);
 const page=await context.domainsView();
-const tabs=nodes(page).find(n=>n.attrs.class==="domain-tabs");
+const tabs=nodes(page).find(n=>n.attrs.class==="page-tabs");
 assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
 // The memory decisions are on the Memories page.
 assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
@@ -1612,15 +1612,16 @@ assert.equal(title("Save the file. Then close it."),"Save the file.");
 assert.equal(title("Applies when the cache expires. Refresh the cache."),"Refresh the cache.");
 assert.equal(title("Applies when the cache expires."),"Applies when the cache expires.");
 // A failed check alone is no review for the user.
-assert.match(text(row("Save the file.")),/1 recall\s+Show details/);
+const step=table=>nodes(table).find(n=>n.attrs?.class==="row-hint");
+assert.equal(step(row("Save the file.")),undefined);
 const reviewed=text(context.recordTable([{...sample,text:"Save the file.",check_reviewed:true}],()=>{}));
-assert.match(reviewed,/1 recall\s+Show details/);
+assert.match(reviewed,/1 recall/);
 // A failed check opens the Verification tab. A reviewed one opens the Summary.
 context.document.getElementById=()=>null;
 for(const [extra,tab] of [[{},1],[{check_reviewed:true},0]]){
   vm.runInContext("state.openRecord=null",context);
   const table=context.recordTable([{...sample,...extra,text:"Save the file."}],()=>{});
-  nodes(table).find(n=>n.tag==="button"&&n.attrs.class==="quiet row-expand").attrs.onclick({stopPropagation(){}});
+  nodes(table).find(n=>n.tag==="button"&&n.attrs.class==="row-expand").attrs.onclick({stopPropagation(){}});
   assert.equal(vm.runInContext("state.openRecord.tab",context),tab);
 }
 assert.doesNotMatch(text(row("Save the file.")),/Active/);
@@ -1986,7 +1987,7 @@ projectApi=async(path,options,digest)=>{
   return [];
 };`,context);
 const view=await context.recordsView();
-const archived=nodes(view).find(n=>n.textContent==="Archived (0)");
+const archived=nodes(view).find(n=>text(n).replace(/\s+/g," ").trim()==="Archived 0");
 archived.attrs.onclick();
 const select=nodes(view).find(n=>n.tag==="label"&&text(n).trim().startsWith("Domain ")).children[1];
 select.value="food";select.listeners.change();
@@ -2029,11 +2030,11 @@ recordTable=(records)=>{globalThis.shown=records;return h("div");};
 const view=await vm.runInContext("recordsView()",context);
 assert.deepEqual(Array.from(context.shown,r=>r.status),["active"]);
 const tabs=nodes(view).find(n=>n.attrs?.["aria-label"]==="Memory views").children;
-assert.deepEqual(tabs.map(n=>n.textContent),["Active (1)","Needs attention (0)","To review (4)","Archived (2)","All (4)"]);
+assert.deepEqual(tabs.map(n=>text(n).replace(/\s+/g," ").trim()),["Active 1","Needs attention 0","To review 4","Archived 2","All 4"]);
 tabs[2].attrs.onclick();
 assert.equal(context.location.hash,"#/project/review");
 vm.runInContext("state.projects[0].records.candidate=3;state.repaintMemoryTabs()",context);
-assert.equal(tabs[2].textContent,"To review (3)");
+assert.match(text(tabs[2]),/To review\s+3/);
 assert.deepEqual(Array.from(context.requests),["records?visibility=all"]);
 const history=tabs[3];
 history.attrs.onclick();await new Promise(resolve=>setImmediate(resolve));

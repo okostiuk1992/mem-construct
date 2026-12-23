@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -1136,6 +1137,23 @@ class HandlerTests(ServerFixture):
         self.assertEqual(moved.status, 301)
         self.assertEqual(moved.headers["location"], f"/{self.server.token}/")
 
+    def test_the_styles_use_the_shared_sizes(self) -> None:
+        css = self.request("GET", "ui.css").body.decode()
+        rules = css.split("--layout-width", 1)[1]
+        for name, allowed in (
+            ("font-size", r"var\(--text-\w+\)|0\.88em|inherit"),
+            ("border-radius", r"var\(--radius-\w+\)|50%|0"),
+        ):
+            values = set(re.findall(rf"(?<![-\w]){name}: *([^;}}]+)", rules))
+            self.assertTrue(values, name)
+            for value in values:
+                self.assertRegex(value.strip(), rf"^(?:{allowed})$", name)
+        gaps = " ".join(re.findall(r"(?<![-\w])gap: *([^;}]+)", rules))
+        self.assertLessEqual(
+            set(re.findall(r"(\d+)px", gaps)),
+            {"2", "4", "6", "8", "12", "16", "24", "32"},
+        )
+
     def test_record_review_shows_the_reason_before_the_evidence(self) -> None:
         # Node is required for this view-function check; no browser is started.
         node = shutil.which("node")
@@ -1335,6 +1353,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(result["problems"], ["Worker offline."])
         self.assertIn("codex", result["agents"])
         self.assertNotIn("settings", result)
+        settings = json.loads(self.request("GET", "api/settings").body)
+        self.assertTrue(settings["version"])
+        self.assertIn("commit", settings)
         self.assertEqual(
             self.request(
                 "POST", "api/workspace", {"startup": "inbox", "theme": "dark"}
@@ -2316,7 +2337,7 @@ assert.equal(button.attrs["aria-expanded"], "false");
 assert.equal(button.attrs["aria-controls"], "record-detail-1");
 assert.ok(walk(table).find(node => node.attrs.id === "record-detail-1").attrs.hidden);
 assert.equal(walk(table).some(node=>node.tag==="aside"),false);
-assert.match(button.attrs["aria-label"], /memory 1/);
+assert.match(text(button), /A long claim/);
 assert.equal(walk(table).some(node => node.attrs.class === "record-claim"), true);
 assert.match(text(table), /Refunds/);
 assert.doesNotMatch(text(table), /r \(Refunds\)/);

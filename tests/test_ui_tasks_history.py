@@ -119,8 +119,44 @@ assert.equal(context.location.hash,"#/b/overview");
 context.location.hash="#/project/activity";
 vm.runInContext('projectApi=async()=>[];globalThis.redraws=0;render=()=>redraws++;',context);
 const page=await context.activityView();
-nodes(page).find(n=>n.tag==="button"&&text(n).includes("Clear filters")).attrs.onclick();
+const clear=()=>nodes(page).find(n=>n.tag==="button"&&text(n).includes("Clear filters"));
+assert.equal(clear(),undefined);
+nodes(page).find(n=>n.attrs.type==="search").attrs.oninput({target:{value:"refund"}});
+clear().attrs.onclick();
 assert.equal(context.redraws,1);
+context.location.hash="#/project/activity?days=7&action=verified";
+vm.runInContext('state.digest="project"',context);
+const ranged=await context.activityView();
+nodes(ranged).find(n=>n.tag==="button"&&text(n).includes("Clear filters")).attrs.onclick();
+assert.equal(context.location.hash,"#/project/activity?days=7");
+""")
+
+    def test_activity_rows_group_by_local_day_and_fold_the_filters(self) -> None:
+        self.run_frontend(r"""
+process.env.TZ="Asia/Tokyo";
+context.location.hash="#/project/activity?domain=r";
+context.events=[
+  {action:"delivery",created:"2026-01-01 20:00:00",delivered:[1,2],source_task:"t",domains:["r"]},
+  {action:"verified",created:"2026-01-01 10:00:00",memory:1,source_task:"t",domains:["r"]}];
+vm.runInContext(`
+state.digest="project";
+projectApi=async path=>path==="timeline"?events:path==="catalog"?{domains:[{id:"r",name:"Refunds"}]}:path==="tasks"?[{id:"t",agent:"codex",query_title:"Fix refunds"}]
+  :[{id:1,text:"First claim",scopes:'["r"]'},{id:2,text:"Second claim",scopes:'["r"]'}];`,context);
+const page=await context.activityView();
+// 20:00 UTC on 1 January is 2 January in Tokyo, so the two events have different days.
+assert.equal(nodes(page).filter(n=>n.tag==="h2").length,2);
+assert.equal(context.localDay("2026-01-01 20:00:00"),"2026-01-02");
+const times=nodes(page).filter(n=>n.tag==="time");
+assert.deepEqual(times.map(n=>n.attrs.title),["2026-01-01 20:00:00 UTC","2026-01-01 10:00:00 UTC"]);
+const [many,one]=nodes(page).filter(n=>n.attrs.class==="timeline-list").map(n=>text(n).replace(/\s+/g," "));
+assert.match(many,/2 memories .*First claim .*Second claim .*Fix refunds/);
+assert.match(one,/First claim .*Fix refunds .*Refunds/);
+const [event]=context.activityContext([{action:"verified",memory:1}],[{id:1,text:"Claim",scopes:'["r"]'}],[]);
+assert.ok(context.activityMatches(event,new URLSearchParams("q=refunds")));
+// A folded filter that is on opens its group and shows a count.
+const more=nodes(page).find(n=>n.tag==="details");
+assert.equal(more.attrs.open,true);
+assert.equal(more.children[0].textContent,"More filters (1)");
 """)
 
     def test_metric_charts_use_lookups_and_current_rejections(self) -> None:
@@ -440,10 +476,10 @@ taskTable=rows=>{globalThis.rows=rows;return h("div");};
 const view=await vm.runInContext("tasksView()",context);
 // The page opens in Current. It has no view of the tasks without a verdict.
 assert.ok(!nodes(view).some(n=>n.tag==="button"&&/verdict/i.test(n.textContent)));
-const current=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Current (2)");
+const current=nodes(view).find(n=>n.tag==="button"&&text(n).replace(/\s+/g," ").trim()==="Current 2");
 assert.equal(current.attrs["aria-pressed"],"true");
 assert.deepEqual(Array.from(context.rows,r=>r.id),["pending","judged"]);
-const dismissed=nodes(view).find(n=>n.tag==="button"&&n.textContent==="Dismissed (2)");
+const dismissed=nodes(view).find(n=>n.tag==="button"&&text(n).replace(/\s+/g," ").trim()==="Dismissed 2");
 dismissed.attrs.onclick();
 assert.deepEqual(Array.from(context.rows,r=>r.id),["history","chat"]);
 assert.equal(current.attrs["aria-pressed"],"false");
@@ -471,13 +507,13 @@ const route=vm.runInContext("parseHash()",context);
 assert.equal(route.view,"tasks");
 assert.equal(route.task,id);
 const view=await vm.runInContext("tasksView(parseHash().task)",context);
-const dismissed=nodes(view).find(n=>n.textContent==="Dismissed (1)");
+const dismissed=nodes(view).find(n=>text(n).replace(/\s+/g," ").trim()==="Dismissed 1");
 assert.equal(dismissed.attrs["aria-pressed"],"true");
 assert.deepEqual(Array.from(context.rows,r=>r.id),[id]);
 assert.equal(vm.runInContext("state.openTask",context),id);
 
 const currentView=await vm.runInContext('tasksView("completed")',context);
-const current=nodes(currentView).find(n=>n.textContent==="Current (1)");
+const current=nodes(currentView).find(n=>text(n).replace(/\s+/g," ").trim()==="Current 1");
 assert.equal(current.attrs["aria-pressed"],"true");
 assert.equal(vm.runInContext("state.openTask",context),"completed");
 
@@ -522,7 +558,6 @@ const click=async(view,label)=>{
   await button.attrs.onclick({currentTarget:button,stopPropagation(){}});
 };
 assert.doesNotMatch(text(table({})),/Assessment|Assess with|Reassess/);
-assert.match(text(table({})),/Show details/);
 assert.match(text(table({delivered:[1],created_count:2})),/1 memory recalled\s+·\s+2 created/);
 assert.match(text(table({delivered:[],created_count:1})),/0 memories recalled\s+·\s+1 created/);
 assert.equal(calls.length,0);
@@ -535,7 +570,7 @@ const titled=table({first_query:"Attachment details",query_title:"Show A & B"});
 assert.match(text(titled),/Show A & B/);
 assert.doesNotMatch(text(titled),/Attachment details/);
 assert.match(text(table({summary:{title:"Saved title"},query_title:"Prompt"})),/Saved title/);
-await click(table({}),"Show details");
+await click(table({}),"Untitled task");
 assert.equal(paints,1);
 assert.equal(vm.runInContext("state.openTask",context),"task");
 """)
@@ -655,10 +690,10 @@ candidateCard=(record,skip,resolve)=>{
 `,context);
 const view=await vm.runInContext("reviewView()",context);
 const tabs=nodes(view).find(n=>n.attrs?.["aria-label"]==="Memory views").children;
-assert.deepEqual(tabs.map(n=>n.textContent),["Active (2)","Needs attention (0)","To review (1)","Archived (1)","All (4)"]);
+assert.deepEqual(tabs.map(n=>text(n).replace(/\s+/g," ").trim()),["Active 2","Needs attention 0","To review 1","Archived 1","All 4"]);
 assert.equal(tabs[2].attrs["aria-pressed"],"true");
 context.resolveCandidate();
-assert.equal(tabs[2].textContent,"To review (0)");
+assert.match(text(tabs[2]),/To review\s+0/);
 assert.match(text(view),/A claim/);
 tabs[3].attrs.onclick();
 assert.equal(context.location.hash,"#/project/records");

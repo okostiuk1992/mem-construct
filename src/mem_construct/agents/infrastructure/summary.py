@@ -43,7 +43,7 @@ Do not invent test results, commands, dates, reviewer findings, or completed wor
 Keep unknown requirements in remaining. Do not erase them because evidence was omitted from the prompt.
 Return the complete summary with title, goal, current_state, decisions, changes, validation, and remaining.
 Use concise sentences. Keep the serialized answer below 23000 characters.
-The user will compare and apply the proposal before it changes the stored summary."""
+The proposal can replace the stored summary without a review."""
 
 
 def parse_summary(text: str) -> TaskSummaryContent:

@@ -48,7 +48,7 @@ test('Task controls stay accessible when the table stacks', async t => {
     const tasks = Array.from({ length: 21 }, (_, index) => ({
       id: String(index), agent: 'codex', scopes: [], delivered: [],
       query_title: 'Review the refund export', first_query: 'Attachment details', query_shortened: true,
-      domains_catalog_changed: index < 19, summary_draft: index ? null : { status: 'ready' }
+      domains_catalog_changed: index < 19
     }));
     projectApi = async path => {
       if (path === 'tasks?visibility=all') { return tasks; }

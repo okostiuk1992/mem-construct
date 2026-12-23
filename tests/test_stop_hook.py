@@ -976,10 +976,10 @@ class ChangeReviewTests(StopHookFixture):
         self.assertEqual(store.summary_evidence(followup)["covered_turn"], "followup")
         self.assertIsNotNone(store.summary_draft(followup))
         deadline = time.monotonic() + 30
-        while (store.summary_draft(followup) or {}).get("status") != "ready":
+        while store.task_summary(followup) is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft(followup))
             time.sleep(0.2)
-        self.assertEqual(store.summary_draft(followup)["proposal"], SUMMARY)
+        self.assertEqual(store.task_summary(followup)["title"], SUMMARY["title"])
         self.assertIsNone(store.pushed_review("s1"))
 
     def test_antigravity_push_drafts_summary_with_transcript(self):
@@ -1088,10 +1088,10 @@ class ChangeReviewTests(StopHookFixture):
         )
         self.assertEqual(reply, {})
         deadline = time.monotonic() + 30
-        while (store.summary_draft("c1") or {}).get("status") != "ready":
+        while store.task_summary("c1") is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft("c1"))
             time.sleep(0.2)
-        self.assertEqual(store.summary_draft("c1")["proposal"], SUMMARY)
+        self.assertEqual(store.task_summary("c1")["title"], SUMMARY["title"])
         prompts = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(len(prompts), 2)
         prompt_sent = prompts[0]

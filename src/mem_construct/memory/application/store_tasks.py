@@ -74,6 +74,7 @@ TASK_OWNED_TABLES = (
     "milestone_assessments",
     "task_heads",
     "summary_drafts",
+    "automatic_summaries",
     "summary_pushes",
     "summary_push_events",
 )

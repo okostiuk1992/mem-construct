@@ -520,8 +520,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
   .memory-toolbar > button { padding-inline: 8px; }
 }
 .bulk-review { display: grid; gap: 12px; min-width: 0; }
-.bulk-review .command { white-space: pre-wrap; overflow-wrap: anywhere; }
-.bulk-review .proposal-diff { margin-top: 12px; }
 .task-bulk-actions { margin: 12px 0; }
 .task-select { width: 2.5rem; }
 .permanent-removal { border-top: 1px solid var(--rule); padding-top: 16px; }

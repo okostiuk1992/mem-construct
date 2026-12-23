@@ -168,6 +168,10 @@ CREATE TABLE IF NOT EXISTS milestone_assessments(id INTEGER PRIMARY KEY,
 CREATE TABLE IF NOT EXISTS summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
  status TEXT NOT NULL CHECK(status IN ('running','ready','failed')), started REAL NOT NULL,
  base_revision INTEGER, covered_turn TEXT, proposal TEXT, error TEXT, domain_suggestions TEXT, push_head TEXT);
+-- The latest summary that a draft saved. run names the draft, and previous holds the replaced summary.
+-- An earlier version that still runs can delete a task, so its row goes with the task.
+CREATE TABLE IF NOT EXISTS automatic_summaries(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ run REAL NOT NULL, revision INTEGER NOT NULL, previous TEXT, warning TEXT);
 CREATE TABLE IF NOT EXISTS summary_push_events(task TEXT REFERENCES tasks(id),
  session TEXT NOT NULL, event TEXT NOT NULL, PRIMARY KEY(task,session,event));
 CREATE TABLE IF NOT EXISTS summary_pushes(task TEXT PRIMARY KEY REFERENCES tasks(id),
@@ -415,7 +419,7 @@ def migrate_task_domains(db: sqlite3.Connection) -> None:
 
 
 def migrate_summary_drafts(db: sqlite3.Connection) -> None:
-    """Add the domain suggestions of a draft. An older draft has none."""
+    """Add the later columns of a draft. Only earlier versions use the domain suggestions."""
     with db:
         db.execute("BEGIN IMMEDIATE")
         columns = {row[1] for row in db.execute("PRAGMA table_info(summary_drafts)")}

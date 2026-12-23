@@ -266,19 +266,6 @@ class DomainStore(RecordStore):
                 )
             else:
                 self.db.execute("DELETE FROM task_domains WHERE task=?", (row["task"],))
-        for row in self.db.execute(
-            """SELECT task,domain_suggestions FROM summary_drafts
-            WHERE instr(domain_suggestions,?)""",
-            (name,),
-        ).fetchall():
-            kept: dict[str, dict[str, Any]] = {}
-            for item in json.loads(row["domain_suggestions"]):
-                for key in _moved([item["id"]], change):
-                    kept.setdefault(key, {**item, "id": key})
-            self.db.execute(
-                "UPDATE summary_drafts SET domain_suggestions=? WHERE task=?",
-                (json.dumps(list(kept.values()), ensure_ascii=False), row["task"]),
-            )
 
     def _move_aliases(self, change: DomainMerge) -> None:
         # An accepted alias stays accepted, also when the other domain has a row for it.

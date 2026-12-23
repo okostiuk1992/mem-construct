@@ -312,60 +312,49 @@ class HandlerTests(ServerFixture):
         self.assertIsNone(saved["user_note"])
         self.assertEqual(saved["proof"], "Read the test.")
 
-    def test_summary_draft_apply_and_discard(self) -> None:
+    def test_summary_draft_undo_and_discard(self) -> None:
         summary = self.refund_summary()
 
-        def decide(action: str, started: object, **extra: object) -> Response:
-            body = {"task": "old", "action": action, "started": started, **extra}
+        def decide(action: str, started: object) -> Response:
+            body = {"task": "old", "action": action, "started": started}
             return self.api("POST", "tasks/summary/draft", body)
 
+        def listed() -> dict:
+            return next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
+
         self.s.confirm_task_domains("old", ["s"])
-        run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary, 0, None, [])
-        listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
-        self.assertEqual(listed["summary_draft"]["proposal"], summary)
-        self.assertFalse(listed["summary_draft"]["stale"])
-
-        applied = decide("apply", listed["summary_draft"]["started"])
-        self.assertEqual(applied.status, 200)
-        self.assertEqual(
-            applied.json()["summary"]["current_state"], "Committed and pushed."
-        )
-        self.assertIsNone(applied.json()["summary_draft"])
-        self.assertEqual(applied.json()["confirmed_domains"], ["s"])
-
-        run = self.s.claim_summary_draft("old")
-        suggestions = [
-            {"id": "r", "reason": "Refunds changed."},
-            {"id": "missing", "reason": "The catalog changed."},
-        ]
-        revised = {**summary, "goal": "Check the export."}
-        self.s.save_summary_draft("old", run, revised, 1, None, suggestions)
-        for invalid in ("r", ["s"], ["missing"]):
-            self.assertEqual(decide("apply", run, scopes=invalid).status, 400)
-            self.assertEqual(self.s.task_summary("old")["revision"], 1)
-            self.assertIsNotNone(self.s.summary_draft("old"))
-        saved = decide("apply", run, scopes=["r"]).json()
-        self.assertEqual(saved["confirmed_domains"], ["r"])
-        self.assertEqual(saved["summary"]["revision"], 2)
-        self.assertIsNone(saved["summary_draft"])
-        self.assertEqual(decide("apply", run, scopes=["r"]).status, 400)
-
-        run = self.s.claim_summary_draft("old")
-        self.assertIsNone(decide("discard", run).json()["summary_draft"])
-        self.assertEqual(decide("keep", run).status, 400)
-        self.assertEqual(decide("apply", None).status, 400)
-        self.assertEqual(decide("apply", run).status, 400)
-
-        # Another summary save makes a ready draft stale. Apply refuses it.
-        run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary, 2, None, [])
         self.s.update_task_summary("old", {**summary, "goal": "Export refunds."}, None)
-        listed = next(t for t in self.api("GET", "tasks").json() if t["id"] == "old")
-        self.assertTrue(listed["summary_draft"]["stale"])
-        refused = decide("apply", run)
-        self.assertEqual(refused.json()["recover"], "regenerate")
-        self.assertTrue(self.s.summary_draft("old")["stale"])
+        run = self.s.claim_summary_draft("old")
+        self.s.save_summary_draft("old", run, summary, 1, None)
+        saved = listed()
+        self.assertEqual(saved["summary"]["goal"], summary["goal"])
+        self.assertEqual(
+            saved["automatic_summary"]["previous"]["goal"], "Export refunds."
+        )
+        self.assertEqual(saved["confirmed_domains"], ["s"])
+
+        for action, started in (("apply", run), ("undo", None), ("undo", True)):
+            self.assertEqual(decide(action, started).status, 400)
+        undone = decide("undo", run).json()
+        self.assertEqual(undone["summary"]["goal"], "Export refunds.")
+        self.assertIsNone(undone["automatic_summary"])
+        self.assertEqual(decide("undo", run).json()["recover"], "regenerate")
+
+        run = self.s.claim_summary_draft("old")
+        self.s.fail_summary_draft("old", run, "Codex failed.")
+        self.assertEqual(listed()["summary_draft"]["status"], "failed")
+        self.assertIsNone(decide("discard", run).json()["summary_draft"])
+
+        # The page saves a draft that an earlier version left for the user.
+        with self.s.db:
+            self.s.db.execute(
+                """INSERT INTO summary_drafts(task,status,started,base_revision,proposal)
+                VALUES('old','ready',1,3,?)""",
+                (json.dumps(summary),),
+            )
+        saved = listed()
+        self.assertIsNone(saved["summary_draft"])
+        self.assertEqual(saved["automatic_summary"]["run"], 1)
 
     def test_task_domain_editing_preserves_lookup(self) -> None:
         self.s.start("later-label", "Fix APS-504.")
@@ -3416,19 +3405,15 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertEqual(review.json()["task_title"], "Fix the refund export")
         self.assertIsNone(self.s.task_title("absent"))
 
-    def test_assessment_includes_only_current_draft_validation(self) -> None:
+    def test_assessment_names_a_saved_draft_as_agent_reported(self) -> None:
         mid = self.candidate()
-        path = f"records/{mid}/assistance/preview"
         run = self.s.claim_summary_draft("old")
         summary = {**self.refund_summary(), "validation": ["Day 42 passed."]}
-        self.s.save_summary_draft("old", run, summary, 0, None, [])
+        self.s.save_summary_draft("old", run, summary, 0, None)
+        path = f"records/{mid}/assistance/preview"
         prompt = self.api("POST", path, {"mode": "assess"}).json()["prompt"]
-        self.assertIn("Day 42 passed.", prompt)
-        self.assertIn("unapproved", prompt)
-        self.s.update_task_summary("old", self.refund_summary(), None)
-        self.assertNotIn(
-            "Day 42 passed.",
-            self.api("POST", path, {"mode": "assess"}).json()["prompt"],
+        self.assertRegex(
+            prompt, r"Latest task summary \(agent-reported\):\n.*Day 42 passed\."
         )
 
     def test_assessment_rechecks_the_commit_on_retry_and_apply(self) -> None:

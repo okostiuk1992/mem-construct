@@ -560,7 +560,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser(
         "summary-draft",
         description="Generate a task summary draft with the judge agent. It receives the task "
-        "evidence and transcripts. Apply or discard the draft on the Tasks page.",
+        "evidence and transcripts. The result becomes the task summary. Undo it on the Tasks page.",
     )
     p.add_argument("task")
     p.add_argument("--run", type=float, help=argparse.SUPPRESS)
@@ -1364,6 +1364,9 @@ def run_auto_approve(c: StoreCommand) -> object:
     return {"approved": approve_checked_candidates(c.store, c.args.task)}
 
 
+NO_NEW_SUMMARY = "No new summary: the task changed, or the result is the same."
+
+
 def run_summary_draft(c: StoreCommand) -> object:
     task = c.args.task
     try:
@@ -1377,7 +1380,13 @@ def run_summary_draft(c: StoreCommand) -> object:
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         print(f"mem-construct summary-draft: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    return c.store.summary_draft(task)
+    if draft := c.store.summary_draft(task):
+        return draft
+    item = c.store.task_item(task)
+    automatic = item["automatic_summary"]
+    if automatic is None or automatic["run"] != run:
+        return {"task": task, "status": NO_NEW_SUMMARY}
+    return {"task": task, "status": "saved", "summary": item["summary"]}
 
 
 def run_task_summary(c: StoreCommand) -> object:

@@ -10,6 +10,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
 from mem_construct.workspace.infrastructure.project import git
 from mem_construct.memory.domain.tasks import (
     DomainReview,
+    AutomaticSummary,
     SummaryDraft,
     Milestone,
     TaskSummary,
@@ -23,9 +24,7 @@ from mem_construct.memory.application.store_records import (
     record_preview,
 )
 from mem_construct.memory.application.store_summaries import (
-    EVIDENCE_TURN,
     SummaryStore,
-    _draft_changed,
 )
 
 
@@ -60,8 +59,10 @@ class TaskListItem(TypedDict):
     delivered: list[int]
     created_count: int
     summary: TaskSummary | None
-    # A judge summary that a push started. It waits for the user to apply it.
+    # A judge summary that a push started. It runs, or it failed.
     summary_draft: SummaryDraft | None
+    # Set while the summary is the one that a draft saved.
+    automatic_summary: AutomaticSummary | None
     milestones: list[Milestone]
     dismissed: bool
     # The stop hook saw the task end turns, and it never changed or committed files.
@@ -284,20 +285,20 @@ class EvidenceStore(SummaryStore):
                 "SELECT * FROM task_summaries" + condition, params
             )
         }
-        drafts = {}
-        for row in self.db.execute(
-            f"""SELECT d.*, CASE WHEN d.status='ready' THEN ({EVIDENCE_TURN}) END AS latest
-            FROM summary_drafts d JOIN tasks t ON t.id=d.task"""
-            + condition,
-            params,
-        ):
-            stale = row["status"] == "ready" and _draft_changed(
-                summaries.get(row["task"]),
-                row["latest"],
-                row["base_revision"],
-                row["covered_turn"],
+        drafts = {
+            row["task"]: self._draft_from_row(row)
+            for row in self.db.execute(
+                "SELECT * FROM summary_drafts" + condition, params
             )
-            drafts[row["task"]] = self._draft_from_row(row, stale=stale)
+        }
+        automatic = {
+            row["task"]: self._automatic_from_row(row)
+            for row in self.db.execute(
+                "SELECT * FROM automatic_summaries" + condition, params
+            )
+            if row["task"] in summaries
+            and row["revision"] == summaries[row["task"]]["revision"]
+        }
         milestones: dict[str, list[Milestone]] = {}
         for row in self.db.execute(
             "SELECT * FROM milestone_assessments" + condition + " ORDER BY id", params
@@ -368,6 +369,7 @@ class EvidenceStore(SummaryStore):
                     delivered=sorted(delivered.get(row["id"], ())),
                     summary=summaries.get(row["id"]),
                     summary_draft=drafts.get(row["id"]),
+                    automatic_summary=automatic.get(row["id"]),
                     milestones=milestones.get(row["id"], []),
                     dismissed=row["id"] in dismissed,
                     chat_only=row["id"] in chat_only,

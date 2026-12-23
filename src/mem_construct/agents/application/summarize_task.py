@@ -144,7 +144,6 @@ def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> Non
         proposal,
         prepared.base_revision,
         prepared.covered_turn,
-        [],
         candidate,
         warning,
     )

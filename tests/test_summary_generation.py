@@ -6,6 +6,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
@@ -15,6 +16,7 @@ from test_task_tools import SUMMARY
 from mem_construct.workspace.infrastructure.project import git
 from mem_construct.agents.application.capture_memory import propose_memory
 from mem_construct.agents.application.task_prompt import JUDGE_PROMPT_MAX_CHARS
+from mem_construct.cli import NO_NEW_SUMMARY, run_summary_draft
 from mem_construct.agents.application.summarize_task import (
     SUMMARY_WORKTREES_MAX_CHARS,
     draft_summary,
@@ -51,7 +53,7 @@ class SummaryGenerationTests(ProjectFixture):
             example=None,
             scopes=["r"],
         )
-        self.s.save_summary_draft("new", run, SUMMARY, 0, None, [], candidate)
+        self.s.save_summary_draft("new", run, SUMMARY, 0, None, candidate)
         self.assertTrue(self.s.claim_submit_reminder("new"))
         with self.assertRaisesRegex(ValueError, "automatic"):
             self.s.submit(
@@ -78,12 +80,10 @@ class SummaryGenerationTests(ProjectFixture):
             example=None,
             scopes=["r"],
         )
-        self.s.save_summary_draft("new", run, SUMMARY, 0, None, [], candidate)
-        self.assertIn("failed", self.s.summary_draft("new")["error"])
+        self.s.save_summary_draft("new", run, SUMMARY, 0, None, candidate)
+        self.assertIn("failed", self.s.task_item("new")["automatic_summary"]["warning"])
         self.assertFalse(self.s.record_summaries())
-        self.assertEqual(
-            self.s.apply_summary_draft("new", run)["title"], SUMMARY["title"]
-        )
+        self.assertEqual(self.s.task_summary("new")["title"], SUMMARY["title"])
 
     def test_empty_push_range_keeps_the_pushed_head(self) -> None:
         git(self.root, "commit", "--allow-empty", "-qm", "Initial")
@@ -197,8 +197,10 @@ class SummaryGenerationTests(ProjectFixture):
                 "new", push_from="new", push_head=self.s.head()
             )
             draft_summary(self.s, "new", self.judge, retry)
-            self.assertIn("extraction failed", self.s.summary_draft("new")["error"])
-            self.assertEqual(self.s.summary_draft("new")["status"], "ready")
+            self.assertIn(
+                "extraction failed",
+                self.s.task_item("new")["automatic_summary"]["warning"],
+            )
             self.assertEqual(len(self.s.record_summaries()), 1)
 
     def test_late_proposals_cannot_write_after_replacement_or_summary_change(self):
@@ -217,11 +219,12 @@ class SummaryGenerationTests(ProjectFixture):
         second = self.s.claim_summary_draft(
             "old", push_from="old", push_head=self.s.head()
         )
-        self.s.save_summary_draft("old", first, SUMMARY, 0, None, [], candidate)
+        self.s.save_summary_draft("old", first, SUMMARY, 0, None, candidate)
         self.assertTrue(self.s.summary_draft_running("old", second))
         self.s.update_task_summary("old", SUMMARY)
-        self.s.save_summary_draft("old", second, SUMMARY, 0, None, [], candidate)
-        self.assertTrue(self.s.summary_draft("old")["stale"])
+        self.s.save_summary_draft("old", second, SUMMARY, 0, None, candidate)
+        self.assertIsNone(self.s.summary_draft("old"))
+        self.assertEqual(self.s.task_summary("old")["revision"], 1)
         self.assertFalse(self.s.record_summaries())
 
     def test_push_filters_private_input_and_rejects_private_answers(self):
@@ -268,7 +271,8 @@ class SummaryGenerationTests(ProjectFixture):
             self.assertNotIn("private_value", prompt)
             self.assertNotIn("fake_declaration", prompt)
             self.assertIn(
-                "extraction failed", self.s.summary_draft("followup")["error"]
+                "extraction failed",
+                self.s.task_item("followup")["automatic_summary"]["warning"],
             )
             manual = self.s.claim_summary_draft("followup")
             draft_summary(self.s, "followup", self.judge, manual)
@@ -304,14 +308,12 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertEqual(call["args"][call["args"].index("--sandbox") + 1], "read-only")
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
 
-    def test_draft_saves_a_proposal_or_the_failure(self):
+    def test_draft_saves_the_summary_or_the_failure(self):
         run = self.s.claim_summary_draft("new")
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(SUMMARY)}):
             draft_summary(self.s, "new", self.judge, run)
-        draft = self.s.summary_draft("new")
-        self.assertEqual((draft["status"], draft["proposal"]), ("ready", SUMMARY))
-        self.assertEqual(draft["domain_suggestions"], [])
-        self.assertIsNone(self.s.task_summary("new"))
+        self.assertIsNone(self.s.summary_draft("new"))
+        self.assertEqual(self.s.task_summary("new")["title"], SUMMARY["title"])
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
             with self.assertRaises(RuntimeError):
@@ -319,6 +321,23 @@ class SummaryGenerationTests(ProjectFixture):
                     self.s, "new", self.judge, self.s.claim_summary_draft("new")
                 )
         self.assertEqual(self.s.summary_draft("new")["status"], "failed")
+
+    def test_the_command_reports_what_happened_to_the_draft(self):
+        def run(base: int) -> dict:
+            def save(store, task, judge, started):
+                store.save_summary_draft(task, started, SUMMARY, base, None)
+
+            command = SimpleNamespace(
+                store=self.s, args=SimpleNamespace(task="new", run=None)
+            )
+            with patch("mem_construct.cli.draft_summary", side_effect=save):
+                return run_summary_draft(command)
+
+        saved = run(0)
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(saved["summary"]["title"], SUMMARY["title"])
+        # The task has revision 1 now, so a result for revision 0 is out of date.
+        self.assertEqual(run(0)["status"], NO_NEW_SUMMARY)
 
     def test_draft_retries_once_with_new_summary_and_turn(self):
         run = self.s.claim_summary_draft("new")
@@ -336,8 +355,7 @@ class SummaryGenerationTests(ProjectFixture):
             draft_summary(self.s, "new", self.judge, run)
         self.assertEqual(len(prompts), 2)
         self.assertIn("Updated goal.", prompts[1])
-        self.assertFalse(self.s.summary_draft("new")["stale"])
-        saved = self.s.apply_summary_draft("new", run)
+        saved = self.s.task_summary("new")
         self.assertEqual(
             (saved["title"], saved["covered_turn"]), ("Attempt 2", "latest")
         )

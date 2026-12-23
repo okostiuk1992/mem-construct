@@ -100,7 +100,7 @@ Use `codex` for Codex, `claude` for Claude Code, or `antigravity` for Antigravit
 Confirm that the request covers local hooks, MCP configuration, and changes to the shared Git exclude file.
 Before connecting Codex or Claude Code, explain how the hooks use task data.
 The Stop hook records activity and can request a memory decision after validation. It never requests a summary.
-By default, an agent push starts a summary draft without confirmation.
+By default, an agent push starts a summary draft without confirmation. The draft becomes the task summary.
 The judge provider receives task evidence and transcript excerpts.
 For memory proposals, the provider also receives change counts, Python declaration names and related claims.
 A manual terminal push starts no draft.

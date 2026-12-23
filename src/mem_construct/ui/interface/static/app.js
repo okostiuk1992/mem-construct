@@ -3710,10 +3710,6 @@ function taskQuickActions(task, reload) {
   return h("div", actions, dismissButton(task, reload));
 }
 
-function hasReadyDraft(task) {
-  return task.summary_draft?.status === "ready" && !task.summary_draft.stale;
-}
-
 const busyTaskProjects = new Set();
 
 async function withTaskSelection(digest, work) {
@@ -3728,72 +3724,54 @@ async function withTaskSelection(digest, work) {
 
 function taskBulkActions(tasks, selection, reload, outcome) {
   const digest = state.digest;
-  const run = async (label, items, execute) => {
-    outcome.replaceChildren(h("p", {}, spinner(), ` ${label} (${items.length})…`));
-    let errors;
-    try {
-      errors = await execute();
-    } catch (error) {
-      outcome.replaceChildren(h("p", { role: "alert" }, error.message));
-      throw error;
-    }
+  const run = async items => {
+    outcome.replaceChildren(h("p", {}, spinner(), ` Dismiss selected (${items.length})…`));
     const failures = [];
     for (const task of items) {
-      if (errors.has(task.id)) {
-        failures.push(h("li", {}, taskTitle(task), " — ", errors.get(task.id)));
-      } else {
+      try {
+        await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: true } }, digest);
         selection.delete(task.id);
+      } catch (error) {
+        failures.push(h("li", {}, taskTitle(task), " — ", error.message));
       }
     }
     outcome.replaceChildren(h("div", { class: "card inset" },
-      h("p", {}, `${label} · ${items.length - failures.length} of ${items.length} completed.`),
+      h("p", {}, `Dismiss selected · ${items.length - failures.length} of ${items.length} completed.`),
       failures.length ? h("ul", { class: "plain-list" }, failures) : null));
     if (state.digest === digest) {
       refreshChrome();
       await reload();
     }
   };
-  const button = (label, items, action) => h("button", {
-    type: "button", disabled: !items.length,
-    onclick: event => act(event.currentTarget, () =>
-      withTaskSelection(digest, () => taskBulkDialog(digest, label, items, action, run))),
-  }, `${label} (${items.length})…`);
-  return [
-    button("Apply drafts", tasks.filter(hasReadyDraft), "draft"),
-    button("Dismiss selected", tasks, "dismiss"),
-  ];
+  return h("button", {
+    type: "button",
+    onclick: event => act(event.currentTarget, () => withTaskSelection(digest, () => taskBulkDialog(digest, tasks, run))),
+  }, `Dismiss selected (${tasks.length})…`);
 }
 
-function taskBulkDialog(digest, label, tasks, action, run) {
+function taskBulkDialog(digest, tasks, run) {
   const page = state.renderCount;
   const leftPage = () => state.digest !== digest || state.renderCount !== page;
   if (leftPage()) { return; }
-  const title = h("h2", { id: "bulk-title" }, label);
   const review = h("div", { class: "bulk-review" });
-  const status = h("p", { role: "alert" });
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const confirm = h("button", { type: "button", class: "primary" });
-  const intro = {
-    dismiss: "You can restore these tasks from Dismissed. Their memories and summaries stay unchanged.",
-    draft: "Review the summary changes. Applying these drafts keeps the current domains.",
-  };
   const dialog = h("dialog", { class: "delete-task-dialog summary-dialog", "aria-labelledby": "bulk-title" },
-    h("div", { class: "dialog-body" }, title, h("p", {}, intro[action]),
+    h("div", { class: "dialog-body" }, h("h2", { id: "bulk-title" }, "Dismiss selected"),
+      h("p", {}, "You can restore these tasks from Dismissed. Their memories and summaries stay unchanged."),
       review),
-    h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, confirm)));
+    h("div", { class: "task-delete-footer" }, h("div", { class: "actions" }, cancel, confirm)));
 
   const selected = () => entries.filter(entry => entry.box.checked).map(entry => entry.task);
   const update = () => {
     const count = selected().length;
     confirm.disabled = !count;
-    confirm.textContent = `${label} (${count})`;
+    confirm.textContent = `Dismiss selected (${count})`;
   };
   const entries = tasks.map(task => {
     const box = h("input", { type: "checkbox", checked: true, onchange: update });
-    const heading = h("label", { class: "check-option" }, box,
-      h("span", {}, h("strong", {}, taskTitle(task)), " ", h("code", {}, task.id)));
-    const detail = action === "draft" ? proposalComparison(task.summary, task.summary_draft.proposal, SUMMARY_FIELDS).node : null;
-    review.append(h("section", { class: "card inset" }, heading, detail));
+    review.append(h("section", { class: "card inset" }, h("label", { class: "check-option" }, box,
+      h("span", {}, h("strong", {}, taskTitle(task)), " ", h("code", {}, task.id)))));
     return { task, box };
   });
   update();
@@ -3804,26 +3782,11 @@ function taskBulkDialog(digest, label, tasks, action, run) {
     if (!items.length || confirm.disabled || leftPage()) { return; }
     confirm.disabled = true;
     dialog.close();
-    return act(confirm, () => withTaskSelection(digest, () =>
-      run(label, items, () => executeTaskSelection(digest, action, items))));
+    return act(confirm, () => withTaskSelection(digest, () => run(items)));
   };
   document.body.append(dialog);
   dialog.showModal();
   cancel.focus();
-}
-
-async function executeTaskSelection(digest, action, items) {
-  const errors = new Map();
-  for (const task of items) {
-    try {
-      if (action === "draft") {
-        await projectApi("tasks/summary/draft", { body: { task: task.id, action: "apply", started: task.summary_draft.started } }, digest);
-      } else {
-        await projectApi("tasks/dismiss", { body: { task: task.id, dismissed: true } }, digest);
-      }
-    } catch (error) { errors.set(task.id, error.message); }
-  }
-  return errors;
 }
 
 // With a selection, each row has a checkbox that adds the task to it, up to the limit.
@@ -3831,16 +3794,11 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
-    const readyDraft = hasReadyDraft(task);
-    const label = readyDraft ? "Review draft" : "Show details";
     const toggle = () => {
       state.openTask = isOpen ? null : task.id;
       paint(isOpen ? task.id : null);
-      if (readyDraft && !isOpen) {
-        document.getElementById(`draft-${encodeURIComponent(task.id)}`)?.scrollIntoView({ block: "start" });
-      }
     };
-    const details = detailButton("task", task.id, isOpen, toggle, label);
+    const details = detailButton("task", task.id, isOpen, toggle, "Show details");
     const domainTags = h("span", { class: "tags" }, taskDomainTags(task.confirmed_domains ?? task.scopes));
     const boxId = `task-select-${task.id}`;
     const box = selection ? h("input", { type: "checkbox", id: boxId, "aria-label": `Select task ${task.id.slice(0, 8)}`,
@@ -3859,12 +3817,11 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
         h("span", { class: "muted" }, agentName(task), " · ", task.started ? "Started " + localTime(task.started) : "Date unknown",
           " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled"),
           " · ", `${task.created_count ?? 0} created`),
-        readyDraft ? null : details)),
+        details)),
     h("td", { "data-label": "Domains" }, domainTags),
     h("td", { "data-label": "Status" }, h("span", { class: "tags" },
-      readyDraft ? tag("Draft ready", "active") : null,
       task.chat_only ? tag("Chat only") : null),
-      readyDraft ? details : !isOpen && taskQuickActions(task, reload)));
+      !isOpen && taskQuickActions(task, reload)));
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
@@ -4227,6 +4184,7 @@ function taskDetail(task, reload, taskMemories = producedMemories) {
   const review = taskMemories(task.id);
   const summary = h("section", { class: "task-overview", "aria-label": "Summary" },
     summaryDraft(task, reload),
+    automaticSummary(task, reload),
     task.skip_reason ? h("p", {}, h("strong", {}, "Reason for skipping memory submission"), " — ", task.skip_reason) : null,
     taskSummary(task));
   const tabs = [
@@ -4499,50 +4457,49 @@ function taskSummary(task) {
 const SUMMARY_FIELDS = [["title", "Title"], ["goal", "Goal"], ["current_state", "Current state"],
   ["decisions", "Decisions"], ["changes", "Changes"], ["validation", "Validation"], ["remaining", "Remaining work"]];
 
-// A push can start a draft. Only Apply changes the saved summary.
-function summaryDraft(task, reload) {
-  const draft = task.summary_draft;
-  if (!draft) { return null; }
-  const decide = (action) => (event) => act(event.currentTarget, async () => {
-    const body = { task: task.id, action, started: draft.started };
+// The draft of a push becomes the task summary. Undo it or discard a failed draft with this action.
+function draftAction(task, reload, action, started, done) {
+  return event => act(event.currentTarget, async () => {
     try {
-      await projectApi("tasks/summary/draft", { body });
+      await projectApi("tasks/summary/draft", { body: { task: task.id, action, started } });
+      say(done);
     } catch (error) {
       if (error.recover !== "regenerate") { throw error; }
       say(error.message, true);
-      reload();
-      return;
     }
-    say(action === "apply" ? "The summary draft was applied." : "The summary draft was discarded.");
     reload();
     refreshChrome();
   });
-  const discard = h("button", { type: "button", onclick: decide("discard") }, "Discard draft");
-  const started = new Date(draft.started * 1000).toLocaleString();
-  if (draft.status === "running") {
-    return h("div", { class: "card inset" },
-      h("div", { class: "card-head" }, h("h3", {}, `${state.judge} is drafting a summary`), tag("running", "candidate")),
-      h("p", { class: "muted" }, `A push started this draft at ${started}. The page updates when the draft is ready and you finish editing.`));
-  }
+}
+
+function summaryDraft(task, reload) {
+  const draft = task.summary_draft;
+  if (!draft) { return null; }
   if (draft.status === "failed") {
     return h("div", { class: "card inset" },
       h("div", { class: "card-head" }, h("h3", {}, "The summary draft failed"), tag("failed", "forgotten")),
       h("p", {}, draft.error),
-      h("div", { class: "actions" }, discard));
+      h("div", { class: "actions" }, h("button", { type: "button",
+        onclick: draftAction(task, reload, "discard", draft.started, "The failed draft was discarded.") }, "Discard draft")));
   }
-  if (draft.stale) {
-    return h("div", { class: "card inset" },
-      h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("stale", "forgotten")),
-      h("p", {}, `The task changed after ${state.judge} drafted this summary at ${started}. Discard the draft.`),
-      h("div", { class: "actions" }, discard));
-  }
-  return h("div", { class: "card inset current", id: `draft-${encodeURIComponent(task.id)}` },
-    h("div", { class: "card-head" }, h("h3", {}, "Summary draft from a push"), tag("ready", "active")),
-    h("p", { class: "muted" }, `${state.judge} drafted this summary from the task evidence at ${started}. Apply saves it.`),
-    draft.error ? h("p", { role: "alert" }, draft.error) : null,
-    proposalComparison(task.summary, draft.proposal, SUMMARY_FIELDS).node,
-    h("div", { class: "actions" },
-      h("button", { type: "button", class: "primary", onclick: decide("apply") }, "Apply draft"), discard));
+  const started = new Date(draft.started * 1000).toLocaleString();
+  return h("div", { class: "card inset" },
+    h("div", { class: "card-head" }, h("h3", {}, `${state.judge} is drafting a summary`), tag("running", "candidate")),
+    h("p", { class: "muted" }, `This draft started at ${started}. It becomes the task summary, unless the task changes first.`));
+}
+
+function automaticSummary(task, reload) {
+  const saved = task.automatic_summary;
+  if (!saved) { return null; }
+  const { previous, run, warning } = saved;
+  return h("div", { class: "card inset" },
+    h("div", { class: "card-head" },
+      h("p", { class: "muted" }, `${state.judge} updated this summary from a draft of ${new Date(run * 1000).toLocaleString()}.`),
+      h("button", { type: "button", onclick: draftAction(task, reload, "undo", run,
+        previous ? "The previous summary was restored." : "The summary was removed.") }, "Undo")),
+    warning ? h("p", { role: "alert" }, warning) : null,
+    previous ? h("details", {}, h("summary", {}, "What changed"),
+      proposalComparison(previous, task.summary, SUMMARY_FIELDS, ["Previous", "Current"]).node) : null);
 }
 
 function taskActions(task, reload) {

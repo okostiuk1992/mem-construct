@@ -5,16 +5,14 @@ import math
 import sqlite3
 import subprocess
 import time
-from contextlib import nullcontext
 from pathlib import Path
 from typing import cast
 
-from mem_construct.classification.infrastructure.catalog_files import catalog_write_lock
 from mem_construct.memory.domain.records import SharedRecord, check_shared_record
 from mem_construct.memory.domain.sharing import privacy_findings
 from mem_construct.memory.domain.tasks import (
     AssessmentContext,
-    DomainSuggestion,
+    AutomaticSummary,
     SummaryDraft,
     SummaryDraftStatus,
     TASK_SUMMARY_MAX_CHARS,
@@ -40,28 +38,6 @@ SUMMARY_DRAFT_TIMEOUT_SECONDS = SUMMARY_DRAFT_ATTEMPTS * 1200 + 900
 SUMMARY_DRAFT_STOPPED = (
     "The draft run stopped without a result. Push again or use Update summary."
 )
-
-
-# The outer query supplies the task as t.
-EVIDENCE_TURN = """
-    SELECT h.turn FROM tasks source
-    LEFT JOIN change_reviews r ON r.task=source.id
-    JOIN host_turns h ON h.task=coalesce(r.source_task,source.id)
-    AND (r.source_task IS NULL OR h.rowid=r.turn_revision)
-    WHERE source.id=t.id
-    ORDER BY h.rowid DESC LIMIT 1
-"""
-
-
-def _draft_changed(
-    current: TaskSummary | None,
-    turn: str | None,
-    base_revision: int,
-    covered_turn: str | None,
-) -> bool:
-    return base_revision != (current["revision"] if current else 0) or (
-        turn is not None and turn != covered_turn
-    )
 
 
 class SummaryStore(ReportStore):
@@ -156,7 +132,14 @@ class SummaryStore(ReportStore):
             and all(previous.get(key) == value for key, value in summary.items())
             and previous["covered_turn"] == covered_turn
         )
-        next_revision = previous["revision"] + int(not unchanged) if previous else 1
+        if previous:
+            next_revision = revision + int(not unchanged)
+        else:
+            # An undo can remove the first summary. Its revision never names another one.
+            removed = self.db.execute(
+                "SELECT revision FROM automatic_summaries WHERE task=?", (task,)
+            ).fetchone()
+            next_revision = 1 + (abs(removed["revision"]) if removed else 0)
         serialized = json.dumps(
             {**summary, "revision": next_revision, "covered_turn": covered_turn},
             sort_keys=True,
@@ -168,12 +151,12 @@ class SummaryStore(ReportStore):
             )
         saved = self.db.execute(
             """INSERT INTO task_summaries(task,revision,content,covered_turn)
-            VALUES(?,1,?,?) ON CONFLICT(task)
+            VALUES(?,?,?,?) ON CONFLICT(task)
             DO UPDATE SET revision=task_summaries.revision+1, content=excluded.content,
             covered_turn=excluded.covered_turn
             WHERE task_summaries.content!=excluded.content
             OR task_summaries.covered_turn IS NOT excluded.covered_turn""",
-            (task, content, covered_turn),
+            (task, next_revision, content, covered_turn),
         )
         # A new revision gets the current HEAD. Without one, it gets no stale HEAD.
         if saved.rowcount:
@@ -226,18 +209,22 @@ class SummaryStore(ReportStore):
     def _evidence_turn(self, task: str) -> str | None:
         """Use the pinned review turn or the latest turn of an ordinary task."""
         row = self.db.execute(
-            f"SELECT ({EVIDENCE_TURN}) FROM tasks t WHERE t.id=?", (task,)
+            """SELECT h.turn FROM tasks t
+            LEFT JOIN change_reviews r ON r.task=t.id
+            JOIN host_turns h ON h.task=coalesce(r.source_task,t.id)
+            AND (r.source_task IS NULL OR h.rowid=r.turn_revision)
+            WHERE t.id=? ORDER BY h.rowid DESC LIMIT 1""",
+            (task,),
         ).fetchone()
         return row[0] if row else None
 
     def summary_draft_stale(
         self, task: str, base_revision: int, covered_turn: str | None
     ) -> bool:
-        return _draft_changed(
-            self.task_summary(task),
-            self._evidence_turn(task),
-            base_revision,
-            covered_turn,
+        current = self.task_summary(task)
+        turn = self._evidence_turn(task)
+        return base_revision != (current["revision"] if current else 0) or (
+            turn is not None and turn != covered_turn
         )
 
     def claim_summary_draft(
@@ -319,46 +306,39 @@ class SummaryStore(ReportStore):
         proposal: TaskSummaryContent,
         base_revision: int,
         covered_turn: str | None,
-        domain_suggestions: list[DomainSuggestion],
         candidate: SharedRecord | None = None,
         capture_error: str | None = None,
     ) -> None:
-        """Keep the result of a run until the user applies or discards it.
+        """Save the result of a run as the task summary, unless the task changed.
 
         A later run replaces the row, so the result of an older run is dropped.
         """
+        head = self._task_head(task)
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
             saved = self.db.execute(
                 """UPDATE summary_drafts SET status='ready',error=?,proposal=?,base_revision=?,
-                covered_turn=?,domain_suggestions=?
-                WHERE task=? AND started=? AND status='running' RETURNING push_head""",
+                covered_turn=? WHERE task=? AND started=? AND status='running' RETURNING *""",
                 (
                     capture_error,
                     json.dumps(proposal, ensure_ascii=False),
                     base_revision,
                     covered_turn,
-                    json.dumps(domain_suggestions, ensure_ascii=False),
                     task,
                     run,
                 ),
             ).fetchone()
-            if (
-                candidate
-                and saved
-                and saved[0]
-                and not self.summary_draft_stale(task, base_revision, covered_turn)
-            ):
+            if saved is None or not self._apply_summary_draft(saved, head):
+                return
+            if candidate and saved["push_head"]:
                 self.db.execute("SAVEPOINT candidate")
                 try:
-                    self._save_push_candidate(task, saved[0], candidate)
+                    self._save_push_candidate(task, saved["push_head"], candidate)
                 except (ValueError, sqlite3.Error):
                     if not self.db.in_transaction:
                         raise
                     self.db.execute("ROLLBACK TO candidate")
-                    self.db.execute(
-                        "UPDATE summary_drafts SET error=? WHERE task=?",
-                        (CAPTURE_WARNING, task),
-                    )
+                    self._keep_draft_warning(task, run, CAPTURE_WARNING)
                 self.db.execute("RELEASE candidate")
 
     def fail_summary_draft(self, task: str, run: float, error: str) -> None:
@@ -375,13 +355,10 @@ class SummaryStore(ReportStore):
         ).fetchone()
         if row is None:
             return None
-        stale = row["status"] == "ready" and self.summary_draft_stale(
-            task, row["base_revision"], row["covered_turn"]
-        )
-        return self._draft_from_row(row, stale=stale)
+        return self._draft_from_row(row)
 
     @staticmethod
-    def _draft_from_row(row: sqlite3.Row, *, stale: bool) -> SummaryDraft:
+    def _draft_from_row(row: sqlite3.Row) -> SummaryDraft:
         status: SummaryDraftStatus = row["status"]
         error = row["error"]
         if (
@@ -389,16 +366,7 @@ class SummaryStore(ReportStore):
             and row["started"] <= time.time() - SUMMARY_DRAFT_TIMEOUT_SECONDS
         ):
             status, error = "failed", SUMMARY_DRAFT_STOPPED
-        return SummaryDraft(
-            status=status,
-            started=row["started"],
-            proposal=json.loads(row["proposal"]) if row["proposal"] else None,
-            domain_suggestions=json.loads(row["domain_suggestions"])
-            if row["domain_suggestions"]
-            else None,
-            error=error,
-            stale=stale,
-        )
+        return SummaryDraft(status=status, started=row["started"], error=error)
 
     def record_summary_push(
         self, task: str, *, session: str = "", event: str | None = None
@@ -439,47 +407,133 @@ class SummaryStore(ReportStore):
             return None
         return row["review"] or self.latest_review_task(task)
 
-    def apply_summary_draft(
-        self, task: str, run: float, domains: list[str] | None = None
-    ) -> TaskSummary:
-        """Save the reviewed draft and any selected domains in one transaction."""
-        head = self._task_head(task)
-        lock = catalog_write_lock(self.folder) if domains else nullcontext()
-        with lock, self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            return self._apply_summary_draft(task, run, domains, head)
+    def apply_waiting_drafts(self) -> None:
+        """Save or drop the drafts that an earlier version left for the user."""
+        waiting = [
+            (row["task"], self._task_head(row["task"]))
+            for row in self.db.execute(
+                "SELECT task FROM summary_drafts WHERE status='ready'"
+            ).fetchall()
+        ]
+        for task, head in waiting:
+            with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                row = self.db.execute(
+                    "SELECT * FROM summary_drafts WHERE task=? AND status='ready'",
+                    (task,),
+                ).fetchone()
+                if row is not None:
+                    self._apply_summary_draft(row, head)
 
-    def _apply_summary_draft(
-        self, task: str, run: float, domains: list[str] | None, head: str | None
-    ) -> TaskSummary:
-        """Apply the draft inside the caller's transaction and catalog lock."""
-        row = self.db.execute(
-            """DELETE FROM summary_drafts
-            WHERE task=? AND started=? AND status='ready' RETURNING *""",
-            (task, run),
-        ).fetchone()
-        if row is None:
-            raise SummaryChangedError(
-                "This summary draft is no longer current. Review the current draft."
-            )
+    def _apply_summary_draft(self, row: sqlite3.Row, head: str | None) -> bool:
+        """Save a ready draft inside the caller's transaction. Return whether it is saved.
+
+        Drop the draft of a changed task. A draft that is no valid summary fails.
+        """
+        task = row["task"]
         if self.summary_draft_stale(task, row["base_revision"], row["covered_turn"]):
-            raise SummaryChangedError("The task changed. Generate a new summary draft.")
-        summary = self._write_task_summary(
-            task,
-            json.loads(row["proposal"]),
-            row["covered_turn"],
-            row["base_revision"],
-            head,
+            self.db.execute("DELETE FROM summary_drafts WHERE task=?", (task,))
+            return False
+        previous = self.task_summary(task)
+        try:
+            summary = self._write_task_summary(
+                task,
+                json.loads(row["proposal"]),
+                row["covered_turn"],
+                row["base_revision"],
+                head,
+            )
+        except ValueError as exc:
+            self.db.execute(
+                "UPDATE summary_drafts SET status='failed',error=? WHERE task=?",
+                (str(exc), task),
+            )
+            return False
+
+        if previous and summary["revision"] == previous["revision"]:
+            # An equal result replaces nothing, so an earlier undo stays.
+            self.db.execute(
+                """UPDATE automatic_summaries SET run=?,warning=NULL
+                WHERE task=? AND revision=?""",
+                (row["started"], task, summary["revision"]),
+            )
+        else:
+            self.db.execute(
+                """INSERT OR REPLACE INTO automatic_summaries(task,run,revision,previous)
+                VALUES(?,?,?,?)""",
+                (
+                    task,
+                    row["started"],
+                    summary["revision"],
+                    json.dumps(previous, ensure_ascii=False) if previous else None,
+                ),
+            )
+        self.db.execute("DELETE FROM summary_drafts WHERE task=?", (task,))
+        if row["error"]:
+            self._keep_draft_warning(task, row["started"], row["error"])
+        return True
+
+    def _keep_draft_warning(self, task: str, run: float, warning: str) -> None:
+        """Show the warning on the saved summary, or as a failed draft when the run saved none."""
+        shown = self.db.execute(
+            "UPDATE automatic_summaries SET warning=? WHERE task=? AND run=?",
+            (warning, task, run),
         )
-        if domains:
-            suggestions = json.loads(row["domain_suggestions"] or "[]")
-            if set(domains) - {item["id"] for item in suggestions}:
-                raise ValueError("Select only domains from this summary draft.")
-            self._write_task_domains(task, domains)
-        return summary
+        if not shown.rowcount:
+            self.db.execute(
+                """INSERT OR REPLACE INTO summary_drafts(task,status,started,error)
+                VALUES(?,'failed',?,?)""",
+                (task, run, warning),
+            )
+
+    @staticmethod
+    def _automatic_from_row(row: sqlite3.Row) -> AutomaticSummary:
+        return AutomaticSummary(
+            run=row["run"],
+            previous=json.loads(row["previous"]) if row["previous"] else None,
+            warning=row["warning"],
+        )
+
+    def undo_automatic_summary(self, task: str, run: float) -> None:
+        """Restore the summary that a draft replaced, or remove a first summary."""
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                """SELECT * FROM automatic_summaries WHERE task=? AND run=? AND revision=
+                (SELECT revision FROM task_summaries WHERE task=?)""",
+                (task, run, task),
+            ).fetchone()
+            if row is None:
+                raise SummaryChangedError(
+                    "The task summary changed. Review the current summary."
+                )
+            previous = self._automatic_from_row(row)["previous"]
+            if previous is None:
+                # The row keeps the last revision for the next summary. The negative value
+                # matches no summary, also when an earlier version starts again with 1.
+                self.db.execute(
+                    "UPDATE automatic_summaries SET revision=-revision WHERE task=?",
+                    (task,),
+                )
+                for table in ("summary_heads", "task_summaries"):
+                    self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
+                return
+            self.db.execute("DELETE FROM automatic_summaries WHERE task=?", (task,))
+            content = {
+                key: value
+                for key, value in previous.items()
+                if key not in ("revision", "covered_turn")
+            }
+            self._write_task_summary(
+                task,
+                cast(TaskSummaryContent, content),
+                previous["covered_turn"],
+                row["revision"],
+                None,
+            )
 
     def discard_summary_draft(self, task: str, run: float) -> None:
-        """Delete the draft of a run. A later run of the task stays."""
+        """Delete the failed draft of a run. A later run of the task stays."""
         with self.db:
             self.db.execute(
                 "DELETE FROM summary_drafts WHERE task=? AND started=?", (task, run)

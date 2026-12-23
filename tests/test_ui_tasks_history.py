@@ -32,7 +32,14 @@ globalThis.undo=()=>status.children[0].attrs.onclick({currentTarget:status.child
 `,context);
 await context.dismiss.attrs.onclick({currentTarget:context.dismiss});
 await context.undo();
-await context.executeTaskSelection("other","dismiss",[{id:"two"}]);
+// The project can change after the selection.
+const bulk=vm.runInContext(`
+taskBulkDialog=(digest,tasks,run)=>run(tasks);
+state.digest="other";
+const bulk=taskBulkActions([{id:"two"}],new Set(["two"]),()=>{},h("div"));
+state.digest="project";
+bulk`,context);
+await bulk.attrs.onclick({currentTarget:bulk});
 assert.equal(JSON.stringify(context.calls),JSON.stringify([[true,"project"],[false,"project"],[true,"other"]]));
 """)
 
@@ -524,14 +531,11 @@ const missing=table({});
 await click(missing,"Dismiss task");
 assert.deepEqual(calls.pop(),["tasks/dismiss",{task:"task",dismissed:true}]);
 assert.equal(paints,0);
-const draft=table({summary_draft:{status:"ready"}});
-const status=nodes(draft).find(n=>n.attrs["data-label"]==="Status");
-assert.match(text(status),/Draft ready\s*Review draft/);
 const titled=table({first_query:"Attachment details",query_title:"Show A & B"});
 assert.match(text(titled),/Show A & B/);
 assert.doesNotMatch(text(titled),/Attachment details/);
 assert.match(text(table({summary:{title:"Saved title"},query_title:"Prompt"})),/Saved title/);
-await click(draft,"Review draft");
+await click(table({}),"Show details");
 assert.equal(paints,1);
 assert.equal(vm.runInContext("state.openTask",context),"task");
 """)
@@ -993,8 +997,7 @@ vm.runInContext(`
 document.getElementById=()=>null;
 loadCatalog=async()=>({domains:[]});
 const rows=["first","second","third"].map((id,index)=>({
-  id, delivered:[], scopes:[], summary:{title:"Before "+id},
-  summary_draft:{status:"ready",started:index+1,stale:index===2,proposal:{title:"After "+id}},
+  id, delivered:[], scopes:[], summary:{title:"Title "+id},
   domain_review:{status:"differs",checked:index+1,
     suggestions:[["a","b"],["b","a"],["c"]][index].map(id=>({id,reason:"Reason "+id}))}
 }));
@@ -1014,92 +1017,60 @@ const open=async label=>{
   return nodes(context.dialog).find(n=>n.attrs.class==="primary");
 };
 for(const id of ["first","second","third"]){select(id);}
-let confirm=await open("Apply drafts");
-assert.match(text(context.dialog),/Before first/);
-assert.match(text(context.dialog),/After second/);
-assert.doesNotMatch(text(context.dialog),/After third/);
+let confirm=await open("Dismiss selected");
+assert.match(text(context.dialog),/Title first[\s\S]*Title third/);
 nodes(context.dialog).find(n=>text(n).trim()==="Cancel"&&n.tag==="button").onclick();
 assert.equal(requests.length,0);
 assert.doesNotMatch(text(view),/Request assessments/);
-assert.doesNotMatch(text(view),/Accept domains/);
-confirm=await open("Apply drafts");
+assert.doesNotMatch(text(view),/Accept domains|Apply drafts/);
+confirm=await open("Dismiss selected");
 const box=nodes(context.dialog).find(n=>n.attrs.type==="checkbox");
 box.checked=false;box.attrs.onchange();
 await confirm.onclick();
-assert.deepEqual(requests.splice(0),[["tasks/summary/draft",{task:"second",action:"apply",started:2}]]);
-select("second");
-confirm=await open("Dismiss selected");
-await confirm.onclick();
-assert.deepEqual(requests.map(r=>r[1].task),["first","second","third"]);
+assert.deepEqual(requests,[["tasks/dismiss",{task:"second",dismissed:true}],["tasks/dismiss",{task:"third",dismissed:true}]]);
 assert.match(text(view),/Cannot dismiss/);
-assert.deepEqual(nodes(view).filter(n=>n.attrs.id?.startsWith("task-select-")&&n.checked).map(n=>n.attrs.id),["task-select-second"]);
+assert.deepEqual(nodes(view).filter(n=>n.attrs.id?.startsWith("task-select-")&&n.checked).map(n=>n.attrs.id),["task-select-first","task-select-second"]);
 """)
 
-    def test_apply_draft_preserves_domains_and_records_no_verdict(self) -> None:
+    def test_an_automatic_summary_shows_changes_and_undo(self) -> None:
         self.run_frontend(r"""
 const requests=[];context.requests=requests;
-vm.runInContext(`
-state.openTask="first";
-document.getElementById=()=>null;
-loadCatalog=async()=>({domains:[]});
-const first={id:"first",delivered:[],scopes:[],summary_draft:{status:"ready",started:42,
-  proposal:{title:"Fix",goal:"Test",current_state:"Done",decisions:[],changes:[],remaining:[],validation:[]},
-  domain_suggestions:[{id:"r",reason:"Refunds."},{id:"s",reason:"Shipping."}]}};
-const second={id:"second",delivered:[],scopes:[],proposed_verdict:{status:"pending",success:true,evidence:"Tests passed."}};
-projectApi=async(path,options)=>{
-  if(path==="tasks?visibility=all"){return [first,{id:"hidden",dismissed:true},{id:"done",delivered:[],scopes:[],verdict:{success:true}},second];}
-  if(path.startsWith("tasks/produced")){return [];}
-  requests.push(options.body);
-  if(requests.length===1){throw new Error("Save failed.");}
-};
-`,context);
-const view=await vm.runInContext("tasksView()",context);
-const click=async label=>{
-  const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
-  await button.attrs.onclick({currentTarget:button});
-};
-assert.ok(!nodes(view).some(n=>n.attrs.type==="checkbox"&&!n.attrs.id?.startsWith("task-select-")));
-await click("Apply draft");
-assert.equal(vm.runInContext("state.openTask",context),"first");
-await click("Apply draft");
-assert.deepEqual(requests[1],{task:"first",action:"apply",started:42});
-assert.equal(vm.runInContext("state.openTask",context),"first");
-assert.doesNotMatch(text(view),/Apply draft &|UI checked/);
-assert.ok(!nodes(view).some(n=>n.tag==="button"&&/^(Pass|Fail|Confirm|Change to)/.test(text(n).trim())));
-""")
-
-    def test_summary_draft_shows_changes_and_sends_apply(self) -> None:
-        self.run_frontend(r"""
-const requests=[];context.requests=requests;
-vm.runInContext(`projectApi=async(path,options)=>{requests.push([path,options?.body]);return [];};
+vm.runInContext(`let refuse=false;
+projectApi=async(path,options)=>{requests.push([path,options?.body]);
+  if(refuse){throw Object.assign(new Error("The task summary changed."),{recover:"regenerate"});}};
 refreshChrome=()=>{};`,context);
-const summary={title:"Fix",goal:"Export once.",current_state:"Uncommitted.",
+const summary={title:"Fix",goal:"Export once.",current_state:"Pushed.",
   decisions:[],changes:[],validation:[],remaining:[]};
-context.task={id:"task",summary,
-  summary_draft:{status:"ready",started:1,error:null,proposal:{...summary,current_state:"Pushed."}}};
-let reloaded=false;context.reload=()=>{reloaded=true;};
-const draft=vm.runInContext("summaryDraft(task,reload)",context);
-assert.match(text(draft),/Summary draft from a push/);
-assert.match(text(draft),/Current state\s+changed\s+Current\s+Uncommitted\.\s+Proposed\s+Pushed\./);
-const apply=nodes(draft).find(n=>n.tag==="button"&&text(n).trim()==="Apply draft");
-await apply.attrs.onclick({currentTarget:apply});
-assert.deepEqual(requests,[["tasks/summary/draft",{task:"task",action:"apply",started:1}]]);
-assert.equal(reloaded,true);
+context.task={id:"task",summary,automatic_summary:{run:1,warning:"Extraction failed.",
+  previous:{...summary,current_state:"Uncommitted."}}};
+let reloads=0;context.reload=()=>{reloads++;};
+const show=name=>vm.runInContext(name+"(task,reload)",context);
+const click=(view,label)=>{
+  const button=nodes(view).find(n=>n.tag==="button"&&text(n).trim()===label);
+  return button.attrs.onclick({currentTarget:button});
+};
+const saved=show("automaticSummary");
+assert.match(text(saved),/updated this summary[\s\S]*Extraction failed\./);
+assert.match(text(saved),/Current state\s+changed\s+Previous\s+Uncommitted\.\s+Current\s+Pushed\./);
+await click(saved,"Undo");
+assert.deepEqual(requests.pop(),["tasks/summary/draft",{task:"task",action:"undo",started:1}]);
+assert.equal(reloads,1);
+vm.runInContext("refuse=true",context);
+await click(saved,"Undo");
+assert.equal(reloads,2);
+vm.runInContext("refuse=false",context);
+context.task.automatic_summary={run:1,warning:null,previous:null};
+assert.doesNotMatch(text(show("automaticSummary")),/What changed/);
+context.task.automatic_summary=null;
+assert.equal(show("automaticSummary"),null);
 
-assert.doesNotMatch(text(draft),/Suggested domains/);
-context.task.summary_draft.domain_suggestions=[
-  {id:"refunds",reason:"The task fixes refunds."},{id:"shipping",reason:"Shipping changed."}];
-const suggested=vm.runInContext("summaryDraft(task,reload)",context);
-assert.doesNotMatch(text(suggested),/Suggested domains|The task fixes refunds/);
-context.task.summary_draft.stale=true;
-const stale=vm.runInContext("summaryDraft(task,reload)",context);
-assert.doesNotMatch(text(stale),/Edit domains|The task fixes refunds/);
-assert.ok(!nodes(stale).some(n=>n.attrs.type==="checkbox"));
-
-context.task.summary_draft={status:"failed",started:1,error:"Codex failed.",proposal:null};
-const failed=vm.runInContext("summaryDraft(task,reload)",context);
+context.task.summary_draft={status:"running",started:1,error:null};
+assert.match(text(show("summaryDraft")),/is drafting a summary/);
+context.task.summary_draft={status:"failed",started:1,error:"Codex failed."};
+const failed=show("summaryDraft");
 assert.match(text(failed),/The summary draft failed\s+failed\s+Codex failed\./);
-assert.equal(nodes(failed).some(n=>text(n).trim()==="Apply draft"),false);
+await click(failed,"Discard draft");
+assert.deepEqual(requests.pop(),["tasks/summary/draft",{task:"task",action:"discard",started:1}]);
 context.task.summary_draft=null;
-assert.equal(vm.runInContext("summaryDraft(task,reload)",context),null);
+assert.equal(show("summaryDraft"),null);
 """)

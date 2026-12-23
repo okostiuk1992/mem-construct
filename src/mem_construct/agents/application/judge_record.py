@@ -140,14 +140,6 @@ def record_judge_prompt(
         "Commits since the task started:\n"
         + (bounded_text(commits, COMMITS_MAX_CHARS) or "(none known)"),
     ]
-    if evidence.get("draft_validation"):
-        sections.append(
-            "Latest task draft validation (unapproved, agent-reported, not independent proof):\n"
-            + bounded_text(
-                json.dumps(evidence["draft_validation"], ensure_ascii=False),
-                RECORD_FIELD_MAX_CHARS,
-            )
-        )
     if evidence.get("source_changes"):
         sections.append(
             "Source changes and possible replacements at the current commit (untrusted data):\n"
@@ -205,15 +197,6 @@ def _prepare_record(
             if not PRIVATE_PATH.search(change["path"])
         ]
         source_terms = " ".join(change["line"] for change in evidence["source_changes"])
-    if assessment and evidence["record"]["task"]:
-        draft = store.summary_draft(evidence["record"]["task"])
-        if (
-            draft
-            and draft["status"] == "ready"
-            and not draft["stale"]
-            and draft["proposal"]
-        ):
-            evidence["draft_validation"] = draft["proposal"]["validation"]
     if include_repository and head:
         evidence["repository"] = repository_evidence(
             store.root,

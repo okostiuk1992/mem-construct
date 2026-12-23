@@ -57,36 +57,121 @@ class TaskSummaryTests(ProjectFixture):
         (self.root / "b.txt").write_text("2\n")
         self.assertNotEqual(worktree_content(self.root).tree, before)
 
-    def test_summary_draft_waits_for_apply_and_one_run_at_a_time(self):
+    def save_draft(self, run, content, base=0, turn=None, **extra):
+        self.s.save_summary_draft("old", run, content, base, turn, **extra)
+
+    def ready_draft(self, task, base=0, turn=None, content=None):
+        """Add a draft that an earlier version left for the user."""
+        with self.s.db:
+            self.s.db.execute(
+                """INSERT INTO summary_drafts(task,status,started,base_revision,covered_turn,proposal)
+                VALUES(?,'ready',1,?,?,?)""",
+                (task, base, turn, json.dumps(content or summary())),
+            )
+
+    def automatic(self, task="old"):
+        return self.s.task_item(task)["automatic_summary"]
+
+    def test_a_draft_becomes_the_summary_and_undo_removes_it(self):
         run = self.s.claim_summary_draft("old")
-        self.assertIsNotNone(run)
         self.assertIsNone(self.s.claim_summary_draft("old"))
         self.assertEqual(self.s.summary_draft("old")["status"], "running")
-        self.s.save_summary_draft("old", run, summary(), 0, "turn-3", [])
-        draft = self.s.summary_draft("old")
-        self.assertEqual(
-            (draft["status"], draft["proposal"], draft["started"]),
-            ("ready", summary(), run),
-        )
-        self.assertIsNone(self.s.task_summary("old"))
-        self.assertFalse(draft["stale"])
-
-        applied = self.s.apply_summary_draft("old", run)
-        self.assertEqual((applied["revision"], applied["covered_turn"]), (1, "turn-3"))
+        self.save_draft(run, summary(), turn="turn-3")
         self.assertIsNone(self.s.summary_draft("old"))
-        with self.assertRaisesRegex(ValueError, "no longer current"):
-            self.s.apply_summary_draft("old", run)
+        saved = self.s.task_summary("old")
+        self.assertEqual((saved["revision"], saved["covered_turn"]), (1, "turn-3"))
+        self.assertEqual(
+            self.automatic(), {"run": run, "previous": None, "warning": None}
+        )
+
+        with self.assertRaises(SummaryChangedError):
+            self.s.undo_automatic_summary("old", run + 1)
+        self.s.undo_automatic_summary("old", run)
+        self.assertIsNone(self.s.task_summary("old"))
+        self.assertIsNone(self.automatic())
+        with self.assertRaises(SummaryChangedError):
+            self.s.undo_automatic_summary("old", run)
         with self.assertRaisesRegex(ValueError, "does not exist"):
             self.s.claim_summary_draft("missing")
 
-    def test_summary_draft_refuses_a_changed_summary_and_reports_stops(self):
+    def test_undo_restores_the_replaced_summary_until_the_summary_changes(self):
+        manual = {**summary(), "goal": "Written by the user."}
+        self.s.update_task_summary("old", manual, "turn-1")
         run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary(), 0, None, [])
-        self.s.update_task_summary("old", summary(), "turn-1")
-        self.assertTrue(self.s.summary_draft("old")["stale"])
+        self.save_draft(run, summary(), base=1, turn="turn-2")
+        self.assertEqual(self.automatic()["previous"]["goal"], manual["goal"])
+        # The same result again keeps the summary that the user can restore.
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, summary(), base=2, turn="turn-2")
+        self.assertEqual(self.automatic()["previous"]["goal"], manual["goal"])
+        self.s.undo_automatic_summary("old", run)
+        restored = self.s.task_summary("old")
+        self.assertEqual(restored, {**manual, "revision": 3, "covered_turn": "turn-1"})
+
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, summary(), base=3)
+        self.s.update_task_summary("old", manual)
+        self.assertIsNone(self.automatic())
         with self.assertRaises(SummaryChangedError):
-            self.s.apply_summary_draft("old", run)
-        self.assertEqual(self.s.summary_draft("old")["status"], "ready")
+            self.s.undo_automatic_summary("old", run)
+        self.assertEqual(self.s.task_summary("old")["goal"], manual["goal"])
+        self.assertIn(
+            "automatic_summaries", self.s.task_deletion_preview("old")["owned_counts"]
+        )
+
+    def test_undo_of_a_first_summary_never_reuses_its_revision(self):
+        first = self.s.claim_summary_draft("old")
+        self.save_draft(first, summary())
+        late = self.s.claim_summary_draft("old")
+        self.s.undo_automatic_summary("old", first)
+        manual = {**summary(), "goal": "Written by the user."}
+        self.assertEqual(self.s.update_task_summary("old", manual)["revision"], 2)
+        self.assertIsNone(self.automatic())
+        with self.s.db:
+            # An earlier version saves a first summary with revision 1.
+            self.s.db.execute("UPDATE task_summaries SET revision=1")
+            self.assertIsNone(self.automatic())
+            self.s.db.execute("UPDATE task_summaries SET revision=2")
+        # Both results come from the removed summary with revision 1.
+        self.save_draft(late, summary(), base=1)
+        with self.assertRaises(SummaryChangedError):
+            self.s.update_task_summary("old", summary(), expected_revision=1)
+        self.assertEqual(self.s.task_summary("old")["goal"], manual["goal"])
+
+    def test_an_equal_draft_offers_no_undo_and_a_task_deletion_removes_the_row(self):
+        self.s.update_task_summary("old", summary())
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, summary(), base=1)
+        self.assertIsNone(self.automatic())
+        self.assertIsNone(self.s.summary_draft("old"))
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, summary(), base=1, capture_error="Extraction failed.")
+        self.assertEqual(
+            self.s.summary_draft("old"),
+            {"status": "failed", "started": run, "error": "Extraction failed."},
+        )
+        self.s.db.execute("INSERT INTO tasks(id,labels,mode) VALUES('bare','{}','')")
+        self.s.db.execute(
+            "INSERT INTO automatic_summaries(task,run,revision) VALUES('bare',1,1)"
+        )
+        # An earlier version does not know the table.
+        self.s.db.execute("DELETE FROM tasks WHERE id='bare'")
+        self.s.db.commit()
+
+    def test_a_changed_task_drops_the_draft_and_a_failure_stays(self):
+        run = self.s.claim_summary_draft("old")
+        manual = {**summary(), "goal": "Written by the user."}
+        self.s.update_task_summary("old", manual)
+        self.save_draft(run, summary())
+        self.assertIsNone(self.s.summary_draft("old"))
+        self.assertEqual(self.s.task_summary("old")["goal"], manual["goal"])
+        self.assertIsNone(self.automatic())
+
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, {**summary(), "goal": "x" * 100_000}, base=1)
+        self.assertEqual(self.s.summary_draft("old")["status"], "failed")
+        self.assertIn("Limit", self.s.summary_draft("old")["error"])
+        self.assertEqual(self.s.task_summary("old")["goal"], manual["goal"])
         self.s.discard_summary_draft("old", run)
         self.assertIsNone(self.s.summary_draft("old"))
 
@@ -104,23 +189,40 @@ class TaskSummaryTests(ProjectFixture):
             "summary_drafts", self.s.task_deletion_preview("old")["owned_counts"]
         )
 
-    def test_a_later_run_replaces_an_older_run_and_its_draft(self):
-        reviewed = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", reviewed, summary(), 0, None, [])
-        later = reviewed + 1
+    def test_a_later_run_ignores_the_result_of_an_older_run(self):
+        older = self.s.claim_summary_draft("old")
+        later = older + store_summaries.SUMMARY_DRAFT_TIMEOUT_SECONDS
         with patch.object(store_summaries.time, "time", return_value=later):
             self.assertEqual(self.s.claim_summary_draft("old"), later)
-        with self.assertRaisesRegex(ValueError, "no longer current"):
-            self.s.apply_summary_draft("old", reviewed)
-        self.s.discard_summary_draft("old", reviewed)
+        self.save_draft(older, summary())
+        self.s.fail_summary_draft("old", older, "Old run failed.")
+        self.s.discard_summary_draft("old", older)
         self.assertEqual(self.s.summary_draft("old")["status"], "running")
+        self.assertIsNone(self.s.task_summary("old"))
+        self.save_draft(later, summary())
+        self.assertEqual(self.automatic()["run"], later)
 
-        self.s.save_summary_draft("old", reviewed, summary(), 0, None, [])
-        self.s.fail_summary_draft("old", reviewed, "Old run failed.")
-        draft = self.s.summary_draft("old")
-        self.assertEqual((draft["status"], draft["error"]), ("running", None))
-        self.s.save_summary_draft("old", later, summary(), 0, None, [])
-        self.assertEqual(self.s.summary_draft("old")["status"], "ready")
+    def test_waiting_drafts_of_an_earlier_version_are_saved_once(self):
+        for task in ("fresh", "revised", "resumed", "invalid"):
+            self.s.start(task, "Refunds")
+        self.ready_draft("fresh")
+        self.ready_draft("revised")
+        self.ready_draft("resumed", turn="first")
+        self.ready_draft("invalid", content={**summary(), "goal": ""})
+        self.s.update_task_summary("revised", {**summary(), "goal": "By the user."})
+        self.s.record_host_turn("resumed", "session", "second", None)
+        self.s.apply_waiting_drafts()
+        self.assertEqual(self.s.task_summary("fresh")["goal"], summary()["goal"])
+        self.assertIsNone(self.automatic("fresh")["previous"])
+        self.assertEqual(self.s.task_summary("revised")["goal"], "By the user.")
+        self.assertIsNone(self.s.task_summary("resumed"))
+        for task in ("fresh", "revised", "resumed"):
+            self.assertIsNone(self.s.summary_draft(task))
+        self.assertEqual(self.s.summary_draft("invalid")["status"], "failed")
+
+        self.s.undo_automatic_summary("fresh", 1)
+        self.s.apply_waiting_drafts()
+        self.assertIsNone(self.s.task_summary("fresh"))
 
     def test_a_push_keeps_the_review_of_its_turn(self):
         self.assertIsNone(self.s.pushed_review("old"))
@@ -144,27 +246,23 @@ class TaskSummaryTests(ProjectFixture):
             new = self.s.claim_summary_draft("old", push_from="old")
             self.assertGreater(new, old)
             self.assertIsNone(self.s.claim_summary_draft("old", push_from="old"))
-        self.s.save_summary_draft("old", old, summary(), 0, None, [])
+        self.save_draft(old, summary())
         self.assertTrue(self.s.summary_draft_running("old", new))
 
-    def test_a_new_turn_invalidates_a_draft_but_respects_pinned_reviews(self):
+    def test_a_new_turn_drops_a_draft_but_respects_pinned_reviews(self):
         self.s.record_host_turn("old", "session", "first", None)
         run = self.s.claim_summary_draft("old")
-        self.s.save_summary_draft("old", run, summary(), 0, "first", [])
         self.s.record_host_turn("old", "session", "second", None)
-        self.assertTrue(self.s.summary_draft("old")["stale"])
-        with self.assertRaises(SummaryChangedError):
-            self.s.apply_summary_draft("old", run)
+        self.save_draft(run, summary(), turn="first")
         self.assertIsNone(self.s.task_summary("old"))
         with self.s.db:
             self.s.db.execute(
                 """INSERT INTO change_reviews(task,source_task,tree,turn_revision)
                 SELECT 'old','old','tree',rowid FROM host_turns WHERE turn='first'"""
             )
-        self.assertFalse(self.s.summary_draft("old")["stale"])
-        self.assertEqual(
-            self.s.apply_summary_draft("old", run)["covered_turn"], "first"
-        )
+        run = self.s.claim_summary_draft("old")
+        self.save_draft(run, summary(), turn="first")
+        self.assertEqual(self.s.task_summary("old")["covered_turn"], "first")
 
     def test_older_summary_pushes_get_a_review_column(self):
         self.s.db.executescript(
@@ -175,31 +273,22 @@ class TaskSummaryTests(ProjectFixture):
         with closing(Store(self.root, vectors=False)) as reopened:
             self.assertEqual(reopened.pushed_review("old"), "old")
 
-    def test_older_summary_drafts_get_a_domain_suggestions_column(self):
+    def test_older_summary_drafts_get_the_later_columns(self):
         self.s.db.executescript(
             """DROP TABLE summary_drafts;
+            DROP TABLE automatic_summaries;
             CREATE TABLE summary_drafts(task TEXT PRIMARY KEY REFERENCES tasks(id),
              status TEXT NOT NULL CHECK(status IN ('running','ready','failed')),
              started REAL NOT NULL, base_revision INTEGER, covered_turn TEXT,
              proposal TEXT, error TEXT);"""
         )
-        with self.s.db:
-            self.s.db.execute(
-                "INSERT INTO summary_drafts VALUES('old','ready',1,0,NULL,?,NULL)",
-                (json.dumps(summary()),),
-            )
+        self.ready_draft("old")
         with closing(Store(self.root, vectors=False)) as reopened:
-            draft = reopened.summary_draft("old")
-            self.assertEqual(draft["proposal"], summary())
-            self.assertIsNone(draft["domain_suggestions"])
+            reopened.apply_waiting_drafts()
+            self.assertEqual(reopened.task_summary("old")["goal"], summary()["goal"])
             run = reopened.claim_summary_draft("old")
-            reopened.save_summary_draft(
-                "old", run, summary(), 0, None, [{"id": "b", "reason": "Billing."}]
-            )
-            self.assertEqual(
-                reopened.summary_draft("old")["domain_suggestions"],
-                [{"id": "b", "reason": "Billing."}],
-            )
+            reopened.save_summary_draft("old", run, summary(), 1, "next")
+            self.assertEqual(reopened.task_summary("old")["covered_turn"], "next")
 
     def test_a_summary_head_column_moves_to_its_own_table(self):
         subprocess.run(
@@ -371,25 +460,19 @@ class TaskSummaryTests(ProjectFixture):
             with closing(Store(self.root, vectors=False)):
                 migrate.assert_called_once()
 
-    def test_ready_drafts_use_batched_freshness_checks(self):
+    def test_the_task_list_reads_drafts_and_automatic_summaries_in_batches(self):
         for i in range(12):
             task = f"draft-{i}"
             self.s.start(task, "Refunds")
             run = self.s.claim_summary_draft(task)
-            self.s.save_summary_draft(task, run, summary(), 0, "initial", [])
-        self.s.record_host_turn("draft-1", "session", "next", None, agent="codex")
+            self.s.save_summary_draft(task, run, summary(), 0, "initial")
         self.s.update_task_summary("draft-2", summary())
         statements = []
         self.s.db.set_trace_callback(statements.append)
         items = self.s.task_list()
         self.s.db.set_trace_callback(None)
         self.assertLess(len(statements), 12)
-        stale = {
-            item["id"]
-            for item in items
-            if item["summary_draft"] and item["summary_draft"]["stale"]
-        }
-        self.assertEqual(stale, {"draft-1", "draft-2"})
+        self.assertEqual(sum(bool(item["automatic_summary"]) for item in items), 11)
 
     def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
         with closing(Store(self.root, vectors=False)):

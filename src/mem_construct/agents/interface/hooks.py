@@ -490,7 +490,8 @@ def _run_push_hook(payload: ToolRequest, host: str) -> str | None:
                 head = confirmed_push_head(command, payload["cwd"])
                 if start_pushed_summary_draft(store, project, task, head) is not None:
                     lines.append(
-                        "MemConstruct started a summary draft. Review it on the Tasks page."
+                        "MemConstruct started a summary draft. It becomes the task summary. "
+                        "You can undo it on the Tasks page."
                     )
     return " ".join(line for line in lines if line) or None
 

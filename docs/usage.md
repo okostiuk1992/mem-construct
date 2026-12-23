@@ -195,7 +195,7 @@ The search excludes uncommitted changes. It does not fetch remote changes or run
 Select **Ask Codex** or **Ask Claude** again to prepare the preview.
 Review **Exact request to the model** before you select **Send request**.
 The request can contain sensitive information from excerpts, transcripts, similar active claims and saved checks.
-If a current task summary draft contains validation results, the request identifies them as unapproved reports.
+The request identifies the task summary and its validation results as agent reports.
 
 - **Accept** means the evidence supports the claim.
 - **Needs verification** means the evidence is incomplete or ambiguous.
@@ -800,16 +800,19 @@ An unknown domain does not match claims from other tasks.
 MemConstruct checks for duplicate claims before saving a candidate. Only verified memories enter recall.
 A matching submission counts as an agent decision. The candidate still needs verification.
 If the kind, evidence, example or explicit domains differ, MemConstruct rejects the conflicting submission.
-The candidate stays in the review queue even if you discard the summary.
-An extraction failure shows a warning on the draft. You can still apply the summary.
+The candidate stays in the review queue even if you undo the summary.
+An extraction failure shows a warning on the task. The summary is still saved.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
-The draft runs in the background for some minutes. It does not change the saved summary.
+The draft runs in the background for some minutes. It then becomes the task summary. The task domains stay the same.
 A new push replaces an earlier run for the same review. The store ignores late results from older runs.
 If the summary or the covered turn changes during generation, the judge retries once with the latest evidence.
-An open task can receive the draft automatically. The page waits while you edit fields.
-The task then shows the draft with a comparison. Select **Apply draft** to save it, or **Discard draft**.
-If the summary or the covered turn changes after generation, the app marks the draft as stale and blocks application.
-Discard the draft, and push again or use **Update summary**.
+If the task changes again, MemConstruct drops the draft and keeps the saved summary. Push again or use **Update summary**.
+An open task shows the new summary automatically. The page waits while you edit fields.
+Open **What changed** on the task to compare the summary with the previous one.
+Select **Undo** to restore the previous summary. Undo removes a first summary.
+You can undo only the latest automatic summary, until the summary changes again.
+A failed draft shows its error. Select **Discard draft** to remove the message.
+The Tasks page saves the drafts that an earlier version left for you. It applies the same checks.
 A push that you run yourself, outside the agent, starts no draft.
 Run `memc summary-draft TASK` to start a draft yourself.
 The judge prompt contains at most 120,000 characters.
@@ -845,17 +848,14 @@ memc stats
 By default, Tasks opens in **Current**, which shows all tasks except dismissed tasks.
 Filter tasks by search text, domain, agent, or start date. Older tasks can lack the agent name or start date.
 
-Select up to 20 tasks in either view. Each action shows how many selected tasks it can process.
+Select up to 20 tasks in either view. The action shows how many tasks you selected.
 You can clear individual checkboxes in the review dialog before you confirm.
 
 - **Dismiss selected** moves the tasks to **Dismissed**. You can restore them later.
-- **Apply drafts** shows the current and proposed summaries. It skips stale drafts and keeps the domains unchanged.
 
 The app reports failures by task. It keeps failed tasks selected for another attempt.
 
-Select **Review draft** on a task row to go directly to its ready draft.
-Select **Show details** to review a task without a ready draft.
-For a ready draft, select **Apply draft**. The app saves the summary and keeps the current domains.
+Select **Show details** to open a task.
 **Summary** shows the goal, current state, and remaining work. Expand decisions, changes, or validation for details.
 **History** shows validation, milestones, task metadata, and up to 50 recent commits between the task start and the last recorded review.
 This range can include changes from other work in the same branch.

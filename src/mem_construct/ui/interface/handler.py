@@ -1224,6 +1224,7 @@ class Handler(BaseHTTPRequestHandler):
             choice_value(query, "visibility", ("current", "history", "all")) or "all"
         )
         with self.server.open_store(digest, vectors=False) as store:
+            store.apply_waiting_drafts()
             tasks = store.task_list()
             if visibility == "all":
                 return tasks
@@ -1353,24 +1354,23 @@ class Handler(BaseHTTPRequestHandler):
             return store.task_item(task)
 
     def decide_summary_draft(self, digest: str, body: dict) -> TaskListItem:
-        """Apply or discard the summary draft that a push started."""
+        """Undo the summary that a draft saved, or discard a failed draft."""
         task = text_value(body, "task", 200)
         action, run = body.get("action"), body.get("started")
         if (
             task is None
-            or action not in ("apply", "discard")
+            or action not in ("undo", "discard")
             or isinstance(run, bool)
             or not isinstance(run, (int, float))
         ):
             raise HTTPProblem(
                 HTTPStatus.BAD_REQUEST,
-                "Give a task, the action apply or discard, and the draft start time.",
+                "Give a task, the action undo or discard, and the draft start time.",
             )
 
         with self.server.open_store(digest, vectors=False) as store:
-            if action == "apply":
-                domains = scopes_value(body) if body.get("scopes", []) != [] else []
-                store.apply_summary_draft(task, run, domains)
+            if action == "undo":
+                store.undo_automatic_summary(task, run)
             else:
                 store.discard_summary_draft(task, run)
             return store.task_item(task)

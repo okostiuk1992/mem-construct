@@ -68,12 +68,16 @@ class SummaryDraft(TypedDict):
     # A run that stops without a result shows as failed.
     status: SummaryDraftStatus
     started: float
-    proposal: TaskSummaryContent | None
-    # Catalog domains that the judge suggests for the task. The user confirms them.
-    domain_suggestions: list[DomainSuggestion] | None
     error: str | None
-    # A ready draft is stale if the summary or the covered turn changed.
-    stale: bool
+
+
+class AutomaticSummary(TypedDict):
+    """The latest summary that a draft saved. The user can undo it until the summary changes."""
+
+    run: float
+    # The replaced summary, or None for the first summary of the task.
+    previous: TaskSummary | None
+    warning: str | None
 
 
 class Milestone(AssessmentContext):

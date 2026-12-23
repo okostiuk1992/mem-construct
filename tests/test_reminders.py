@@ -373,11 +373,11 @@ class PushHookTests(RepositoryFixture):
         self.assertEqual(store.summary_draft("s1")["started"], started)
         store.fail_summary_draft("s1", active, "Late failure.")
         deadline = time.monotonic() + 30
-        while (store.summary_draft("s1") or {}).get("status") != "ready":
+        while store.task_summary("s1") is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))
             time.sleep(0.2)
-        self.assertEqual(store.summary_draft("s1")["proposal"], SUMMARY)
-        self.assertIsNone(store.task_summary("s1"))
+        self.assertEqual(store.task_summary("s1")["title"], SUMMARY["title"])
+        self.assertEqual(store.task_item("s1")["automatic_summary"]["run"], started)
 
     def test_other_commands_and_tools_get_no_reply(self):
         self.wait_for_review()

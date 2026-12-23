@@ -253,8 +253,9 @@ A change affects a memory when one of its domains changed or was removed.
 It also affects a memory when a new or changed domain is as near to the memory as a recall match.
 The other memories lose the **Catalog changed** flag, so **Revalidate** counts only the affected memories.
 A memory whose earlier catalog or vector is unknown stays flagged. Without the embedding worker, no flag changes.
-Then the judge checks the 10 nearest affected memories, once for each catalog version. If the page closes before the judge finishes, the next visit after 15 minutes checks the memories that are left.
-Clear **Check the nearest memories automatically** to skip the judge for the project. The flags still clear.
+The judge does not check these memories by default. Select **Revalidate** to start the check.
+To let the judge start by itself, select **Check the nearest memories automatically** beside **Revalidate**. The setting applies to the project.
+The judge then checks the 10 nearest affected memories, once for each catalog version. If the page closes before the judge finishes, the next visit after 15 minutes checks the memories that are left.
 A difference appears as **Domain suggestions**. The judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.
 Open **Needs attention**. Select **Removed domain** or **Domain suggestions** to filter the list. The reason row appears when at least two reasons have memories.
 Select **All reasons** to clear the reason. The other filters stay active. Changing the domains of a record clears its issue.

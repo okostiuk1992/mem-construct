@@ -1061,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
     def check_catalog_change(self, digest: str) -> dict[str, object]:
         """Settle a catalog change. The project preference decides on the judge run."""
         with self.server.open_store(digest, vectors=True) as store:
-            judge = view_preferences(store.folder, None).get("autoDomainCheck") != "off"
+            judge = view_preferences(store.folder, None).get("autoDomainCheck") == "on"
             return dict(store.check_catalog_change(judge))
 
     def sort_check_failure(self, digest: str, memory: int) -> dict[str, object]:

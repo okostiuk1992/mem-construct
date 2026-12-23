@@ -1881,8 +1881,20 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.api("POST", "catalog/auto-check", {}).json(),
             {"ids": [], "cleared": 0, "wait": 0},
         )
-        saved = self.api("POST", "preferences", {"autoDomainCheck": "off"})
-        self.assertEqual(saved.json()["autoDomainCheck"], "off")
+
+    def test_the_judge_checks_a_catalog_change_only_after_the_project_allows_it(
+        self,
+    ) -> None:
+        reply = {"ids": [], "cleared": 0, "wait": 0}
+        with patch.object(Store, "check_catalog_change", return_value=reply) as check:
+            self.api("POST", "catalog/auto-check", {})
+            for choice in ("on", "off"):
+                saved = self.api("POST", "preferences", {"autoDomainCheck": choice})
+                self.assertEqual(saved.json()["autoDomainCheck"], choice)
+                self.api("POST", "catalog/auto-check", {})
+        self.assertEqual(
+            [call.args for call in check.call_args_list], [(False,), (True,), (False,)]
+        )
 
     def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:
         memory = self.record("Ship in one box.", "s")

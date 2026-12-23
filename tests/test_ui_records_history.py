@@ -205,6 +205,15 @@ assert.equal(panel.hidden,false);
 assert.match(text(panel),/Save my proof/);
 """)
 
+    def test_the_automatic_domain_check_is_off_until_the_user_selects_it(self) -> None:
+        self.run_frontend(r"""
+const box=()=>nodes(context.autoCheckToggle()).find(n=>n.tag==="input").attrs.checked;
+for(const [saved,checked] of [["{}",false],['{autoDomainCheck:"off"}',false],['{autoDomainCheck:"on"}',true]]){
+  vm.runInContext(`state.preferences=${saved}`,context);
+  assert.equal(box(),checked);
+}
+""")
+
     def test_a_tab_and_a_batch_review_drop_an_old_record_link(self) -> None:
         self.run_frontend(r"""
 context.history.replaceState=(state,title,url)=>{if(url){context.location.hash=url;}};

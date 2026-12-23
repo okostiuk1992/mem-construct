@@ -3907,7 +3907,7 @@ function selectionExport(selected) {
 }
 
 // After a catalog change, the server clears the flag of each memory that the change cannot affect.
-// The judge then checks the affected memories nearest to the changed domains.
+// If the project allows it, the judge then checks the affected memories nearest to the changed domains.
 // The project whose automatic catalog check runs now.
 let catalogCheckRunning = null;
 let catalogCheckTimer;
@@ -3941,7 +3941,7 @@ async function autoCheckDomains(rows, reload) {
 }
 
 function autoCheckToggle() {
-  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainCheck !== "off",
+  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainCheck === "on",
     onchange: () => rememberView({ autoDomainCheck: box.checked ? "on" : "off" }) });
   return h("label", { class: "row-meta" }, box, " Check the nearest memories automatically after a catalog change");
 }

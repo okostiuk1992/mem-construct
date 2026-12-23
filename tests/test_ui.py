@@ -1584,6 +1584,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         reply = self.api("GET", "catalog").json()
         self.assertEqual([d["id"] for d in reply["domains"]], ["b", "r", "s"])
         self.assertIn("rule", reply["kinds"])
+        self.assertEqual(reply["source_batch_max"], 6)
         self.assertTrue(reply["catalog"].endswith("domains.json"))
 
     # The review queue.
@@ -1653,6 +1654,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         data["domains"] = [d for d in data["domains"] if d["id"] != "s"]
         path.write_text(json.dumps(data))
         self.assertEqual(record()["missing_domains"], ["s"])
+        # The review card gets the same field, because Needs attention leaves candidates out.
+        (waiting,) = self.api("GET", "candidates").json()
+        self.assertEqual(waiting["missing_domains"], ["s"])
 
     def test_only_catalog_fields_of_the_judge_flag_a_record(self) -> None:
         memory = self.candidate()
@@ -2220,17 +2224,17 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             [steps],
         )
 
-    def test_overview_separates_explicit_skips_and_missing_decisions(self):
+    def test_metrics_separate_explicit_skips_and_missing_decisions(self):
         self.s.record_stop("new", True)
         self.s.record_stop("old", True)
         self.s.skip_memory("old", "Only existing knowledge.")
         self.assertEqual(
-            self.api("GET", "overview").json()["capture"],
+            self.api("GET", "metrics").json()["capture"],
             {"submitted": 0, "skipped": 1, "missing": 1, "extracted": 0},
         )
         self.s.submit("old", "A refund needs a reason.", "Verified.")
-        self.assertEqual(self.api("GET", "overview").json()["capture"]["submitted"], 1)
-        self.assertEqual(self.api("GET", "overview").json()["capture"]["skipped"], 0)
+        self.assertEqual(self.api("GET", "metrics").json()["capture"]["submitted"], 1)
+        self.assertEqual(self.api("GET", "metrics").json()["capture"]["skipped"], 0)
 
     def test_a_failed_recheck_warns_without_a_project_badge(self):
         memory = self.record("Ship in one box.", "s")
@@ -2239,7 +2243,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.s.record_recheck(memory, PASS, version, exit_code=1)
         self.assertEqual(self.s.inspect(memory)["status"], "active")
         self.assertTrue(self.api("GET", "records").json()[0]["check_failed"])
-        events = self.api("GET", "overview").json()["activity"]
+        events = self.api("GET", "timeline").json()
         self.assertEqual(events[0]["action"], "check failed")
         # A failed check alone waits for no decision of the user.
         self.assertEqual(self.api("GET", "dashboard").json()["reviews"], [])

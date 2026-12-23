@@ -30,7 +30,7 @@ struct Work {
 
 let works = [
     Work(heading: "To review", view: "review", color: NSColor(red: 0.96, green: 0.69, blue: 0.25, alpha: 1)) { $0.records["candidate", default: 0] },
-    Work(heading: "Open reviews", view: "records?attention=1", color: NSColor(red: 0.94, green: 0.44, blue: 0.42, alpha: 1)) { $0.open_reviews ?? 0 },
+    Work(heading: "Needs attention", view: "records?attention=1", color: NSColor(red: 0.94, green: 0.44, blue: 0.42, alpha: 1)) { $0.open_reviews ?? 0 },
     Work(heading: "Aliases", view: "aliases", color: NSColor(red: 0.53, green: 0.71, blue: 0.96, alpha: 1)) { $0.pending_aliases + ($0.unshared_aliases ?? 0) },
 ]
 
@@ -219,7 +219,7 @@ final class Tray: NSObject, NSApplicationDelegate {
         let uncounted = available.filter { $0.open_reviews_error != nil }
         if !uncounted.isEmpty {
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Open reviews, aliases and modules could not be counted", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "Needs attention, aliases and modules could not be counted", action: nil, keyEquivalent: "")
             for project in uncounted {
                 let entry = action(project.name ?? project.digest.prefix(12).description, #selector(openProject(_:)))
                 entry.toolTip = project.open_reviews_error

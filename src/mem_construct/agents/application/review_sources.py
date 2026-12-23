@@ -284,9 +284,7 @@ def prepare_source_batch(
     for record in records:
         sources = record["source_lines"]
         if not any(item["commit"] == commit for item in sources):
-            raise RecordChangedError(
-                "The commit group changed. Reload the Health center."
-            )
+            raise RecordChangedError("The commit group changed. Reload the page.")
         if record["id"] in saved:
             continue
         visible = [item for item in sources if not PRIVATE_PATH.search(item["path"])]

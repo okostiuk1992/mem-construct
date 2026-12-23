@@ -21,6 +21,8 @@ const state = {
   skipped: new Set(),
   openRecord: null,
   attentionReason: "",
+  // The user opened the source reviews by commit. A repaint of the table keeps them open.
+  sourceBatchesOpen: false,
   recordTab: "active",
   openTask: null,
   taskFilter: "all",
@@ -585,10 +587,11 @@ function parseHash() {
   return { digest: null, view: parts[0] === "settings" ? "workspace-settings" : "projects" };
 }
 
-// Two parts of other pages moved to the Domains page. Their earlier links open its tabs.
+// Parts of other pages moved. Their earlier links open the current place.
 function currentLink(hash) {
   if (/^#\/[0-9a-f]{64}\/domain-health(?:[?/]|$)/.test(hash)) { return hash.slice(0, 66) + "/aliases?tab=health"; }
-  return hash.replace(/^(#\/[0-9a-f]{64}\/)health\?tab=maintenance\b/, "$1" + MODULES_PATH);
+  return hash.replace(/^(#\/[0-9a-f]{64}\/)health\?tab=maintenance\b/, "$1" + MODULES_PATH)
+    .replace(/^(#\/[0-9a-f]{64}\/records\?)health=review\b/, "$1attention=1");
 }
 
 // A live render repaints the page after a store changed. It keeps the focus and shows no busy state.
@@ -767,7 +770,7 @@ const SELECTED_ROWS = `${SELECTION_BOX}:checked`;
 function canRepaint() {
   if (state.view === "sharing") { return false; }
   const active = document.activeElement;
-  const editing = active?.closest("#view") && active.matches("input, textarea, select, [contenteditable]");
+  const editing = active?.closest("#view") && active.matches("input:not([type=radio]), textarea, select, [contenteditable]");
   return !editing && !holdsInput() && !state.actions && !$("#view").inert
     && !$("#view .task-workspace :is(.task-recalled, .task-review, .task-history):not([hidden])")
     && (state.view === "tasks" || !$("#view tr.detail:not([hidden])"))
@@ -875,13 +878,13 @@ function workCount(project, view, n, kind, label) {
 }
 
 const projectQueues = [
-  { id: "review", name: "Memory reviews", column: "To review", path: "review", kind: "to-review",
+  { id: "review", name: "To review", path: "review", kind: "to-review",
     count: p => p.records.candidate, icon: "M5 3h14v18H5zM8 11l3 3 5-6" },
-  // The memories of Needs attention. The Overview feed of the project counts them.
-  { id: "open", name: "Open reviews", column: "Open reviews", path: "records?attention=1", kind: "to-resolve",
+  // The Overview feed of the project counts these memories.
+  { id: "open", name: "Needs attention", path: "records?attention=1", kind: "to-resolve",
     count: p => p.open_reviews || 0, icon: "M12 3l9 16H3zM12 10v4M12 17h.1" },
   // Proposals to accept or reject, and accepted aliases to promote to the shared catalog.
-  { id: "aliases", name: "Aliases", column: "Aliases", path: "aliases", kind: "to-approve",
+  { id: "aliases", name: "Aliases", path: "aliases", kind: "to-approve",
     count: p => p.pending_aliases + (p.unshared_aliases || 0), icon: "M3 4h9l9 9-8 8-10-10zM8 8h.1" }
 ];
 
@@ -900,7 +903,7 @@ function projectHealth(p) {
     return h("span", { class: "project-health problem", title: p.problem }, "Store issue");
   }
   if (projectQueues.some(queue => queue.count(p))) {
-    return h("span", { class: "project-health pending" }, "Needs review");
+    return h("span", { class: "project-health pending" }, "Waiting for you");
   }
   if (p.open_reviews === null) {
     return h("span", { class: "project-health", title: "The reviews of this project did not load." }, "Reviews unknown");
@@ -909,7 +912,7 @@ function projectHealth(p) {
     return h("a", { class: "project-health", href: "#/" + p.digest + "/" + MODULES_PATH, title: modulesText(p.maintenance) }, "Modules to review");
   }
   return p.records.active ? h("span", { class: "project-health clear",
-    title: "No memory reviews, open reviews, alias proposals or modules to review." }, "All clear")
+    title: "Nothing waits for you in this project." }, "All clear")
     : h("span", { class: "project-health" }, "No active memories");
 }
 
@@ -978,7 +981,7 @@ function repairProject(p) {
 }
 
 const VISIBLE_REVIEWS = 6;
-// The inbox rows that the "Open reviews" queue counts: the reasons of Needs attention.
+// The inbox rows that the Needs attention queue counts: its reasons.
 const OPEN_REVIEW_KINDS = ["contradicted", "check", "domains", "domain_check_failed", "removed_domain", "source"];
 let inboxGroup = "Priority";
 let inboxRoutes = [];
@@ -1013,6 +1016,10 @@ function advanceInbox(hash) {
   return true;
 }
 
+function dropRecordLink(digest) {
+  history.replaceState(history.state, "", "#/" + digest + "/records");
+}
+
 function verificationPath(record) {
   return "records?record=" + record.id + "&tab=verification";
 }
@@ -1025,7 +1032,7 @@ function aliasPath(id) {
   return "aliases?alias=" + id;
 }
 
-// The Overview card that filters a row of Needs attention.
+// The Overview card that filters a row of Waiting for you.
 function inboxQueue(kind) {
   if (OPEN_REVIEW_KINDS.includes(kind)) { return "open"; }
   return kind === "unshared" ? "aliases" : kind;
@@ -1061,7 +1068,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
     domain_check_failed: "Domain check failed", removed_domain: "Removed domain", source: "Source review",
-    review: "Memory review", aliases: "Alias", unshared: "Alias to promote",
+    review: "To review", aliases: "Alias", unshared: "Alias to promote",
     modules: "Modules" };
   const rows = h("div", {});
   const group = h("select", { "aria-label": "Group pending items by", onchange: () => { inboxGroup = group.value; paint(); } },
@@ -1075,7 +1082,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     inboxRoutes = items.map(item => item.route);
     overviewReturn = scoped ? "#/" + projects[0].digest + "/overview" : "#/overview";
     rows.replaceChildren();
-    if (!items.length) { rows.append(h("p", { class: "muted" }, problems.length ? "No items loaded." : "No pending reviews.")); }
+    if (!items.length) { rows.append(h("p", { class: "muted" }, problems.length ? "No items loaded." : "Nothing waits for you.")); }
     const more = h("details", {}, h("summary", {}, "Show " + (items.length - VISIBLE_REVIEWS) + " more"));
     items.forEach((item, index) => {
       const row = h("a", { class: "inbox-row", "data-queue-link": true, href: item.route },
@@ -1093,7 +1100,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     filter?.id === "active" ? h("section", {}, h("h2", {}, "Active memories"),
       projects.map(p => h("a", { class: "inbox-row", href: "#/" + p.digest + "/records?health=active" },
         h("span", { class: "overview-text" }, projectLabel(p)), tag(String(p.records.active), "active")))) :
-    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Needs attention ", tag(String(items.length))), items.length > 1 && group), rows),
+    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Waiting for you ", tag(String(items.length))), items.length > 1 && group), rows),
     h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent tasks"),
       scoped && h("a", { href: "#/" + projects[0].digest + "/tasks" }, "View all tasks")),
       tasks.length ? h("div", {}, tasks.slice(0, 5).map(task => h("a", { class: "inbox-row", href: task.route },
@@ -1141,7 +1148,7 @@ function projectRow(p, peers) {
         displayFor(p).group && tag(displayFor(p).group),
         h("button", { class: "quiet organize", "aria-label": "Organize " + projectLabel(p), onclick: () => organizeProject(p) }, "Organize")))),
     h("td", {}, projectHealth(p)),
-    ...projectQueues.map(queue => h("td", { "data-label": queue.column },
+    ...projectQueues.map(queue => h("td", { "data-label": queue.name },
       workCount(p, queue.path, queue.count(p), queue.kind, queue.name))),
     h("td", { "data-label": "Active" }, h("a", { href: route + "records?health=active", "aria-label": projectLabel(p) + " · Active memories (" + p.records.active + ")" }, String(p.records.active))),
     h("td", { "data-label": "Last change" }, p.changed ?
@@ -1200,7 +1207,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     const waiting = projects.filter(queue.count);
     const count = waiting.reduce((n, p) => n + queue.count(p), 0);
     const control = scope ? { href: "#/" + scope.digest + "/" + queue.path } : {
-      title: "Filter projects by " + queue.name.toLowerCase(), onclick: () => {
+      title: "Filter projects: " + queue.name, onclick: () => {
         projectList.queue = projectList.queue === queue ? null : queue;
         paint();
       } };
@@ -1265,7 +1272,7 @@ function projectsView(feeds = new Map(), scope = null, extra = null) {
     if (shown.length) {
       results.append(h("table", { class: "project-table", "aria-label": "Projects" },
         h("thead", {}, h("tr", {},
-          ["Project", "Health", ...projectQueues.map(queue => queue.column), "Active", "Last change"]
+          ["Project", "Health", ...projectQueues.map(queue => queue.name), "Active", "Last change"]
             .map(label => h("th", { scope: "col" }, label)))),
         h("tbody", {}, shown.map(p => projectRow(p, projects)))));
     }
@@ -1319,12 +1326,8 @@ function openCheckFailure(record) {
 }
 
 function needsAttention(record) {
-  return record.status === "contradicted" || (record.status === "active" && reviewSuggested(record));
-}
-
-function reviewSuggested(record) {
-  return Boolean(openSourceReview(record) || openCheckReview(record) || recordDomainIssue(record) === "missing"
-    || hasDomainSuggestion(record) || codexFailed(record));
+  return record.status === "contradicted" || (record.status === "active" && Boolean(openSourceReview(record)
+    || openCheckReview(record) || recordDomainIssue(record) === "missing" || hasDomainSuggestion(record) || codexFailed(record)));
 }
 
 const memoryHealth = [
@@ -1332,7 +1335,6 @@ const memoryHealth = [
   ["automated", "Automated check", record => Boolean(record.saved_check), "superseded"],
   ["automatic", "Auto-approved", record => Boolean(record.auto_approved), ""],
   ["unchecked", "No saved check", record => record.status === "active" && !record.saved_check, ""],
-  ["review", "Review suggested", reviewSuggested, "candidate"],
   ["failed", "Check failed", openCheckFailure, "forgotten"],
   ["source", "Source changed", record => Boolean(record.source_removed), "candidate"],
   ["unused", "Never recalled", record => record.deliveries === 0, ""],
@@ -1358,41 +1360,11 @@ function sourceFreshness(record) {
   return "This memory tracks no source lines.";
 }
 
-function activityRows(entries, records) {
-  const claims = new Map(records.map(record => [record.id, record]));
-  return entries.length ? h("ol", { class: "activity-list" }, entries.map(event =>
-    h("li", {}, timeNode(event.created), tag(event.action),
-      event.task ? h("a", { href: `#/${state.digest}/tasks?task=${encodeURIComponent(event.task)}` }, "Task " + event.task) :
-      event.memory ? recordReference(event.memory, "#" + event.memory + " · " + (claims.get(event.memory)?.text || "Memory")) : "Team transfer",
-      sessionSlot(event.task || claims.get(event.memory)?.task))))
-    : empty("No activity yet. Submit or import a memory to start the review process.");
-}
-
+// The badge of Team sharing needs its count. Agent Sessions fills the section.
 async function projectDetails(project) {
-  const [data, records] = await Promise.all([projectApi("overview"), projectApi("records?visibility=all")]);
-  teamCounts.set(project.digest, data.changes);
-  const active = records.filter(record => record.status === "active");
-  return h("section", { class: "overview" },
-    h("section", { "data-sessions": "", hidden: true }),
-    data.capture ? h("section", {},
-      smallTable("Memory decisions for tasks with file changes", [
-        ["Agent submitted", data.capture.submitted],
-        ["Agent skipped with a reason", data.capture.skipped],
-        ["No recorded decision", data.capture.missing],
-        ["Tasks with automatic candidates", data.capture.extracted],
-      ]),
-      h("p", { class: "muted" }, "Automatic candidates can appear in any group. Older tasks can lack a recorded decision.")) : null,
-    data.changes ? h("a", { href: "#/" + project.digest + "/sharing" },
-      counted(data.changes, "local change to share", "local changes to share")) : null,
-    h("div", { class: "overview-grid" },
-      h("section", {}, h("h2", {}, "Memory health"),
-        h("div", { class: "health-list" }, memoryHealth.map(([key, label, matches, kind]) =>
-          h("a", { href: `#/${project.digest}/records?health=${key}` }, tag(label, kind), String(active.filter(matches).length)))),
-        helpSection("How to read these counts",
-          h("p", {}, "An active memory can appear in several groups. A source decision or a domain issue suggests a review."),
-          h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active."))),
-    h("section", {}, h("div", { class: "team-heading" }, h("h2", {}, "Recent activity"),
-      h("a", { href: `#/${project.digest}/activity` }, "View all activity")), activityRows(data.activity.slice(0, 6), records))));
+  const { changes } = await projectApi("overview");
+  teamCounts.set(project.digest, changes);
+  return h("section", { "data-sessions": "", hidden: true });
 }
 
 // The header and the tabs of the Memories page.
@@ -1447,7 +1419,7 @@ function projectMemoryCount(tab) {
     .reduce((total, [status, n]) => total + (inMemoryTab(status, tab) ? n : 0), 0);
 }
 
-// Review queue.
+// To review.
 
 function sourceTaskFact(record) {
   if (!record.task) { return null; }
@@ -1585,8 +1557,12 @@ async function reviewView(linkedRecord) {
   let [candidates, approvals] = await Promise.all([projectApi("candidates"), projectApi("approvals"), loadCatalog()]);
   // A newer draft replaces these drafts. A direct link still opens one.
   candidates = candidates.filter(record => !record.held_by || record.id === linkedRecord);
+  for (const record of candidates) {
+    record.competing = candidates.filter(other => other !== record && record.revision_of && other.revision_of === record.revision_of)
+      .map(other => other.id);
+  }
   const section = h("section", {});
-  const heading = memoriesHeading("Review queue");
+  const heading = memoriesHeading("To review");
   const tabs = memoryTabs((tab) => {
     if (tab === "review") {
       clearLink();
@@ -2525,7 +2501,7 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
         await projectApi(`records/${record.id}/restore`, { body: { record_version: updated.record_version } }, digest);
         if (state.digest !== digest) { return; }
         state.skipped.delete(record.id);
-        say("The memory is back in the review queue.");
+        say("The memory is back in To review.");
         location.hash = `#/${digest}/review?record=${record.id}`;
       }) }, "Undo rejection"));
       statusTimer = setTimeout(() => { line.textContent = ""; }, 12000);
@@ -2573,6 +2549,9 @@ function candidateCard(record, skipCandidate, resolveCandidate, refresh = () => 
       details,
       record.revision_of ? h("div", { class: "callout" }, h("span", {}, "Revision candidate for ", recordReference(record.revision_of), ". ",
         combined ? "Approve opens a combined review. You can inspect the request before sending it." : "The source stays active until you accept this candidate.")) : null,
+      record.competing?.length ? h("p", { class: "callout" }, h("span", {}, "Other candidates revise the same memory: ",
+        record.competing.map(id => [h("a", { href: `#/${digest}/review?record=${id}` }, "#" + id), " "]),
+        "Compare them before you approve one.")) : null,
       record.source_removed ? lines : null,
       domainNotice(record),
       record.held_by ? h("p", { class: "callout" }, h("span", {}, "A newer draft replaces this one. ",
@@ -2650,12 +2629,13 @@ async function recordsView(linkedRecord) {
   const reasons = h("div", { class: "record-views", role: "group", "aria-label": "Attention reasons", hidden: true });
   const tabs = memoryTabs((tab) => {
     state.attentionReason = "";
-    if (location.hash.includes("?attention=")) {
-      history.replaceState(history.state, "", "#/" + state.digest + "/records");
-    }
     if (tab === "review") {
       location.hash = `#/${state.digest}/review`;
       return;
+    }
+    // An old record link would open again after a refresh. An inbox link stays for Next item.
+    if (!location.hash.includes("from=inbox")) {
+      dropRecordLink(state.digest);
     }
     state.recordTab = tab;
     state.filters.status = "";
@@ -2740,6 +2720,7 @@ async function recordsView(linkedRecord) {
       const refused = revalidationJob()?.refused.get(record.id);
       if (refused && refused.version === record.record_version) { record.domain_review = refused.review; }
     }
+    if (!hasMemoryFilter()) { dropSourceChoices(fetched, state.digest); }
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     paint();
     autoCheckDomains(fetched, loadTable);
@@ -2806,9 +2787,11 @@ async function recordsView(linkedRecord) {
     const selectable = visible.filter(record => isCurrentRecord(record) && !codexFailed(record));
     const present = new Set(selectable.map(record => record.id));
     for (const id of revalidate) { if (!present.has(id)) { revalidate.delete(id); } }
-    table.replaceChildren(
-      memoryToolbar(visible, revalidate, attention, () => reviewSuggestions()),
-      recordTable(visible, loadTable, paintRows, revalidate, selectable));
+    const batches = attention && ["", "source"].includes(state.attentionReason)
+      ? sourceGroups(visible, state.digest, catalog.source_batch_max) : null;
+    table.replaceChildren(...[
+      memoryToolbar(visible, revalidate, attention, () => reviewSuggestions()), batches,
+      recordTable(visible, loadTable, paintRows, revalidate, selectable)].filter(Boolean));
   }
 
   // The queue opens each shown suggestion once. The function returns false when none remain.
@@ -2897,6 +2880,22 @@ function hasMemoryFilter() {
   return Boolean(state.filters.q || state.filters.kind || state.filters.domain);
 }
 
+function statusTags(record, attention) {
+  return [
+    state.recordTab === "active" || (attention && record.status === "active") ? null : tag(recordStatusLabel(record.status), record.status),
+    record.pinned ? tag("Pinned", "pinned") : null,
+    record.auto_approved ? tag("Auto-approved") : null,
+    record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
+    record.source_removed ? tag("Source changed", "candidate") : null,
+    record.investigation_open ? tag("Investigation saved", "candidate") : null,
+    record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,
+    record.proposal_ready ? tag("Recommendation ready", "active") : null,
+    openCheckReview(record) ? tag("Verdict ready", "active") : null,
+    ...(attention || isCurrentRecord(record) ? domainReasons.filter(([, , matches]) => matches(record))
+      .map(([, label]) => tag(label, "candidate")) : []),
+  ].filter(Boolean);
+}
+
 // With a selection, each current record has a checkbox that adds it.
 function recordTable(records, reload, paint = reload, selection = null, selectable = []) {
   const attention = state.recordTab === "attention";
@@ -2904,6 +2903,10 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
     return empty(attention && !hasMemoryFilter() ? "No memory needs attention in this view."
       : "No memory matches the filters. Try another view or clear the search.");
   }
+  const statuses = new Map(records.map(record => [record.id, statusTags(record, attention)]));
+  // Most active memories have no status, so the column shows only when a row has one.
+  const hasStatus = [...statuses.values()].some(tags => tags.length);
+  const columns = 2 + Number(Boolean(selection)) + Number(hasStatus);
   const body = h("tbody", {});
   for (const record of records) {
     const isOpen = state.openRecord?.id === record.id;
@@ -2942,30 +2945,20 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       h("td", { "data-label": "Domains" }, domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
-      h("td", { "data-label": attention ? "Reason" : "Status" }, h("span", { class: "tags" },
-        state.recordTab === "active" || (attention && record.status === "active") ? null : tag(recordStatusLabel(record.status), record.status),
-        record.pinned ? tag("Pinned", "pinned") : null,
-        record.auto_approved ? tag("Auto-approved") : null,
-        record.check_failed ? tag(automatedCheckLabel(record), "forgotten") : null,
-        record.source_removed ? tag("Source changed", "candidate") : null,
-        record.investigation_open ? tag("Investigation saved", "candidate") : null,
-        record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,
-        record.proposal_ready ? tag("Recommendation ready", "active") : null,
-        openCheckReview(record) ? tag("Verdict ready", "active") : null,
-        (attention || isCurrentRecord(record)) && domainReasons.map(([, label, matches]) =>
-          matches(record) && tag(label, "candidate")))));
+      hasStatus ? h("td", { "data-label": attention ? "Reason" : "Status" },
+        h("span", { class: "tags" }, statuses.get(record.id))) : null);
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: "record-detail-" + record.id, hidden: !isOpen },
-      isOpen ? h("td", { colspan: selection ? "4" : "3" }, recordDetail(record, reload, records, state.openRecord)) : null));
+      isOpen ? h("td", { colspan: String(columns) }, recordDetail(record, reload, records, state.openRecord)) : null));
   }
   return h("table", { class: "stack history-table memory-table" },
     h("caption", { class: "visually-hidden" }, counted(records.length, "memory", "memories")),
     h("thead", {}, h("tr", {},
-      selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
+      selection ? h("th", { scope: "col", class: "col-select" }, h("span", { class: "visually-hidden" }, "Select")) : null,
       selectionHeading("Memory", selectable, selection, Infinity, paint),
-      h("th", { scope: "col" }, "Domains"),
-      h("th", { scope: "col" }, attention ? "Reason" : "Status"))), body);
+      h("th", { scope: "col", class: "col-domains" }, "Domains"),
+      hasStatus ? h("th", { scope: "col", class: "col-status" }, attention ? "Reason" : "Status") : null)), body);
 }
 
 function memoryConnections(record, records) {
@@ -3315,7 +3308,7 @@ function recordDetail(record, reload, records = [], selection = { tab: 0 }) {
       actions.append(button("Undo approval", "", async () => {
         await post("reopen");
         state.skipped.delete(record.id);
-        say(`Memory #${record.id} is back in the review queue. It is not approved automatically again.`);
+        say(`Memory #${record.id} is back in To review. It is not approved automatically again.`);
         location.hash = `#/${state.digest}/review?record=${record.id}`;
       }));
     }
@@ -3501,7 +3494,7 @@ function domainDecisions(feed, digest) {
   }
   if (!feed.domain_decisions) { return null; }
   return h("p", { class: "domain-warning" }, h("a", { href: "#/" + digest + "/records?attention=1" },
-    counted(feed.domain_decisions, "memory has", "memories have") + " a domain decision →"));
+    counted(feed.domain_decisions, "domain decision", "domain decisions") + " in Needs attention →"));
 }
 
 // A table of aliases with a checkbox on each row. A bar with the actions shows while rows are selected.
@@ -3817,8 +3810,21 @@ function taskBulkDialog(digest, tasks, run) {
   cancel.focus();
 }
 
+// The facts of a task row. A fact that says nothing, such as a count of zero, stays out.
+function taskFacts(task) {
+  const recalled = task.delivered?.length;
+  return [
+    task.agent && agentName(task),
+    task.started && ["Started ", timeNode(task.started)],
+    recalled && counted(recalled, "memory recalled", "memories recalled"),
+    task.created_count && `${task.created_count} created`,
+    task.chat_only && "Chat only",
+  ].filter(Boolean);
+}
+
 // With a selection, each row has a checkbox that adds the task to it, up to the limit.
 function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_MAX, taskMemories = producedMemories) {
+  const hasActions = tasks.some(task => !task.dismissed);
   const body = h("tbody", {});
   for (const task of tasks) {
     const isOpen = state.openTask === task.id;
@@ -3841,24 +3847,21 @@ function taskTable(tasks, reload, paint, selection = null, limit = BULK_DELETE_M
     h("td", {}, detailButton("task", task.id, isOpen, toggle, taskTitle(task)),
       !isOpen && task.summary?.current_state && h("div", { class: "evidence-preview muted" }, task.summary.current_state),
       h("div", { class: "row-meta" },
-        h("span", { class: "muted" }, agentName(task), " · ", task.started && "Started ", timeNode(task.started),
-          " · ", counted(task.delivered?.length || 0, "memory recalled", "memories recalled"),
-          " · ", `${task.created_count ?? 0} created`))),
+        h("span", { class: "muted" }, taskFacts(task).map((fact, i) => [i > 0 && " · ", fact])))),
     h("td", { "data-label": "Domains" }, domainTags),
-    h("td", { "data-label": "Status" }, h("span", { class: "tags" },
-      task.chat_only ? tag("Chat only") : null),
-      !isOpen && taskQuickActions(task, reload)));
+    hasActions ? h("td", {}, !isOpen && taskQuickActions(task, reload)) : null);
     row.addEventListener("click", toggle);
     body.append(row);
     body.append(h("tr", { class: "detail", id: `task-detail-${encodeURIComponent(task.id)}`, hidden: !isOpen },
-      isOpen ? h("td", { colspan: selection ? "4" : "3" }, taskDetail(task, reload, taskMemories)) : null));
+      isOpen ? h("td", { colspan: String(2 + Number(Boolean(selection)) + Number(hasActions)) }, taskDetail(task, reload, taskMemories)) : null));
   }
   return h("div", { class: "task-table" }, h("table", { class: "stack history-table" },
     h("caption", { class: "visually-hidden" }, counted(tasks.length, "task", "tasks")),
     h("thead", {}, h("tr", {},
-      selection ? h("th", { scope: "col" }, h("span", { class: "visually-hidden" }, "Select")) : null,
+      selection ? h("th", { scope: "col", class: "col-select" }, h("span", { class: "visually-hidden" }, "Select")) : null,
       selectionHeading("Task", tasks, selection, limit, paint),
-      h("th", { scope: "col" }, "Domains"), h("th", { scope: "col" }, "Status"))),
+      h("th", { scope: "col", class: "col-domains" }, "Domains"),
+      hasActions ? h("th", { scope: "col", class: "col-status" }, h("span", { class: "visually-hidden" }, "Actions")) : null)),
     body));
 }
 
@@ -4678,13 +4681,14 @@ function reportRange() {
 
 function reportHeader(title, days) {
   return h("div", { class: "team-heading" }, h("h1", {}, title),
-    h("div", { class: "record-views", role: "group", "aria-label": "Time range" },
-      dateRanges.map(([key, label]) => h("button", { "aria-pressed": String(days === key), onclick: () => {
-        const [path, query] = location.hash.split("?");
-        const params = new URLSearchParams(query);
-        if (key) { params.set("days", key); } else { params.delete("days"); }
-        location.hash = path + (params.size ? "?" + params : "");
-      } }, label))));
+    segments("range", "Time range", dateRanges.map(([key, label]) => [key, label.replace("Last ", "")]), days, input => {
+      const [path, query] = location.hash.split("?");
+      const params = new URLSearchParams(query);
+      if (input.value) { params.set("days", input.value); } else { params.delete("days"); }
+      // A hash change moves the focus to the heading. The arrow keys need it on the selected range.
+      history.pushState(null, "", path + (params.size ? "?" + params : ""));
+      return render("#" + input.id);
+    }));
 }
 
 function activityContext(events, records, tasks) {
@@ -4713,7 +4717,7 @@ function activityMatches(event, params) {
   return matches("action", event.action) && matches("agent", event.agent) && matches("day", event.day) &&
     matches("task", event.source_task) && (!params.get("domain") || event.scopes.includes(params.get("domain"))) &&
     (!params.get("memory") || event.ids.map(String).includes(params.get("memory"))) &&
-    (!query || [event.action, event.agent, event.source_task, event.session, event.memoryRecord?.text,
+    (!query || [event.action, actionName(event.action), event.agent, event.source_task, event.session, event.memoryRecord?.text,
       event.taskRecord?.summary?.title, event.taskRecord?.query_title, event.taskRecord?.first_query, ...event.scopes, ...event.scopes.map(domainName), ...event.claims, ...event.ids.map(String)].some(value => value?.toLowerCase().includes(query)));
 }
 
@@ -4750,7 +4754,7 @@ async function activityView() {
   function filter(key, title, values) {
     const options = [...new Set(values.filter(Boolean).map(String))].sort();
     if (params.get(key) && !options.includes(params.get(key))) options.unshift(params.get(key));
-    const name = { memory: value => "#" + value, group: () => "Group by session", day: dayName, domain: domainName }[key] || String;
+    const name = { memory: value => "#" + value, group: () => "Group by session", day: dayName, domain: domainName, action: actionName }[key] || String;
     return h("select", { "aria-label": title, onchange: e => change(key, e.target.value) },
       h("option", { value: "" }, title), options.map(value =>
         h("option", { value, selected: params.get(key) === value }, name(value))));
@@ -4778,7 +4782,7 @@ async function activityView() {
       h("ul", {}, [memory, ...others].map(link => h("li", {}, link)))) : memory || task;
     return h("li", {}, timeNode(event.created, bySession ? localTime
       : text => utcDate(text).toLocaleTimeString(undefined, { timeStyle: "short" })),
-      h("div", {}, tag(event.action, ["check failed", "archived"].includes(event.action) ? "forgotten" : event.action === "verified" ? "active" : "")),
+      h("div", {}, tag(actionName(event.action), ["check failed", "archived"].includes(event.action) ? "forgotten" : event.action === "verified" ? "active" : "")),
       h("div", {}, subject, h("div", { class: "row-meta muted" }, memory && task, event.agent !== "Unknown" && h("span", {}, event.agent),
         event.scopes.map(id => tag(domainName(id))), sessionSlot(event.source_task), activityChange(event, memories))));
   }
@@ -4804,6 +4808,12 @@ async function activityView() {
   }
   paint();
   return h("section", { class: "timeline" }, reportHeader("Activity", days), filters, more, list);
+}
+
+const actionNames = { delivery: "recalled", "no delivery": "no match" };
+
+function actionName(action) {
+  return actionNames[action] || action;
 }
 
 function isLookup(event) {
@@ -5506,7 +5516,7 @@ async function metricsView() {
   const activity = data.activity.filter(entry => inRange(entry.created, days));
   const groups = [
     ["Memory changes", [["Submitted", "submitted"], ["Verified", "verified"], ["Superseded", "superseded"], ["Archived", "archived"]]],
-    ["Recall", [["Lookups with delivery", "delivery"], ["Lookups without delivery", "no delivery"]]],
+    ["Recall", [["Lookups that recalled a memory", "delivery"], ["Lookups without a match", "no delivery"]]],
     ["Automated checks", [["Passed rechecks", "check passed"], ["Failed rechecks", "check failed"]]]
   ];
   const section = h("section", {}, reportHeader("Metrics", days),
@@ -5517,10 +5527,14 @@ async function metricsView() {
       h("section", {}, h("h2", {}, title), items.map(([name, action]) =>
         h("a", { href: `#/${state.digest}/activity?${new URLSearchParams({ action, days })}` }, name,
           h("strong", {}, String(activity.filter(event => event.action === action).length)))))))),
-    h("h2", {}, "Current coverage"),
-    h("div", { class: "actions" }, memoryHealth.filter(([key]) => ["active","automated","unchecked","unused"].includes(key))
-      .map(([key, label, matches]) => h("a", { href: `#/${state.digest}/records?health=${key}` },
-        label + " (" + memories.filter(item => item.status === "active" && matches(item)).length + ")"))));
+    h("h2", {}, "Memory health"),
+    h("div", { class: "actions" }, memoryHealth
+      .map(([key, label, matches]) => [key, label, memories.filter(item => item.status === "active" && matches(item)).length])
+      .filter(([key, , count]) => count || key === "active")
+      .map(([key, label, count]) => h("a", { href: `#/${state.digest}/records?health=${key}` }, `${label} (${count})`))),
+    helpSection("How to read these counts",
+      h("p", {}, "The counts show the active memories now. A memory can appear in several counts."),
+      h("p", {}, "A shared revision can differ from your current local copy. A failed check leaves the memory active.")));
   const used = data.stats.filter((s) => s.tasks > 0).sort((a, b) => b.tasks - a.tasks || a.id - b.id);
   section.append(h("h2", {}, "Tasks by delivered memory"));
   section.append(used.length
@@ -5550,6 +5564,12 @@ async function metricsView() {
           ["Active memories with a saved check", records.active_with_check],
           ["Active and candidate memories without a domain", records.without_domain],
           ["Submissions after a reminder", `${reminders.with_submission} of ${reminders.sent}`],
+        ]),
+        smallTable("Memory decisions for tasks with file changes", [
+          ["Agent submitted", data.capture.submitted],
+          ["Agent skipped with a reason", data.capture.skipped],
+          ["No recorded decision", data.capture.missing],
+          ["Tasks with automatic candidates", data.capture.extracted],
         ]),
         smallTable("Memories by status", Object.entries(records.by_status).map(([status, count]) => [recordStatusLabel(status), count])),
         smallTable("Task classification", [
@@ -5581,8 +5601,20 @@ const sourceChoices = new Map();
 
 const sourceChoiceKey = (digest, commit, memory) => digest + ":" + commit + ":" + memory;
 
-// The source reviews that wait for the user, grouped by the commit that removed their lines.
-function sourceGroups(records, digest, limit) {
+const batchReviewable = record => record.status === "active" && record.source_removed && openSourceReview(record);
+
+// A choice for a finished source review has no checkbox anymore, so it goes.
+function dropSourceChoices(records, digest) {
+  const open = new Set(records.filter(batchReviewable).flatMap(r => r.source_lines
+    .filter(line => line.state === "removed").map(line => sourceChoiceKey(digest, line.commit, r.id))));
+  for (const key of sourceChoices.keys()) {
+    if (key.startsWith(digest + ":") && !open.has(key)) { sourceChoices.delete(key); }
+  }
+}
+
+// The source reviews of the shown memories, grouped by the commit that removed their lines.
+function sourceGroups(shown, digest, limit) {
+  const records = shown.filter(batchReviewable);
   const groups = new Map();
   for (const record of records) {
     const commits = new Set(record.source_lines.filter(line => line.state === "removed").map(line => line.commit));
@@ -5596,14 +5628,17 @@ function sourceGroups(records, digest, limit) {
   for (const [commit, items] of groups) {
     // A choice of the user stays after a repaint.
     const key = record => sourceChoiceKey(digest, commit, record.id);
-    const boxes = items.map((record, index) => h("input", { type: "checkbox",
+    const boxes = items.map((record, index) => h("input", { type: "checkbox", id: `source-${commit}-${record.id}`,
       checked: sourceChoices.get(key(record)) ?? index < limit, "aria-label": "Include memory #" + record.id,
       onchange: () => {
         sourceChoices.set(key(record), boxes[index].checked);
         update();
       } }));
-    const preview = h("button", { type: "button", class: "primary", onclick: event =>
-      act(event.currentTarget, () => reviewCommit(digest, commit, selected())) });
+    const preview = h("button", { type: "button", class: "primary", id: "source-review-" + commit, onclick: event => {
+      // The refresh after the review must not open the memory of an earlier link.
+      if (location.hash.includes("?record=")) { dropRecordLink(digest); }
+      return act(event.currentTarget, () => reviewCommit(digest, commit, selected()));
+    } });
     const selected = () => items.filter((_, index) => boxes[index].checked);
     function update() {
       const count = selected().length;
@@ -5619,10 +5654,12 @@ function sourceGroups(records, digest, limit) {
         h("a", { href: "#/" + digest + "/" + verificationPath(record) }, "Review claim"))),
       h("div", { class: "actions" }, preview, items.length > limit ? "Select up to " + limit + " memories." : null)));
   }
-  return h("section", { class: "health-group" },
-    h("h2", {}, "Source reviews", " ", tag(String(records.length))),
-    h("p", { class: "muted" }, "An agent proposed a fix, or an investigation is open. Review the memories of one commit in one request."),
-    cards);
+  return h("details", { class: "source-batches", open: state.sourceBatchesOpen,
+    ontoggle: event => { state.sourceBatchesOpen = event.currentTarget.open; } },
+    h("summary", { id: "source-batches" }, "Review source changes by commit (" + records.length + ")"),
+    h("div", { class: "disclosure-body" },
+      h("p", { class: "muted" }, "An agent proposed a fix, or an investigation is open. Review the memories of one commit in one request."),
+      cards));
 }
 
 const sourceActions = {
@@ -5794,128 +5831,56 @@ async function reviewCommit(digest, commit, records, { draftId = null, fresh = f
   }
 }
 
-// The tabs of the Health center that ask for a decision, with the rule of Needs attention.
-// Signals only warn agents, and evidence files are a check that the user starts.
-const HEALTH_ACTION_TABS = ["To fix", "Candidates", "Domains"];
-// The tab of the Health center that the user chose last, for each project.
-const healthViews = new Map();
-
+// The signals that only warn agents, and the check of the evidence files. Decisions wait in To review and Needs attention.
 async function healthView() {
-  const entry = historyEntry();
   const digest = state.digest;
-  const { records, source_batch_max: limit } = await projectApi("health");
+  const records = await projectApi("records?visibility=current");
   if (state.digest !== digest) return h("section");
+  const root = "#/" + digest + "/";
   const active = records.filter(r => r.status === "active");
-  const proposals = records.filter(r => r.status === "candidate");
-  const link = (r, label) => h("a", { href: "#/" + digest + "/records?record=" + r.id }, label);
-  const verification = (r, label) => h("a", { href: "#/" + digest + "/" + verificationPath(r) }, label);
-  const review = r => h("a", { href: "#/" + digest + "/review?record=" + r.id }, "Compare and review");
-  const competing = proposals.filter(r => r.revision_of &&
-    proposals.some(other => other !== r && other.revision_of === r.revision_of));
-  const failed = active.filter(openCheckFailure);
-  const verdicts = failed.filter(openCheckReview);
-  const changed = active.filter(r => r.source_removed);
-  const sourceReviews = changed.filter(openSourceReview);
-  // A choice for a finished source review has no checkbox anymore, so it goes.
-  const reviewKeys = new Set(sourceReviews.flatMap(r => r.source_lines
-    .filter(line => line.state === "removed").map(line => sourceChoiceKey(digest, line.commit, r.id))));
-  for (const key of sourceChoices.keys()) {
-    if (key.startsWith(digest + ":") && !reviewKeys.has(key)) { sourceChoices.delete(key); }
-  }
-  const contradicted = records.filter(r => r.status === "contradicted");
-  const changedCandidates = proposals.filter(r => r.source_removed);
-  const similar = proposals.filter(r => r.possible_duplicate);
-  // A domain decision follows the rule of Needs attention. A catalog change alone is a signal.
-  const domainDecision = r => recordDomainIssue(r) === "missing" || hasDomainSuggestion(r) || codexFailed(r);
-  // Needs attention holds active memories. A candidate with a domain decision waits in Candidates.
-  const outdated = active.filter(domainDecision);
-  const candidateDomains = proposals.filter(domainDecision);
-  const catalogChanged = records.filter(r => recordDomainIssue(r) === "changed" && !domainDecision(r));
-  // A tab counts each memory once, also when it is in several groups.
-  const distinct = (...groups) => new Set(groups.flat().map(r => r.id)).size;
-  const quietFailures = failed.filter(r => !openCheckReview(r));
-  const quietSources = changed.filter(r => !openSourceReview(r));
-  const neverRecalled = active.filter(r => !r.deliveries);
-  const unchecked = active.filter(r => !r.saved_check);
+  const link = (r, label) => h("a", { href: root + "records?record=" + r.id }, label);
+  const verification = (r, label) => h("a", { href: root + verificationPath(r) }, label);
+  const failed = active.filter(r => openCheckFailure(r) && !openCheckReview(r));
+  const changed = active.filter(r => r.source_removed && !openSourceReview(r));
+  const catalogChanged = records.filter(r => recordDomainIssue(r) === "changed" && !hasDomainSuggestion(r) && !codexFailed(r));
 
-  const section = h("section", { class: "domain-health health-center" });
-  const tabs = h("div", { class: "page-tabs", role: "group", "aria-label": "Health center views" });
-  const content = h("section", { class: "domain-content" });
-  section.append(
-    h("section", {}, h("h1", {}, "Health center"),
-      h("p", { class: "muted" }, "Review these signals before changing a memory. A failed check leaves the memory active."),
-      tabs),
-    content,
-    h("p", { class: "muted" }, "To compare incoming and local revisions, preview a Git or JSONL import on ",
-      h("a", { href: "#/" + digest + "/sharing" }, "Team sharing"), "."));
-
-  const evidenceFiles = () => {
-    const evidence = h("div", { role: "status" });
-    const check = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
-      const data = await projectApi("evidence", undefined, digest);
-      if (!section.isConnected) return;
-      evidence.replaceChildren(healthGroup("Changed evidence", active.filter(r => data.changed[r.id]),
-        "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")])
-        || h("p", { class: "muted" }, data.unknown.length ? "No change was found in the files that could be compared." : "No evidence file changed."),
-        data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
-    }) }, "Check evidence files");
-    return [h("div", { class: "card-head" },
-      h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit. A change suggests a review."),
-      check), evidence];
-  };
-  const views = [
-    ["To fix", distinct(verdicts, sourceReviews, contradicted), () => [
-      healthGroup("Check verdicts", verdicts, "The judge sorted these failed checks. Decide on each verdict.",
-        r => [verification(r, "Review verdict"), verdictTag(r.check_verdict),
-          r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
-      sourceGroups(sourceReviews, digest, limit),
-      healthGroup("Contradicted", contradicted, "Recall stays suspended until you verify the memory again.",
-        r => verification(r, "Review decision"))]],
-    ["Candidates", distinct(changedCandidates, similar, competing, candidateDomains), () => [
-      healthGroup("Candidates with changed sources", changedCandidates, "Review the evidence before you approve a candidate.", review),
-      healthGroup("Candidate domains", candidateDomains, "Check the domains before you approve a candidate.", review),
-      healthGroup("Similar memories", similar, "Compare each candidate with the similar active memory.", review),
-      healthGroup("Competing revisions", competing, "These proposals replace the same memory. Compare them before accepting one.",
-        r => [link({ id: r.revision_of }, "Original #" + r.revision_of), review(r)])]],
-    ["Domains", outdated.length, () => [
-      healthGroup("Outdated domains", outdated, "Select Review domains to update the domains.", r => link(r, "Review domains"))]],
-    ["Signals", distinct(quietFailures, quietSources, catalogChanged, neverRecalled, unchecked), () => [
-      healthGroup("Failed checks", quietFailures,
-        "Agents get a warning. Run each command in a terminal in this project.",
-        r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
-          r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
-      healthGroup("Changed sources", quietSources,
-        "Agents get a warning. An agent proposes a fix the next time it recalls the memory.",
-        r => verification(r, "Review claim")),
-      healthGroup("Catalog changed", catalogChanged,
-        "The catalog changed near these domains. The automatic check flags a memory only when a decision waits.",
-        r => r.status === "candidate" ? review(r) : link(r, "Review domains")),
-      healthGroup("Never recalled", neverRecalled, "Review the wording and domains. A new memory may still be useful.",
-        r => link(r, "Review relevance")),
-      healthGroup("No automated check", unchecked, "Run the command in this repository with your test arguments. A passing test saves the check.",
-        r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")])]],
-    ["Evidence files", undefined, evidenceFiles],
-  ];
-  const built = new Map();
-  function show(view) {
-    tabs.replaceChildren(...tabButtons(views, view, HEALTH_ACTION_TABS, label => {
-      choosePageTab("health", healthViews, digest, label, entry);
-      show(label);
-      tabs.querySelector('[aria-pressed="true"]')?.focus();
-    }));
-    // A tab is built once, so a selection and an evidence result stay when the user comes back.
-    if (!built.has(view)) {
-      const groups = views.find(([label]) => label === view)[2]().filter(Boolean);
-      built.set(view, groups.length ? groups : [empty("Nothing to review here.")]);
-    }
-    content.replaceChildren(...built.get(view));
-  }
-  // The page opens the tab of this entry, then the tab the user chose last, then the first tab with work.
-  // The entry of an earlier version can name a tab that this page no longer has.
-  const kept = views.find(([label]) => label === history.state?.healthTab)?.[0];
-  show(kept || healthViews.get(digest)
-    || views.find(([label, count]) => HEALTH_ACTION_TABS.includes(label) && count)?.[0] || "Signals");
-  return section;
+  const evidence = h("div", { role: "status" });
+  const check = h("button", { onclick: event => act(event.currentTarget, async () => {
+    const data = await projectApi("evidence", undefined, digest);
+    if (!evidence.isConnected) return;
+    evidence.replaceChildren(healthGroup("Changed evidence", active.filter(r => data.changed[r.id]),
+      "Verify the current files before you update proof.", r => [data.changed[r.id].join(", "), verification(r, "Verify again")])
+      || h("p", { class: "muted" }, data.unknown.length ? "No change was found in the files that could be compared." : "No evidence file changed."),
+      data.unknown.length ? "No usable revision for " + data.unknown.map(id => "#" + id).join(", ") : "");
+  }) }, "Check evidence files");
+  const groups = [
+    healthGroup("Failed checks", failed,
+      "Agents get a warning. Run each command in a terminal in this project.",
+      r => [verification(r, "Review proof"), r.check_verdict ? verdictTag(r.check_verdict) : null,
+        r.saved_check ? terminalCommand(`memc recheck ${r.id}`) : null]),
+    healthGroup("Changed sources", changed,
+      "Agents get a warning. An agent proposes a fix the next time it recalls the memory.",
+      r => verification(r, "Review claim")),
+    healthGroup("Catalog changed", catalogChanged,
+      "The catalog changed near these domains. The automatic check flags a memory only when a decision waits.",
+      r => r.status === "candidate" ? h("a", { href: root + "review?record=" + r.id }, "Compare and review") : link(r, "Review domains")),
+    // The review card does not show the domain check of a candidate. The row on All does.
+    healthGroup("Candidate domains", records.filter(r => r.status === "candidate" && (hasDomainSuggestion(r) || codexFailed(r))),
+      "The judge suggests other domains, or its check failed. Look at them before you approve the candidate.",
+      r => link(r, "Review domains")),
+    healthGroup("Never recalled", active.filter(r => !r.deliveries), "Review the wording and domains. A new memory may still be useful.",
+      r => link(r, "Review relevance")),
+    healthGroup("No automated check", active.filter(r => !r.saved_check),
+      "Run the command in this repository with your test arguments. A passing test saves the check.",
+      r => [verification(r, "Review proof"), h("code", {}, "memc check " + r.id + " -- …"), copyButton("command prefix", "memc check " + r.id + " -- ")]),
+  ].filter(Boolean);
+  return h("section", { class: "domain-health health-center" },
+    h("h1", {}, "Health center"),
+    h("p", { class: "muted" }, "These signals do not block recall. A failed check or a changed source leaves the memory active. Decisions wait in ",
+      h("a", { href: root + "review" }, "To review"), " and ", h("a", { href: root + "records?attention=1" }, "Needs attention"), "."),
+    h("div", { class: "card-head" },
+      h("p", { class: "muted" }, "Compare tracked paths named in evidence with the submission commit."), check),
+    evidence, groups.length ? groups : empty("No signals."));
 }
 
 // The domain that the user or the judge chose for each module. A repaint keeps it.
@@ -6108,14 +6073,18 @@ function removedModules({ stale_module_aliases: aliases, stale_shared_modules: s
       shared.map(name => h("li", {}, h("code", {}, name), " in shared_modules"))));
 }
 
+const VISIBLE_SIGNALS = 5;
+
 // One group of the Health center: a heading with its count, a hint, and its memories. An empty group shows nothing.
 function healthGroup(title, items, hint, action) {
   if (!items.length) { return null; }
+  const rows = items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
+    h("div", { class: "actions" }, action(r))));
+  const hidden = rows.splice(VISIBLE_SIGNALS);
   return h("section", { class: "health-group" },
     h("h2", {}, title, " ", tag(String(items.length))),
-    h("p", { class: "muted" }, hint),
-    items.map(r => h("div", { class: "result" }, h("strong", {}, "#" + r.id + " · " + r.text),
-      h("div", { class: "actions" }, action(r)))));
+    h("p", { class: "muted" }, hint), rows,
+    hidden.length ? h("details", {}, h("summary", {}, "Show " + hidden.length + " more"), hidden) : null);
 }
 
 function recallView() {
@@ -6394,7 +6363,7 @@ function memoryGuide(settings) {
   return h("div", { class: "choices" },
     part("From a finding to a memory", true, list("ol", [
       "An agent finds a rule, a fact or a pitfall, and submits it with evidence. It is now a candidate. Agents cannot recall it.",
-      "You approve or reject it in the Review queue. Automatic approval can approve a fact or a pitfall when its test passes on committed code.",
+      "You approve or reject it in To review. Automatic approval can approve a fact or a pitfall when its test passes on committed code.",
       "At each prompt, MemConstruct finds the domains of the task and gives the agent the active memories that match.",
       "When the code of a memory changes, agents see a warning and check the memory again. A memory with a problem appears in Needs attention.",
     ])),
@@ -6411,7 +6380,7 @@ function memoryGuide(settings) {
     part("Which tests can approve a memory", false,
       h("p", {}, "These standard commands can run without a question, with your permissions. An agent can add arguments that select tests."),
       list("ul", settings.standard_commands.map(command => h("code", {}, command))),
-      h("p", {}, "A project can replace this list in its Review queue. A passing test proves that the command passed, not that the claim is true.")),
+      h("p", {}, "A project can replace this list in To review. A passing test proves that the command passed, not that the claim is true.")),
     part("Where your data is", false,
       h("p", {}, "Each repository has its own database on this computer. Its worktrees share it. This page works only on this computer."),
       h("p", {}, h("code", {}, settings.state), " ", copyButton("path", settings.state)),
@@ -7228,7 +7197,7 @@ async function sharingView() {
     const content = pages[tab]();
     section.replaceChildren(heading,
       ...(notice && home ? [row(h("strong", { role: "status" }, notice), showQueue &&
-        h("a", { href: "#/" + digest + "/review" }, "Open review queue"))] : []),
+        h("a", { href: "#/" + digest + "/review" }, "Open To review"))] : []),
       ...content.flat().filter(Boolean));
   }
   paint();

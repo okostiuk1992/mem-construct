@@ -413,14 +413,6 @@ class Handler(BaseHTTPRequestHandler):
                         if r["status"] in ("active", "contradicted")
                     ]
             return self.send_json(HTTPStatus.OK, summary)
-        if parts == ["health"] and get:
-            return self.send_json(
-                HTTPStatus.OK,
-                {
-                    "records": self.records(digest, {"visibility": "current"}),
-                    "source_batch_max": SOURCE_BATCH_MAX,
-                },
-            )
         if len(parts) == 2 and parts[0] == "source-reviews" and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.review_sources(digest, parts[1], self.body())
@@ -546,8 +538,6 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["overview"] and get:
             with self.server.open_store(digest, vectors=False) as store:
                 overview = {
-                    "capture": store.capture_counts(),
-                    "activity": store.project_activity(),
                     "changes": sum(
                         entry["status"] != "unchanged" for entry in store.team_exports()
                     ),
@@ -792,6 +782,7 @@ class Handler(BaseHTTPRequestHandler):
                 "version": store.current_catalog_version(),
                 "domains": domains,
                 "kinds": list(KINDS),
+                "source_batch_max": SOURCE_BATCH_MAX,
             }
 
     def module_updates(self, digest: str) -> dict[str, object]:
@@ -1240,6 +1231,7 @@ class Handler(BaseHTTPRequestHandler):
             return {
                 "report": store.report(),
                 "stats": store.utility(days),
+                "capture": store.capture_counts(),
                 "activity": store.timeline(),
                 "benchmark_report": self.server.benchmark_report is not None,
             }

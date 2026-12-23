@@ -57,7 +57,7 @@ assert.match(text(page),/Include hidden/);
 vm.runInContext('state.projects=["a","b"].map(digest=>({digest,available:true,name:digest,records:{candidate:1,active:0},pending_aliases:0}));projectApi=async(path,options,digest)=>({reviews:[{status:"candidate",review:"candidate",id:4,text:digest}],tasks:[{id:"task / 1",title:"Recent work"}],aliases:[]})',context);
 vm.runInContext('const make=h;h=(...args)=>{const n=make(...args);const add=n.append.bind(n);n.append=(...items)=>{if(items.some(Array.isArray))throw Error("DOM append requires individual nodes");add(...items);};return n;}',context);
 const page=await context.dashboardView();
-assert.match(text(page), /Needs attention/);
+assert.match(text(page), /Waiting for you/);
 assert.match(text(page), /Recent tasks/);
 assert.ok(nodes(page).some(n=>n.attrs.href==="#/b/tasks?task=task%20%2F%201"));
 const links=nodes(page).filter(n=>n.attrs["data-queue-link"]).map(n=>n.attrs.href);
@@ -75,11 +75,17 @@ context.skip();
 assert.equal(context.location.hash,"#/overview");
 """)
 
-    def test_project_overview_distinguishes_skips_from_missing_decisions(self) -> None:
+    def test_metrics_distinguish_skips_from_missing_decisions(self) -> None:
         self.run_frontend(r"""
-vm.runInContext(`projectApi=async path=>path==="overview"
-  ? {changes:0,activity:[],capture:{submitted:3,skipped:2,missing:4,extracted:1}} : [];`,context);
-const page=await context.projectDetails({digest:"example"});
+const report={tasks:{by_domain:{},by_scope_source:{},provisional_confirmed:{},provisional_replaced:{}},retrieval:{},
+  records:{by_status:{}},reminders:{},aliases:{}};
+context.reply={report,stats:[],activity:[],capture:{submitted:3,skipped:2,missing:4,extracted:1}};
+vm.runInContext(`projectApi=async path=>path==="metrics" ? reply : path==="catalog" ? {domains:[]} : path.startsWith("records")
+  ? [{id:1,status:"active",text:"Refund",deliveries:0}] : [];`,context);
+const page=await context.metricsView();
+// Memory health lists only the counts with memories.
+assert.match(text(page),/Verified \(1\)[^]*No saved check \(1\)[^]*Never recalled \(1\)/);
+assert.doesNotMatch(text(page),/Source changed|Check failed/);
 const rows=nodes(page).filter(n=>n.tag==="tr");
 const count=label=>rows.find(row=>text(row.children[0]).trim()===label).children[1].children[0];
 assert.equal(count("Agent skipped with a reason"),2);
@@ -112,6 +118,19 @@ const link=nodes(scoped).find(n=>n.attrs["data-queue-link"]);
 context.location.hash=link.attrs.href;
 assert.equal(context.advanceInbox(link.attrs.href),true);
 assert.equal(context.location.hash,"#/b/overview");
+""")
+
+    def test_the_date_range_keeps_the_filters_and_the_focus(self) -> None:
+        self.run_frontend(r"""
+context.location.hash="#/project/activity?action=verified";
+context.history.pushState=(state,title,url)=>{context.location.hash=url;};
+vm.runInContext('globalThis.focused=[];render=selector=>focused.push(selector);',context);
+const pick=(days,value)=>nodes(context.reportHeader("Activity",days)).find(n=>n.tag==="input"&&n.attrs.value===value);
+pick("","7").attrs.onchange({target:{id:"range-7",value:"7"}});
+assert.equal(context.location.hash,"#/project/activity?action=verified&days=7");
+pick("7","").attrs.onchange({target:{id:"range-",value:""}});
+assert.equal(context.location.hash,"#/project/activity?action=verified");
+assert.equal(context.focused.join(),"#range-7,#range-");
 """)
 
     def test_activity_reset_with_no_hash_filters(self) -> None:
@@ -200,6 +219,9 @@ const links=nodes(page).filter(n=>n.tag==="a"&&n.attrs.class?.startsWith("count 
 assert.ok(links.every(n=>n.attrs["aria-label"]));
 // A count of tasks without a verdict is not a badge.
 assert.deepEqual(links.map(n=>n.attrs.href),["review","aliases"].map(path=>"#/"+digest+"/"+path));
+// A narrow page hides the table header, so each cell names its column.
+assert.deepEqual(nodes(page).filter(n=>n.tag==="td"&&n.attrs["data-label"]).map(n=>n.attrs["data-label"]),
+  ["To review","Needs attention","Aliases","Active","Last change"]);
 // A link or a preference of an earlier version names the removed view. It opens Current.
 context.location.hash="#/"+digest+"/tasks?filter=needs";
 vm.runInContext('state.preferences={taskFilter:"needs"}; restoreView(parseHash())',context);
@@ -217,8 +239,8 @@ state.projects=[project];
 const reviews=[["domains",1],["check",2],["source",3],["candidate",4],["contradicted",5],["removed_domain",6],["domain_check_failed",7]].map(([review,id])=>({id,review,text:"Claim "+id,created:null}));
 projectsView(new Map([["p",{aliases:[],tasks:[],reviews}]]))`,context);
 const byId=id=>nodes(page).find(n=>n.attrs.id===id);
-// The project needs review, and its badge opens Needs attention.
-assert.match(text(page),/Needs review/);
+// Work waits in the project, and its badge opens Needs attention.
+assert.match(text(page),/Waiting for you/);
 assert.match(text(byId("filter-open")),/6.*1 project/);
 assert.ok(nodes(page).some(n=>n.attrs.href==="#/p/records?attention=1"));
 // The queue filter keeps every open review in the inbox, and leaves the candidate out.
@@ -559,7 +581,7 @@ const click=async(view,label)=>{
 };
 assert.doesNotMatch(text(table({})),/Assessment|Assess with|Reassess/);
 assert.match(text(table({delivered:[1],created_count:2})),/1 memory recalled\s+·\s+2 created/);
-assert.match(text(table({delivered:[],created_count:1})),/0 memories recalled\s+·\s+1 created/);
+assert.match(text(table({delivered:[],created_count:1})),/1 created/);
 assert.equal(calls.length,0);
 assert.doesNotMatch(text(table({dismissed:true})),/Assess with|Dismiss task/);
 const missing=table({});

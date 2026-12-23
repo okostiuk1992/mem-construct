@@ -106,7 +106,7 @@ assert.equal(context.calls,0);
 const rowsInTable=nodes(page).find(n=>n.tag==="tbody").children;
 const panel=rowsInTable[1];
 assert.equal(panel.tag,"tr");
-assert.equal(panel.children[0].attrs.colspan,"3");
+assert.equal(panel.children[0].attrs.colspan,"2");
 assert.equal(panel.attrs.id,"record-detail-2");
 const toggle=nodes(page).find(n=>n.attrs.id==="record-toggle-2");
 assert.equal(toggle.attrs["aria-expanded"],"true");
@@ -173,10 +173,8 @@ assert.deepEqual(Array.from(picker.values()),["other-tab"]);
     ) -> None:
         self.run_frontend(r"""
 const record={id:1,status:"active",check_failed:true,source_removed:true,source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
+context.projectApi=async()=>[record];
 const signals=await context.healthView();
-// A changed source without a proposal waits for an agent, so it offers no review request.
-assert.doesNotMatch(text(signals),/Review recommendations/);
 const links=nodes(signals).filter(n=>n.tag==="a");
 for (const label of ["Review proof","Review claim"]) {
   const link=links.find(n=>text(n).trim()===label);
@@ -184,45 +182,115 @@ for (const label of ["Review proof","Review claim"]) {
 }
 // A failed check with a saved command offers its recheck.
 const failedCheck={id:2,status:"active",check_failed:true,saved_check:["make","test"]};
-context.projectApi=async path=>path==="health"?{records:[failedCheck],source_batch_max:6}:[failedCheck];
-assert.match(text(await context.healthView()),/memc recheck 2/);
-// A failed check without a verdict is a signal, as in Needs attention. Without decisions, Signals opens.
-let health=await context.healthView();
-let tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
-assert.match(text(tabs),/To fix\s*0[^]*Candidates\s*0[^]*Domains\s*0[^]*Signals\s*1[^]*Evidence files/);
-// The memory is in two Signals groups, and the tab counts it once.
-// A tab shows only the groups with memories.
-assert.match(text(health),/Failed checks[^]*Never recalled/);
-assert.doesNotMatch(text(health),/Changed sources|Contradicted|Check verdicts/);
-// A verdict that waits for the user, and an open source review, are work to fix.
-const decided={...failedCheck,check_verdict:"disproved",check_review_open:true,source_removed:true,proposal_ready:true,
+context.projectApi=async()=>[failedCheck];
+const health=text(await context.healthView());
+assert.match(health,/memc recheck 2/);
+// The page shows only the groups with memories, and always the check of the evidence files.
+assert.match(health,/Check evidence files[^]*Failed checks[^]*Never recalled/);
+assert.doesNotMatch(health,/Changed sources/);
+// A decision waits in Needs attention, so it is not a signal.
+const decided={...failedCheck,deliveries:1,check_verdict:"disproved",check_review_open:true,source_removed:true,proposal_ready:true,
   source_lines:[{state:"removed",commit:"abc123"}]};
-context.projectApi=async path=>path==="health"?{records:[decided],source_batch_max:6}:[decided];
-vm.runInContext("healthViews.clear()",context);
-health=await context.healthView();
-tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
-assert.match(text(tabs),/To fix\s*1/);
-assert.match(text(health),/Check verdicts[^]*memc recheck 2[^]*Source reviews/);
-// Only a source review offers the review of its recommendations.
-assert.match(text(health),/Review recommendations \(1\)/);
-// A memory that the user left out of a source review stays out after a repaint.
-const include=nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2");
-include.checked=false;
-include.attrs.onchange();
-health=await context.healthView();
-assert.equal(nodes(health).find(n=>n.attrs["aria-label"]==="Include memory #2").checked,false);
-vm.runInContext("sourceChoices.clear()",context);
-tabs=nodes(health).find(n=>n.attrs.class==="page-tabs");
-nodes(tabs).find(n=>n.tag==="button"&&text(n).includes("Evidence files")).attrs.onclick();
-assert.match(text(health),/Check evidence files/);
-assert.doesNotMatch(text(health),/Failed checks/);
-context.projectApi=async path=>path==="health"?{records:[record],source_batch_max:6}:[record];
+context.projectApi=async()=>[decided];
+assert.match(text(await context.healthView()),/No signals/);
+// A long group folds its rest.
+context.projectApi=async()=>[1,2,3,4,5,6,7].map(id=>({...decided,id,deliveries:0}));
+assert.match(text(await context.healthView()),/Never recalled\s+7[^]*#5[^]*Show 2 more[^]*#6/);
+context.projectApi=async()=>[record];
 context.location.hash=links.find(n=>text(n).trim()==="Review proof").attrs.href;
 context.loadCatalog=async()=>({domains:[],kinds:[]});
 const view=await context.recordsView(1);
 const panel=nodes(view).find(n=>n.attrs["aria-label"]==="Verification");
 assert.equal(panel.hidden,false);
 assert.match(text(panel),/Save my proof/);
+""")
+
+    def test_a_tab_and_a_batch_review_drop_an_old_record_link(self) -> None:
+        self.run_frontend(r"""
+context.history.replaceState=(state,title,url)=>{if(url){context.location.hash=url;}};
+const review={id:2,status:"active",scopes:"[]",source_removed:true,proposal_ready:true,source_lines:[{state:"removed",commit:"abc123"}]};
+context.loadCatalog=async()=>({domains:[],kinds:[],source_batch_max:6});
+context.projectApi=async()=>[review];
+vm.runInContext('document.getElementById=()=>null;act=()=>{};',context);
+const root="#/"+vm.runInContext("state.digest",context);
+const press=async(hash,label)=>{
+  context.location.hash=root+hash;
+  const page=await context.recordsView();
+  nodes(page).find(n=>n.tag==="button"&&text(n).trim().startsWith(label)).attrs.onclick({});
+  return context.location.hash;
+};
+assert.equal(await press("/records?record=2","Needs attention"),root+"/records");
+// Next item needs the inbox link.
+assert.equal(await press("/records?record=2&from=inbox","Needs attention"),root+"/records?record=2&from=inbox");
+vm.runInContext('state.recordTab="attention"',context);
+context.location.hash=root+"/records";
+const page=await context.recordsView();
+context.location.hash=root+"/records?record=2&from=inbox";
+nodes(page).find(n=>n.attrs.id==="source-review-abc123").attrs.onclick({});
+assert.equal(context.location.hash,root+"/records");
+// A Needs attention link keeps its tab.
+context.location.hash=root+"/records?attention=1";
+nodes(page).find(n=>n.attrs.id==="source-review-abc123").attrs.onclick({});
+assert.equal(context.location.hash,root+"/records?attention=1");
+context.location.hash=root+"/records?record=2";
+// Back from To review opens the memory again.
+context.history.replaceState=(state,title,url)=>{if(url){throw new Error("The record link is gone.");}};
+nodes(page).find(n=>n.tag==="button"&&text(n).trim().startsWith("To review")).attrs.onclick({});
+assert.equal(context.location.hash,root+"/review");
+""")
+
+    def test_needs_attention_reviews_source_changes_by_commit(self) -> None:
+        self.run_frontend(r"""
+const review={id:2,status:"active",scopes:"[]",source_removed:true,proposal_ready:true,source_lines:[{state:"removed",commit:"abc123"}]};
+context.rows=[review,{id:3,status:"active",scopes:"[]",missing_domains:["gone"]}];
+context.loadCatalog=async()=>({domains:[],kinds:[],source_batch_max:6});
+context.projectApi=async()=>context.rows;
+vm.runInContext('document.getElementById=()=>null;state.recordTab="attention"',context);
+let page=await context.recordsView();
+const include=()=>nodes(page).find(n=>n.attrs["aria-label"]==="Include memory #2");
+const batches=()=>nodes(page).find(n=>n.attrs.class==="source-batches");
+assert.match(text(batches()),/by commit \(1\)[^]*Review recommendations \(1\)/);
+// A choice and the open section stay after a repaint.
+batches().attrs.ontoggle({currentTarget:{open:true}});
+include().checked=false;
+include().attrs.onchange();
+page=await context.recordsView();
+assert.equal(include().checked,false);
+assert.equal(batches().attrs.open,true);
+// A repaint finds each control again by its ID.
+for (const id of ["source-batches","source-abc123-2","source-review-abc123"]) { assert.ok(nodes(page).some(n=>n.attrs.id===id),id); }
+// Another reason hides the batches.
+nodes(page).find(n=>n.attrs.id==="attention-reason-missing").attrs.onclick();
+assert.equal(batches(),undefined);
+// The choice of a finished review goes. Active memories have no batches.
+context.rows=[{...review,proposal_ready:false}];
+await context.recordsView();
+assert.equal(vm.runInContext("sourceChoices.size",context),0);
+context.rows=[review];
+vm.runInContext('state.recordTab="active";state.attentionReason=""',context);
+page=await context.recordsView();
+assert.equal(batches(),undefined);
+""")
+
+    def test_the_status_column_shows_only_with_a_status(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.catalog={domains:[]}',context);
+const plain={id:1,status:"active",scopes:"[]",text:"Refund"};
+const heads=rows=>nodes(context.recordTable(rows,()=>{})).filter(n=>n.tag==="th").map(n=>text(n).trim());
+assert.deepEqual(heads([plain]),["Memory","Domains"]);
+assert.deepEqual(heads([plain,{...plain,id:2,pinned:true}]),["Memory","Domains","Status"]);
+// A row of a task names only the facts that it has.
+const row=text(context.taskTable([{id:"t",scopes:[],delivered:[],created_count:0}],()=>{},()=>{}));
+assert.doesNotMatch(row,/Unknown|recalled|created|Started/);
+""")
+
+    def test_candidates_that_revise_one_memory_name_each_other(self) -> None:
+        self.run_frontend(r"""
+context.loadCatalog=async()=>({domains:[]});
+context.projectApi=async path=>path==="approvals"?{commands:[],suggestions:[]}:path==="candidates"
+  ?[{id:4,status:"candidate",scopes:"[]",text:"A",revision_of:1},{id:5,status:"candidate",scopes:"[]",text:"B",revision_of:1}]:{id:1,scopes:"[]",text:"Old"};
+const page=await context.reviewView();
+assert.match(text(page),/Other candidates revise the same memory:\s+#5/);
 """)
 
     def test_maintenance_saves_module_domains(self) -> None:
@@ -410,10 +478,10 @@ assert.equal(text(vm.runInContext("projectHealth(project)",context)).trim(),"All
 project.maintenance=2;
 // A review is more urgent than maintenance.
 project.records.candidate=1;
-assert.equal(text(vm.runInContext("projectHealth(project)",context)).trim(),"Needs review");
+assert.equal(text(vm.runInContext("projectHealth(project)",context)).trim(),"Waiting for you");
 project.records.candidate=0;
 const panels=vm.runInContext("overviewPanels([project],new Map([[project.digest,{reviews:[],aliases:[],tasks:[],unshared_aliases:0}]]),false,null)",context);
-assert.match(text(panels),/Needs attention\s*1/);
+assert.match(text(panels),/Waiting for you\s*1/);
 assert.match(text(panels),/2 updates to make in the domain catalog/);
 const row=nodes(panels).find(n=>n.attrs.class==="inbox-row");
 assert.match(row.attrs.href,/aliases\?tab=modules&from=inbox$/);
@@ -441,6 +509,7 @@ const root="#/"+"a".repeat(64);
 assert.equal(context.currentLink(root+"/health?tab=maintenance&from=inbox"),root+"/aliases?tab=modules&from=inbox");
 assert.equal(context.currentLink(root+"/domain-health"),root+"/aliases?tab=health");
 assert.equal(context.currentLink(root+"/health"),root+"/health");
+assert.equal(context.currentLink(root+"/records?health=review"),root+"/records?attention=1");
 // The badge of Domains counts the aliases and the modules. The tab shows the count on its own page.
 project.pending_aliases=1;
 const badge={dataset:{count:"aliases"}};
@@ -458,34 +527,23 @@ views[0][1]=0;
 assert.equal(first("",undefined),"Modules");
 views[2][1]=0;
 assert.equal(first("",undefined),"All domains");
-// A history entry of an earlier version names a tab that the Health center no longer has.
-context.projectApi=async()=>({records:[],source_batch_max:6});
-context.history.state={healthTab:"Maintenance"};
-const pressed=nodes(await context.healthView()).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
-assert.match(text(pressed),/Signals/);
 """)
 
-    def test_outdated_domains_link_to_the_view_that_allows_edits(self) -> None:
+    def test_a_catalog_change_is_a_signal_that_links_to_its_editor(self) -> None:
         self.run_frontend(r"""
-context.projectApi=async()=>({records:[
+context.projectApi=async()=>[
   {id:1,status:"active",missing_domains:["gone"]},
   {id:2,status:"candidate",scopes_catalog_changed:true},
-],source_batch_max:6});
+  {id:3,status:"candidate",scopes_catalog_changed:true,domain_review:{status:"differs"}},
+  {id:4,status:"active",scopes_catalog_changed:true,domain_review:{status:"differs"}},
+];
 const page=await context.healthView();
-// A removed domain waits for a decision, as in Needs attention. A catalog change alone is a signal.
-const pressed=nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true");
-assert.match(text(pressed),/Domains\s*1/);
-const group=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Outdated domains"));
-assert.deepEqual(nodes(group).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/project/records?record=1"]);
-nodes(page).find(n=>n.tag==="button"&&text(n).includes("Signals")).attrs.onclick();
+// Needs attention leaves candidates out, so their domain checks show here.
+const checked=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Candidate domains"));
+assert.deepEqual(nodes(checked).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/project/records?record=3"]);
 const changed=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed"));
+// A removed domain waits for a decision in Needs attention, so it is not a signal.
 assert.deepEqual(nodes(changed).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/project/review?record=2"]);
-// A tab is built once, so it keeps what the user changed in it.
-const back=nodes(page).find(n=>n.tag==="button"&&text(n).includes("Domains"));
-const before=nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed"));
-back.attrs.onclick();
-nodes(page).find(n=>n.tag==="button"&&text(n).includes("Signals")).attrs.onclick();
-assert.equal(nodes(page).find(n=>n.attrs.class==="health-group"&&text(n).includes("Catalog changed")),before);
 """)
 
     def test_attention_reasons_filter_domain_issues_without_empty_reasons(self) -> None:
@@ -1289,7 +1347,7 @@ const tabs=nodes(page).find(n=>n.attrs.class==="page-tabs");
 assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
 // The memory decisions are on the Memories page.
 assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
-assert.match(text(page),/2 memories have a domain decision/);
+assert.match(text(page),/2 domain decisions in Needs attention/);
 // The page opens the first alias tab with work. Its action bar shows only while rows are selected.
 assert.match(text(page),/Select proposals to accept or reject/);
 // The alias tabs explain aliases. The catalog tabs show the analysis instead.
@@ -1469,8 +1527,9 @@ for(const view of [context.candidateCard(record,()=>{},()=>{}),context.recordDet
 const card=change=>text(context.candidateCard({...record,source_removed:false,...change},()=>{},()=>{}));
 assert.doesNotMatch(card({source_lines:[current]}),/Source changed|Removed in/);
 assert.doesNotMatch(card({source_lines:[]}),/Source lines/);
-assert.equal(context.reviewSuggested(record),false);
-assert.equal(context.reviewSuggested({...record,proposal_ready:true}),true);
+const active={...record,status:"active"};
+assert.equal(context.needsAttention(active),false);
+assert.equal(context.needsAttention({...active,proposal_ready:true}),true);
 """)
 
     def test_source_review_previews_before_sending_and_prefills_without_saving(

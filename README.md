@@ -396,10 +396,10 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Page | Contents |
 |---|---|
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
-| Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Select an active memory to inspect its proof, add a local note or propose a revision. |
+| Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Open **Needs attention** to decide on active memories with a problem, and to [review source changes by commit](docs/usage.md#review-changes-by-commit). Select an active memory to inspect its proof, add a local note or propose a revision. |
 | [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
-| [Health center](docs/usage.md#review-changes-by-commit) | Tabs for decisions to fix, candidates, domains, signals and evidence files. Review changed sources by commit, approve individual recommendations, and inspect memories with suspended recall. |
+| Health center | See the background signals: failed checks, changed sources, catalog changes, domain checks of candidates, and memories without a recall or a check. Check the evidence files. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
 
 Use **All projects** to return to the workspace. Use **Settings** to change the [defaults for all projects](docs/usage.md#settings). See the [usage guide](docs/usage.md) for navigation and review shortcuts.
@@ -411,7 +411,7 @@ Connect it to review a chat and its memories. See [Review a chat with Agent Sess
 
 ### Menu bar app
 
-On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: memories to review, open reviews and alias proposals. The open review count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Modules**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: **To review**, **Needs attention** and **Aliases**. The **Needs attention** count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Modules**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 

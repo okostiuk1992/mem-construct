@@ -138,7 +138,9 @@ assert.equal(run("holdsInput()"), true, "an opened section holds the page");
             r"""
 const SELECTED = `#view :is(.spinner, ${run("SELECTED_ROWS")})`;
 assert.equal(run("canRepaint()"), true);
-const field = node("input", {matchSelectors: ["input, textarea, select, [contenteditable]"],
+// A radio button holds no text, so the focus on a date range does not stop the updates.
+const EDITED = "input:not([type=radio]), textarea, select, [contenteditable]";
+const field = node("input", {matchSelectors: [EDITED],
   ancestors: {"#view": view}});
 doc.activeElement = field;
 assert.equal(run("canRepaint()"), false, "focus in a field");

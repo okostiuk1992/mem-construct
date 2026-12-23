@@ -338,7 +338,8 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 }
 .alias-list .alias-table :is(th, td):first-child { width: 2.5rem; }
 .domain-health .alias-list { display: grid; gap: 12px; }
-.health-center .domain-content { display: grid; gap: 24px; }
+.health-center { display: grid; gap: 24px; }
+.health-center > * { margin: 0; }
 .health-group { display: grid; gap: 8px; }
 .module-rows { border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--paper); }
 .module-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 260px) auto; gap: 6px 8px; align-items: center; padding: 10px 14px; }
@@ -394,9 +395,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .selection-heading button { margin-inline-start: 12px; padding: 4px 8px; font-size: var(--text-sm); }
 .task-bulk-actions:empty { display: none; }
 .history-table { table-layout: fixed; }
-.history-table th:first-child:nth-last-child(4) { width: 2.5rem; }
-.history-table th:nth-last-child(2) { width: 23%; }
-.history-table th:last-child { width: 18%; }
+.history-table .col-select { width: 2.5rem; }
+.history-table .col-domains { width: 23%; }
+.history-table .col-status { width: 18%; }
 .history-table td, .history-table code, .candidate { overflow-wrap: anywhere; }
 .history-table .tag { white-space: normal; }
 .history-table input[type="checkbox"] { accent-color: var(--ours); }
@@ -582,7 +583,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 }
 @media (min-height: 640px) {
   .memory-table :focus { scroll-margin-block-start: 10rem; }
-  .memory-toolbar:has(+ .memory-table .task-select input:checked):not(:has(.row-meta)) {
+  .memory-toolbar:has(~ .memory-table .task-select input:checked):not(:has(.row-meta)) {
     position: sticky; top: 0; z-index: 1;
   }
 }
@@ -617,7 +618,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(--rule); }
 @container (max-width: 1060px) {
   .overview-panels { grid-template-columns: minmax(0, 1fr); }
-  .projects-home .overview-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .projects-home { gap: 16px; font-variant-numeric: tabular-nums; }
 .projects-home svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
@@ -943,22 +943,6 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
   .task-bulk-actions { margin-top: 0; }
 }
 
-.overview { gap: 32px; }
-.overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr); align-items: start; gap: 32px; }
-.health-list a { display: flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; }
-.health-list a:hover { text-decoration: underline; }
-.health-list a { justify-content: space-between; padding-block: 7px; font-variant-numeric: tabular-nums; }
-.activity-list { padding: 0; margin: 0; list-style: none; }
-.activity-list li { display: grid; align-items: baseline; grid-template-columns: 12rem 8rem minmax(0, 1fr); justify-items: start; gap: 8px; padding-block: 12px; }
-.activity-list a { color: var(--ink); text-decoration: none; }
-.activity-list a:hover { text-decoration: underline; }
-.activity-list li + li, .health-list a + a { border-top: 1px solid var(--rule); }
-@media (max-width: 760px) {
-  .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
-  .activity-list li { grid-template-columns: 1fr auto; }
-  .activity-list a { grid-column: 1 / -1; }
-}
-
 .metric-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 32px; border-block: 1px solid var(--rule); padding-block: 20px; }
 .metric-groups section { align-content: start; gap: 4px; }
 .metric-groups h2 { margin-bottom: 6px; }
@@ -1049,7 +1033,6 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .timeline-filters { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(160px,100%),1fr)); gap: 8px; align-items: center; }
 .timeline-filters > * { min-width: 0; }
 .timeline-list { list-style: none; padding: 0; margin: 0; }
-.timeline .record-views { margin-inline-start: auto; }
 .timeline-list > li {
   display: grid; grid-template-columns: 5rem 8.5rem minmax(0, 1fr); gap: 4px 12px; align-items: baseline;
   padding: 8px 0; border-bottom: 1px solid var(--rule);

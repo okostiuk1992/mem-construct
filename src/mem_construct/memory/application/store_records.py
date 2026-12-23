@@ -1403,6 +1403,9 @@ class RecordStore(SourceLineStore):
         """Include the current recommendation and review history of a candidate."""
         memory = record["id"]
         self._suggest_missing_domains(record)
+        record["missing_domains"] = missing_domains(
+            self.nodes, json.loads(record["scopes"])
+        )
         if "saved_check" not in record:
             # A restored candidate keeps the check that verified it.
             saved = self.db.execute(

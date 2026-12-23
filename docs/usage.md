@@ -110,16 +110,16 @@ memc ui
 
 The menu bar app opens **Overview** across visible projects by default.
 Inside a repository with a store, `memc ui` opens **Overview** for that repository.
-**Overview** shows pending reviews, alias proposals and recent tasks. **Open reviews** counts the memories in **Needs attention**: contradicted memories, and active memories with a check review, a domain suggestion, a failed domain check, a removed domain or a source review. A memory with two reasons counts once. A project with an open review shows **Needs review**.
-A project with updates to make in the domain catalog shows **Modules to review** when no review waits. **Needs attention** and the **Modules** card link to the [**Modules** tab](#maintain-the-catalog) of **Domains**. The card shows only when such work exists.
+**Overview** shows the work that waits for you and the recent tasks. **To review** counts the new memories. **Needs attention** counts contradicted memories, and active memories with a check review, a domain suggestion, a failed domain check, a removed domain or a source review. A memory with two reasons counts once. A project with such work shows **Waiting for you**.
+A project with updates to make in the domain catalog shows **Modules to review** when nothing else waits. **Waiting for you** and the **Modules** card link to the [**Modules** tab](#maintain-the-catalog) of **Domains**. The card shows only when such work exists.
 Select a count to filter the projects and pending items. Select it again to clear the filter.
 Use the project selector to open the same overview for one repository.
 Within a project, each count opens the corresponding list.
-Under **Needs attention**, use **J** and **K** to move between items. Press **Enter** to open an item.
+Under **Waiting for you**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
 In **Settings**, set **Open at startup** to **Last project** to reopen your previous project.
-On **Overview**, select a memory health count to see the matching active memories.
+On **Metrics**, select a count under **Memory health** to see the matching active memories.
 A memory can appear in several counts. A failed recheck adds a **Check failed** count and leaves the verification state unchanged.
 
 Select **Navigation** to collapse the sidebar or open the menu on a small screen.
@@ -127,7 +127,7 @@ Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias pro
 The search includes memories, tasks, and proposals only from the current project.
 Use **Project settings** to choose the memory sort order and task view for this project.
 
-- Use **Review queue** to verify or reject a candidate, or to leave it for later. **To review** opens the same queue.
+- Use **To review** to verify or reject a candidate, or to leave it for later. The sidebar and the **Memories** page open the same queue.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
   **Edit** changes its domains, source lines, and note. Select **Verification** to check the proof or request a second opinion.
@@ -139,11 +139,11 @@ Use **Project settings** to choose the memory sort order and task view for this 
 - On **Domains**, the **Proposals** tab lists alias proposals. Select proposals to accept or reject them.
 - The **To promote** tab lists accepted aliases that are not in the shared catalog. Promote them to the catalog file, then commit the file.
 - The **Modules** tab lists modules without a domain and catalog entries of removed modules.
-- The **Domains** badge in the sidebar counts these three tabs. The **Aliases** card on **Overview** counts the first two. A line above the tabs links to the memories with a domain decision.
+- The **Domains** badge in the sidebar counts these three tabs. The **Aliases** card on **Overview** counts the first two. A line above the tabs links to the domain decisions in **Needs attention**.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
   On **Activity**, select **More filters** to filter by day, task, memory or domain, or to group the events by session.
-  **Current coverage** always describes the current store.
+  **Memory health** always describes the current store.
 - The app shows dates in your time zone. Point at the date of a task, a memory or an event to see the stored UTC time.
 
 The UI calls a record a memory. The CLI and the store use the word record.
@@ -296,7 +296,7 @@ Linked candidates can block deletion. The dialog lists these records and does no
 Permanent deletion cannot be undone. **Reject** on **To review** still archives the candidate and records the rejection.
 
 Each row shows the main claim first. If the claim has a condition, the row shows it below the title.
-The **Status** column flags failed checks and changed source lines. **Needs attention** names this column **Reason**.
+The **Status** column flags failed checks and changed source lines. It shows only when a row has a status. **Needs attention** names this column **Reason**.
 Select the title to open the memory tabs.
 
 - **Summary** shows the full claim, exceptions, evidence, and source task.
@@ -322,7 +322,7 @@ The standard commands run `pytest`, `unittest`, `jest` or `vitest`, directly or 
 
 To allow other commands in one project, replace the list:
 
-1. Open **Review queue** and expand **Automatic approval**.
+1. Open **To review** and expand **Automatic approval**.
 2. Enter the test commands to allow, one on each line. For example, enter `make test`.
 3. Select **Save**. To use the standard commands again, clear the box and select **Save**.
 
@@ -347,7 +347,7 @@ Without the embedding worker, MemConstruct can miss a duplicate that uses other 
 An allowed command runs without a question and with your permissions. An agent can change the tests that it runs.
 A passing check proves that the command passed. It does not prove that the claim is true, so allow only test commands.
 
-The list marks these memories as **Auto-approved**. Overview counts them under **Memory health**.
+The list marks these memories as **Auto-approved**. **Metrics** counts them under **Memory health**.
 Open a memory and select **Undo approval** to return it to **To review**. MemConstruct never approves it automatically again.
 If the team file contains the memory, archive it instead.
 
@@ -676,7 +676,7 @@ MemConstruct refuses a line that no worktree of the repository contains, and a f
 MemConstruct compares the lines with the current commit when you open a page or run a command. It needs no manual check.
 If a commit removed a line, the memory shows **Source changed** and the commit. Other changes in the file cause no flag.
 The memory stays active, and agents receive a warning to check the current code before they use it.
-A changed source alone does not add the memory to **Needs attention**. The **Health center** lists all changed sources.
+A changed source alone does not add the memory to **Needs attention**. The **Health center** lists the changed sources that need no decision.
 The memory appears under **Needs attention** when an agent suggests a fix, or when you save an investigation. The Git reminder counts these decisions.
 `review_stale()` reports removed lines, failed checks, and catalog changes to agents.
 A line that exists only in another branch or in uncommitted work causes no flag.
@@ -686,7 +686,7 @@ A moved file or a reworded line causes a flag, even if the claim is still correc
 A removed line or a failed check leaves the memory active. Agents receive a warning with the memory ID in `evidence_warnings`.
 They must verify the claim against current evidence before using it. A retry evaluates the warnings again.
 A restored line clears its source warning. A successful check clears the check warning.
-A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists every failed check.
+A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists the failed checks that need no decision.
 On **Verification**, select **Ask JUDGE why it failed** to sort a failed check that kept its exit code.
 The judge reads the claim, the command, the output, and the repository at the current commit.
 It answers **Check broken**, **Unrelated failure**, **Environment problem**, or **Claim disproved**, with one reason.
@@ -747,9 +747,9 @@ Team exports do not include source lines. A memory without source lines gets no 
 
 ### Review changes by commit
 
-Open **Health center**. The **Signals** tab lists **Changed sources**. An agent that recalls such a memory compares it with the code and proposes a fix.
-A memory with a recommendation or an open investigation moves to **Source reviews** on the **To fix** tab.
-Each group of **Source reviews** lists active memories that cite lines removed by the same commit.
+The **Health center** lists **Changed sources**. An agent that recalls such a memory compares it with the code and proposes a fix.
+A memory with a recommendation or an open investigation moves to **Needs attention**.
+Open **Needs attention** and expand **Review source changes by commit**. Each group lists active memories that cite lines removed by the same commit.
 A memory can appear under several commits. Review unrelated candidates separately.
 
 1. Select up to six memories in one group.
@@ -777,7 +777,7 @@ MemConstruct keeps current lines from excluded paths in the proposed replacement
 If the combined list exceeds five lines, MemConstruct marks only that memory for investigation.
 **History** shows the approved decision, the verification procedure and the previous and replacement source lines.
 If the commit or a selected memory changes, prepare another review.
-The **Contradicted** group on the **To fix** tab of **Health center** lists suspended memories. Editing their sources does not resume recall.
+**Needs attention** lists suspended memories with the reason **Contradicted**. Editing their sources does not resume recall.
 
 ### Run saved checks
 
@@ -855,7 +855,7 @@ An unknown domain does not match claims from other tasks.
 MemConstruct checks for duplicate claims before saving a candidate. Only verified memories enter recall.
 A matching submission counts as an agent decision. The candidate still needs verification.
 If the kind, evidence, example or explicit domains differ, MemConstruct rejects the conflicting submission.
-The candidate stays in the review queue even if you undo the summary.
+The candidate stays in **To review** even if you undo the summary.
 An extraction failure shows a warning on the task. The summary is still saved.
 `MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in [Settings](#settings) to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It then becomes the task summary. The task domains stay the same.
@@ -922,7 +922,7 @@ For a revision with removed source lines, **Approve** opens the [combined review
 For other candidates, select **Approve** to save the submitted evidence or enter your own proof first.
 Select **Later** to keep the candidate in the queue and show the next one.
 Select **Check with agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
-The task and the review queue support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to select **Later**, or `Alt+R` to focus **Reject**.
+The task and **To review** support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to select **Later**, or `Alt+R` to focus **Reject**.
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

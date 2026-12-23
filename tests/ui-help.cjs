@@ -100,7 +100,7 @@ test('Task history lists the four recalled memories when the task created none',
     document.body.append(await tasksView());
   });
   assert.equal(await page.locator('.task-tabs').count(), 0);
-  assert.match(await page.locator('.task-table .row-meta').first().innerText(), /4 memories recalled · 0 created/);
+  assert.match(await page.locator('.task-table .row-meta').first().innerText(), /4 memories recalled$/);
   await page.locator('#task-toggle-task').click();
   const tabs = page.locator('.task-tabs button');
   assert.deepEqual(await tabs.allTextContents(), ['Summary', 'Recalled (4)', 'Created (0)', 'History']);
@@ -458,7 +458,7 @@ test('A domain check shows results live and opens each suggestion for review', a
   assert.ok(await page.getByText('Retry failed (1)').isVisible());
   await page.getByText('Dismiss results').click();
   assert.equal(await page.getByText('Codex checked').count(), 0);
-  assert.ok(await page.getByRole('button', { name: 'Needs attention (3)' }).evaluate(el => el === document.activeElement));
+  assert.ok(await page.getByRole('button', { name: 'Needs attention 3' }).evaluate(el => el === document.activeElement));
   assert.ok(await page.getByText('Review 2 suggestions').isVisible());
 });
 
@@ -708,7 +708,8 @@ test('A commit review applies only the decisions the user selected', async t => 
     window.requests = [];
     confirmRequest = async () => true;
     projectApi = async (path, options) => {
-      if (path === 'health') { return { records, source_batch_max: 6 }; }
+      if (path === 'catalog') { return { domains: [], kinds: [], source_batch_max: 6 }; }
+      if (path.startsWith('records?')) { return records; }
       requests.push([path, options.body]);
       if (path.endsWith('/preview')) { return { records, token: 'preview', agent: 'Codex' }; }
       if (path.endsWith('/assess')) {
@@ -719,8 +720,10 @@ test('A commit review applies only the decisions the user selected', async t => 
       }
       return { 1: 1 };
     };
-    document.body.append(h('main', {}, await healthView()));
+    state.recordTab = 'attention';
+    document.body.append(h('main', {}, await recordsView()));
   });
+  await page.getByText('Review source changes by commit (3)').click();
   const button = page.getByRole('button', { name: 'Review recommendations (3)' });
   assert.equal(await button.count(), 1);
   for (const width of [1280, 720, 390, 320]) {
@@ -813,7 +816,7 @@ test('Needs attention counts each current case once and filters overlapping reas
       // A failed check alone needs no decision of the user.
       { status: 'active', check_failed: true },
       { status: 'active', check_failed: true, check_review_open: true },
-    ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', ...item }));
+    ].map((item, id) => ({ id: id + 1, text: 'Example ' + id, kind: 'rule', scopes: '[]', source_lines: [], ...item }));
     projectApi = async path => path.startsWith('attention') ? { records, version: 'one' } : path === 'preferences' ? {} : records;
     document.body.append(h('a', { 'data-count': 'attention' }), await recordsView());
     await refreshAttention(project);
@@ -825,7 +828,7 @@ test('Needs attention counts each current case once and filters overlapping reas
   const badge = page.locator('[data-count=attention]');
   assert.equal(await badge.textContent(), '3');
   assert.equal(await page.getByRole('link', { name: '3 memories needing attention' }).getAttribute('href'), '#/example/records?attention=1');
-  await page.getByRole('button', { name: 'Needs attention (3)' }).click();
+  await page.getByRole('button', { name: 'Needs attention 3' }).click();
   const rows = page.locator('.memory-table tr.selectable');
   assert.equal(await rows.count(), 3);
   for (const [width, height] of [[320, 740], [640, 320], [768, 1024], [1280, 800]]) {

@@ -359,11 +359,11 @@ Select **Settings** in the header to change the defaults for all projects on thi
 | Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
 | Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
 | Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `off` |
-| Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `off` |
+| Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `on` |
 | Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
 
-In Codex, set **Add new modules to the catalog** on this page, not with a variable. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
-Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex when this page has `on`.
+In Codex, turn off **Add new modules to the catalog** on this page. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
+Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.
 An environment variable wins over a project setting. A project setting wins over the default for all projects.
 To change one project, open the project and select **Project settings**.
 **Projects with their own values** lists each project setting. Select **Use default** to remove one.
@@ -628,11 +628,11 @@ flowchart LR
    A prompt with all words of the name, such as “the sync nextiva job”, can then get both domains. **Alias overlaps** lists both aliases, and you can keep them.
    The name needs a distinctive word of its own, so `nextiva_service.py` is refused. A name inside a longer alias of another domain is also refused.
    If the shorter alias is only local, promote it first.
-   With `MEMORY_DOMAIN_PROPOSALS=on` or `MEMORY_PLACE_MODULES=on`, the stop hook asks an agent once about each module without a domain that its task added.
+   The stop hook asks an agent once about each module without a domain that its task added. To stop these requests, set `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` to `off`.
    Files from other people, such as those of a `git pull`, and new files from before the task do not count.
    One request names at most 10 modules. The agent calls the MCP tool `suggest_module_domain`.
-   The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. Without `MEMORY_PLACE_MODULES=on`, the catalog changes only when you save.
-   With `MEMORY_PLACE_MODULES=on`, the agent gives the domain before it commits a new module.
+   The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. With `MEMORY_PLACE_MODULES=off`, the catalog changes only when you save.
+   With `MEMORY_PLACE_MODULES=on`, the default, the agent gives the domain before it commits a new module.
    MemConstruct then adds the module name to that domain in the catalog of the worktree. It makes no commit. The agent includes the change in the commit of the module.
    The suggestion waits for you in these cases:
    - The module needs a new domain, or many domains share it.

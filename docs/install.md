@@ -182,9 +182,9 @@ Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. Th
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
 | Prompt hook | It labels the task and gives the agent verified records. It can remind the agent once per task to submit evidence from earlier work. |
-| Stop hook | It records task activity and changed files. After validation, it can request a missing memory decision. With the `guarded` profile or `MEMORY_PLACE_MODULES=on`, it also asks for the domain of each new module. |
+| Stop hook | It records task activity and changed files. After validation, it can request a missing memory decision. It also asks for the domain of each new module, unless `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` are `off`. |
 | Push hook | After an agent runs `git push`, this `PostToolUse` hook shows pending reminders. It starts a background summary draft unless `MEMORY_SUMMARY_ON_PUSH` is `off`. |
-| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, and `inspect`. With the `guarded` profile, it also gives `propose_aliases` and `suggest_module_domain`. `MEMORY_PLACE_MODULES=on` also gives `suggest_module_domain`. |
+| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, `inspect`, and `suggest_module_domain`. With the `guarded` profile, it also gives `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when records or catalog work wait for you. |
 

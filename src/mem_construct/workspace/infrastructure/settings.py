@@ -76,7 +76,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
     "MEMORY_SUBMIT_REMINDER": ("on", "off"),
     "MEMORY_DOMAIN_PROPOSALS": ("off", "on"),
-    "MEMORY_PLACE_MODULES": ("off", "on"),
+    "MEMORY_PLACE_MODULES": ("on", "off"),
     "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
 }
 # The settings of the frozen configuration stay valid in a settings file, with their
@@ -156,7 +156,7 @@ def domain_proposals_setting() -> bool:
 
 def place_modules_setting() -> bool:
     """Whether an agent can write the name of its new module to an existing domain."""
-    return switch_setting("MEMORY_PLACE_MODULES")
+    return switch_setting("MEMORY_PLACE_MODULES", "on")
 
 
 def change_reviews_setting() -> bool:

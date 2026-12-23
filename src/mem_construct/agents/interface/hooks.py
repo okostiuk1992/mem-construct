@@ -563,6 +563,9 @@ def hook(request: object, *, host: str = "codex") -> str:
         store.record_review_turn(task, payload["session_id"], payload["turn_id"])
     result = store.recall(task, prompt, payload["turn_id"])
     text = context(result)
+    if place and store.nodes:
+        # The memory data stays at the end of the text.
+        text = placement_guidance(task) + " " + text
     if remind:
         text = (
             "After validation of file changes, record a memory decision for this task. "
@@ -571,9 +574,6 @@ def hook(request: object, *, host: str = "codex") -> str:
         )
     if remind and store.claim_submit_reminder(task):
         text += "\n" + submit_reminder(task)
-
-    if place and store.nodes:
-        text += "\n" + placement_guidance(task)
 
     # Ask for the issue text only while the task and this prompt both name no domain.
     # An agent recall can give the task its domains, so read the labels after it.

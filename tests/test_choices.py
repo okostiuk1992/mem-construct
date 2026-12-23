@@ -153,6 +153,7 @@ class ChoiceTests(ServerFixture):
     def test_a_long_process_reads_the_choice_again(self):
         key = "MEMORY_PLACE_MODULES"
         os.environ["MEMORY_STATE"] = str(self.server.state)
+        self.assertEqual(current_choice(key, {}, self.s.root), "on")
         self.save(key, "on", None)
         applied = apply_settings(self.s.root)
         self.assertEqual(current_choice(key, applied, self.s.root), "on")

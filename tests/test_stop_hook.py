@@ -7,7 +7,8 @@ import sqlite3
 import stat
 import sys
 import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -18,10 +19,13 @@ from test_judge import FAKE_CODEX
 from test_repository_install import RepositoryFixture, git, mcp_calls
 from test_task_tools import SUMMARY
 
-from mem_construct.classification.domain.changes import DomainEdit
+from mem_construct.classification.domain.changes import DomainEdit, DomainMerge
 from mem_construct.classification.domain.modules import has_other_changes
 from mem_construct.classification.infrastructure.catalog_files import (
     worktree_code_files,
+)
+from mem_construct.workspace.infrastructure.settings import (
+    save_choice,
 )
 from mem_construct.agents.interface.hooks import (
     MODULES_PER_REQUEST,
@@ -537,12 +541,11 @@ class ModuleRequestTests(StopHookFixture):
             self.assertEqual(store.module_suggestions(["ledger.py"]), {})
 
     def commit_catalog(self) -> Path:
-        """Put the catalog in the worktree and turn on the placement."""
+        """Put the catalog in the worktree, so an agent can add a module to it."""
         catalog = self.main / ".memory/domains.json"
         catalog.parent.mkdir(exist_ok=True)
         catalog.write_text(self.catalog.read_text())
         self.on["MEMORY_CATALOG"] = str(catalog)
-        self.on["MEMORY_PLACE_MODULES"] = "on"
         self.commit("Catalog")
         return catalog
 
@@ -615,12 +618,136 @@ class ModuleRequestTests(StopHookFixture):
         self.assertEqual(answer["status"], "pending")
         self.assertIn("The user removed", answer["next"])
 
-    def undo(self, catalog: Path, module: str) -> None:
+    @contextmanager
+    def store(self, catalog: Path) -> Iterator[Store]:
         with (
             patch.dict("os.environ", {"MEMORY_CATALOG": str(catalog)}),
             closing(Store(self.main, self.base / "state", vectors=False)) as store,
         ):
+            yield store
+
+    def undo(self, catalog: Path, module: str) -> None:
+        with self.store(catalog) as store:
             store.undo_placed_module(module)
+
+    def test_two_worktrees_can_place_the_same_path(self) -> None:
+        catalog = self.commit_catalog()
+        git("-C", str(self.linked), "reset", "-q", "--hard", "main-worktree/HEAD")
+        # Each worktree reads its own catalog.
+        self.on["MEMORY_CATALOG"] = ".memory/domains.json"
+        self.prompt()
+        self.prompt("s2", cwd=self.linked)
+        self.add("ledger.py", "rates.py")
+        for name in ("ledger.py", "rates.py"):
+            (self.linked / name).write_text("RATE = 2\n")
+            answer = self.answer(domain="billing", module=name)
+            self.assertEqual(answer["status"], "placed")
+
+        call = {"task": "s2", "module": "ledger.py", "reason": "Rates."}
+        replies = mcp_calls(
+            self.linked,
+            self.on,
+            [
+                ("suggest_module_domain", {**call, "domain": "billing"}),
+                (
+                    "suggest_module_domain",
+                    {**call, "module": "rates.py", "shared": True},
+                ),
+            ],
+        )
+        self.assertEqual(
+            [json.loads(text)["status"] for _, text in replies], ["placed", "pending"]
+        )
+        linked = self.linked / ".memory/domains.json"
+        self.assertIn("ledger", self.aliases(linked))
+        self.assertNotIn("rates", self.aliases(linked))
+        self.assertEqual(self.aliases(catalog), ["ledger", "rates"])
+        # The store keeps only the latest answer for a path.
+        with self.store(catalog) as store:
+            self.assertEqual(
+                [item["path"] for item in store.placed_modules()], ["ledger.py"]
+            )
+
+    def test_a_symlinked_catalog_changes_only_inside_the_worktree(self) -> None:
+        catalog = self.commit_catalog()
+        inside = self.main / "config/domains.json"
+        inside.parent.mkdir()
+        catalog.rename(inside)
+        catalog.symlink_to("../config/domains.json")
+        self.commit("Link the catalog")
+        self.prompt()
+        self.add("ledger.py", "rates.py")
+        self.assertEqual(self.answer(domain="billing")["status"], "placed")
+        self.assertTrue(catalog.is_symlink())
+        self.assertIn("ledger", self.aliases(inside))
+        self.commit("Ledger")
+
+        outside = self.catalog.read_text()
+        catalog.unlink()
+        catalog.symlink_to(self.catalog)
+        self.commit("Link an outside catalog")
+        answer = self.answer(domain="billing", module="rates.py")
+        self.assertIn("not in this worktree", answer["next"])
+        self.assertEqual(self.catalog.read_text(), outside)
+
+    def test_a_domain_merge_keeps_the_undo_of_a_module(self) -> None:
+        catalog = self.commit_catalog()
+        data = json.loads(catalog.read_text())
+        data["domains"].append({"id": "books", "name": "Books"})
+        catalog.write_text(json.dumps(data))
+        self.commit("Books")
+        self.prompt()
+        self.add("ledger.py")
+        self.assertEqual(self.answer(domain="billing")["status"], "placed")
+        with self.store(catalog) as store:
+            merge = DomainMerge("billing", "books")
+            store.change_domain(merge, store.current_catalog_version())
+            [placed] = store.placed_modules()
+            self.assertEqual(placed["domain"], "books")
+            self.assertIn("ledger", self.aliases(catalog))
+            store.undo_placed_module("ledger.py")
+            self.assertEqual(store.placed_modules(), [])
+        self.assertNotIn("ledger", self.aliases(catalog))
+
+    def test_a_deleted_task_leaves_its_module_in_the_catalog(self) -> None:
+        catalog = self.commit_catalog()
+        self.prompt()
+        self.add("ledger.py")
+        self.assertEqual(self.answer(domain="billing")["status"], "placed")
+        with self.store(catalog) as store:
+            store.dismiss_task("s1", True)
+            version = store.task_deletion_preview("s1")["effects_version"]
+            store.delete_task("s1", expected_effects_version=version)
+            self.assertEqual(store.placed_modules(), [])
+        self.assertIn("ledger", self.aliases(catalog))
+
+        # The name has no owner now, so it blocks other modules until a commit.
+        self.prompt("s2")
+        self.add("rates.py")
+        call = {"domain": "billing", "module": "rates.py", "task": "s2"}
+        self.assertIn("other changes", self.answer(**call)["next"])
+        git("-C", str(self.main), "commit", "-q", "-m", "Catalog", str(catalog))
+        self.assertEqual(self.answer(**call)["status"], "placed")
+
+    def test_a_running_server_follows_the_setting(self) -> None:
+        catalog = self.commit_catalog()
+        self.on["MEMORY_DOMAIN_PROPOSALS"] = "off"
+        self.prompt()
+        self.add("ledger.py", "rates.py")
+
+        def calls() -> Iterator[tuple[str, dict]]:
+            call = {"task": "s1", "domain": "billing", "reason": "Rates."}
+            yield "suggest_module_domain", {**call, "module": "ledger.py"}
+            # The server runs while the user changes the setting.
+            save_choice(self.base / "state", "MEMORY_PLACE_MODULES", "off")
+            yield "suggest_module_domain", {**call, "module": "rates.py"}
+
+        replies = mcp_calls(self.main, self.on, calls())
+        self.assertEqual(
+            [json.loads(text)["status"] for _, text in replies], ["placed", "pending"]
+        )
+        self.assertIn("ledger", self.aliases(catalog))
+        self.assertNotIn("rates", self.aliases(catalog))
 
     def test_an_undo_of_a_committed_module_stays_out_of_the_next_commit(self) -> None:
         catalog = self.commit_catalog()
@@ -753,7 +880,6 @@ class ModuleRequestTests(StopHookFixture):
         self.assertNotIn("ledger", self.aliases(catalog))
 
     def test_a_catalog_outside_the_worktree_stays_unchanged(self) -> None:
-        self.on["MEMORY_PLACE_MODULES"] = "on"
         # The placement needs no other setting.
         self.on["MEMORY_DOMAIN_PROPOSALS"] = "off"
         catalog = self.catalog.read_text()
@@ -863,7 +989,11 @@ class ModuleRequestTests(StopHookFixture):
     def test_no_request_without_the_setting_or_without_enough_domains(self) -> None:
         self.prompt()
         self.add("ledger.py")
-        off = {**self.on, "MEMORY_DOMAIN_PROPOSALS": "off"}
+        off = {
+            **self.on,
+            "MEMORY_DOMAIN_PROPOSALS": "off",
+            "MEMORY_PLACE_MODULES": "off",
+        }
         self.assertEqual(self.asked(env=off), "")
         self.add(*(f"module{number}.py" for number in range(UNPLACED_MODULES_MAX)))
         self.assertEqual(self.asked(), "")
@@ -1424,10 +1554,11 @@ class ChangedFilesLabelTests(StopHookFixture):
             **self.on,
             "MEMORY_SUBMIT_REMINDER": "off",
             "MEMORY_AGENT_VERDICTS": "off",
+            "MEMORY_PLACE_MODULES": "off",
         }
 
     def end(self, session: str = "s1", cwd=None) -> str:
-        """End a turn with both stop requests off, and return the hook output."""
+        """End a turn with each stop request off, and return the hook output."""
         run = self.stop(session, env=self.off, cwd=cwd)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
@@ -1489,7 +1620,7 @@ class ChangedFilesLabelTests(StopHookFixture):
         self.assertFalse(error, text)
         self.assertEqual(self.labels()["scopes"], ["shipping"])
 
-    def test_the_stop_hook_labels_with_both_requests_off(self):
+    def test_the_stop_hook_labels_with_each_request_off(self):
         self.prompt(text="Read APS-504.")
         self.write("billing/export.ts")
         self.assertEqual(self.end(), "")

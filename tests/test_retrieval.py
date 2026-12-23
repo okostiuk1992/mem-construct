@@ -497,6 +497,7 @@ class IntegrationTests(ProjectFixture):
                         "review_stale",
                         "preview_import",
                         "preview_export",
+                        "suggest_module_domain",
                     },
                 )
 

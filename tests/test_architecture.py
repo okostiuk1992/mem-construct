@@ -43,6 +43,7 @@ STORE_MODULES = {
         "store_connection",
         "store_catalog",
         "store_tasks",
+        "store_modules",
         "store_source_lines",
         "store_records",
         "store_domains",

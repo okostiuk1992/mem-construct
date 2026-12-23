@@ -17,6 +17,7 @@ from mem_construct.workspace.infrastructure.settings import (
     SETTINGS_FILE,
     apply_settings,
     automatic_approval_setting,
+    current_choice,
     read_settings,
     settings_text,
 )
@@ -149,9 +150,51 @@ class ChoiceTests(ServerFixture):
             {"value": "off", "source": "defaults for all projects"},
         )
 
+    def test_a_long_process_reads_the_choice_again(self):
+        key = "MEMORY_PLACE_MODULES"
+        os.environ["MEMORY_STATE"] = str(self.server.state)
+        self.save(key, "on", None)
+        applied = apply_settings(self.s.root)
+        self.assertEqual(current_choice(key, applied, self.s.root), "on")
+        self.save(key, "off", [self.digest])
+        self.assertEqual(current_choice(key, applied, self.s.root), "off")
+        # A variable of the user wins.
+        self.assertEqual(current_choice(key, {}, self.s.root), "on")
+
+    def test_the_page_undoes_a_placed_module(self):
+        (self.s.root / "ledger.py").write_text("RATE = 1\n")
+        subprocess.run(["git", "-C", str(self.s.root), "add", "."], check=True)
+        self.s.assign_module("ledger.py", "r")
+        suggestion = {"domain": "r", "new_domain": None, "reason": "Rates."}
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO module_suggestions VALUES('ledger.py','old',?)",
+                (json.dumps({**suggestion, "state": "placed"}),),
+            )
+        [placed] = self.api("GET", "catalog/modules").json()["placed"]
+        self.assertEqual(placed["name"], "ledger")
+        body = {"module": "ledger.py"}
+        self.assertEqual(self.api("POST", "catalog/modules/undo", body).status, 200)
+        page = self.api("GET", "catalog/modules").json()
+        self.assertEqual(page["placed"], [])
+        self.assertEqual(page["suggestions"]["ledger.py"]["domain"], "r")
+        self.assertEqual(self.api("POST", "catalog/modules/undo", body).status, 400)
+
 
 class ChoicePageTests(unittest.TestCase):
     run_frontend = test_ui_records_history.RecordsHistoryFrontendTests.run_frontend
+
+    def test_the_modules_tab_lists_and_undoes_a_placed_module(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();render=()=>{};
+projectApi=async(path,options)=>{calls.push([path,options.body]);return {};};`,context);
+const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"}]},"d")});
+assert.equal(tab([]).childNodes.length,1);
+const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."}]).childNodes;
+assert.match(text(section),/src\/ledger\.py[\s\S]*in Rates[\s\S]*It holds rates/);
+await nodes(section).find(n=>n.tag==="button").attrs.onclick({});
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"}]]);
+""")
 
     def test_the_page_changes_a_default_and_resets_a_project(self) -> None:
         self.run_frontend(r"""

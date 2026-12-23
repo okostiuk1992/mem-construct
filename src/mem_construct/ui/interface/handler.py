@@ -29,7 +29,7 @@ from mem_construct.memory.interface.review import (
     used_domains,
     sample_fingerprint,
 )
-from mem_construct.memory.application.store_catalog import (
+from mem_construct.memory.application.store_modules import (
     maintenance_count,
     needs_more_domains,
 )
@@ -187,6 +187,13 @@ def judge_preview(
         "shell": shlex.join(command),
         "prompt_chars": len(prompt),
     }
+
+
+def module_path(body: dict) -> str:
+    path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
+    if path is None:
+        raise ValueError("Select a module.")
+    return path
 
 
 def source_ids(body: dict) -> list[int]:
@@ -440,6 +447,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog", "modules", "assign"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.assign_module(digest, self.body())
+            )
+        if parts == ["catalog", "modules", "undo"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.undo_placed_module(digest, self.body())
             )
         if parts == ["catalog", "domains"] and method == "POST":
             return self.send_json(
@@ -772,17 +783,19 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             gaps = store.module_gaps()
             suggestions = store.module_suggestions(gaps["uncovered_modules"])
+            placed = store.placed_modules()
         return {
             **gaps,
             "suggestions": suggestions,
+            "placed": placed,
             "count": maintenance_count(gaps),
             "needs_more_domains": needs_more_domains(gaps),
         }
 
     def suggest_module_domain(self, digest: str, body: dict) -> dict[str, object]:
-        path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
+        path = module_path(body)
         with self.server.open_store(digest, vectors=False) as store:
-            if path is None or path not in store.module_gaps()["uncovered_modules"]:
+            if path not in store.module_gaps()["uncovered_modules"]:
                 raise ValueError("Select a module without a domain. Reload the page.")
             repository = RepositoryAccess(store.root, store.head())
             nodes, problem = store.nodes, store.new_domain_problem(path)
@@ -799,14 +812,16 @@ class Handler(BaseHTTPRequestHandler):
         domain = text_value(body, "domain", BODY_MAX_BYTES)
         if "domain" not in body or (domain is None and body["domain"] is not None):
             raise ValueError("Select a domain, or mark the module as shared.")
-        path = text_value(body, "module", MODULE_PATH_MAX_CHARS)
-        if path is None:
-            raise ValueError("Select a module.")
-        with self.server.open_store(digest, vectors=False) as store:
+        path = module_path(body)
+        with self.server.changed_catalog(digest) as store:
             left = store.assign_module(path, domain)
-            # The save writes no store, so the counts would stay for a minute.
-            self.server.project_work_counts.pop(digest, None)
         return {"module": path, "uncovered_modules": left}
+
+    def undo_placed_module(self, digest: str, body: dict) -> dict[str, str]:
+        path = module_path(body)
+        with self.server.changed_catalog(digest) as store:
+            store.undo_placed_module(path)
+        return {"module": path}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:
         domain = text_value(body, "id", DOMAIN_FIELD_LIMITS["id"])
@@ -816,12 +831,11 @@ class Handler(BaseHTTPRequestHandler):
         )
         if not domain or not name:
             raise ValueError("Enter a domain ID and name.")
-        with self.server.open_store(digest, vectors=False) as store:
+        # The ID or the name can place a module.
+        with self.server.changed_catalog(digest) as store:
             created = store.create_domain(
                 domain, name, (description or "") if "description" in body else None
             )
-            # The ID or the name can place a module.
-            self.server.project_work_counts.pop(digest, None)
         return created
 
     def propose_new_domain(self, digest: str, body: dict) -> dict[str, object]:
@@ -1146,14 +1160,11 @@ class Handler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 f"Supply ids (1 to {ALIAS_DECISIONS_MAX} alias proposal IDs) or all: true.",
             )
-        with self.server.open_store(digest, vectors=False) as store:
+        with self.server.changed_catalog(digest) as store:
             try:
                 promoted = dict(store.promote_aliases(selected))
             except ValueError as exc:
                 raise HTTPProblem(HTTPStatus.BAD_REQUEST, str(exc)) from exc
-            # A promotion writes the catalog file and no store, so the cached counts are
-            # old. Clear them under the store lock, so an older count cannot return.
-            self.server.project_work_counts.pop(digest, None)
         return promoted
 
     def decide_aliases(self, digest: str, body: dict) -> list[dict]:

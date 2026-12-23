@@ -16,7 +16,9 @@ from mem_construct.agents.interface.hooks import (
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
+    current_choice,
     domain_proposals_setting,
+    place_modules_setting,
 )
 from mem_construct.agents.application.review_sources import propose_source_review
 from mem_construct.agents.application.suggest_task_domains import task_domains
@@ -36,17 +38,18 @@ MAX_PREVIEW_CHARS = 1_000_000
 
 def serve(project: str) -> None:
     server = FastMCP(SERVER)
-    apply_settings(project)
+    applied = apply_settings(project)
 
     try:
         ask_aliases = domain_proposals_setting()
+        ask_modules = ask_aliases or place_modules_setting()
     except ValueError as exc:
         # Recall, submit, and inspect still work. The hook reports the same error.
         print(
             f"Project memory: {exc} The server has no tools for domain proposals.",
             file=sys.stderr,
         )
-        ask_aliases = False
+        ask_aliases = ask_modules = False
 
     @server.tool(structured_output=False)
     def recall(task: str, query: str, stuck: bool = False) -> str:
@@ -322,6 +325,8 @@ def serve(project: str) -> None:
             """Save proposed catalog aliases in the local project store. The user reviews them."""
             return compact_json(Store(project).propose_aliases(task, domain, aliases))
 
+    if ask_modules:
+
         @server.tool(
             structured_output=False,
             annotations=ToolAnnotations(
@@ -336,14 +341,17 @@ def serve(project: str) -> None:
             new_domain: dict[str, str] | None = None,
             shared: bool = False,
         ) -> str:
-            """Suggest the catalog domain of a new module that the stop hook named. Supply exactly one of domain, new_domain with id, name and description, or shared=true. The catalog stays unchanged until the user accepts the suggestion."""
+            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description, or shared=true. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Do not edit the catalog."""
             if [domain is not None, new_domain is not None, shared].count(True) != 1:
                 raise ValueError("Supply one of domain, new_domain, or shared=true.")
             suggestion = checked_module_suggestion(
                 {"domain": domain, "new_domain": new_domain, "reason": reason}
             )
             with closing(Store(project, vectors=False)) as store:
-                store.suggest_module(task, module, suggestion)
-            return compact_json({"module": module, "status": "pending"})
+                place = current_choice("MEMORY_PLACE_MODULES", applied, project)
+                answer = store.suggest_module(
+                    task, module, suggestion, place=place == "on"
+                )
+            return compact_json(answer)
 
     server.run(transport="stdio")

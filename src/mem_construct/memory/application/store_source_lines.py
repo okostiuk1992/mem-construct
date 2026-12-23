@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterable
 from typing import TypedDict
 
-from mem_construct.memory.application.store_tasks import TaskStore
+from mem_construct.memory.application.store_modules import ModuleStore
 from mem_construct.memory.domain.records import (
     VERIFIABLE_STATUSES,
     RecordChangedError,
@@ -34,7 +34,7 @@ def removed_source(lines: Iterable[SourceLineStatus]) -> bool:
     return any(line["state"] == "removed" for line in lines)
 
 
-class SourceLineStore(TaskStore):
+class SourceLineStore(ModuleStore):
     def source_lines(self, memory: int) -> list[SourceLineStatus]:
         """Compare the source lines of a record with HEAD."""
         return self.all_source_lines([memory]).get(memory, [])

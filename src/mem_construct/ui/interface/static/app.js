@@ -5879,9 +5879,28 @@ const SHARED_MODULE = "\0shared";
 const moduleKey = (digest, path) => digest + ":" + path;
 
 function modulesTab(modules, catalog, digest) {
-  if (!modules.count) { return [empty("Nothing to review here.")]; }
+  const placed = placedModules(modules.placed, catalog, digest);
+  if (!modules.count) { return [empty("Nothing to review here."), placed].filter(Boolean); }
   const unplaced = modules.needs_more_domains ? catalogGroup(modules.uncovered_modules.length) : moduleGroup(modules, catalog, digest);
-  return [unplaced, removedModules(modules)].filter(Boolean);
+  return [unplaced, removedModules(modules), placed].filter(Boolean);
+}
+
+// The modules that agents added to the catalog without a decision of the user.
+function placedModules(placed, catalog, digest) {
+  if (!placed.length) { return null; }
+  const nameOf = id => catalog.domains.find(d => d.id === id)?.name || id;
+  return h("details", { class: "section-disclosure" },
+    h("summary", {}, "Added by agents ", tag(String(placed.length))),
+    h("div", { class: "disclosure-body" },
+      h("p", { class: "muted" }, "Undo removes the name from the catalog file. The module then waits for your choice."),
+      placed.map(({ path, domain, reason }) => h("div", { class: "result" },
+        h("strong", {}, h("code", {}, path), " in " + nameOf(domain)), h("p", { class: "muted" }, reason),
+        h("div", { class: "actions" }, h("button", { type: "button", "aria-label": "Undo the domain of " + path,
+          onclick: event => act(event.currentTarget, async () => {
+            await projectApi("catalog/modules/undo", { body: { module: path } }, digest);
+            say("Removed from the domain catalog. Commit the catalog file to share the change.");
+            if (state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
+          }) }, "Undo"))))));
 }
 
 function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, digest) {
@@ -6145,6 +6164,7 @@ const CHOICE_TEXT = {
   MEMORY_SUMMARY_ON_PUSH: ["Task summary after a push", "When an agent pushes, the review agent drafts the task summary. It receives task evidence and transcript excerpts. You can undo the summary."],
   MEMORY_SUBMIT_REMINDER: ["Reminder to submit a memory", "After validation, ask the agent once to submit what it learned or to explain why it skips it. Sends nothing to the review agent."],
   MEMORY_DOMAIN_PROPOSALS: ["Domain suggestions from agents", "Ask the agent for a missing alias, or for the domain of a new module. You approve each suggestion. Sends nothing to the review agent."],
+  MEMORY_PLACE_MODULES: ["Add new modules to the catalog", "Let an agent add the name of its new module to an existing domain, so one commit holds the module and the catalog change. You can undo it under Domains, Modules. New domains and learned phrases always wait for you."],
   MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent CLI that drafts summaries, gives second opinions and suggests domains. Its provider receives the requests."],
 };
 const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;

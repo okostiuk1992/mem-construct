@@ -123,7 +123,7 @@ assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const NO_MAINTENANCE={suggestions:{},uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
+const NO_MAINTENANCE={suggestions:{},placed:[],uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
   history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);

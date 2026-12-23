@@ -25,7 +25,9 @@ from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
     automatic_approval_setting,
     change_reviews_setting,
+    catalog_setting,
     domain_proposals_setting,
+    place_modules_setting,
     submit_reminder_setting,
     summary_on_push_setting,
 )
@@ -174,7 +176,19 @@ def alias_request(task: str, nodes: dict, source: str = "prompt") -> str:
 MODULES_PER_REQUEST = 10
 
 
-def module_request(task: str, modules: list[str], nodes: dict) -> str:
+def placement_guidance(task: str) -> str:
+    """Ask for the domain of a new module before its commit, so one commit holds both."""
+    return (
+        "Before you commit a new source file, call mem_construct.suggest_module_domain "
+        f"with task {task}, its path as module, a short reason, and a domain ID of "
+        f"{catalog_setting()}. If no domain covers its rules, set new_domain. If it "
+        "serves many domains, set shared to true. If the status is placed, commit the "
+        "catalog change with the file. Skip test files. If the tool is unavailable, "
+        "skip this step."
+    )
+
+
+def module_request(task: str, modules: list[str], nodes: dict, *, place: bool) -> str:
     """Ask the agent that added modules for their place in the catalog."""
     return (
         "These new modules have no domain in the catalog: "
@@ -184,8 +198,15 @@ def module_request(task: str, modules: list[str], nodes: dict) -> str:
         "the rules of the file. Otherwise set new_domain to an id, a name, and a "
         "description of a distinct area of work. Name the area, not the file. "
         "Set shared to true for a helper that serves many domains. "
-        "Catalog domain IDs: " + ", ".join(sorted(nodes)) + ". The user decides later. "
-        "Do not edit the catalog. If the tool is unavailable, skip this step."
+        "Catalog domain IDs: "
+        + ", ".join(sorted(nodes))
+        + ". "
+        + (
+            "If the status is placed, include the catalog change when you commit. "
+            if place
+            else "The user decides later. "
+        )
+        + "Do not edit the catalog. If the tool is unavailable, skip this step."
     )
 
 
@@ -527,6 +548,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     ask_aliases = domain_proposals_setting()
     review_changes = change_reviews_setting()
     remind = submit_reminder_setting()
+    place = place_modules_setting()
     store = Store(project)
     store.start(task, prompt)
     store.record_host_turn(
@@ -549,6 +571,9 @@ def hook(request: object, *, host: str = "codex") -> str:
         )
     if remind and store.claim_submit_reminder(task):
         text += "\n" + submit_reminder(task)
+
+    if place and store.nodes:
+        text += "\n" + placement_guidance(task)
 
     # Ask for the issue text only while the task and this prompt both name no domain.
     # An agent recall can give the task its domains, so read the labels after it.
@@ -602,14 +627,15 @@ def stop_hook(
 def claim_stop_requests(store: Store, task: str) -> list[str]:
     """Return the requests that this stop sends to the agent. Each one is sent once."""
     # Check the settings before a claim, so a bad value uses up no request.
-    remind, ask_domains = submit_reminder_setting(), domain_proposals_setting()
+    remind, place = submit_reminder_setting(), place_modules_setting()
+    ask_domains = domain_proposals_setting() or place
     # Read Git before a claim too, so a failure uses up no request.
     modules = store.new_modules(task)[:MODULES_PER_REQUEST] if ask_domains else []
     requests = []
     if remind and store.claim_submit_reminder(task, after_validation=True):
         requests.append(decision_request(task))
     if claimed := store.claim_module_request(task, modules):
-        requests.append(module_request(task, claimed, store.nodes))
+        requests.append(module_request(task, claimed, store.nodes, place=place))
     return requests
 
 

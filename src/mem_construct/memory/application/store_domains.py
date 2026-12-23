@@ -103,6 +103,7 @@ class DomainStore(RecordStore):
         def move_data() -> None:
             if isinstance(change, DomainEdit):
                 self._reject_dropped_aliases(change.id, dropped)
+                self.keep_modules_out(change.id, dropped)
             elif isinstance(change, DomainMerge):
                 self._move_memories(change, changed)
                 self._move_task_domains(change)

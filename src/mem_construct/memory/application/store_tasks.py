@@ -13,7 +13,6 @@ from mem_construct.classification.domain.catalog import (
     classify,
     path_scopes,
 )
-from mem_construct.classification.infrastructure.catalog_files import is_code_file
 from mem_construct.memory.domain.labels import (
     changed_files_label,
 )
@@ -37,7 +36,6 @@ from mem_construct.workspace.infrastructure.settings import (
 )
 from mem_construct.memory.application.store_catalog import (
     CatalogStore,
-    needs_more_domains,
 )
 
 
@@ -324,39 +322,6 @@ class TaskStore(CatalogStore):
             self.root, self._task_start_head(task), row["started"]
         )
         return added - set(json.loads(row["paths"]))
-
-    def new_modules(self, task: str) -> list[str]:
-        """Return the modules without a domain that the task added and no hook asked about.
-
-        A catalog that names almost no module needs new domains first, so it gives none.
-        """
-        asked = {
-            row[0] for row in self.db.execute("SELECT path FROM module_suggestions")
-        }
-        # The scan of the repository is slow, so do it only for a file that can be a module.
-        added = {
-            path
-            for path in self._files_added_by_task(task) - asked
-            if is_code_file(path, "")
-        }
-        if not added:
-            return []
-        gaps = self.module_gaps(untracked=True)
-        if needs_more_domains(gaps):
-            return []
-        return [path for path in gaps["uncovered_modules"] if path in added]
-
-    def claim_module_request(self, task: str, modules: list[str]) -> list[str]:
-        """Mark modules as asked. Return those that no other hook claimed first."""
-        with self.db:
-            return [
-                path
-                for path in modules
-                if self.db.execute(
-                    "INSERT OR IGNORE INTO module_suggestions(path,task) VALUES(?,?)",
-                    (path, task),
-                ).rowcount
-            ]
 
     def skip_memory(self, task: str, reason: str) -> None:
         """Save the reason for an explicit decision after validation."""

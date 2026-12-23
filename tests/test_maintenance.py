@@ -13,7 +13,7 @@ from test_ui import ServerFixture
 from mem_construct.classification.domain.catalog import classify
 from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
 from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
-from mem_construct.memory.application.store_catalog import UNPLACED_MODULES_MAX
+from mem_construct.memory.application.store_modules import UNPLACED_MODULES_MAX
 
 
 def git(root: Path, *args: str) -> str:
@@ -153,7 +153,7 @@ class MaintenanceTests(ServerFixture):
     def test_a_save_reads_the_tracked_files_once_before_it_writes(self) -> None:
         catalog = self.root / ".memory/domains.json"
         before = catalog.read_text()
-        listing = "mem_construct.memory.application.store_catalog.tracked_code_files"
+        listing = "mem_construct.memory.application.store_modules.tracked_code_files"
         with patch(listing, side_effect=subprocess.CalledProcessError(128, "git")):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.s.assign_module("ledger.py", "r")
@@ -296,7 +296,7 @@ class MaintenanceTests(ServerFixture):
         self.assertEqual(self.maintenance()["suggestions"], {})
         new = NewDomain(id="books", name="Books", description="Rates.")
         draft = ModuleSuggestion(domain=None, new_domain=new, reason="It holds RATE.")
-        self.s.suggest_module("old", "ledger.py", draft)
+        self.s.suggest_module("old", "ledger.py", draft, place=False)
         self.assertEqual(self.maintenance()["suggestions"], {"ledger.py": draft})
         # The user can create the domain for another module.
         self.assertEqual(self.api("POST", "catalog/domains", dict(new)).status, 201)

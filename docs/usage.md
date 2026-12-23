@@ -359,14 +359,17 @@ Select **Settings** in the header to change the defaults for all projects on thi
 | Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
 | Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
 | Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `off` |
+| Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `off` |
 | Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
 
+In Codex, set **Add new modules to the catalog** on this page, not with a variable. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
+Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex when this page has `on`.
 An environment variable wins over a project setting. A project setting wins over the default for all projects.
 To change one project, open the project and select **Project settings**.
 **Projects with their own values** lists each project setting. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
 A later `memc install --profile` sets the submission reminder and the domain suggestions of the project again.
-The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts.
+The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.
 
 ## Verify from the command line
 
@@ -625,11 +628,24 @@ flowchart LR
    A prompt with all words of the name, such as “the sync nextiva job”, can then get both domains. **Alias overlaps** lists both aliases, and you can keep them.
    The name needs a distinctive word of its own, so `nextiva_service.py` is refused. A name inside a longer alias of another domain is also refused.
    If the shorter alias is only local, promote it first.
-   With `MEMORY_DOMAIN_PROPOSALS=on`, the stop hook asks an agent once about each module without a domain that its task added.
+   With `MEMORY_DOMAIN_PROPOSALS=on` or `MEMORY_PLACE_MODULES=on`, the stop hook asks an agent once about each module without a domain that its task added.
    Files from other people, such as those of a `git pull`, and new files from before the task do not count.
    One request names at most 10 modules. The agent calls the MCP tool `suggest_module_domain`.
-   The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. The catalog changes only when you save.
-   With more than 50 modules without a domain, the hook asks nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
+   The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. Without `MEMORY_PLACE_MODULES=on`, the catalog changes only when you save.
+   With `MEMORY_PLACE_MODULES=on`, the agent gives the domain before it commits a new module.
+   MemConstruct then adds the module name to that domain in the catalog of the worktree. It makes no commit. The agent includes the change in the commit of the module.
+   The suggestion waits for you in these cases:
+   - The module needs a new domain, or many domains share it.
+   - The catalog is not in a commit, is outside the worktree, or has other changes that are not in a commit.
+   - You selected **Undo** for the same module name before, or removed the name in **All domains**.
+
+   The agent gets an error when the name overlaps another domain. In **Modules**, **Added by agents** lists the added modules. Select **Undo** to remove a name from the catalog.
+   The list shows the catalog of the worktree of the project page. A module from another worktree appears after its merge.
+   If two worktrees add a file with the same path, the list keeps only the latest one.
+   If you remove the name by hand in the catalog file, an agent can add it again. Use **Undo** instead.
+   If you delete the task that added a module, the name stays in the catalog and leaves this list. Remove it in **All domains**.
+   If that name is not in a commit, agents add no other module until you commit the catalog.
+   With more than 50 modules without a domain, MemConstruct adds no module, the stop hook asks nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.

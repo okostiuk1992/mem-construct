@@ -30,7 +30,7 @@ from mem_construct.memory.application.store import (
     Store,
 )
 
-from mem_construct.memory.application.store_catalog import maintenance_count
+from mem_construct.memory.application.store_modules import maintenance_count
 from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,
@@ -146,6 +146,15 @@ class UIServer(ThreadingHTTPServer):
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
         project.update(counts)
+
+    @contextmanager
+    def changed_catalog(self, digest: str) -> Iterator[Store]:
+        """Open a store to change its catalog file."""
+        with self.open_store(digest, vectors=False) as store:
+            yield store
+            # The change writes no store, so the cached counts are old. Clear them under
+            # the store lock, so an older count cannot return.
+            self.project_work_counts.pop(digest, None)
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

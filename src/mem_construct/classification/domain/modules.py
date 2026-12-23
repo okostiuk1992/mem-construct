@@ -1,6 +1,6 @@
 """Hold the suggested place of a source file in the domain catalog."""
 
-from typing import TypedDict
+from typing import Any, Literal, TypedDict
 
 from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
@@ -22,6 +22,66 @@ class ModuleSuggestion(TypedDict):
     domain: str | None
     new_domain: NewDomain | None
     reason: str
+
+
+class SavedSuggestion(ModuleSuggestion):
+    """A suggestion of an agent in the store.
+
+    placed: MemConstruct wrote the module name to the catalog. undone: the user removed
+    the name, so an agent cannot add it again.
+    """
+
+    state: Literal["suggested", "placed", "undone"]
+
+
+class PlacedModule(TypedDict):
+    path: str
+    name: str
+    domain: str
+    reason: str
+
+
+class ModuleAnswer(TypedDict):
+    """The result of an agent suggestion. A pending one waits for the user."""
+
+    module: str
+    status: Literal["pending", "placed"]
+    next: str
+
+
+def has_other_changes(
+    current: dict[str, Any], committed: dict[str, Any], placed: set[tuple[str, str]]
+) -> bool:
+    """Whether a catalog differs from the committed one by more than the placed names.
+
+    placed holds pairs of a domain ID and an alias.
+    """
+    known = {
+        (domain["id"], alias)
+        for domain in committed["domains"]
+        for alias in domain.get("aliases", [])
+    }
+    return _without_aliases(current, placed - known) != _without_aliases(
+        committed, set()
+    )
+
+
+def _without_aliases(
+    data: dict[str, Any], ignored: set[tuple[str, str]]
+) -> dict[str, Any]:
+    """Return the catalog without the ignored aliases. Each domain gets an alias list."""
+    domains = [
+        {
+            **domain,
+            "aliases": [
+                alias
+                for alias in domain.get("aliases", [])
+                if (domain["id"], alias) not in ignored
+            ],
+        }
+        for domain in data["domains"]
+    ]
+    return {**data, "domains": domains}
 
 
 def checked_text(value: object, field: str, limit: int) -> str:

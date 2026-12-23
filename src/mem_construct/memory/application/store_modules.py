@@ -1,0 +1,433 @@
+"""Place the modules of the project in the domain catalog, by the user or by an agent."""
+
+import json
+import subprocess
+from typing import Any
+
+from mem_construct.classification.domain.catalog import (
+    checked_catalog,
+    label_words,
+    overlapping_domain,
+    terms,
+)
+from mem_construct.classification.domain.changes import alias_key
+from mem_construct.classification.domain.modules import (
+    has_other_changes,
+    ModuleAnswer,
+    ModuleSuggestion,
+    PlacedModule,
+    SavedSuggestion,
+)
+from mem_construct.classification.infrastructure.catalog_files import (
+    catalog_coverage,
+    catalog_text,
+    is_code_file,
+    module_coverage,
+    module_name,
+    shared_modules,
+    tracked_code_files,
+    worktree_code_files,
+)
+from mem_construct.memory.application.store_tasks import TaskStore
+from mem_construct.workspace.infrastructure.project import git
+
+
+# With more modules than this, the catalog needs new domains before a user can place each module.
+UNPLACED_MODULES_MAX = 50
+
+
+def needs_more_domains(gaps: dict[str, list[Any]]) -> bool:
+    return len(gaps["uncovered_modules"]) > UNPLACED_MODULES_MAX
+
+
+def maintenance_count(gaps: dict[str, list[Any]]) -> int:
+    """Count the catalog updates that the user makes. A catalog without enough domains is one update."""
+    if needs_more_domains(gaps):
+        return 1
+    return sum(map(len, gaps.values()))
+
+
+def pending_module(path_of_module: str, reason: str) -> ModuleAnswer:
+    return ModuleAnswer(
+        module=path_of_module,
+        status="pending",
+        next=f"{reason} The user decides later. Do not edit the catalog.",
+    )
+
+
+class ModuleStore(TaskStore):
+    def module_gaps(self) -> dict[str, list[Any]]:
+        """Compare the module names of the catalog with the tracked files."""
+        if not self.nodes:
+            # Without a catalog, each module has no domain. The reminder skips this case too.
+            return {
+                "uncovered_modules": [],
+                "stale_module_aliases": [],
+                "stale_shared_modules": [],
+            }
+        shared = shared_modules(self.catalog_path())
+        return catalog_coverage(self.root, self.nodes, shared)
+
+    def assign_module(self, path_of_module: str, domain: str | None) -> list[str]:
+        """Name a module in the aliases of a domain, or in the shared modules without a domain.
+
+        Return the modules that still have no domain. One name can place many files.
+        """
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        if previous is None:
+            raise ValueError(f"The catalog {path} does not exist.")
+        files = tracked_code_files(self.root)
+        data = self._catalog_with_module(previous, path_of_module, domain, files)
+        if not self._save_catalog(path, previous, data):
+            raise ValueError("The catalog changed during the save. Try again.")
+        # The save also read the new catalog into the store.
+        left = module_coverage(files, self.nodes, data.get("shared_modules", []))
+        return left["uncovered_modules"]
+
+    def _catalog_with_module(
+        self, text: str, path_of_module: str, domain: str | None, files: list[str]
+    ) -> dict[str, Any]:
+        """Return the catalog of the text with the name of a module added."""
+        module = module_name(path_of_module)
+        data = json.loads(text)
+        nodes = checked_catalog(data)
+        effective = self._merge_local_aliases(nodes)
+        # Another process can place the module first. The save compares the same catalog text.
+        coverage = module_coverage(files, effective, data.get("shared_modules", []))
+        if path_of_module not in coverage["uncovered_modules"]:
+            raise ValueError("Select a module without a domain. Reload the page.")
+        if domain is None:
+            data.setdefault("shared_modules", []).append(module)
+        else:
+            if problem := self._module_alias_problem(effective, domain, module):
+                raise ValueError(problem)
+            nodes[domain].setdefault("aliases", []).append(module)
+        return data
+
+    def _module_alias_problem(
+        self, nodes: dict[str, dict[str, Any]], domain: str, module: str
+    ) -> str | None:
+        if domain not in nodes:
+            return "Select an existing catalog domain."
+        words = frozenset(terms(module))
+        # The coverage compares the exact module name. An alias with the same words is not enough.
+        if words in label_words(nodes[domain]):
+            return None
+        reason = self.alias_conflict(nodes, domain, words, module=True)
+        if reason:
+            return f"{module} cannot name {domain}: {reason}."
+        for local in self.local_aliases():
+            other, alias = local["domain"], frozenset(local["alias"].split())
+            # A promotion uses the strict rule. This name must not make it refuse the alias.
+            pair = {domain: nodes[domain], other: nodes[other]}
+            if overlapping_domain(pair, {domain: [words]}, other, alias):
+                return (
+                    f"{module} holds the local alias {local['alias']} of domain "
+                    f"{local['domain']}. Promote that alias first."
+                )
+        return None
+
+    def new_domain_problem(self, path_of_module: str) -> str | None:
+        """Return why the name of a module cannot be an alias of a new domain, or None."""
+        module = module_name(path_of_module)
+        # An empty domain stands for the new one, so only the other domains can conflict.
+        new = {"id": "", "name": ""}
+        reason = self.alias_conflict(
+            {**self.nodes, "": new}, "", frozenset(terms(module)), module=True
+        )
+        if reason is None:
+            return None
+        return (
+            f"{module} cannot name a new domain: {reason}. "
+            "Mark the module as shared, or select the domain that it overlaps."
+        )
+
+    def module_suggestion_problem(
+        self, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> str | None:
+        """Return why the catalog cannot take a suggestion, or None."""
+        domain, new = suggestion["domain"], suggestion["new_domain"]
+        if domain is not None:
+            return self._module_alias_problem(
+                self.nodes, domain, module_name(path_of_module)
+            )
+        if new is None:
+            return None
+        if new["id"] in self.nodes:
+            return f"The domain {new['id']} exists. Suggest it as the existing domain."
+        return self.new_domain_problem(path_of_module)
+
+    def new_modules(self, task: str) -> list[str]:
+        """Return the modules without a domain that the task added and no hook asked about.
+
+        A catalog that names almost no module needs new domains first, so it gives none.
+        """
+        # The scan of the repository is slow, so do it only for a file that can be a module.
+        added = self._unasked_files(task)
+        if not added or not self.nodes:
+            return []
+        gaps = self._gaps_in(worktree_code_files(self.root))
+        if needs_more_domains(gaps):
+            return []
+        return [path for path in gaps["uncovered_modules"] if path in added]
+
+    def _gaps_in(self, files: list[str]) -> dict[str, list[Any]]:
+        return module_coverage(files, self.nodes, shared_modules(self.catalog_path()))
+
+    def _unasked_files(self, task: str) -> set[str]:
+        """Return the code files that the task added and no hook asked about."""
+        # A discarded branch can remove a name that an agent added. Then ask again.
+        named = {item["path"] for item in self.placed_modules()}
+        lost = {
+            path
+            for path, saved in self._saved_suggestions().items()
+            if saved["state"] == "placed" and path not in named
+        }
+        rows = self.db.execute("SELECT path FROM module_suggestions")
+        asked = {row[0] for row in rows} - lost
+        return {
+            path
+            for path in self._files_added_by_task(task) - asked
+            if is_code_file(path, "")
+        }
+
+    def claim_module_request(self, task: str, modules: list[str]) -> list[str]:
+        """Mark modules as asked. Return those that no other hook claimed first.
+
+        new_modules returns a placed module only when the catalog lost its name.
+        """
+        with self.db:
+            return [
+                path
+                for path in modules
+                if self.db.execute(
+                    """INSERT INTO module_suggestions(path,task) VALUES(?,?)
+                    ON CONFLICT(path) DO UPDATE SET task=excluded.task,suggestion=NULL
+                    WHERE json_extract(suggestion,'$.state')='placed'""",
+                    (path, task),
+                ).rowcount
+            ]
+
+    def suggest_module(
+        self,
+        task: str,
+        path_of_module: str,
+        suggestion: ModuleSuggestion,
+        *,
+        place: bool,
+    ) -> ModuleAnswer:
+        """Save the domain that an agent gives a module, also before the stop hook asks.
+
+        With place, write the name to the catalog, so one commit can hold both.
+        """
+        for item in self.placed_modules():
+            if item["path"] == path_of_module:
+                # The agent can call again when it lost the first answer.
+                return self._placed_answer(path_of_module, item["domain"])
+        if problem := self.module_suggestion_problem(path_of_module, suggestion):
+            raise ValueError(problem)
+        files = worktree_code_files(self.root)
+        gaps = self._gaps_in(files)
+        if needs_more_domains(gaps):
+            return pending_module(
+                path_of_module,
+                "Too many modules have no domain, so domains come first.",
+            )
+
+        uncovered = path_of_module in gaps["uncovered_modules"]
+        if (
+            uncovered
+            and self.has_task(task)
+            and path_of_module in self._unasked_files(task)
+        ):
+            self.claim_module_request(task, [path_of_module])
+        saved = self._save_suggestion(task, path_of_module, suggestion)
+        if not uncovered:
+            return pending_module(
+                path_of_module,
+                "The catalog already covers this module, or the file does not exist.",
+            )
+        if place:
+            return self._place_module(path_of_module, saved, files)
+        return pending_module(path_of_module, "The suggestion is saved.")
+
+    def _save_suggestion(
+        self, task: str, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> SavedSuggestion:
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                "SELECT 1 FROM module_suggestions WHERE path=? AND task=?",
+                (path_of_module, task),
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "Name a module without a domain that this task added. Use its "
+                    "path from the repository root."
+                )
+            earlier = self._saved_suggestions().get(path_of_module)
+            # A later suggestion does not cancel an Undo of the user.
+            undone = earlier is not None and earlier["state"] == "undone"
+            saved: SavedSuggestion = {
+                **suggestion,
+                "state": "undone" if undone else "suggested",
+            }
+            self._write_suggestion(path_of_module, saved)
+        return saved
+
+    def _write_suggestion(self, path_of_module: str, saved: SavedSuggestion) -> None:
+        self.db.execute(
+            "UPDATE module_suggestions SET suggestion=? WHERE path=?",
+            (json.dumps(saved, ensure_ascii=False), path_of_module),
+        )
+
+    def _saved_suggestions(self) -> dict[str, SavedSuggestion]:
+        rows = self.db.execute(
+            """SELECT path,suggestion FROM module_suggestions
+            WHERE suggestion IS NOT NULL ORDER BY rowid DESC"""
+        )
+        suggestions = {}
+        for path, text in rows:
+            saved: SavedSuggestion = json.loads(text)
+            # An older version saved no state.
+            saved.setdefault("state", "suggested")
+            suggestions[path] = saved
+        return suggestions
+
+    def _place_module(
+        self, path_of_module: str, saved: SavedSuggestion, files: list[str]
+    ) -> ModuleAnswer:
+        """Write the name of a module to its suggested domain, for the commit of the module.
+
+        The suggestion waits for the user when the catalog cannot take the name now.
+        """
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        if previous is None:
+            return pending_module(path_of_module, "The catalog does not exist.")
+        domain = saved["domain"]
+        if domain is None:
+            return pending_module(
+                path_of_module, "Only an existing domain takes a module."
+            )
+        if refusal := self._placement_refusal(path_of_module, previous):
+            return pending_module(path_of_module, refusal)
+
+        placed: SavedSuggestion = {**saved, "state": "placed"}
+        try:
+            data = self._catalog_with_module(previous, path_of_module, domain, files)
+            # The save refuses a catalog that changed after the checks above.
+            written = self._save_catalog(
+                path,
+                previous,
+                data,
+                move_data=lambda: self._write_suggestion(path_of_module, placed),
+            )
+        except ValueError as exc:
+            return pending_module(path_of_module, str(exc))
+        if not written:
+            return pending_module(path_of_module, "The catalog changed in the save.")
+        return self._placed_answer(path_of_module, domain)
+
+    def _placed_answer(self, path_of_module: str, domain: str) -> ModuleAnswer:
+        return ModuleAnswer(
+            module=path_of_module,
+            status="placed",
+            next=f"{self.catalog_path()} names the module in domain {domain}. "
+            "Include this change when you commit the module. Do not commit only for "
+            "this change. Only the user can select another domain.",
+        )
+
+    def _placement_refusal(self, path_of_module: str, text: str) -> str | None:
+        """Return why an agent cannot add this module to the catalog text, or None."""
+        name = module_name(path_of_module).casefold()
+        saved = self._saved_suggestions()
+        # The catalog holds module names, so an Undo covers each file with the same name.
+        if any(
+            item["state"] == "undone" and module_name(path).casefold() == name
+            for path, item in saved.items()
+        ):
+            return "The user removed this module name from the catalog."
+        catalog, root = self.catalog_path().resolve(), self.root.resolve()
+        if not catalog.is_relative_to(root):
+            return "The catalog is not in this worktree."
+        file = catalog.relative_to(root).as_posix()
+        try:
+            committed = json.loads(git(root, "show", f"HEAD:{file}"))
+        except subprocess.CalledProcessError:
+            return "The catalog is not in the last commit."
+        placed = {
+            (item["domain"], module_name(path))
+            for path, item in saved.items()
+            if item["state"] == "placed" and item["domain"] is not None
+        }
+        if has_other_changes(json.loads(text), committed, placed):
+            # The agent would commit these changes with its own.
+            return "The catalog has other changes that are not in a commit."
+        return None
+
+    def placed_modules(self) -> list[PlacedModule]:
+        """Return the modules that agents added to the catalog of this worktree, newest first."""
+        return [
+            PlacedModule(
+                path=path,
+                name=module_name(path),
+                domain=domain,
+                reason=saved["reason"],
+            )
+            for path, saved in self._saved_suggestions().items()
+            if saved["state"] == "placed"
+            and (domain := saved["domain"]) in self.nodes
+            and module_name(path) in self.nodes[domain].get("aliases", [])
+        ]
+
+    def undo_placed_module(self, path_of_module: str) -> None:
+        """Remove a module name that an agent added. The suggestion then waits for the user."""
+        placed = {item["path"]: item for item in self.placed_modules()}
+        if path_of_module not in placed:
+            raise ValueError("The catalog does not have this module. Reload the page.")
+        item = placed[path_of_module]
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        data = json.loads(previous or "{}")
+        node = checked_catalog(data).get(item["domain"], {})
+        if item["name"] not in node.get("aliases", []):
+            raise ValueError("The catalog does not have this module. Reload the page.")
+        node["aliases"].remove(item["name"])
+        saved = self._saved_suggestions()[path_of_module]
+        undone: SavedSuggestion = {**saved, "state": "undone"}
+        if not self._save_catalog(
+            path,
+            previous,
+            data,
+            move_data=lambda: self._write_suggestion(path_of_module, undone),
+        ):
+            raise ValueError("The catalog changed during the save. Try again.")
+
+    def keep_modules_out(self, domain: str, dropped: set[str]) -> None:
+        """Treat an alias that the user removed from a domain as an Undo of its modules."""
+        for path, saved in self._saved_suggestions().items():
+            if (
+                saved["state"] == "placed"
+                and saved["domain"] == domain
+                and alias_key(module_name(path)) in dropped
+            ):
+                self._write_suggestion(path, {**saved, "state": "undone"})
+
+    def module_suggestions(self, modules: list[str]) -> dict[str, ModuleSuggestion]:
+        """Return the agent suggestions that the current catalog can take."""
+        suggestions = {}
+        for path, saved in self._saved_suggestions().items():
+            suggestion = ModuleSuggestion(
+                domain=saved["domain"],
+                new_domain=saved["new_domain"],
+                reason=saved["reason"],
+            )
+            new = suggestion["new_domain"]
+            if new is not None and new["id"] in self.nodes:
+                # The user created the domain for another module.
+                suggestion = {**suggestion, "domain": new["id"], "new_domain": None}
+            if path in modules and not self.module_suggestion_problem(path, suggestion):
+                suggestions[path] = suggestion
+        return suggestions

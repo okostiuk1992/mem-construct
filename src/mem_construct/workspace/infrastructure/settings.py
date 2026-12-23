@@ -7,6 +7,7 @@ such as MEMORY_SOCKET and MEMORY_STATE.
 
 import json
 import os
+from collections.abc import Collection
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -54,14 +55,20 @@ PROFILE_SETTINGS = (
     "MEMORY_TASK_SUMMARIES",
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_AUTO_APPROVE",
+    "MEMORY_PLACE_MODULES",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
     "MEMORY_SOCKET",
 )
-# Only hooks and their commands read these settings. Agents do not forward them to the
-# MCP server.
-HOOK_SETTINGS = ("MEMORY_SUMMARY_ON_PUSH", "MEMORY_AUTO_APPROVE")
+# Agents do not forward these variables to the MCP server. Hooks and their commands read
+# them. The server reads MEMORY_PLACE_MODULES from the settings files, because a longer
+# list would make each installed agent configuration out of date.
+HOOK_SETTINGS = (
+    "MEMORY_SUMMARY_ON_PUSH",
+    "MEMORY_AUTO_APPROVE",
+    "MEMORY_PLACE_MODULES",
+)
 # The settings that the user can also choose for all projects, with their values. The first
 # value applies without a choice.
 CHOICES: dict[str, tuple[str, ...]] = {
@@ -69,6 +76,7 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
     "MEMORY_SUBMIT_REMINDER": ("on", "off"),
     "MEMORY_DOMAIN_PROPOSALS": ("off", "on"),
+    "MEMORY_PLACE_MODULES": ("off", "on"),
     "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
 }
 # The settings of the frozen configuration stay valid in a settings file, with their
@@ -81,6 +89,7 @@ MACHINE_SETTINGS = (
     "MEMORY_SOCKET",
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_AUTO_APPROVE",
+    "MEMORY_PLACE_MODULES",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
@@ -143,6 +152,11 @@ def domain_proposals_setting() -> bool:
     A proposal changes no retrieval until the user accepts it.
     """
     return switch_setting("MEMORY_DOMAIN_PROPOSALS")
+
+
+def place_modules_setting() -> bool:
+    """Whether an agent can write the name of its new module to an existing domain."""
+    return switch_setting("MEMORY_PLACE_MODULES")
 
 
 def change_reviews_setting() -> bool:
@@ -313,6 +327,22 @@ def save_choice(folder: Path, key: str, value: str | None) -> None:
         settings[key] = value
     if settings != found["settings"]:
         atomic(folder / SETTINGS_FILE, settings_text(found["profile"], settings))
+
+
+def current_choice(key: str, applied: Collection[str], cwd: str | Path = ".") -> str:
+    """Return a choice as the files hold it now, for a process that runs for a long time.
+
+    applied names the variables that apply_settings set from the files at the start.
+    """
+    if key in os.environ and key not in applied:
+        value = os.environ[key]
+    else:
+        found = read_settings(store_folder(cwd))
+        settings = read_defaults(state_root()) | (found["settings"] if found else {})
+        value = settings.get(key, CHOICES[key][0])
+    if value not in CHOICES[key]:
+        raise ValueError(f"{key} must be one of {', '.join(CHOICES[key])}.")
+    return value
 
 
 def apply_settings(

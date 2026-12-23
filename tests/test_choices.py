@@ -218,13 +218,34 @@ const page=await context.workspaceSettingsView();
 assert.match(text(page),/1 project has its own value/);
 assert.match(text(page),/Demo/);
 assert.match(text(page),/Bad file\.\s+Correct or delete/);
-const row=nodes(page).find(n=>n.attrs?.class==="choice-row"&&/^\s*Review agent/.test(text(n)));
+const row=nodes(page).find(n=>n.attrs?.class==="choice-row segment-row"&&/^\s*Review agent/.test(text(n)));
 assert.match(text(row),/In use on this server: Claude[\s\S]*MEMORY_JUDGE_PROVIDER[\s\S]*Agents without this variable use your choice/);
 assert.equal(text(page).match(/In use on this server:/g).length,1);
 assert.match(text(page),/Package version\s+1\.2\.3/);
-const select=nodes(page).filter(n=>n.tag==="select")[1];
-select.value="off";
-await select.attrs.onchange({target:select});
+const radio=(node,id)=>nodes(node).find(n=>n.attrs?.id===id);
+const press=async(node,id)=>{const target=radio(node,id);target.checked=true;await target.attrs.onchange({target});};
+context.shown=[];
+vm.runInContext(`document.getElementById=id=>id.endsWith("-odd")?null:{focus(){shown.push([id,this.checked]);}};`,context);
+await press(page,"MEMORY_AUTO_APPROVE-off");
+// The repaint replaces the buttons, so the new one gets the focus.
+assert.deepEqual(plain(context.shown.pop()),["MEMORY_AUTO_APPROVE-off",true]);
+// A user who moved to another setting during the save stays there.
+context.document.activeElement={id:"MEMORY_JUDGE_PROVIDER-codex"};
+await press(page,"MEMORY_AUTO_APPROVE-off");
+assert.deepEqual(plain(context.shown.pop()[0]),"MEMORY_JUDGE_PROVIDER-codex");
+context.document.activeElement=context.document.body;
+context.calls.pop();
+// The repaint finds these controls again by their IDs.
+for (const control of nodes(row).filter(n=>["summary","button","input"].includes(n.tag))) assert.ok(control.attrs.id);
+assert.equal(nodes(page).find(n=>n.tag==="a"&&text(n).trim()==="Demo").attrs.id,"own-MEMORY_AUTO_APPROVE-"+D);
+const resets=nodes(page).filter(n=>n.tag==="button"&&/^\s*Use (the )?default/.test(text(n))).map(n=>n.attrs.id);
+assert.deepEqual(resets,["reset-MEMORY_AUTO_APPROVE","reset-MEMORY_AUTO_APPROVE-"+D]);
+// While another save runs, that save sets the focus.
+vm.runInContext("state.actions=1",context);
+await press(page,"MEMORY_AUTO_APPROVE-off");
+assert.equal(context.shown.length,0);
+vm.runInContext("state.actions=0",context);
+context.calls.pop();
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:"off",projects:null});
 await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Use default").attrs.onclick({});
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:null,projects:[D]});
@@ -232,11 +253,23 @@ assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:nul
 const own=context.projectChoices(settings,D);
 assert.match(text(own),/Automatic approval\s+Changed/);
 assert.doesNotMatch(text(own),/Review agent\s+Changed/);
-const choice=nodes(own).find(n=>n.tag==="select");
-assert.equal(choice.value,"off");
-choice.value="";
-await choice.attrs.onchange({target:choice});
+const id="MEMORY_AUTO_APPROVE-"+D;
+assert.deepEqual(["-","-on","-off"].map(value=>radio(own,id+value).checked),[false,false,true]);
+assert.match(text(own),/Default \(On\)\s+On\s+Off/);
+await press(own,id+"-");
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:null,projects:[D]});
+// After a failure, the page shows the saved value again.
+vm.runInContext(`act=async()=>undefined;`,context);
+await press(own,id+"-on");
+assert.equal(radio(own,id+"-on").checked,false);
+assert.deepEqual(plain(context.shown.pop()),[id+"-off",true]);
+// A saved value without a button leaves the focus on the pressed one.
+settings.projects[D].values.MEMORY_AUTO_APPROVE="odd";
+const odd=context.projectChoices(settings,D);
+let kept=false;
+radio(odd,id+"-on").focus=()=>{kept=true;};
+await press(odd,id+"-on");
+assert.deepEqual([kept,radio(odd,id+"-on").checked],[true,false]);
 """)
 
     def test_both_pages_group_the_choices_under_headings(self) -> None:
@@ -260,6 +293,23 @@ assert.deepEqual(all.slice(start,start+groups.length),groups);
 """
         )
 
+    def test_choices_save_in_the_order_of_the_clicks(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`globalThis.started=[];
+api=(path,options)=>new Promise((resolve,reject)=>started.push({key:options.body.key,resolve,reject}));`,context);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const first=context.saveChoice("A","on",null),second=context.saveChoice("B","on",null);
+await settle();
+assert.deepEqual(Array.from(context.started,save=>save.key),["A"]);
+context.started[0].reject(new Error("Locked."));
+await assert.rejects(first,/Locked/);
+await settle();
+// A failed save does not stop the next one.
+assert.deepEqual(Array.from(context.started,save=>save.key),["A","B"]);
+context.started[1].resolve("saved");
+assert.equal(await second,"saved");
+""")
+
     def test_settings_hold_the_theme_and_the_startup_page(self) -> None:
         self.run_frontend(r"""
 const settings={choices:[],projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};
@@ -269,10 +319,10 @@ api=async(path,options)=>{if(options)calls.push([path,options.body]);return sett
 const page=await context.workspaceSettingsView();
 // No project has its own value, so the page leaves out that part.
 assert.equal(nodes(page).find(n=>n.tag==="section"&&/own values/.test(text(n))&&n!==page).hidden,true);
-const themes=nodes(page).filter(n=>n.attrs?.type==="radio");
+const themes=nodes(page).filter(n=>n.attrs?.name==="theme");
 assert.deepEqual(themes.map(n=>[n.attrs.value,n.attrs.checked]),[["auto",false],["light",false],["dark",true]]);
-themes[0].attrs.onchange();
-nodes(page).find(n=>n.tag==="select").attrs.onchange({target:{value:"resume"}});
+themes[0].attrs.onchange({target:themes[0]});
+nodes(page).find(n=>n.attrs?.id==="startup-resume").attrs.onchange({target:{value:"resume"}});
 await vm.runInContext("workspaceWrites",context);
 assert.equal(vm.runInContext("document.documentElement.dataset.theme",context),undefined);
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),
@@ -316,6 +366,12 @@ assert.deepEqual(await headings({claude:"Setup required",codex:"Setup required"}
 assert.deepEqual(await headings({claude:"Configured",codex:"Check failed"}),first);
 assert.deepEqual(await headings({claude:"Configured",codex:"Setup required"}),last);
 assert.match(text(await page({codex:"Check failed"})),/could not check an agent[\s\S]*memc doctor/);
+// Tasks opens Current without a saved choice, and also for a value of an earlier version.
+for (const [saved,shown] of [[undefined,"all"],["needs","all"],["dismissed","dismissed"]]) {
+  vm.runInContext(`state.preferences={taskFilter:${JSON.stringify(saved)}};`,context);
+  const views=nodes(await page({codex:"Configured"})).filter(n=>n.attrs?.name==="task-view"&&n.checked);
+  assert.deepEqual(views.map(n=>n.value),[shown]);
+}
 const link=nodes(await page({codex:"Configured"})).find(n=>n.tag==="a"&&text(n).trim()==="Open Modules");
 assert.equal(link.attrs.href,"#/d/aliases?tab=modules");
 // The page of all projects has no project to link to.

@@ -6153,8 +6153,6 @@ async function settingsView() {
   const local = currentProject();
   const digest = local.digest;
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
-  const preference = (title, text, key, options) =>
-    settingRow(title, text, optionList(options, state.preferences?.[key], value => rememberView({ [key]: value })));
   const status = [h("h2", {}, "Status"), projectStatus(local, info, catalog)];
   const first = Boolean(setupProblem(info.agents));
   return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
@@ -6165,8 +6163,13 @@ async function settingsView() {
     projectChoices(settings, digest),
     h("h2", {}, "View"),
     h("div", { class: "choices" },
-      preference("Memory sort order", "The order of the list on Memories.", "memorySort", memorySorts),
-      preference("Task view", "The tab that Tasks opens first.", "taskFilter", [["all", "Current"], ["dismissed", "Dismissed"]])),
+      h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
+        optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
+      h("p", { class: "muted" }, "The order of the list on Memories.")),
+      settingRow("Task view", "The tab that Tasks opens first.",
+        segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],
+          state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
+          input => rememberView({ taskFilter: input.value })))),
     !first && status);
 }
 
@@ -6224,11 +6227,17 @@ function optionList(options, selected, onselect) {
     options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
 }
 
-// One setting: its name and what it does on the left, and its control on the right.
+// One button for each option of a short list. Native radio buttons keep the keyboard control.
+function segments(id, title, options, selected, onselect) {
+  return h("fieldset", { class: "segments" }, h("legend", { class: "visually-hidden" }, title), options.map(([value, name]) =>
+    h("label", {}, h("input", { type: "radio", id: `${id}-${value}`, name: id, value, checked: value === selected,
+      onchange: event => onselect(event.target) }), h("span", {}, name))));
+}
+
+// One setting: its name and what it does on the left, and its buttons on the right.
 function settingRow(title, text, control, mark = null, ...notes) {
-  return h("div", { class: "choice-row" },
-    h("label", {}, h("span", {}, h("strong", {}, title), " ", mark), control),
-    typeof text === "string" ? h("p", { class: "muted" }, text) : text, notes);
+  return h("div", { class: "choice-row segment-row" }, h("div", {}, h("strong", {}, title), " ", mark),
+    typeof text === "string" ? h("p", { class: "muted" }, text) : text, control, notes);
 }
 
 // What each choice does, in one line, and its details. The server sends the keys, the options and the values.
@@ -6255,8 +6264,12 @@ const CHOICE_HEADINGS = {
 const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;
 
 // Save one choice. A null value uses the default again. A null project list changes the default.
+// The saves run one after another, so the reply of the last choice paints the page last.
+let choiceWrites = Promise.resolve();
 async function saveChoice(key, value, projects) {
-  const saved = await api("settings", { body: { key, value, projects } });
+  const write = choiceWrites.then(() => api("settings", { body: { key, value, projects } }));
+  choiceWrites = write.catch(() => {});
+  const saved = await write;
   // The review agent of the open project can be another one now.
   state.judge = null;
   say("Saved. Open agent sessions can keep the earlier value until they restart.");
@@ -6265,14 +6278,26 @@ async function saveChoice(key, value, projects) {
 
 function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
   const [title, text, details] = CHOICE_TEXT[choice.key] || [choice.key, "", ""];
-  const select = h("select", { onchange: event => {
-    const control = event.target;
-    act(control, async () => {
-      try { repaint(await saveChoice(choice.key, control.value || null, projects)); }
-      catch (error) { control.value = selected; throw error; }
+  const id = [choice.key, ...projects || []].join("-");
+  const control = segments(id, title, options, selected, async input => {
+    let active = null;
+    const saved = await act(control, async () => {
+      const data = await saveChoice(choice.key, input.value || null, projects)
+        .finally(() => { active = document.activeElement; });
+      repaint(data);
+      return data;
     });
-  } }, options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
-  select.value = selected;
+    input.checked = Boolean(saved);
+    const shown = document.getElementById(`${id}-${saved ? input.value : selected}`);
+    if (shown) { shown.checked = true; }
+    // The save disables the buttons and the repaint replaces them, so set the keyboard focus again.
+    // A user who moved to another control during the save stays there. During another save,
+    // that save sets the focus.
+    if (state.actions) { return; }
+    const moved = active && active !== document.body && !control.contains(active);
+    const target = moved ? document.getElementById(active.id) : shown || input;
+    target?.focus({ preventScroll: true });
+  });
   const environment = choice.environment === null ? null
     : h("p", { class: "choice-override" }, h("strong", {}, "In use on this server: " + choiceName(choice.environment)), ". Its environment sets ",
       h("code", {}, choice.key), ". Agents without this variable use your choice.");
@@ -6280,8 +6305,8 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
     ? [" ", h("a", { href: `#/${projects[0]}/${MODULES_PATH}` }, "Open Modules")] : null;
   // The description opens its details, so the row needs no more lines.
   const about = details && h("details", { class: "choice-about" },
-    h("summary", {}, text, " ", h("span", {}, "More")), h("p", { class: "muted" }, details, modules));
-  return settingRow(title, about || text, select, mark, environment, ...notes);
+    h("summary", { id: id + "-about" }, text, " ", h("span", {}, "More")), h("p", { class: "muted" }, details, modules));
+  return settingRow(title, about || text, control, mark, environment, ...notes);
 }
 
 // The rows of all choices, with a heading before each group.
@@ -6312,11 +6337,11 @@ async function workspaceSettingsView() {
   const differences = h("section", {});
   const defaultsProblem = h("div", {});
   const settings = await api("settings");
-  const nameOf = digest => {
+  const nameOf = (digest, id) => {
     const project = state.projects.find(p => p.digest === digest);
-    return project?.available ? h("a", { href: `#/${digest}/settings` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
+    return project?.available ? h("a", { id, href: `#/${digest}/settings` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
   };
-  const reset = (key, projects, name) => h("button", { type: "button", onclick: event =>
+  const reset = (id, key, projects, name) => h("button", { type: "button", id, onclick: event =>
     act(event.currentTarget, async () => paint(await saveChoice(key, null, projects))) }, name);
 
   function paint(data) {
@@ -6327,16 +6352,16 @@ async function workspaceSettingsView() {
       const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);
       return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint, null,
         own.length ? h("div", { class: "actions" }, h("span", { class: "muted" }, counted(own.length, "project has its own value.", "projects have their own value.")),
-          reset(choice.key, own, "Use the default everywhere")) : null);
+          reset("reset-" + choice.key, choice.key, own, "Use the default everywhere")) : null);
     }));
     const rows = projects.flatMap(([digest, project]) => data.choices.filter(choice => choice.key in project.values)
-      .map(choice => h("tr", {}, h("td", {}, nameOf(digest)), h("td", {}, CHOICE_TEXT[choice.key]?.[0] || choice.key),
+      .map(choice => h("tr", {}, h("td", {}, nameOf(digest, `own-${choice.key}-${digest}`)), h("td", {}, CHOICE_TEXT[choice.key]?.[0] || choice.key),
         h("td", {}, choiceName(project.values[choice.key]), project.values[choice.key] === choice.value ? h("span", { class: "muted" }, " · same as the default") : null),
-        h("td", {}, reset(choice.key, [digest], "Use default")))));
+        h("td", {}, reset(`reset-${choice.key}-${digest}`, choice.key, [digest], "Use default")))));
     const problems = projects.filter(([, project]) => project.problem);
     differences.hidden = !rows.length && !problems.length;
     differences.replaceChildren(h("h2", {}, "Projects with their own values"),
-      ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest), " · ", project.problem)),
+      ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest, "problem-" + digest), " · ", project.problem)),
       rows.length ? h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Project", "Setting", "Value", "Action"].map(name => h("th", { scope: "col" }, name)))),
         h("tbody", {}, rows))) : "");
@@ -6347,8 +6372,8 @@ async function workspaceSettingsView() {
     h("h2", {}, "Appearance and startup"),
     h("div", { class: "choices" }, themeRow(),
       settingRow("Open at startup", "The page that shows when you open MemConstruct.",
-        optionList([["projects", "Overview"], ["resume", "Last project"]],
-          state.workspace.startup === "resume" ? "resume" : "projects", startup => saveWorkspace({ startup })))),
+        segments("startup", "Open at startup", [["projects", "Overview"], ["resume", "Last project"]],
+          state.workspace.startup === "resume" ? "resume" : "projects", input => saveWorkspace({ startup: input.value })))),
     h("h2", {}, "Automation defaults"),
     h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
     defaultsProblem, choices, differences,
@@ -6357,13 +6382,9 @@ async function workspaceSettingsView() {
 
 function themeRow() {
   const current = document.documentElement.dataset.theme || "auto";
-  return h("div", { class: "choice-row theme-row", role: "radiogroup", "aria-labelledby": "theme-title" },
-    h("strong", { id: "theme-title" }, "Theme"),
-    h("p", { class: "muted" }, "System follows this device. ",
-      h("span", { class: "when-light" }, "It is light now."), h("span", { class: "when-dark" }, "It is dark now.")),
-    h("div", { class: "segments" }, [["auto", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, name]) =>
-      h("label", {}, h("input", { type: "radio", id: "theme-" + value, name: "theme", value, checked: value === current,
-        onchange: () => applyTheme(value) }), h("span", {}, name)))));
+  return settingRow("Theme", h("p", { class: "muted" }, "System follows this device. ",
+    h("span", { class: "when-light" }, "It is light now."), h("span", { class: "when-dark" }, "It is dark now.")),
+    segments("theme", "Theme", [["auto", "System"], ["light", "Light"], ["dark", "Dark"]], current, input => applyTheme(input.value)));
 }
 
 function memoryGuide(settings) {

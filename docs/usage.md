@@ -367,6 +367,7 @@ You can also press `⌘K` or `Ctrl+K` and search for a theme.
 | Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
 
 The page groups these settings under **Memories**, **Domains**, and **Reviews and summaries**.
+Select a button to change a setting. In a project, **Default** follows the value for all projects, and the button shows that value.
 Select **More** next to a description to see the details of a setting, such as the data that it sends.
 In Codex, turn off **Add new modules to the catalog** on this page. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
 Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.

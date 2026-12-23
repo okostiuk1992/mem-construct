@@ -429,7 +429,7 @@ function projectLabel(project) {
 // The header, the project switcher, and the tabs.
 
 function globalPage() {
-  return state.view === "projects";
+  return ["projects", "workspace-settings"].includes(state.view);
 }
 
 function currentPage() {
@@ -461,6 +461,8 @@ function updateChrome() {
   const inProject = !globalPage() && Boolean(project?.available);
   paintProjectSwitcher(project);
   $(".tabs").hidden = !inProject;
+  if (state.view === "workspace-settings") { $("#workspace-settings").setAttribute("aria-current", "page"); }
+  else { $("#workspace-settings").removeAttribute("aria-current"); }
   if (!inProject) { return; }
   const page = state.view;
   for (const link of document.querySelectorAll(".tabs a[data-view]")) {
@@ -580,7 +582,7 @@ function parseHash() {
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
     return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
   }
-  return { digest: null, view: "projects" };
+  return { digest: null, view: parts[0] === "settings" ? "workspace-settings" : "projects" };
 }
 
 // Two parts of other pages moved to the Domains page. Their earlier links open its tabs.
@@ -1533,13 +1535,13 @@ function reviewProgress(position, total, skipped) {
   ].filter(Boolean);
 }
 
-// The test commands that approve a fact or a pitfall without the user. An empty list turns this off.
-function automaticApproval({ commands, suggestions }) {
+// The test commands that approve a fact or a pitfall without the user. An empty list allows the standard ones.
+function automaticApproval({ enabled, commands, suggestions }) {
   const digest = state.digest;
   const title = h("summary", {});
-  const field = textField("Test commands to allow, one on each line", commands.join("\n"), { multiline: true, rows: 3 });
+  const field = textField("Test commands of this project, one on each line", commands.join("\n"), { multiline: true, rows: 3 });
   const lines = () => field.input.value.split("\n").map(line => line.trim()).filter(Boolean);
-  const paintTitle = count => title.replaceChildren(`Automatic approval: ${count ? `on for ${counted(count, "command", "commands")}` : "off"}`);
+  const paintTitle = count => title.replaceChildren("Automatic approval: " + (!enabled ? "off" : count ? `on for ${counted(count, "command", "commands")}` : "on for standard test commands"));
   paintTitle(commands.length);
   const suggest = command => {
     const add = h("button", { type: "button", onclick: () => { field.input.value = [...lines(), command].join("\n"); add.remove(); } }, "Add ", h("code", {}, command));
@@ -1549,6 +1551,8 @@ function automaticApproval({ commands, suggestions }) {
     h("div", { class: "disclosure-body" },
       h("p", {}, "After an agent stops, MemConstruct can run the check of a new fact or pitfall and approve it when the check passes. It waits while the project has uncommitted code."),
       h("p", {}, "You still decide on business rules, conflicts, possible duplicates, and memories that replace an active one."),
+      h("p", {}, "Your list replaces the standard test commands. An empty list allows the standard ones again. ",
+        h("a", { href: `#/${digest}/settings` }, enabled ? "Turn automatic approval off" : "Turn automatic approval on"), " in Project settings."),
       field.label,
       suggestions.length ? h("div", { class: "actions" }, suggestions.map(suggest)) : null,
       h("p", { class: "muted" }, "An allowed command runs without a question, with your permissions. After pytest, unittest, jest or vitest, an agent can add arguments that select tests. Every other command must match exactly. A passing check proves that the command passed, not that the claim is true."),
@@ -1557,7 +1561,7 @@ function automaticApproval({ commands, suggestions }) {
           const saved = await projectApi("approvals", { body: { commands: lines() } }, digest);
           field.input.value = saved.commands.join("\n");
           paintTitle(saved.commands.length);
-          say(saved.commands.length ? "Automatic approval is on." : "Automatic approval is off.");
+          say(saved.commands.length ? "Saved the commands of this project." : "This project uses the standard test commands.");
         }) }, "Save"),
         h("a", { href: `#/${digest}/records?health=automatic` }, "View auto-approved memories"))));
 }
@@ -1565,11 +1569,11 @@ function automaticApproval({ commands, suggestions }) {
 // Why the automatic check left this candidate for the user.
 function automaticCheckNotice(check) {
   if (!check) { return null; }
-  const result = check.exit_code === 0 ? "The automatic check passed, but this memory needs your decision."
+  const result = check.exit_code === 0 ? "The command of the automatic check exited with code 0, but this memory needs your decision. Make sure that the output shows a passed test."
     : check.exit_code === null ? "The automatic check did not finish."
       : `The automatic check failed with exit code ${check.exit_code}.`;
   return h("div", { class: "callout" }, h("p", {}, result),
-    check.exit_code !== 0 && check.output ? h("details", {}, h("summary", {}, "End of the output"),
+    check.output ? h("details", {}, h("summary", {}, "End of the output"),
       h("code", { class: "command check-output" }, check.output)) : null);
 }
 
@@ -6087,7 +6091,7 @@ async function settingsView() {
     h("select", { onchange: event => rememberView({ [key]: event.target.value }) },
       options.map(([value, name]) => h("option", { value, selected: state.preferences?.[key] === value }, name))));
   const digest = local.digest;
-  const [info, catalog] = await Promise.all([projectApi("diagnostics"), loadCatalog()]);
+  const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
   const report = h("div", { role: "status" });
   const agentNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
   const agents = data => facts(Object.entries(data.agents).map(([key, value]) => [agentNames[key] || key, value]));
@@ -6108,8 +6112,11 @@ async function settingsView() {
       h("option", { value, selected: value === (state.workspace.startup === "resume" ? "resume" : "projects") }, label)));
   const panel = (name, ...items) => h("details", { class: "section-disclosure", open: name === "General" },
     h("summary", {}, name), h("div", { class: "disclosure-body" }, items));
-  return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
-    facts([["Project", [local.root, " ", copyButton("path", local.root)]], ["Review agent", state.judge]]),
+  return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
+    facts([["Project", [local.root, " ", copyButton("path", local.root)]]]),
+    h("h2", {}, "Automation"),
+    h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings" }, "Change the defaults for all projects"), "."),
+    projectChoices(settings, digest),
     panel("General", h("label", {}, "Open at startup", startup),
       h("p", {}, "Select the theme in the header. Use Check for Updates and Restart to Update in the macOS menu bar."),
       h("h3", {}, "Project preferences"), preference("Memory sort order", "memorySort", memorySorts),
@@ -6130,6 +6137,128 @@ async function settingsView() {
     panel("Diagnostics", run, report, h("p", {}, "For a report on all worktrees, run memc doctor from the repository."), copyButton("command", "memc doctor")),
     panel("About", facts([["Package version", info.version || "Unavailable"], ["Source checkout", info.commit || "No Git metadata"]]),
       h("a", { href: "https://github.com/okostiuk1992/mem-construct/releases", target: "_blank", rel: "noopener noreferrer" }, "Release notes")));
+}
+
+// What each choice does. The server sends the keys, the options and the values.
+const CHOICE_TEXT = {
+  MEMORY_AUTO_APPROVE: ["Automatic approval", "After an agent stops, run the test of a new fact or pitfall, and approve it when the test passes. Business rules, conflicts and duplicates always wait for you."],
+  MEMORY_SUMMARY_ON_PUSH: ["Task summary after a push", "When an agent pushes, the review agent drafts the task summary. It receives task evidence and transcript excerpts. You can undo the summary."],
+  MEMORY_SUBMIT_REMINDER: ["Reminder to submit a memory", "After validation, ask the agent once to submit what it learned or to explain why it skips it. Sends nothing to the review agent."],
+  MEMORY_DOMAIN_PROPOSALS: ["Domain suggestions from agents", "Ask the agent for a missing alias, or for the domain of a new module. You approve each suggestion. Sends nothing to the review agent."],
+  MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent CLI that drafts summaries, gives second opinions and suggests domains. Its provider receives the requests."],
+};
+const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;
+
+// Save one choice. A null value uses the default again. A null project list changes the default.
+async function saveChoice(key, value, projects) {
+  const saved = await api("settings", { body: { key, value, projects } });
+  // The review agent of the open project can be another one now.
+  state.judge = null;
+  say("Saved. Open agent sessions can keep the earlier value until they restart.");
+  return saved;
+}
+
+function choiceRow(choice, options, selected, projects, repaint, ...notes) {
+  const [title, text] = CHOICE_TEXT[choice.key] || [choice.key, ""];
+  const select = h("select", { onchange: event => {
+    const control = event.target;
+    act(control, async () => {
+      try { repaint(await saveChoice(choice.key, control.value || null, projects)); }
+      catch (error) { control.value = selected; throw error; }
+    });
+  } }, options.map(([value, name]) => h("option", { value, selected: value === selected }, name)));
+  select.value = selected;
+  return h("div", { class: "choice-row" },
+    h("label", {}, h("strong", {}, title), select), h("p", { class: "muted" }, text),
+    choice.environment === null ? null : h("p", { class: "callout" }, `The environment of this server sets ${choice.key} to ${choice.environment}. That value wins here.`),
+    notes);
+}
+
+function projectChoices(settings, digest) {
+  const box = h("div", { class: "choices" });
+  const paint = data => {
+    const own = data.projects[digest] || { values: {}, problem: null };
+    box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...data.choices.map(choice =>
+      choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(value => [value, choiceName(value)])],
+        own.values[choice.key] ?? "", [digest], paint)));
+  };
+  paint(settings);
+  return box;
+}
+
+// The settings of all projects, and a short guide.
+async function workspaceSettingsView() {
+  const choices = h("div", { class: "choices" });
+  const differences = h("div", {});
+  const defaultsProblem = h("div", {});
+  const settings = await api("settings");
+  const nameOf = digest => {
+    const project = state.projects.find(p => p.digest === digest);
+    return project?.available ? h("a", { href: `#/${digest}/settings` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
+  };
+  const reset = (key, projects, name) => h("button", { type: "button", onclick: event =>
+    act(event.currentTarget, async () => paint(await saveChoice(key, null, projects))) }, name);
+
+  function paint(data) {
+    const projects = Object.entries(data.projects);
+    defaultsProblem.replaceChildren(data.problem ? h("p", { class: "callout" }, data.problem, " Correct or delete this file. Until then, no project loads its settings.") : "");
+    choices.replaceChildren(...data.choices.map(choice => {
+      const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);
+      return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint,
+        own.length ? h("div", { class: "actions" }, h("span", { class: "muted" }, counted(own.length, "project has its own value.", "projects have their own value.")),
+          reset(choice.key, own, "Use the default everywhere")) : null);
+    }));
+    const rows = projects.flatMap(([digest, project]) => data.choices.filter(choice => choice.key in project.values)
+      .map(choice => h("tr", {}, h("td", {}, nameOf(digest)), h("td", {}, CHOICE_TEXT[choice.key]?.[0] || choice.key),
+        h("td", {}, choiceName(project.values[choice.key]), project.values[choice.key] === choice.value ? h("span", { class: "muted" }, " · same as the default") : null),
+        h("td", {}, reset(choice.key, [digest], "Use default")))));
+    const problems = projects.filter(([, project]) => project.problem);
+    differences.replaceChildren(
+      ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest), " · ", project.problem)),
+      rows.length ? h("div", { class: "table-wrap" }, h("table", {},
+        h("thead", {}, h("tr", {}, ["Project", "Setting", "Value", "Action"].map(name => h("th", { scope: "col" }, name)))),
+        h("tbody", {}, rows))) : h("p", { class: "muted" }, "Every project uses the defaults."));
+  }
+
+  paint(settings);
+  return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
+    h("p", { class: "muted" }, "These settings apply to every project on this computer. A project can set its own value."),
+    h("h2", {}, "Defaults for all projects"), defaultsProblem, choices,
+    h("h2", {}, "Projects with their own values"), differences,
+    h("h2", {}, "How MemConstruct works"), memoryGuide(settings));
+}
+
+function memoryGuide(settings) {
+  const part = (name, open, ...items) => h("details", { class: "section-disclosure", open },
+    h("summary", {}, name), h("div", { class: "disclosure-body" }, items));
+  const list = (tagName, items) => h(tagName, {}, items.map(item => h("li", {}, item)));
+  return h("div", { class: "choices" },
+    part("From a finding to a memory", true, list("ol", [
+      "An agent finds a rule, a fact or a pitfall, and submits it with evidence. It is now a candidate. Agents cannot recall it.",
+      "You approve or reject it in the Review queue. Automatic approval can approve a fact or a pitfall when its test passes on committed code.",
+      "At each prompt, MemConstruct finds the domains of the task and gives the agent the active memories that match.",
+      "When the code of a memory changes, agents see a warning and check the memory again. A memory with a problem appears in Needs attention.",
+    ])),
+    part("What runs without you", false, list("ul", [
+      "Recall at each prompt of a connected agent.",
+      "The automations in Defaults for all projects that are on.",
+      "Checks of old memories, when an agent recalls them.",
+    ])),
+    part("What waits for you", false, list("ul", [
+      "Business rules, conflicts, possible duplicates, and memories that replace an active one.",
+      "Suggested domains and aliases.",
+      "Memories that you share with your team or import from it.",
+    ]), h("p", {}, "The colored numbers in the navigation and in the menu bar count this work.")),
+    part("Which tests can approve a memory", false,
+      h("p", {}, "These standard commands can run without a question, with your permissions. An agent can add arguments that select tests."),
+      list("ul", settings.standard_commands.map(command => h("code", {}, command))),
+      h("p", {}, "A project can replace this list in its Review queue. A passing test proves that the command passed, not that the claim is true.")),
+    part("Where your data is", false,
+      h("p", {}, "Each repository has its own database on this computer. Its worktrees share it. This page works only on this computer."),
+      h("p", {}, h("code", {}, settings.state), " ", copyButton("path", settings.state)),
+      h("p", {}, "A connected agent sends the memories that it recalls, with your notes, to its provider. The review agent sends its requests to its provider. Team sharing sends the memories that you select."),
+      h("p", {}, "An environment variable wins over a project setting. A project setting wins over the defaults on this page.")),
+    h("p", {}, h("a", { href: "https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md", target: "_blank", rel: "noopener noreferrer" }, "Read the usage guide")));
 }
 
 function paletteMatches(choices, commands, query) {
@@ -6158,6 +6287,7 @@ async function openSearch() {
     ["Action", "Switch to dark theme", () => applyTheme("dark")],
     ["Action", "Use system theme", () => applyTheme("auto")],
   ];
+  choices.push(["Page", "Settings for all projects", "#/settings"]);
   if (project?.available) {
     for (const link of document.querySelectorAll(".tabs a[data-view]")) {
       choices.push(["Page", link.title, link.hash]);
@@ -6214,6 +6344,7 @@ async function openSearch() {
 
 const RENDERERS = {
   projects: dashboardView,
+  "workspace-settings": workspaceSettingsView,
   overview: dashboardView,
   recall: recallView,
   health: healthView,

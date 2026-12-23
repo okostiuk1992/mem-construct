@@ -6,7 +6,7 @@ import selectors
 import signal
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 
@@ -31,6 +31,7 @@ def run_saved_check(
     echo: Callable[[bytes], None],
     *,
     timeout: float | None = None,
+    environment: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run a saved check and pass its output to echo. Return its exit code and the end of its output.
 
@@ -40,7 +41,7 @@ def run_saved_check(
     kept = bytearray()
     trimmed = False
     # Unbuffered Python output keeps stdout and stderr in the order of the writes.
-    env = {**os.environ, "PYTHONUNBUFFERED": "1"}
+    env = {**os.environ, "PYTHONUNBUFFERED": "1", **(environment or {})}
     # A selector has no descriptor limit, unlike select.select. It opens before the process
     # starts, so a failure here leaves no process.
     with (

@@ -21,6 +21,8 @@ Agent push hooks can send task evidence and transcript excerpts to the judge wit
 Explain how to disable drafts before the first push. The developer can export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
 With approval, set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object in the repository store’s `settings.json` as an alternative.
 The agent’s environment overrides the file.
+By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
+Explain that `MEMORY_AUTO_APPROVE=off` disables automatic approval in the same places.
 After installation, check `hook_updates` in the worktree entry from `memc doctor`. Ask before refreshing hooks.
 
 ## 1. Identify the team project

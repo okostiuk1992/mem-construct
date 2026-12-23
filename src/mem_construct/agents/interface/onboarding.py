@@ -44,7 +44,18 @@ def explain_push_drafts() -> None:
     print(
         "For memory proposals, the provider also receives change counts, Python declaration names and recent claims."
     )
+    print("The draft becomes the task summary. You can undo it on the Tasks page.")
     print("Set MEMORY_SUMMARY_ON_PUSH=off to disable automatic drafts.")
+
+
+def explain_automatic_approval() -> None:
+    print(
+        "After an agent stops, a passing standard test command can approve a new fact."
+    )
+    print(
+        "The command runs without a question. Turn it off in Settings of memc ui, "
+        "or set MEMORY_AUTO_APPROVE=off."
+    )
 
 
 def choose_agent(root: Path) -> str | None:
@@ -64,6 +75,7 @@ def choose_agent(root: Path) -> str | None:
 
     print("\nConnecting an agent updates its hooks and MCP files in this worktree.")
     print("It also updates local Git exclusions for all linked worktrees.")
+    explain_automatic_approval()
     explain_push_drafts()
     while True:
         choice = (

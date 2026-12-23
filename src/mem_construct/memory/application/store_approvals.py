@@ -6,16 +6,19 @@ from collections.abc import Iterator
 from typing import Any
 
 from mem_construct.classification.infrastructure.catalog_files import (
+    list_code_files,
     worktree_code_files,
 )
 from mem_construct.embedding.infrastructure.embedder import embed
 from mem_construct.memory.application.store_domains import DomainStore
 from mem_construct.memory.domain.records import (
     AUTOMATIC_KINDS,
+    STANDARD_TEST_COMMANDS,
     RecordChangedError,
     allows_command,
     can_approve_automatically,
     checked_approval_commands,
+    names_tracked_tests,
     possible_relation,
     test_runner_command,
 )
@@ -24,6 +27,9 @@ from mem_construct.workspace.infrastructure.project import (
     has_tracked_changes,
     non_portable_check_argument,
     uncommitted_new_files,
+)
+from mem_construct.workspace.infrastructure.settings import (
+    automatic_approval_setting,
 )
 
 # A longer check stops, and the candidate waits for the user.
@@ -40,13 +46,19 @@ ROUTINE_DRAFTS = f"""SELECT id FROM memories m WHERE task=? AND status='candidat
 
 class ApprovalStore(DomainStore):
     def approval_commands(self) -> list[list[str]]:
-        """Return the commands that the user allowed. Without one, automatic approval is off."""
+        """Return the commands that the user listed for this project."""
         return [
             json.loads(row[0])
             for row in self.db.execute(
                 "SELECT command FROM approval_commands ORDER BY rowid"
             )
         ]
+
+    def allowed_commands(self) -> list[list[str]]:
+        """Return the commands that can approve now. The list of the project replaces the standard one."""
+        if not automatic_approval_setting():
+            return []
+        return self.approval_commands() or STANDARD_TEST_COMMANDS
 
     def suggest_approval_commands(self) -> list[list[str]]:
         """Return the commands that verified several active memories, most used first."""
@@ -59,7 +71,7 @@ class ApprovalStore(DomainStore):
             command = json.loads(row[0])
             start = tuple(test_runner_command(command) or command)
             counts[start] = counts.get(start, 0) + 1
-        allowed = self.approval_commands()
+        allowed = self.allowed_commands()
         return [
             list(command)
             for command in sorted(
@@ -69,7 +81,7 @@ class ApprovalStore(DomainStore):
         ]
 
     def save_approval_commands(self, commands: list[list[str]]) -> None:
-        """Replace the allowed commands. An empty list turns automatic approval off."""
+        """Replace the list of the project. An empty list allows the standard test commands."""
         for command in checked_approval_commands(commands):
             self._check_portable_command(command)
         with self.db:
@@ -99,7 +111,7 @@ class ApprovalStore(DomainStore):
         Each step reads the current commands and records, so a change by the user counts at
         once. A candidate with an earlier run or decision stays with the user.
         """
-        if not self.approval_commands():
+        if not self.allowed_commands():
             return
         ids = [
             row["id"]
@@ -118,10 +130,15 @@ class ApprovalStore(DomainStore):
 
     def read_automatic_candidate(self, memory: int) -> dict[str, Any] | None:
         """Return the record while a passing check can approve it, or None."""
-        commands = self.approval_commands()
+        commands = self.allowed_commands()
         command = self.inspect(memory)["proposed_check"]
         # The full review reads Git, so do it only for an allowed command.
         if not command or not any(allows_command(a, command) for a in commands):
+            return None
+        # The user wrote a command of the list, so only added arguments need the check.
+        if command not in commands and not names_tracked_tests(
+            command, list_code_files(self.root, "--cached")
+        ):
             return None
         record = self.read_record_review(memory)
         if record is None or not can_approve_automatically(record, commands):

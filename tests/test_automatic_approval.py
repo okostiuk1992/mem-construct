@@ -15,9 +15,18 @@ from mem_construct.agents.interface.hooks import stop_hook
 from mem_construct.memory.application.checks import approve_checked_candidates
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import (
+    STANDARD_TEST_COMMANDS,
     allows_command,
+    checked_approval_commands,
+    names_tracked_tests,
+    ran_no_test,
 )
 from mem_construct.memory.infrastructure.check_process import run_saved_check
+from mem_construct.shared.files import atomic
+from mem_construct.workspace.infrastructure.settings import (
+    SETTINGS_FILE,
+    settings_text,
+)
 
 CHECK = [sys.executable, "check.py"]
 
@@ -49,7 +58,7 @@ class ApprovalCommandTests(unittest.TestCase):
             ["npx", "jest"],
         ):
             self.assertTrue(
-                allows_command(allowed, [*allowed, "tests.test_a"]), allowed
+                allows_command(allowed, [*allowed, "tests/test_a.py"]), allowed
             )
         unittest = ["python3", "-m", "unittest"]
         discover = [*unittest, "discover", "-s", "tests", "-p", "test_a.py"]
@@ -107,6 +116,108 @@ class ApprovalCommandTests(unittest.TestCase):
         return bool(state) and not state.startswith("Z")
 
 
+class StandardCommandTests(ServerFixture):
+    def test_the_standard_commands_apply_without_a_project_list(self) -> None:
+        self.assertEqual(self.s.approval_commands(), [])
+        self.assertEqual(self.s.allowed_commands(), STANDARD_TEST_COMMANDS)
+        self.assertEqual(
+            checked_approval_commands(STANDARD_TEST_COMMANDS), STANDARD_TEST_COMMANDS
+        )
+        self.s.save_approval_commands([CHECK])
+        self.assertEqual(self.s.allowed_commands(), [CHECK])
+        with patch.dict(os.environ, {"MEMORY_AUTO_APPROVE": "off"}):
+            self.assertEqual(self.s.allowed_commands(), [])
+            self.assertFalse(self.api("GET", "approvals").json()["enabled"])
+
+    def test_a_standard_command_accepts_only_test_selectors(self) -> None:
+        def is_allowed(*command: str) -> bool:
+            return any(
+                allows_command(allowed, list(command))
+                for allowed in STANDARD_TEST_COMMANDS
+            )
+
+        self.assertTrue(is_allowed("poetry", "run", "pytest", "tests/a.py::test_b"))
+        self.assertTrue(is_allowed("python3", "-m", "unittest", "tests.test_a"))
+        self.assertTrue(is_allowed("python3", "-m", "unittest", "test_a.Case.test_b"))
+        self.assertTrue(is_allowed("pytest", "src/billing", "-k", "late"))
+        self.assertTrue(is_allowed("pnpm", "exec", "vitest", "a.test.ts"))
+        self.assertTrue(is_allowed("vitest", "run", "src/billing"))
+        for command in (
+            ["make", "test"],
+            ["npx", "jest"],
+            ["./tools/pytest"],
+            ["/tmp/pytest"],
+            ["python3", "-c", "pass"],
+            ["python3", "-m", "http.server"],
+            ["poetry", "run", "pytest", "/tmp/test_x.py"],
+            # Each of these runs code that is not a test.
+            ["python3", "-m", "unittest", "scripts.deploy.main"],
+            ["python3", "-m", "unittest", "scripts.deploy.test_main"],
+            ["python3", "-m", "unittest", "tests.test_a.deploy.main"],
+            ["python3", "-m", "unittest", "os.abort"],
+            ["python3", "-m", "unittest", "deploy"],
+            ["python3", "-m", "unittest", "discover", "-s", "scripts.deploy"],
+            ["python3", "-m", "unittest", "discover", "-p", "deploy.py"],
+            ["pytest", "scripts/migrate.py"],
+            ["pytest", "tests/../scripts/migrate.py"],
+            ["pytest", "-k"],
+            ["python3", "-m", "unittest", "migrate.x/tests/a"],
+            ["python3", "-m", "unittest", "migrate.x/test_a.py"],
+            ["python3", "-m", "unittest", "discover", "migrate.x/tests/a"],
+            ["python3", "-m", "unittest", "tests.test_a.Deployment"],
+            ["python3", "-m", "unittest", "test.test_json"],
+            ["python3", "-m", "unittest", "test/test_json.py"],
+            # These run no test.
+            ["pnpm", "exec", "vitest", "list"],
+            ["vitest", "list", "a.test.ts"],
+        ):
+            self.assertFalse(is_allowed(*command), command)
+
+    def test_a_command_names_only_tracked_tests(self) -> None:
+        files = ["tests/unit/test_a.py", "src/billing/late.test.ts"]
+        python = ["python3", "-m", "unittest"]
+        for command in (
+            [*python, "tests.unit.test_a.CaseTests.test_b"],
+            [*python, "tests/unit/test_a.py"],
+            [*python, "discover", "-s", "tests"],
+            ["pytest", "tests/unit/test_a.py::test_b", "-k", "late"],
+            ["pytest", "tests"],
+            ["pytest"],
+            ["vitest", "run", "late.test.ts"],
+            ["make", "test"],
+        ):
+            self.assertTrue(names_tracked_tests(command, files), command)
+        for command in (
+            [*python, "tests.unit.test_a.deploy.load_test"],
+            [*python, "tests.unit.test_c"],
+            ["pytest", "tmp/test_repro.py"],
+            [*python, "discover", "-s", "tmp/tests"],
+            [*python, "discover", "-s", "tests", "-t", "tmp/tests"],
+            ["pytest", "tmp"],
+            ["vitest", "run", "src/typo"],
+        ):
+            self.assertFalse(names_tracked_tests(command, files), command)
+
+    def test_a_run_without_an_executed_test_is_no_proof(self) -> None:
+        python = ["python3", "-m", "unittest"]
+        for command, output, expected in (
+            (python, "Ran 0 tests in 0.0s\n\nOK", True),
+            (python, "Ran 2 tests in 0.0s\n\nOK (skipped=2)", True),
+            (python, "Ran 2 tests in 0.0s\n\nOK (skipped=1)", False),
+            (python, "Ran 10 tests in 0.1s\n\nOK", False),
+            (python, "Ran 1 test in 0.0s\n\nOK (expected failures=1)", True),
+            (python, "Ran 2 tests in 0s\n\nOK (skipped=1, expected failures=1)", True),
+            (["pytest"], "s                 [100%]", True),
+            (["pytest"], "1 skipped in 0.01s", True),
+            (["pytest"], "2 passed, 1 skipped in 0.01s", False),
+            (["vitest"], "No test files found, exiting with code 0", True),
+            (["jest"], "No tests found, exiting with code 0", True),
+            (["jest"], "Tests: 1 skipped, 1 total", True),
+            (["make", "test"], "1 skipped", False),
+        ):
+            self.assertEqual(ran_no_test(command, output), expected, output)
+
+
 class AutomaticApprovalTests(ServerFixture):
     def setUp(self) -> None:
         super().setUp()
@@ -133,7 +244,7 @@ class AutomaticApprovalTests(ServerFixture):
         return self.s.inspect(memory)["status"]
 
     def run_checks(self) -> list[int]:
-        return approve_checked_candidates(self.s, "old")
+        return approve_checked_candidates(self.s, "old", lambda: None)
 
     def test_a_passing_check_approves_and_undo_returns_the_memory(self) -> None:
         older = self.draft("Refunds keep half of the fee.")
@@ -314,14 +425,58 @@ class AutomaticApprovalTests(ServerFixture):
         first = self.draft()
         second = self.draft("Refunds send an email.")
 
-        def turn_off(*_: object, **__: object) -> tuple[int, str]:
-            self.s.save_approval_commands([])
-            return 0, ""
-
-        with patch("mem_construct.memory.application.checks.run_saved_check", turn_off):
-            self.assertEqual(self.run_checks(), [])
+        state = self.s.folder.parent
+        off = settings_text("custom", {"MEMORY_AUTO_APPROVE": "off"})
+        self.write_check(f"open({str(state / SETTINGS_FILE)!r}, 'w').write({off!r})\n")
+        run = subprocess.run(
+            [sys.executable, "-m", "mem_construct.cli", "--project"]
+            + [str(self.s.root), "auto-approve", "old"],
+            env=os.environ | {"MEMORY_STATE": str(state)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(json.loads(run.stdout), {"approved": []}, run.stderr)
         self.assertEqual(self.status(first), "candidate")
         self.assertIsNone(self.s.read_automatic_check(second))
+
+    def test_the_hook_does_not_fix_a_stored_choice_for_the_run(self) -> None:
+        self.s.record_host_turn("old", "old", "t1", None)
+        self.draft()
+        atomic(
+            self.s.folder / SETTINGS_FILE,
+            settings_text("custom", {"MEMORY_AUTO_APPROVE": "on"}),
+        )
+        request = {
+            "hook_event_name": "Stop",
+            "cwd": str(self.s.root),
+            "session_id": "old",
+            "stop_hook_active": True,
+        }
+        processes = "mem_construct.agents.infrastructure.background.subprocess"
+        with (
+            patch.dict(os.environ, {"MEMORY_STATE": str(self.s.folder.parent)}),
+            patch(processes) as started,
+        ):
+            stop_hook(request, host="claude")
+        environment = started.Popen.call_args.kwargs["env"]
+        self.assertNotIn("MEMORY_AUTO_APPROVE", environment)
+        self.assertIn("MEMORY_STATE", environment)
+
+    def test_a_standard_command_approves_only_when_it_ran_a_test(self) -> None:
+        self.s.save_approval_commands([])
+        (self.s.root / "test_a.py").write_text(
+            "import unittest\nclass CaseA(unittest.TestCase):\n    def test_b(self): pass\n"
+        )
+        (self.s.root / "test_none.py").write_text("")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add tests")
+        unittest_command = ["python3", "-m", "unittest"]
+        memory = self.draft(check=[*unittest_command, "test_a.CaseA.test_b"])
+        empty = self.draft(
+            "Refunds send an email.", check=[*unittest_command, "test_none"]
+        )
+        self.assertEqual(self.run_checks(), [memory])
+        self.assertEqual(self.status(empty), "candidate")
 
     def test_a_new_code_file_blocks_the_run_and_a_new_data_file_does_not(self) -> None:
         memory = self.draft()
@@ -339,7 +494,9 @@ class AutomaticApprovalTests(ServerFixture):
         self.assertFalse(self.s.claim_automatic_check(second))
         self.assertEqual(self.run_checks(), [])
 
-    def test_the_page_saves_the_commands_and_an_empty_list_turns_it_off(self) -> None:
+    def test_the_page_saves_the_commands_and_an_empty_list_uses_the_standard_ones(
+        self,
+    ) -> None:
         command = " ".join(CHECK)
         reply = self.api("GET", "approvals").json()
         self.assertEqual(reply["commands"], [command])
@@ -348,6 +505,7 @@ class AutomaticApprovalTests(ServerFixture):
             self.assertEqual(reply.status, 400, lines)
         self.assertEqual(self.s.approval_commands(), [CHECK])
         self.api("POST", "approvals", {"commands": []})
+        self.assertEqual(self.s.allowed_commands(), STANDARD_TEST_COMMANDS)
         self.draft()
         self.assertEqual(self.run_checks(), [])
 
@@ -366,7 +524,9 @@ class AutomaticApprovalTests(ServerFixture):
         ):
             with patch(start) as started:
                 stop_hook(request, host="claude")
-            started.assert_called_once_with(str(self.s.root), "auto-approve", "old")
+            started.assert_called_once_with(
+                str(self.s.root), "auto-approve", "old", without={}
+            )
             run = subprocess.run(
                 [sys.executable, "-m", "mem_construct.cli", "--project"]
                 + [str(self.s.root), "auto-approve", "old"],

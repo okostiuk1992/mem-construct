@@ -53,6 +53,7 @@ from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
     recall_token_budget,
     vector_min_similarity,
+    automatic_approval_setting,
     judge_agent_setting,
 )
 from mem_construct.agents.application.summarize_task import (
@@ -105,6 +106,7 @@ from mem_construct.memory.application.store_evidence import (
 )
 
 from typing import TYPE_CHECKING
+from mem_construct.ui.infrastructure.choices import change_choice, choices_overview
 from mem_construct.ui.infrastructure.projects import (
     Project,
     evidence_changes,
@@ -121,6 +123,7 @@ from mem_construct.ui.interface.requests import (
     int_value,
     matches,
     approval_commands_value,
+    choice_change,
     retire_value,
     scopes_value,
     tasks_value,
@@ -305,6 +308,14 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store_lock:
                 saved = workspace_preferences(self.server.state, changes)
             return self.send_json(HTTPStatus.OK, saved)
+
+        if parts == ["api", "settings"]:
+            change = None if method == "GET" else choice_change(self.body())
+            with self.server.store_lock:
+                if change is not None:
+                    change_choice(self.server.state, *change)
+                overview = choices_overview(self.server.state)
+            return self.send_json(HTTPStatus.OK, overview)
 
         if parts[:2] == ["api", "projects"]:
             if len(parts) == 2 and method == "GET":
@@ -1377,12 +1388,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def approvals(
         self, digest: str, allowed: list[list[str]] | None
-    ) -> dict[str, list[str]]:
-        """Return the commands that approve without the user. Save them first when supplied."""
+    ) -> dict[str, object]:
+        """Return the commands that the user listed. Save them first when supplied."""
         with self.server.open_store(digest, vectors=False) as store:
             if allowed is not None:
                 store.save_approval_commands(allowed)
             return {
+                "enabled": automatic_approval_setting(),
                 "commands": [shlex.join(c) for c in store.approval_commands()],
                 "suggestions": [
                     shlex.join(c) for c in store.suggest_approval_commands()

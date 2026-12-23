@@ -348,6 +348,10 @@ If `warnings` reports outdated managed skills, run `memc skills update --agent <
 By default, a push from Codex, Claude Code, or Antigravity sends task evidence and transcript excerpts to the judge provider without confirmation.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
 
+By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
+Set `MEMORY_AUTO_APPROVE` to `off` to disable [automatic approval](usage.md#automatic-approval).
+To change these choices for all projects, run `memc ui` and select **Settings**.
+
 ### 7. Approve the hook and the MCP server in each agent
 
 - **Codex:** Open a new session. Use `/hooks` to review and trust the prompt hook, the stop hook, and the push hook. Trust the project, so that Codex loads its MCP configuration.

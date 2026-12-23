@@ -109,6 +109,24 @@ def approval_commands_value(body: dict) -> list[list[str]]:
         ) from exc
 
 
+def choice_change(body: dict) -> tuple[str, str | None, list[str] | None]:
+    """Parse the setting, its value, and the projects. Without projects, it is the default."""
+    key, value, projects = body.get("key"), body.get("value"), body.get("projects")
+    if (
+        not isinstance(key, str)
+        or not (value is None or isinstance(value, str))
+        or not (
+            projects is None
+            or isinstance(projects, list)
+            and all(isinstance(digest, str) for digest in projects)
+        )
+    ):
+        raise HTTPProblem(
+            HTTPStatus.BAD_REQUEST, "Give a key, a value or null, and a project list."
+        )
+    return key, value, projects
+
+
 def domain_change_value(body: dict) -> DomainChange:
     """Parse the change of one domain. The store validates it against the catalog."""
 

@@ -106,6 +106,7 @@ from mem_construct.workspace.infrastructure.settings import (
     catalog_formatter_setting,
     catalog_setting,
     judge_agent_setting,
+    read_defaults,
     read_settings,
     retired_setting_warnings,
 )
@@ -489,7 +490,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--rationale", help="Explain the reason that the evidence supports.")
     p.add_argument(
         "--check-command",
-        help="A test command that proves the claim. The user reviews it before it runs, unless the user allowed the command.",
+        help="A test command that proves the claim. The user reviews it before it runs, unless automatic approval allows the command.",
     )
     p.add_argument(
         "--replaces",
@@ -735,13 +736,15 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             from mem_construct.agents.interface.onboarding import (
                 AGENT_NAMES,
                 choose_agent,
-                first_memory,
+                explain_automatic_approval,
                 explain_push_drafts,
+                first_memory,
             )
 
             root = Path(git(a.project, "rev-parse", "--show-toplevel"))
             if agent:
                 print(f"1. Connect {AGENT_NAMES[agent]} in {visible(str(root))}.")
+                explain_automatic_approval()
                 if agent in ("codex", "claude"):
                     explain_push_drafts()
             else:
@@ -1361,7 +1364,18 @@ def run_report(c: StoreCommand) -> object:
 
 
 def run_auto_approve(c: StoreCommand) -> object:
-    return {"approved": approve_checked_candidates(c.store, c.args.task)}
+    applied = c.applied
+
+    def refresh_settings() -> None:
+        # The user can turn automatic approval off while a check runs.
+        nonlocal applied
+        for key in applied:
+            os.environ.pop(key, None)
+        applied = apply_settings(c.args.project)
+
+    return {
+        "approved": approve_checked_candidates(c.store, c.args.task, refresh_settings)
+    }
 
 
 NO_NEW_SUMMARY = "No new summary: the task changed, or the result is the same."
@@ -1457,6 +1471,7 @@ def run_doctor(c: StoreCommand) -> object:
     store, applied = c.store, c.applied
     found = None if c.settings_error else read_settings(store.folder)
     effective = {k: os.environ[k] for k in PROFILE_SETTINGS if k in os.environ}
+    defaults = {} if c.settings_error else read_defaults(store.folder.parent)
     path = store.folder / SETTINGS_FILE
     problems = profile_problems(effective, store.root)
     states = [worktree_state(root, problems) for root in worktrees(c.args.project)]
@@ -1476,14 +1491,25 @@ def run_doctor(c: StoreCommand) -> object:
             "values": {
                 key: {
                     "value": value,
-                    "source": "settings file" if key in applied else "environment",
+                    "source": "environment"
+                    if key not in applied
+                    else "settings file"
+                    if found and key in found["settings"]
+                    else "defaults for all projects",
                 }
                 for key, value in effective.items()
             },
             # An environment variable that hides a different settings file value.
             "overridden": {
-                key: {"environment": os.environ[key], "settings file": value}
-                for key, value in (found["settings"] if found else {}).items()
+                key: {
+                    "environment": os.environ[key],
+                    "settings file"
+                    if found and key in found["settings"]
+                    else "defaults for all projects": value,
+                }
+                for key, value in (
+                    defaults | (found["settings"] if found else {})
+                ).items()
                 if key not in applied and os.environ.get(key) != value
             },
         },
@@ -1565,7 +1591,7 @@ def open_store_command(
     settings_error = None
     try:
         applied = apply_settings(a.project)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         if a.op != "doctor":
             print(f"mem-construct {a.op}: {exc}", file=sys.stderr)
             raise SystemExit(1) from exc

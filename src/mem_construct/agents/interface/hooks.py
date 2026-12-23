@@ -22,8 +22,9 @@ from mem_construct.workspace.infrastructure.project import (
     store_exists,
 )
 from mem_construct.workspace.infrastructure.settings import (
-    change_reviews_setting,
     apply_settings,
+    automatic_approval_setting,
+    change_reviews_setting,
     domain_proposals_setting,
     submit_reminder_setting,
     summary_on_push_setting,
@@ -574,7 +575,9 @@ def stop_hook(
     project = hook_project(host, payload["cwd"])
     if not store_exists(project):
         return None
-    apply_settings(project)
+    applied = apply_settings(project)
+    # Check the setting before any write, so a bad value changes nothing.
+    approve = automatic_approval_setting()
     store = Store(project, vectors=False)
     if not store.has_task(task):
         return None
@@ -587,9 +590,10 @@ def stop_hook(
         store.label_from_changes(task)
         if content is not None:
             store.claim_change_review(task, session, payload["turn_id"], content)
-    if next(store.automatic_candidates(task), None) is not None:
+    if approve and next(store.automatic_candidates(task), None) is not None:
         # The checks can take minutes, so the agent does not wait for them.
-        start_in_background(project, "auto-approve", task)
+        # It reads the settings files itself, so the user can turn it off during a check.
+        start_in_background(project, "auto-approve", task, without=applied)
     if not worked or not can_continue or payload["active"]:
         return None
     return "\n".join(claim_stop_requests(store, task)) or None

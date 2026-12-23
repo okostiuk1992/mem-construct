@@ -157,7 +157,7 @@ The report also checks the modules of the project. A module is a source file, as
 
 A committed `.memory/domains.json` is the best home for a catalog, because the team reviews it and every worktree gets it. If `MEMORY_CATALOG` points to another file while the repository tracks `.memory/domains.json`, `install` and `doctor` report a warning. Run `install --profile PROFILE --no-catalog` to use the tracked file. The install result and `doctor` show the full command in `command`. Use it when the command is not on your `PATH`.
 
-`--profile` writes `settings.json` in the store folder, next to `store.sqlite3`. The hook, the MCP server, and the CLI read this file in every worktree, including worktrees that you add later. A variable in the process environment overrides the file. The MCP server reads the file when it starts, so start a new Codex session after you change the settings. `doctor` shows each setting, its source, and each file value that an environment variable hides.
+`--profile` writes `settings.json` in the store folder, next to `store.sqlite3`. The hook, the MCP server, and the CLI read this file in every worktree, including worktrees that you add later. A variable in the process environment overrides the file. The file overrides the [defaults for all projects](docs/usage.md#settings). The MCP server reads the file when it starts, so start a new Codex session after you change the settings. `doctor` shows each setting, its source, and each file value that an environment variable hides.
 
 | Profile | Settings |
 |---|---|
@@ -166,7 +166,7 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 
 A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values. The retired settings `MEMORY_ADAPTIVE_INITIAL`, `MEMORY_ADAPTIVE_POLICY` and `MEMORY_INITIAL_SKIP` load with any value and have no effect. `doctor` warns about a retired setting.
 
-`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and `MEMORY_SOCKET`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
+`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path, `MEMORY_SOCKET`, `MEMORY_SUMMARY_ON_PUSH`, `MEMORY_AUTO_APPROVE` and the judge settings. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
 
 ### Command link and reminders
 
@@ -234,7 +234,7 @@ With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit reusable knowledge or ex
 Codex and Claude Code can request a missing decision after a passing milestone or on a later prompt.
 The [daily workflow](docs/usage.md#daily-work) explains skip reasons and project counts.
 Automatic push drafts can also propose a memory from validation results, change counts, Python declaration names and related claims.
-Each submission remains a candidate until you or a check verifies it. [Automatic approval](docs/usage.md#automatic-approval) is off until you allow a test command.
+Each submission remains a candidate until you or a check verifies it. [Automatic approval](docs/usage.md#automatic-approval) is on by default for facts and pitfalls that a standard test command confirms.
 
 ### Task summaries and memory reviews
 
@@ -260,6 +260,7 @@ Both profiles enable change tracking and submission reminders by default.
 When Codex or Claude Code pushes, the push hook immediately starts a background draft for the latest task review.
 The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary without changing task domains.
 The draft then becomes the task summary, unless the task changed meanwhile. You can undo it on the task. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
+Use **Settings** in `memc ui` to change such a choice for all projects.
 See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code
@@ -283,7 +284,7 @@ Claude Code reloads the hook when the settings file changes. It asks you to appr
 
 Use `--agent antigravity` for Antigravity. `--agent all` also installs it. The installer writes the `mem-construct` hook into `.agents/hooks.json` in each worktree. It keeps the other named hooks of the file, and it refuses to replace a `mem-construct` hook that it did not write.
 
-The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook silently records task activity. It sends nothing when the user cancels the turn or the turn fails. Antigravity has no push hook, because a `PostToolUse` hook cannot show a line to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
+The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook silently records task activity. It sends nothing when the user cancels the turn or the turn fails. The push hook starts a summary draft. It shows no line, because a `PostToolUse` hook cannot show one to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
 
 Antigravity has no MCP file in a worktree, so the installer writes a workspace plugin in `.agents/plugins/mem-construct/`. Its `mcp_config.json` starts the `mem-construct` server with `--project` and the worktree path. Its `plugin.json` marks the folder as a plugin. The installer owns only the server entry that has its `MEM_CONSTRUCT_INSTALL` marker, and it refuses a `plugin.json` of another plugin. Antigravity loads the workspace hooks and the plugin only after you trust the folder.
 
@@ -399,7 +400,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | [Health center](docs/usage.md#review-changes-by-commit) | Tabs for decisions to fix, candidates, domains, signals and evidence files. Review changed sources by commit, approve individual recommendations, and inspect memories with suspended recall. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
 
-Use **All projects** to return to the workspace. See the [usage guide](docs/usage.md) for navigation and review shortcuts.
+Use **All projects** to return to the workspace. Use **Settings** to change the [defaults for all projects](docs/usage.md#settings). See the [usage guide](docs/usage.md) for navigation and review shortcuts.
 
 ### Agent Sessions
 

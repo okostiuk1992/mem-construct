@@ -2,11 +2,15 @@
 
 import shlex
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_approvals import AUTOMATIC_CHECK_SECONDS
-from mem_construct.memory.domain.records import AUTOMATIC_PROOF, RecordChangedError
+from mem_construct.memory.domain.records import (
+    AUTOMATIC_PROOF,
+    RecordChangedError,
+    ran_no_test,
+)
 from mem_construct.memory.infrastructure.check_process import run_saved_check
 from mem_construct.workspace.infrastructure.project import (
     non_portable_check_argument,
@@ -88,11 +92,22 @@ def accept_check(
     return record
 
 
-def approve_checked_candidates(store: Store, task: str) -> list[int]:
+# uv and pnpm must not install packages or change a lock file without the user.
+AUTOMATIC_CHECK_ENVIRONMENT = {
+    "UV_NO_SYNC": "1",
+    "npm_config_verify_deps_before_run": "false",
+    "pnpm_config_verify_deps_before_run": "false",
+}
+
+
+def approve_checked_candidates(
+    store: Store, task: str, refresh_settings: Callable[[], None]
+) -> list[int]:
     """Run the allowed checks of a task, and approve each candidate whose check passes.
 
     A check counts only when it ran on the files of the commit. Uncommitted work can still
-    change, so the candidates wait for a later stop.
+    change, so the candidates wait for a later stop. A check can take minutes, so each one
+    reads the settings again before the approval.
     """
     approved: list[int] = []
     for record in store.automatic_candidates(task):
@@ -105,7 +120,11 @@ def approve_checked_candidates(store: Store, task: str) -> list[int]:
         code: int | None = None
         try:
             code, output = run_saved_check(
-                command, store.root, lambda _: None, timeout=AUTOMATIC_CHECK_SECONDS
+                command,
+                store.root,
+                lambda _: None,
+                timeout=AUTOMATIC_CHECK_SECONDS,
+                environment=AUTOMATIC_CHECK_ENVIRONMENT,
             )
         except subprocess.TimeoutExpired:
             output = f"The check ran longer than {AUTOMATIC_CHECK_SECONDS} seconds."
@@ -116,7 +135,8 @@ def approve_checked_candidates(store: Store, task: str) -> list[int]:
             break
 
         store.save_automatic_check(memory, code, output)
-        if code != 0:
+        refresh_settings()
+        if code != 0 or ran_no_test(command, output):
             continue
         try:
             accept_check(

@@ -118,14 +118,14 @@ Within a project, each count opens the corresponding list.
 Under **Needs attention**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
-In **Settings**, select **Last project** to reopen your previous project at startup.
+In **Project settings**, select **Last project** to reopen your previous project at startup.
 On **Overview**, select a memory health count to see the matching active memories.
 A memory can appear in several counts. A failed recheck adds a **Check failed** count and leaves the verification state unchanged.
 
 Select **Navigation** to collapse the sidebar or open the menu on a small screen.
 Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias proposals.
 The search includes memories, tasks, and proposals only from the current project.
-Use **Settings** to choose the memory sort order and task view for this project.
+Use **Project settings** to choose the memory sort order and task view for this project.
 
 - Use **Review queue** to verify or reject a candidate, or to leave it for later. **To review** opens the same queue.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
@@ -314,22 +314,31 @@ A store from an earlier version shows its digest in place of the repository name
 
 ### Automatic approval
 
-Automatic approval is off until you allow a test command. It saves you the review of routine facts and pitfalls.
+Automatic approval is on by default for standard test commands. It saves you the review of routine facts and pitfalls.
+The standard commands run `pytest`, `unittest`, `jest` or `vitest`, directly or through `.venv`, Poetry, uv or `pnpm exec`.
+**Settings** lists each one under **Which tests can approve a memory**. The list has no `npx` and no `make`, because they can run other programs.
+
+To allow other commands in one project, replace the list:
 
 1. Open **Review queue** and expand **Automatic approval**.
-2. Enter the test commands to allow, one on each line. For example, enter `poetry run pytest`.
-3. Select **Save**. To turn automatic approval off, clear the box and select **Save**.
+2. Enter the test commands to allow, one on each line. For example, enter `make test`.
+3. Select **Save**. To use the standard commands again, clear the box and select **Save**.
+
+After an upgrade, a project with an empty list also uses the standard commands. An empty list no longer turns automatic approval off.
+To turn automatic approval off, use [Settings](#settings) for all projects, or **Project settings** for one project. You can also set `MEMORY_AUTO_APPROVE=off`.
 
 After an agent stops, MemConstruct runs the checks of the new candidates of that task in the background. It approves a candidate when all these conditions apply.
 
 - The candidate is a fact or a pitfall, and it has a domain when the project has a catalog.
-- Its check is an allowed command. After an allowed command that ends with `pytest`, `unittest`, `jest` or `vitest`, more arguments can select tests in the repository. Other options wait for you.
+- Its check is an allowed command. After an allowed command that ends with `pytest`, `unittest`, `jest` or `vitest`, more arguments can name test files, test folders or test names in the repository. Git must track the files. Any other argument waits for you.
 - The project has no uncommitted code, and the commit stays the same during the check. New data or binary files and changes of the domain catalog do not count.
 - No conflict, possible duplicate, newer claim, or judge objection exists. Other drafts count too.
 - You did not approve or reject the memory before.
 - The candidate replaces no memory, or only fact and pitfall drafts of the same task. The approval retires these drafts.
 
 All other candidates wait for you. MemConstruct runs one check at a time and each check once. It stops a check after 10 minutes. The review card shows why a check did not approve the candidate.
+A run approves only when its output shows a test that passed.
+For an automatic check, uv and pnpm do not install packages first.
 If uncommitted code or another run is in the way, the next stop of the task tries again.
 Without the embedding worker, MemConstruct can miss a duplicate that uses other words. If the store has vectors and the worker gives no answer, the candidate waits.
 
@@ -339,6 +348,25 @@ A passing check proves that the command passed. It does not prove that the claim
 The list marks these memories as **Auto-approved**. Overview counts them under **Memory health**.
 Open a memory and select **Undo approval** to return it to **To review**. MemConstruct never approves it automatically again.
 If the team file contains the memory, archive it instead.
+
+## Settings
+
+Select **Settings** in the header to change the defaults for all projects on this computer. The page also explains how MemConstruct works.
+
+| Setting | Variable | Default |
+|---|---|---|
+| Automatic approval | `MEMORY_AUTO_APPROVE` | `on` |
+| Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
+| Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
+| Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `off` |
+| Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
+
+An environment variable wins over a project setting. A project setting wins over the default for all projects.
+To change one project, open the project and select **Project settings**.
+**Projects with their own values** lists each project setting. Select **Use default** to remove one.
+The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
+A later `memc install --profile` sets the submission reminder and the domain suggestions of the project again.
+The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts.
 
 ## Verify from the command line
 
@@ -802,7 +830,7 @@ A matching submission counts as an agent decision. The candidate still needs ver
 If the kind, evidence, example or explicit domains differ, MemConstruct rejects the conflicting submission.
 The candidate stays in the review queue even if you undo the summary.
 An extraction failure shows a warning on the task. The summary is still saved.
-`MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in the settings file to send nothing to the judge agent after a push.
+`MEMORY_SUMMARY_ON_PUSH` is `on` by default. Set it to `off` in [Settings](#settings) to send nothing to the judge agent after a push.
 The draft runs in the background for some minutes. It then becomes the task summary. The task domains stay the same.
 A new push replaces an earlier run for the same review. The store ignores late results from older runs.
 If the summary or the covered turn changes during generation, the judge retries once with the latest evidence.

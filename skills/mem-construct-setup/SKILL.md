@@ -105,6 +105,8 @@ The judge provider receives task evidence and transcript excerpts.
 For memory proposals, the provider also receives change counts, Python declaration names and related claims.
 A manual terminal push starts no draft.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
+By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
+Set `MEMORY_AUTO_APPROVE` to `off` to disable automatic approval.
 
 For an authorized refresh, run `memc init --agent codex` or `memc init --agent claude` in the affected worktree.
 Use the command for the requested agent only. Run `memc doctor` again and check that its update entry disappeared.

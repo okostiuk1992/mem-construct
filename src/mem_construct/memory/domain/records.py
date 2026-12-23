@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NamedTuple, NotRequired, TypedDict
 
 
 from mem_construct.memory.domain.source_lines import SourceLine
@@ -258,18 +258,63 @@ AUTOMATIC_KINDS = ("fact", "pitfall")
 # The proof of an automatic approval starts with this text, so the user can find and undo it.
 AUTOMATIC_PROOF = "Automatic check: "
 APPROVAL_COMMANDS_MAX = 20
+# A test name expression, as -k accepts it.
+TEST_EXPRESSION = r"\w[\w ./:\[\]-]*"
+# A file with the name of a test, or any file in a test folder.
+TEST_FILE = (
+    r"(?:[\w.-]+/)*(?:test_\w+\.py|\w+_tests?\.py|[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?)"
+    r"|(?:[\w.-]+/)*(?:tests?|__tests__)/[\w./-]+"
+)
+FOLDER = r"[\w-]+(?:/[\w-]+)*/?"
+TEST_FOLDER = r"\.|(?:[\w-]+/)*tests?(?:/[\w-]+)*/?"
+# unittest imports each part of a dotted name, also from a path that is no file, and calls a
+# function that the name ends with. So no folder has a dot, and names_tracked_tests checks the
+# module. The standard library has its own "test" package, so a name cannot start with it.
+UNITTEST_FILE = r"(?!test/)(?:[\w-]+/)*(?:test_\w+|\w+_tests?)\.py"
+TEST_CASE = r"(?=\w*(?:Test|Case))[A-Z]\w*(?:\.test\w*)?"
+TEST_MODULE = rf"(?:tests\.(?:\w+\.)*)?(?:test_\w+|\w+_tests?)(?:\.{TEST_CASE})?"
+
+
+class RunnerArguments(NamedTuple):
+    """The arguments that an agent can add after a test runner. Any other one waits."""
+
+    # Flags that only select tests or change the output.
+    flags: frozenset[str]
+    # Flags with a value, and the pattern of the value.
+    values: dict[str, str]
+    # The patterns of a test file, a test folder or a test ID.
+    selectors: str
+
+
+PYTEST_ARGUMENTS = RunnerArguments(
+    frozenset({"-q", "-v", "-vv", "-x", "-s"}),
+    {"-k": TEST_EXPRESSION, "-m": TEST_EXPRESSION},
+    # pytest imports a file that the command names, also without the name of a test.
+    rf"(?:{TEST_FILE})(?:::{TEST_EXPRESSION})?|{FOLDER}",
+)
+# Jest and Vitest have no safe flag: -v prints the version, and -t can match no test. A
+# single word can be a Vitest command that runs no test, so a folder needs a slash.
+SCRIPT_TESTS = rf"{TEST_FILE}|[\w-]+/{FOLDER}"
 # An allowed command that ends with one of these programs can receive arguments that select
 # tests. Any other command must match exactly, because an argument can start another program.
-# The value lists the flags that only select tests or change the output. Any other option waits
-# for the user. Jest and Vitest have none: -v prints the version, and -t can match no test.
-PYTEST_FLAGS = frozenset({"-q", "-v", "-vv", "-x", "-s", "-k", "-m"})
 TEST_RUNNERS = {
-    "pytest": PYTEST_FLAGS,
-    "py.test": PYTEST_FLAGS,
-    "unittest": frozenset({"-q", "-v", "-f", "-b", "-k", "-s", "-p", "-t"}),
-    "jest": frozenset(),
-    "vitest": frozenset(),
+    "pytest": PYTEST_ARGUMENTS,
+    "py.test": PYTEST_ARGUMENTS,
+    "unittest": RunnerArguments(
+        frozenset({"-q", "-v", "-f", "-b"}),
+        {
+            "-k": TEST_EXPRESSION,
+            "-s": TEST_FOLDER,
+            "-t": TEST_FOLDER,
+            "-p": r"test[\w*]*\.py|[\w*]+_tests?\.py",
+        },
+        rf"discover|{TEST_FOLDER}|{UNITTEST_FILE}|{TEST_MODULE}",
+    ),
+    "jest": RunnerArguments(frozenset(), {}, SCRIPT_TESTS),
+    "vitest": RunnerArguments(frozenset(), {}, rf"run|{SCRIPT_TESTS}"),
 }
+# Words that select no file.
+RUNNER_COMMANDS = ("discover", "run")
 # These launchers give the arguments after the program to the program.
 TEST_LAUNCHERS = frozenset(
     {
@@ -281,8 +326,30 @@ TEST_LAUNCHERS = frozenset(
         ("npx",),
     }
 )
-# A test path, a test ID or a name expression inside the repository.
-TEST_SELECTOR = re.compile(r"(?!.*\.\.)\w[\w ./:\[\]-]*")
+# The commands that can approve a candidate in a project without its own list. npx is not
+# here, because it can download a program.
+STANDARD_TEST_COMMANDS: list[list[str]] = [
+    *(
+        [*python, "-m", runner]
+        for python in (
+            ["python"],
+            ["python3"],
+            [".venv/bin/python"],
+            ["poetry", "run", "python"],
+            ["uv", "run", "python"],
+        )
+        for runner in ("pytest", "unittest")
+    ),
+    ["pytest"],
+    [".venv/bin/pytest"],
+    ["poetry", "run", "pytest"],
+    ["uv", "run", "pytest"],
+    *(
+        [*launcher, runner]
+        for launcher in ([], ["pnpm", "exec"])
+        for runner in ("jest", "vitest")
+    ),
+]
 
 
 def is_automatic_approval(status: str, proof: str | None) -> bool:
@@ -314,11 +381,78 @@ def allows_command(allowed: list[str], command: list[str]) -> bool:
         return True
     if test_runner_command(allowed) != allowed or command[: len(allowed)] != allowed:
         return False
-    flags = TEST_RUNNERS[allowed[-1].rsplit("/", 1)[-1]]
-    return all(
-        part in flags or TEST_SELECTOR.fullmatch(part)
-        for part in command[len(allowed) :]
-    )
+    return _test_selectors(allowed, command) is not None
+
+
+def _test_selectors(start: list[str], command: list[str]) -> list[str] | None:
+    """Return the arguments that name tests, or None when one can do something else."""
+    runner = TEST_RUNNERS[start[-1].rsplit("/", 1)[-1]]
+    arguments = command[len(start) :]
+    if any(".." in part or part.startswith("/") for part in arguments):
+        return None
+    selectors = []
+    parts = iter(arguments)
+    for part in parts:
+        if part in runner.flags:
+            continue
+        pattern = runner.values.get(part)
+        value = part if pattern is None else next(parts, "")
+        # A path cannot start with an option such as -c/tmp/x.ini.
+        if value.startswith("-") or not re.fullmatch(
+            pattern or runner.selectors, value
+        ):
+            return None
+        names_folder = part in ("-s", "-t")
+        if names_folder or (pattern is None and value not in RUNNER_COMMANDS):
+            selectors.append(value)
+    return selectors
+
+
+def names_tracked_tests(command: list[str], files: Collection[str]) -> bool:
+    """Whether each test that the command names is in these tracked files.
+
+    A file that Git ignores is in no commit, so its test proves nothing to others.
+    """
+    start = test_runner_command(command)
+    if start is None:
+        return True
+    selectors = _test_selectors(start, command)
+    if selectors is None:
+        return False
+    program = start[-1].rsplit("/", 1)[-1]
+    return all(_names_file(program, value, files) for value in selectors)
+
+
+def _names_file(program: str, selector: str, files: Collection[str]) -> bool:
+    path = selector.split("::")[0].rstrip("/")
+    if program in ("jest", "vitest"):
+        # These programs run each test file whose path contains the text.
+        return any(path in file for file in files)
+    if (
+        path == "."
+        or path in files
+        or any(file.startswith(path + "/") for file in files)
+    ):
+        return True
+    if program != "unittest":
+        return False
+    parts = path.split(".")
+    for end in range(len(parts), 0, -1):
+        if "/".join(parts[:end]) + ".py" in files:
+            rest = ".".join(parts[end:])
+            return not rest or re.fullmatch(TEST_CASE, rest) is not None
+    return False
+
+
+def ran_no_test(command: list[str], output: str) -> bool:
+    """Whether a test runner exited with 0 without one test that passed."""
+    if test_runner_command(command) is None:
+        return False
+    count = re.search(r"^Ran (\d+) tests?", output, re.M)
+    if count:
+        other = re.findall(r"(?:skipped|expected failures)=(\d+)", output)
+        return sum(map(int, other)) >= int(count[1])
+    return re.search(r"\b[1-9]\d* passed\b", output) is None
 
 
 def can_approve_automatically(

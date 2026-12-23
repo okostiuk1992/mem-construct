@@ -12,7 +12,8 @@ from importlib import resources
 from pathlib import Path
 from typing import TypedDict
 
-from mem_construct.workspace.infrastructure.project import store_folder
+from mem_construct.shared.files import atomic
+from mem_construct.workspace.infrastructure.project import state_root, store_folder
 
 # The frozen configuration is the only behavior. Its file is the one source of the values.
 FROZEN = json.loads(
@@ -52,20 +53,34 @@ PROFILE_SETTINGS = (
     "MEMORY_SUBMIT_REMINDER",
     "MEMORY_TASK_SUMMARIES",
     "MEMORY_SUMMARY_ON_PUSH",
+    "MEMORY_AUTO_APPROVE",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
     "MEMORY_SOCKET",
 )
-# Only hooks read these settings. Agents do not forward them to the MCP server.
-HOOK_SETTINGS = ("MEMORY_SUMMARY_ON_PUSH",)
+# Only hooks and their commands read these settings. Agents do not forward them to the
+# MCP server.
+HOOK_SETTINGS = ("MEMORY_SUMMARY_ON_PUSH", "MEMORY_AUTO_APPROVE")
+# The settings that the user can also choose for all projects, with their values. The first
+# value applies without a choice.
+CHOICES: dict[str, tuple[str, ...]] = {
+    "MEMORY_AUTO_APPROVE": ("on", "off"),
+    "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
+    "MEMORY_SUBMIT_REMINDER": ("on", "off"),
+    "MEMORY_DOMAIN_PROPOSALS": ("off", "on"),
+    "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
+}
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
-# Machine paths, not profile values. A new profile keeps them from the current file.
+# Machine paths and the choices that no profile sets. A new profile keeps them from the
+# current file.
 MACHINE_SETTINGS = (
     "MEMORY_CATALOG",
     "MEMORY_CATALOG_FORMATTER",
     "MEMORY_SOCKET",
+    "MEMORY_SUMMARY_ON_PUSH",
+    "MEMORY_AUTO_APPROVE",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
@@ -140,14 +155,19 @@ def change_reviews_setting() -> bool:
 def summary_on_push_setting() -> bool:
     """Whether an agent push starts a summary draft immediately.
 
-    The judge agent receives the task evidence and transcripts. The user applies the draft.
+    The judge agent receives the task evidence and transcripts. The user can undo the summary.
     """
     # On by default. Set it off to send no task evidence to the judge agent after a push.
     return switch_setting("MEMORY_SUMMARY_ON_PUSH", "on")
 
 
+def automatic_approval_setting() -> bool:
+    """Whether a passing test command can approve a routine candidate without the user."""
+    return switch_setting("MEMORY_AUTO_APPROVE", "on")
+
+
 # The agent CLIs that can judge, summarize, and suggest domains on request.
-JUDGE_PROVIDERS = ("codex", "claude")
+JUDGE_PROVIDERS = CHOICES["MEMORY_JUDGE_PROVIDER"]
 
 
 @dataclass(frozen=True)
@@ -232,7 +252,10 @@ def read_settings(folder: Path) -> RepositorySettings | None:
     if not path.exists():
         return None
 
-    data = json.loads(path.read_text())
+    try:
+        data = json.loads(path.read_text())
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON: {exc}") from exc
     if (
         not isinstance(data, dict)
         or data.get("version") != 1
@@ -268,17 +291,45 @@ def settings_text(profile: str, settings: dict[str, str]) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
+def read_defaults(root: Path) -> dict[str, str]:
+    """Return the choices of the user for all projects. The file is in the state folder."""
+    found = read_settings(root)
+    settings = found["settings"] if found else {}
+    for key, value in settings.items():
+        if value not in CHOICES.get(key, ()):
+            raise ValueError(
+                f"{root / SETTINGS_FILE} has an unsupported setting: {key}={value}."
+            )
+    return settings
+
+
+def save_choice(folder: Path, key: str, value: str | None) -> None:
+    """Save a choice in the settings file of a store, or of all projects. None removes it."""
+    if key not in CHOICES or (value is not None and value not in CHOICES[key]):
+        raise ValueError(f"{key}={value} is not a supported choice.")
+    found = read_settings(folder) or RepositorySettings(profile="custom", settings={})
+    settings = {k: v for k, v in found["settings"].items() if k != key}
+    if value is not None:
+        settings[key] = value
+    if settings != found["settings"]:
+        atomic(folder / SETTINGS_FILE, settings_text(found["profile"], settings))
+
+
 def apply_settings(
     cwd: str | Path = ".", state: str | Path | None = None
 ) -> dict[str, str]:
-    """Put the repository settings into the process environment, and return the values set.
+    """Put the settings into the process environment, and return the values set.
 
-    A value that the caller set in the environment stays. A process reads the file once,
+    The settings of the repository win over the defaults for all projects. A value that the caller set in the environment stays. A process reads the file once,
     so a running MCP server sees a changed file only in a new Codex session.
     """
     found = read_settings(store_folder(cwd, state))
+    settings = {
+        **read_defaults(state_root(state)),
+        **(found["settings"] if found else {}),
+    }
     applied = {}
-    for key, value in (found["settings"] if found else {}).items():
+    for key, value in settings.items():
         if key == "MEMORY_TASK_SUMMARIES" and "MEMORY_AGENT_VERDICTS" in os.environ:
             continue
         if key not in os.environ:

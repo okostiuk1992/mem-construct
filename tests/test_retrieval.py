@@ -498,6 +498,7 @@ class IntegrationTests(ProjectFixture):
                         "preview_import",
                         "preview_export",
                         "suggest_module_domain",
+                        "propose_aliases",
                     },
                 )
 

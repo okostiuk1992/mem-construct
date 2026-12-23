@@ -39,6 +39,7 @@ from mem_construct.workspace.infrastructure.settings import (
     PROFILES,
     SETTINGS_FILE,
     apply_settings,
+    read_settings,
     change_reviews_setting,
     settings_text,
 )
@@ -1406,6 +1407,22 @@ class AliasProposalTests(RepositoryFixture):
         [reply] = self.mcp_recalls(["Unify the tax rounding label."], env=off)
         self.assertNotIn("guidance", reply)
 
+    def test_only_the_guarded_profile_changes_the_saved_choice(self):
+        key = "MEMORY_DOMAIN_PROPOSALS"
+        atomic(self.folder / SETTINGS_FILE, settings_text("default", {key: "off"}))
+        for profile, value in (("default", "off"), ("guarded", "on")):
+            run = self.cli(self.main, "install", "--profile", profile)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(read_settings(self.folder)["settings"][key], value)
+
+    def test_alias_requests_are_on_without_a_setting(self):
+        atomic(
+            self.folder / SETTINGS_FILE,
+            settings_text("default", {"MEMORY_CATALOG": str(self.catalog)}),
+        )
+        self.assertIn("propose_aliases", self.prompt("s1", "Fix the tax rounding."))
+        self.assertIn("propose_aliases", self.mcp_tools([])[0])
+
     def test_an_issue_key_gets_the_issue_request_only(self):
         text = self.prompt("s1", "Read APS-504.")
         self.assertIn("If APS-504 is an issue key", text)
@@ -1765,7 +1782,13 @@ class AliasProposalTests(RepositoryFixture):
     def test_setting_off_adds_no_request_and_no_tool(self):
         atomic(
             self.folder / SETTINGS_FILE,
-            settings_text("default", {"MEMORY_CATALOG": str(self.catalog)}),
+            settings_text(
+                "default",
+                {
+                    "MEMORY_CATALOG": str(self.catalog),
+                    "MEMORY_DOMAIN_PROPOSALS": "off",
+                },
+            ),
         )
         self.assertNotIn(
             "No catalog domain matched", self.prompt("s1", "Fix the tax rounding.")

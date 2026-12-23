@@ -213,6 +213,8 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .choices { display: grid; gap: 12px; }
 .choice-row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem; gap: 4px 24px; align-items: start; }
 .choice-row + .choice-row { border-top: 1px solid var(--rule); padding-top: 12px; }
+.choices > h3 { color: var(--muted); border-block-end: 1px solid var(--rule); padding-block-end: 6px; }
+.choice-row + h3 { margin-block-start: 12px; }
 .choice-row > label { display: contents; }
 .choice-row > label > span:first-child { color: inherit; }
 .choice-row select { grid-area: 1 / 2 / 3 / 3; }

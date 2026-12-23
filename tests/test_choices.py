@@ -239,6 +239,27 @@ await choice.attrs.onchange({target:choice});
 assert.deepEqual(plain(context.calls.pop()),{key:"MEMORY_AUTO_APPROVE",value:null,projects:[D]});
 """)
 
+    def test_both_pages_group_the_choices_under_headings(self) -> None:
+        choices = [
+            {"key": key, "options": options, "value": options[0], "environment": None}
+            for key, options in CHOICES.items()
+        ]
+        self.run_frontend(
+            f"const choices={json.dumps(choices)};"
+            + r"""
+context.settings={choices,projects:{},problem:null,standard_commands:[],state:"/state"};
+vm.runInContext(`document.documentElement={dataset:{}};api=async()=>settings;`,context);
+const outline=page=>nodes(page).filter(n=>n.tag==="h3"||n.tag==="strong").map(n=>(n.tag==="h3"?"# ":"")+text(n).trim());
+const groups=["# Memories","Automatic approval","Reminder to submit a memory",
+ "# Domains","Domain suggestions from agents","Add new modules to the catalog",
+ "# Reviews and summaries","Review agent","Task summary after a push"];
+assert.deepEqual(outline(context.projectChoices(context.settings,"d")),groups);
+const all=outline(await context.workspaceSettingsView());
+const start=all.indexOf(groups[0]);
+assert.deepEqual(all.slice(start,start+groups.length),groups);
+"""
+        )
+
     def test_settings_hold_the_theme_and_the_startup_page(self) -> None:
         self.run_frontend(r"""
 const settings={choices:[],projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};

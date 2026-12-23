@@ -184,7 +184,7 @@ Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. Th
 | Prompt hook | It labels the task and gives the agent verified records. It can remind the agent once per task to submit evidence from earlier work. |
 | Stop hook | It records task activity and changed files. After validation, it can request a missing memory decision. It also asks for the domain of each new module, unless `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` are `off`. |
 | Push hook | After an agent runs `git push`, this `PostToolUse` hook shows pending reminders. It starts a background summary draft unless `MEMORY_SUMMARY_ON_PUSH` is `off`. |
-| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, `inspect`, and `suggest_module_domain`. With the `guarded` profile, it also gives `propose_aliases`. |
+| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, `inspect`, `suggest_module_domain`, and `propose_aliases`. With `MEMORY_DOMAIN_PROPOSALS=off`, it does not give `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
 | Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when records or catalog work wait for you. |
 
@@ -304,7 +304,7 @@ memc install --all-worktrees --agent all --profile guarded \
 |---|---|
 | `--all-worktrees` | Installs into every worktree of the repository. |
 | `--agent all` | Installs for Codex, Claude Code, and Antigravity. Use `codex`, `claude`, or `antigravity` for one agent. |
-| `--profile guarded` | Turns on alias proposals and submit reminders. |
+| `--profile guarded` | Saves `on` for the domain suggestions and the submit reminders of the repository. Both are also `on` by default. |
 | `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
 | `--no-git-hooks` | Skips the Git reminder hooks. Install adds them by default. Use it when the repository has its own `post-merge`, `post-checkout`, or `pre-push` hook, or a `core.hooksPath` outside `.git`. |
 

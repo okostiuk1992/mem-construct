@@ -559,7 +559,8 @@ def install_repository(
             current = None
 
         for key in MACHINE_SETTINGS:
-            if current and key in current["settings"]:
+            # A value of the profile wins over the current one.
+            if current and key in current["settings"] and key not in settings:
                 settings[key] = current["settings"][key]
         if drop_catalog:
             settings.pop("MEMORY_CATALOG", None)

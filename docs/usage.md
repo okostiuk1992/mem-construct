@@ -360,12 +360,13 @@ You can also press `⌘K` or `Ctrl+K` and search for a theme.
 | Setting | Variable | Default |
 |---|---|---|
 | Automatic approval | `MEMORY_AUTO_APPROVE` | `on` |
+| Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
+| Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `on` |
+| Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `on` |
 | Review agent | `MEMORY_JUDGE_PROVIDER` | `codex` |
 | Task summary after a push | `MEMORY_SUMMARY_ON_PUSH` | `on` |
-| Reminder to submit a memory | `MEMORY_SUBMIT_REMINDER` | `on` |
-| Domain suggestions from agents | `MEMORY_DOMAIN_PROPOSALS` | `off` |
-| Add new modules to the catalog | `MEMORY_PLACE_MODULES` | `on` |
 
+The page groups these settings under **Memories**, **Domains**, and **Reviews and summaries**.
 Select **More** next to a description to see the details of a setting, such as the data that it sends.
 In Codex, turn off **Add new modules to the catalog** on this page. Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server.
 Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.
@@ -377,7 +378,7 @@ Its **Status** part shows the agent setup, the catalog file and the recall limit
 An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first part when no agent has a current setup, or when the check of an agent failed.
 **Projects with their own values** lists each project setting. The page shows it only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
-A later `memc install --profile` sets the submission reminder and the domain suggestions of the project again.
+A later `memc install --profile` turns on the submission reminder of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.
 The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.
 
 ## Verify from the command line

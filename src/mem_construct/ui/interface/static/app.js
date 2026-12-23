@@ -6246,6 +6246,12 @@ const CHOICE_TEXT = {
   MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent that drafts summaries, gives second opinions and suggests domains.",
     "MemConstruct runs the command-line tool of this agent. Its provider receives the requests."],
 };
+// The heading of each group, by its first setting. The server sends the settings of a group together.
+const CHOICE_HEADINGS = {
+  MEMORY_AUTO_APPROVE: "Memories",
+  MEMORY_DOMAIN_PROPOSALS: "Domains",
+  MEMORY_JUDGE_PROVIDER: "Reviews and summaries",
+};
 const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;
 
 // Save one choice. A null value uses the default again. A null project list changes the default.
@@ -6278,11 +6284,19 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
   return settingRow(title, about || text, select, mark, environment, ...notes);
 }
 
+// The rows of all choices, with a heading before each group.
+function choiceRows(choices, row) {
+  return choices.flatMap(choice => {
+    const heading = CHOICE_HEADINGS[choice.key];
+    return heading ? [h("h3", {}, heading), row(choice)] : [row(choice)];
+  });
+}
+
 function projectChoices(settings, digest) {
   const box = h("div", { class: "choices" });
   const paint = data => {
     const own = data.projects[digest] || { values: {}, problem: null };
-    box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...data.choices.map(choice => {
+    box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...choiceRows(data.choices, choice => {
       const value = own.values[choice.key] ?? "";
       return choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(option => [option, choiceName(option)])],
         value, [digest], paint, value && value !== choice.value ? tag("Changed", "pinned") : null);
@@ -6309,7 +6323,7 @@ async function workspaceSettingsView() {
     const projects = Object.entries(data.projects);
     defaultsProblem.hidden = !data.problem;
     defaultsProblem.replaceChildren(data.problem ? h("p", { class: "callout" }, data.problem, " Correct or delete this file. Until then, no project loads its settings.") : "");
-    choices.replaceChildren(...data.choices.map(choice => {
+    choices.replaceChildren(...choiceRows(data.choices, choice => {
       const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);
       return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint, null,
         own.length ? h("div", { class: "actions" }, h("span", { class: "muted" }, counted(own.length, "project has its own value.", "projects have their own value.")),

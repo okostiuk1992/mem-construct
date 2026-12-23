@@ -70,25 +70,27 @@ HOOK_SETTINGS = (
     "MEMORY_PLACE_MODULES",
 )
 # The settings that the user can also choose for all projects, with their values. The first
-# value applies without a choice. The settings pages keep this order.
+# value applies without a choice. The settings pages keep this order and put a heading
+# before the first setting of each group.
 CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_AUTO_APPROVE": ("on", "off"),
+    "MEMORY_SUBMIT_REMINDER": ("on", "off"),
+    "MEMORY_DOMAIN_PROPOSALS": ("on", "off"),
+    "MEMORY_PLACE_MODULES": ("on", "off"),
     "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
-    "MEMORY_SUBMIT_REMINDER": ("on", "off"),
-    "MEMORY_DOMAIN_PROPOSALS": ("off", "on"),
-    "MEMORY_PLACE_MODULES": ("on", "off"),
 }
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
-# Machine paths and the choices that no profile sets. A new profile keeps them from the
-# current file.
+# Machine paths and choices. A new profile keeps them from the current file, unless the
+# profile sets them.
 MACHINE_SETTINGS = (
     "MEMORY_CATALOG",
     "MEMORY_CATALOG_FORMATTER",
     "MEMORY_SOCKET",
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_AUTO_APPROVE",
+    "MEMORY_DOMAIN_PROPOSALS",
     "MEMORY_PLACE_MODULES",
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
@@ -97,7 +99,8 @@ MACHINE_SETTINGS = (
 PROFILES: dict[str, dict[str, str]] = {
     # Both profiles enable submission reminders and change tracking.
     "default": {"MEMORY_SUBMIT_REMINDER": "on", "MEMORY_TASK_SUMMARIES": "on"},
-    # This profile also asks for aliases and for the domains of new modules.
+    # This profile also saves the domain suggestions, so a default for all projects
+    # cannot turn them off.
     "guarded": {
         "MEMORY_DOMAIN_PROPOSALS": "on",
         "MEMORY_SUBMIT_REMINDER": "on",
@@ -151,7 +154,7 @@ def domain_proposals_setting() -> bool:
 
     A proposal changes no retrieval until the user accepts it.
     """
-    return switch_setting("MEMORY_DOMAIN_PROPOSALS")
+    return switch_setting("MEMORY_DOMAIN_PROPOSALS", "on")
 
 
 def place_modules_setting() -> bool:

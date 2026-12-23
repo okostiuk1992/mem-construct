@@ -1554,6 +1554,7 @@ class ChangedFilesLabelTests(StopHookFixture):
             **self.on,
             "MEMORY_SUBMIT_REMINDER": "off",
             "MEMORY_AGENT_VERDICTS": "off",
+            "MEMORY_DOMAIN_PROPOSALS": "off",
             "MEMORY_PLACE_MODULES": "off",
         }
 

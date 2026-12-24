@@ -579,6 +579,17 @@ class ModuleRequestTests(StopHookFixture):
         self.assertFalse(failed, text)
         return json.loads(text)
 
+    def test_sessions_share_the_hook_text_before_the_memory_data(self) -> None:
+        # Hosts cache a prompt up to its first difference, so a task ID comes last.
+        self.commit_catalog()
+        shared = [
+            self.prompt(session=session).partition("\nProject memory:\n")
+            for session in ("first-session", "second-session")
+        ]
+        self.assertIn("suggest_module_domain", shared[0][0])
+        self.assertEqual(shared[0][0], shared[1][0])
+        self.assertIn('"task":"first-session"', shared[0][2])
+
     def test_an_agent_places_a_new_module_before_its_commit(self) -> None:
         catalog = self.commit_catalog()
         before = self.aliases(catalog)

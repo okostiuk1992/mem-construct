@@ -3423,7 +3423,7 @@ function aliasProposalsTab(proposals, page) {
     parts.push(h("p", { class: "muted" }, "This alias no longer needs a decision."));
   }
   if (!proposals.length) {
-    return [...parts, empty("No alias proposals. Agents propose an alias when a phrase in a prompt keeps naming one domain.")];
+    return [...parts, empty("No alias proposals. Agents can propose an alias when a prompt names a domain in other words.")];
   }
   let busy = false;
   const decide = (accept) => async (event) => {

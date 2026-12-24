@@ -12,7 +12,12 @@ import subprocess
 from pathlib import Path
 from typing import TypedDict, TypeGuard
 
-from mem_construct.classification.domain.catalog import classify, issue_key
+from mem_construct.classification.domain.catalog import (
+    classify,
+    issue_key,
+    scope_text,
+    terms,
+)
 from mem_construct.agents.infrastructure.install_common import SERVER
 from mem_construct.agents.application.summarize_task import start_pushed_summary_draft
 from mem_construct.agents.infrastructure.background import start_in_background
@@ -39,6 +44,15 @@ from mem_construct.memory.application.store import (
 )
 from mem_construct.memory.interface.review import reminder
 
+# A host puts these blocks in prompts. The user can write text before or after them.
+# A tag without its closing tag is text of the user.
+HOST_BLOCK = re.compile(
+    r"<(agent-message|bash-input|bash-stdout|bash-stderr|cross-session-message"
+    r"|system-reminder|task-notification)\b[^>]*>(?:(?!<\1\b).)*?</\1>",
+    re.DOTALL,
+)
+# In past proposals, prompts with fewer words gave almost no alias that the user kept.
+DOMAIN_PROMPT_MIN_WORDS = 4
 CODEX_SUGGESTION_PREFIX = (
     "This is an app-generated request for a suggested next user message. "
     "The user did not write this message. Your suggestion will appear in the "
@@ -175,30 +189,40 @@ def issue_request(task: str, issue: str, nodes: dict) -> str:
     )
 
 
-def alias_request(task: str, nodes: dict, source: str = "prompt") -> str:
+def alias_request(nodes: dict, source: str = "prompt") -> str:
     """Ask for the words of a prompt or a recall query that named no catalog domain."""
     return (
         f"No catalog domain matched this {source}. Catalog domain IDs: "
         + ", ".join(sorted(nodes))
-        + ". If the work belongs to one of them, call mem_construct.propose_aliases "
-        f"once with task {task}, that domain ID, and 1 to 3 short phrases from this "
-        f"{source} that name the domain. Do not propose generic words."
+        + f". If this {source} names one of them in other business words, call "
+        "mem_construct.propose_aliases once with 1 to 3 of these phrases, together with "
+        "another tool call if you still need one. Exclude generic words and the names of "
+        "functions, files or modules. Without such a phrase, make no call."
     )
+
+
+def can_name_domain(prompt: str) -> bool:
+    """Whether the user text of a prompt is long enough to ask for a domain phrase.
+
+    Host blocks and file names do not count. A shorter prompt rarely holds such a phrase.
+    """
+    user_text = scope_text(HOST_BLOCK.sub(" ", prompt))
+    return len(set(terms(user_text))) >= DOMAIN_PROMPT_MIN_WORDS
 
 
 # One stop hook request names at most this many modules.
 MODULES_PER_REQUEST = 10
 
 
-def placement_guidance(task: str) -> str:
-    """Ask for the domain of a new module before its commit, so one commit holds both."""
+def placement_guidance() -> str:
+    """Ask for the domain of a new module before its commit, so one commit holds both.
+
+    The tool description explains the arguments and the replies. The text names no task,
+    because hosts can cache the text of a prompt only up to its first difference.
+    """
     return (
-        "Before you commit a new source file, call mem_construct.suggest_module_domain "
-        f"with task {task}, its path as module, a short reason, and a domain ID of "
-        f"{catalog_setting()}. If no domain covers its rules, set new_domain. If it "
-        "serves many domains, set shared to true. If the status is placed, commit the "
-        "catalog change with the file. Skip test files. If the tool is unavailable, "
-        "skip this step."
+        "Before you commit a new source file, call mem_construct.suggest_module_domain, "
+        f"if available, to place it in the catalog {catalog_setting()}. Skip test files."
     )
 
 
@@ -584,7 +608,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     text = context(result)
     if place and store.nodes:
         # The memory data stays at the end of the text.
-        text = placement_guidance(task) + " " + text
+        text = placement_guidance() + " " + text
     if remind:
         text = CAPTURE_USE + " " + text
     if remind and store.claim_submit_reminder(task):
@@ -599,9 +623,9 @@ def hook(request: object, *, host: str = "codex") -> str:
         return text + "\n" + issue_request(task, issue, store.nodes)
 
     # A task with domains keeps the labels of its first prompt. Classify this prompt again.
-    if ask_aliases and store.nodes:
+    if ask_aliases and store.nodes and can_name_domain(prompt):
         if classify(prompt, store.nodes)["scopes"] == ["unknown"]:
-            text += "\n" + alias_request(task, store.nodes)
+            text += "\n" + alias_request(store.nodes)
     return text
 
 

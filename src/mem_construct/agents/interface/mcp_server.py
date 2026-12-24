@@ -70,7 +70,7 @@ def serve(project: str) -> None:
             and store.nodes
             and store.task_labels(task)["scopes"] == ["unknown"]
         ):
-            guidance.append(alias_request(task, store.nodes, "query"))
+            guidance.append(alias_request(store.nodes, "query"))
         if guidance:
             result["guidance"] = " ".join(guidance)
         return compact_json(result)
@@ -328,7 +328,7 @@ def serve(project: str) -> None:
             annotations=ToolAnnotations(destructiveHint=False, openWorldHint=False),
         )
         def propose_aliases(task: str, domain: str, aliases: list[str]) -> str:
-            """Save proposed catalog aliases in the local project store. The user reviews them."""
+            """Save proposed catalog aliases in the local project store. The user reviews them. Use the task ID from the prompt hook."""
             return compact_json(Store(project).propose_aliases(task, domain, aliases))
 
     if ask_modules:
@@ -347,7 +347,7 @@ def serve(project: str) -> None:
             new_domain: dict[str, str] | None = None,
             shared: bool = False,
         ) -> str:
-            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description, or shared=true. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Status covered means that the file needs no domain. Do not edit the catalog."""
+            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description if no domain covers its rules, or shared=true if it serves many domains. Use the task ID from the prompt hook. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Status covered means that the file needs no domain. Do not edit the catalog."""
             if [domain is not None, new_domain is not None, shared].count(True) != 1:
                 raise ValueError("Supply one of domain, new_domain, or shared=true.")
             suggestion = checked_module_suggestion(

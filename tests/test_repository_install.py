@@ -1397,7 +1397,8 @@ class AliasProposalTests(RepositoryFixture):
             ["Unify the tax rounding label.", "Fix the billing export."]
         )
         self.assertIn("No catalog domain matched this query", unknown["guidance"])
-        self.assertIn("propose_aliases once with task s1", unknown["guidance"])
+        self.assertIn("names of functions, files or modules", unknown["guidance"])
+        self.assertNotIn("s1", unknown["guidance"])
         # The second recall names a domain, so the task has one and needs no alias.
         self.assertNotIn("guidance", labeled)
 
@@ -1422,6 +1423,39 @@ class AliasProposalTests(RepositoryFixture):
         )
         self.assertIn("propose_aliases", self.prompt("s1", "Fix the tax rounding."))
         self.assertIn("propose_aliases", self.mcp_tools([])[0])
+
+    def test_a_prompt_with_little_user_text_gets_no_alias_request(self) -> None:
+        for number, text in enumerate(
+            (
+                "Fix the rounding.",
+                "Yes, yes, yes, continue.",
+                "<task-notification>\nThe tax rounding run is complete.\n</task-notification>",
+                '<agent-message from="a1">The tax rounding review is complete.</agent-message>',
+                " <bash-input>git status --short</bash-input><bash-stdout>a b c d</bash-stdout>",
+                '<cross-session-message from="s">Check the tax rounding.</cross-session-message>',
+                "<system-reminder>The tax rounding run is complete.</system-reminder>\nyes",
+                "Open src/billing_export/tax_rounding/adapter.py",
+            )
+        ):
+            with self.subTest(text=text):
+                self.assertNotIn("propose_aliases", self.prompt(f"s{number}", text))
+        for number, text in enumerate(
+            (
+                "Fix the tax rounding.",
+                "<bash-input>git status</bash-input>\nFix the tax rounding.",
+                "Fix the tax rounding.\n<system-reminder>Be brief.</system-reminder>",
+                "Explain <system-reminder> handling for the tax rounding.",
+                "Explain <system-reminder> handling for the tax rounding.\n"
+                "<system-reminder>Be brief.</system-reminder>",
+            )
+        ):
+            with self.subTest(text=text):
+                self.assertIn("propose_aliases", self.prompt(f"u{number}", text))
+
+    def test_an_alias_request_excludes_code_names(self) -> None:
+        text = self.prompt("s1", "Fix the tax rounding.")
+        self.assertIn("names of functions, files or modules", text)
+        self.assertIn("together with another tool call", text)
 
     def test_an_issue_key_gets_the_issue_request_only(self):
         text = self.prompt("s1", "Read APS-504.")

@@ -406,13 +406,16 @@ class CatalogStore(StoreConnection):
                     "SELECT status FROM alias_proposals WHERE domain=? AND alias=?",
                     (domain, phrase),
                 ).fetchone()
-                if row is not None:
+                # The file no longer holds a promoted alias, so the user can decide again.
+                removed = row is not None and row[0] == "promoted" and not reason
+                if row is not None and not removed:
                     reason = f"it is already {row[0]}"
                 if reason:
                     skipped.append({"alias": phrase, "reason": reason})
                     continue
                 self.db.execute(
-                    "INSERT INTO alias_proposals(task,domain,alias) VALUES(?,?,?)",
+                    """INSERT INTO alias_proposals(task,domain,alias) VALUES(?,?,?)
+                    ON CONFLICT(domain,alias) DO UPDATE SET task=excluded.task,status='pending'""",
                     (task, domain, phrase),
                 )
                 pending.append(phrase)
@@ -467,6 +470,21 @@ class CatalogStore(StoreConnection):
             self.nodes = self._merge_local_aliases(disk_nodes)
         return {**row, "status": status}
 
+    def withdraw_aliases(self, proposals: list[int]) -> list[dict]:
+        """Take back accepted aliases that the catalog file does not hold, all or none."""
+        # A promotion publishes under the same lock, so it cannot include these aliases.
+        with catalog_write_lock(self.folder), self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            local = {row["id"]: row for row in self.local_aliases()}
+            if not local.keys() >= set(proposals):
+                raise ValueError("Select local accepted aliases.")
+            self.db.executemany(
+                "UPDATE alias_proposals SET status='rejected' WHERE id=?",
+                [(proposal,) for proposal in proposals],
+            )
+        self.nodes = self._merge_local_aliases(catalog(self.root))
+        return [{**local[proposal], "status": "rejected"} for proposal in proposals]
+
     def local_aliases(self) -> list[dict]:
         """Return locally accepted aliases that are not yet in the catalog file."""
         disk_nodes = catalog(self.root)
@@ -480,9 +498,7 @@ class CatalogStore(StoreConnection):
             and row["alias"] not in disk_nodes[row["domain"]].get("aliases", [])
         ]
 
-    def _selected_accepted_aliases(
-        self, proposals: Iterable[int]
-    ) -> list[dict[str, Any]]:
+    def select_accepted_aliases(self, proposals: Iterable[int]) -> list[dict[str, Any]]:
         ids = list(dict.fromkeys(proposals))
         if not ids:
             raise ValueError("Select at least one accepted alias proposal.")
@@ -492,7 +508,7 @@ class CatalogStore(StoreConnection):
                 "SELECT id,task,domain,alias,status FROM alias_proposals WHERE id=?",
                 (proposal,),
             ).fetchone()
-            if row is None or row["status"] != "accepted":
+            if row is None or row["status"] not in ("accepted", "promoted"):
                 raise ValueError("Select an accepted alias proposal.")
             rows.append(dict(row))
         return rows
@@ -533,7 +549,7 @@ class CatalogStore(StoreConnection):
         """Validate and format accepted aliases against a catalog snapshot without writing."""
         path = self.catalog_path()
         if proposals is not None:
-            rows = self._selected_accepted_aliases(proposals)
+            rows = self.select_accepted_aliases(proposals)
         else:
             disk_nodes = checked_catalog(json.loads(previous))
             accepted = self.db.execute(
@@ -566,7 +582,7 @@ class CatalogStore(StoreConnection):
         """Write selected or all local accepted aliases into the catalog file."""
         path = self.catalog_path()
         if proposals is not None:
-            rows = self._selected_accepted_aliases(proposals)
+            rows = self.select_accepted_aliases(proposals)
         else:
             rows = self.local_aliases()
             if not rows:
@@ -583,6 +599,8 @@ class CatalogStore(StoreConnection):
                 with catalog_write_lock(self.folder):
                     if catalog_text(path) != previous:
                         continue
+                    # The user can withdraw an alias while the formatter runs.
+                    self.select_accepted_aliases(row["id"] for row in rows)
                     atomic(path.resolve(), formatted)
             self._file_catalog_version = catalog_version(nodes)
             self.nodes = self._merge_local_aliases(nodes)

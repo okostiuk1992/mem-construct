@@ -803,6 +803,34 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertIn("credit note", refund_aliases)
         self.assertNotIn("partial refund", refund_aliases)
 
+        # The user withdraws an alias while the catalog formatter runs.
+        formatter = self.base / "formatter"
+        formatter.write_text(
+            f"#!/bin/sh\n{sys.executable} -m mem_construct.cli "
+            f"aliases withdraw {ids[1]} >/dev/null\ncat\n"
+        )
+        formatter.chmod(0o700)
+        refused = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mem_construct.cli",
+                "aliases",
+                "promote",
+                str(ids[1]),
+                "--pr",
+                "--branch",
+                "memc/aliases-late",
+            ],
+            cwd=work,
+            env={**env, "MEMORY_CATALOG_FORMATTER": str(formatter)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(refused.returncode, 1, refused.stderr)
+        self.assertIn("accepted alias", refused.stderr)
+        self.assertNotIn("aliases-late", git(remote, "branch", "--list"))
+
         # Promote same ID again when remote already has it -> no-op without pushing.
         git(
             remote,

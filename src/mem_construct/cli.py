@@ -328,9 +328,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add_command(
         "aliases",
-        description="Review the aliases that agents proposed for catalog domains.",
+        description="Review the aliases that agents proposed for catalog domains. "
+        "withdraw takes back an accepted alias that is not in the catalog file.",
     )
-    p.add_argument("action", choices=("list", "accept", "reject", "local", "promote"))
+    p.add_argument(
+        "action",
+        choices=("list", "accept", "reject", "local", "withdraw", "promote"),
+    )
     p.add_argument("proposals", type=int, nargs="*")
     p.add_argument(
         "--all",
@@ -1377,14 +1381,19 @@ def run_aliases(c: StoreCommand) -> object:
                     **summary,
                     "message": f"origin/{default_branch} already contains these aliases.",
                 }
-            message = publish_catalog_pr(
-                c.store.root,
-                rel_path,
-                base,
-                updated,
-                default_branch,
-                a.branch,
-            )
+            with catalog_write_lock(c.store.folder):
+                # The user can withdraw an alias while the formatter runs.
+                c.store.select_accepted_aliases(
+                    row["id"] for row in summary["promoted"]
+                )
+                message = publish_catalog_pr(
+                    c.store.root,
+                    rel_path,
+                    base,
+                    updated,
+                    default_branch,
+                    a.branch,
+                )
             return {**summary, "message": message}
         except ValueError as exc:
             c.parser.exit(1, f"mem-construct aliases: {exc}\n")
@@ -1393,6 +1402,8 @@ def run_aliases(c: StoreCommand) -> object:
     if not a.proposals:
         c.parser.error(f"aliases {a.action} needs proposal IDs.")
     try:
+        if a.action == "withdraw":
+            return c.store.withdraw_aliases(a.proposals)
         return [c.store.decide_alias(i, a.action == "accept") for i in a.proposals]
     except ValueError as exc:
         c.parser.exit(1, f"mem-construct aliases: {exc}\n")

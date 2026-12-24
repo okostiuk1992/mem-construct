@@ -127,6 +127,94 @@ class DomainChangeTests(ServerFixture):
             reply = store.propose_aliases("old", "x", ["report file"])
             self.assertEqual(reply["pending"], [])
 
+    def test_an_upgrade_asks_again_about_an_alias_that_left_the_catalog(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["csv"]})
+        with self.reopen() as store:
+            store.propose_aliases("old", "x", ["csv", "report file", "ledger dump"])
+            with store.db:
+                store.db.execute(
+                    "INSERT OR IGNORE INTO alias_proposals(domain,alias) VALUES('x','csv')"
+                )
+                store.db.execute("UPDATE alias_proposals SET status='accepted'")
+                # 0.5.0 left this generation.
+                store.db.execute("DELETE FROM schema_checks")
+                store.db.execute("INSERT INTO schema_checks VALUES(2,0)")
+        with self.reopen() as store:
+            self.assertEqual(store.nodes["x"]["aliases"], ["csv"])
+            self.assertEqual(store.local_aliases(), [])
+            pending = {row["alias"]: row["id"] for row in store.alias_proposals()}
+            self.assertEqual(set(pending), {"report file", "ledger dump"})
+            store.decide_alias(pending["report file"], True)
+        # A later open keeps an alias that the user accepted for this store.
+        with self.reopen() as store:
+            store.db.execute("DELETE FROM schema_checks WHERE id>6")
+            store.db.execute("INSERT OR IGNORE INTO schema_checks VALUES(6,0)")
+            store.db.commit()
+        with self.reopen() as store:
+            self.assertIn("report file", store.nodes["x"]["aliases"])
+
+    def test_a_withdrawal_takes_back_only_a_local_accepted_alias(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["csv"]})
+        with self.reopen() as store:
+            store.propose_aliases(
+                "old", "x", ["report file", "ledger dump", "raw dump"]
+            )
+            shared, local, pending = (row["id"] for row in store.alias_proposals())
+            store.decide_alias(shared, True)
+            store.decide_alias(local, True)
+            store.promote_aliases([shared])
+            # A stale review page cannot undo the acceptance.
+            with self.assertRaisesRegex(ValueError, "pending"):
+                store.decide_alias(local, False)
+            # One bad ID leaves the other aliases as they are.
+            with self.assertRaisesRegex(ValueError, "local accepted aliases"):
+                store.withdraw_aliases([local, pending])
+            (withdrawn,) = store.withdraw_aliases([local])
+            self.assertEqual(withdrawn["status"], "rejected")
+            self.assertEqual(store.nodes["x"]["aliases"], ["csv", "report file"])
+            for proposal in (shared, local, pending):
+                with self.assertRaisesRegex(ValueError, "local accepted aliases"):
+                    store.withdraw_aliases([proposal])
+
+    def test_a_promotion_leaves_out_an_alias_withdrawn_meanwhile(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["csv"]})
+        with self.reopen() as store:
+            store.propose_aliases("old", "x", ["report file"])
+            (row,) = store.alias_proposals()
+            store.decide_alias(row["id"], True)
+
+            def withdraw(root, path, text, command):
+                self.s.withdraw_aliases([row["id"]])
+                return text
+
+            name = "mem_construct.memory.application.store_catalog.format_catalog"
+            with (
+                patch(name, side_effect=withdraw),
+                self.assertRaisesRegex(ValueError, "accepted alias"),
+            ):
+                store.promote_aliases()
+        self.assertEqual(self.domains()["x"]["aliases"], ["csv"])
+
+    def test_an_alias_from_an_old_version_stays_with_the_file(self) -> None:
+        self.write({"id": "x", "name": "Exports", "aliases": ["csv", "report file"]})
+        path = self.s.catalog_path()
+        with self.reopen() as store, store.db:
+            store.db.execute(
+                """INSERT INTO alias_proposals(task,domain,alias,status)
+                VALUES('old','x','report file','accepted')"""
+            )
+            store.db.execute("DELETE FROM schema_checks")
+        with self.reopen() as store:
+            self.assertEqual(store.nodes["x"]["aliases"], ["csv", "report file"])
+        path.write_text(path.read_text().replace(', "report file"', ""))
+        with self.reopen() as store:
+            self.assertEqual(store.nodes["x"]["aliases"], ["csv"])
+            self.assertEqual(store.local_aliases(), [])
+            # An agent can propose it again, and the user decides.
+            reply = store.propose_aliases("old", "x", ["report file"])
+            self.assertEqual(reply["pending"], ["report file"])
+            self.assertEqual(len(store.alias_proposals()), 1)
+
     def test_a_merge_moves_memories_tasks_and_proposals(self) -> None:
         self.write({"id": "x", "name": "Exports", "aliases": ["csv"]})
         with self.reopen() as store:

@@ -2,9 +2,10 @@
 
 import json
 import sqlite3
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from mem_construct.embedding.infrastructure.embedder import EMBEDDING_DIM
 from mem_construct.memory.domain.records import STATUSES
@@ -636,6 +637,44 @@ def migrate_record_duplicates(db: sqlite3.Connection) -> None:
             FROM record_duplicates_old"""
         )
         db.execute("DROP TABLE record_duplicates_old")
+
+
+# From this generation, an accepted alias stays in the store until a promotion.
+LOCAL_ALIAS_GENERATION = 4
+
+
+def migrate_accepted_aliases(
+    db: sqlite3.Connection, read_nodes: Callable[[], dict[str, dict[str, Any]]]
+) -> None:
+    """Keep the catalog file as the source of each alias that 0.5.0 accepted.
+
+    0.5.0 wrote an accepted alias to the file. An alias that the file holds becomes promoted,
+    so a later removal from the file removes it. An alias that left the file waits for the user.
+    Later versions keep an accepted alias in the store, so their rows stay.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute(
+            "SELECT 1 FROM schema_checks WHERE id>=?", (LOCAL_ALIAS_GENERATION,)
+        ).fetchone():
+            return
+        # 0.5.0 writes the file before it commits an acceptance, so read the file in the transaction.
+        disk_nodes = read_nodes()
+        accepted = db.execute(
+            "SELECT id,domain,alias FROM alias_proposals WHERE status='accepted'"
+        ).fetchall()
+        db.executemany(
+            "UPDATE alias_proposals SET status=? WHERE id=?",
+            [
+                (
+                    "promoted"
+                    if alias in disk_nodes.get(domain, {}).get("aliases", [])
+                    else "pending",
+                    proposal,
+                )
+                for proposal, domain, alias in accepted
+            ],
+        )
 
 
 def migrate_check_verdicts(db: sqlite3.Connection) -> None:

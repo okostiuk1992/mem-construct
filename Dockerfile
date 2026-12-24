@@ -7,8 +7,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git make \
+    && apt-get install -y --no-install-recommends git make nodejs procps \
     && rm -rf /var/lib/apt/lists/* \
+    && git config --system user.name "Test" \
+    && git config --system user.email "test@example.invalid" \
     && python -m pip install --no-cache-dir poetry==2.5.1
 
 COPY .python-version pyproject.toml poetry.toml poetry.lock ./

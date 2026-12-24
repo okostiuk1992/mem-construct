@@ -325,9 +325,19 @@ class PushHookTests(RepositoryFixture):
             apply_settings(self.main)
             store = Store(self.main, vectors=False)
         self.addCleanup(store.close)
+        # The model answers only after the test reads the running draft.
+        answered = self.base / "answered"
         codex = self.base / "codex"
         codex.write_text(
-            FAKE_CODEX.format(python=sys.executable, log=str(self.base / "log.json"))
+            FAKE_CODEX.format(
+                python=sys.executable, log=str(self.base / "log.json")
+            ).replace(
+                "args = sys.argv[1:]",
+                "import time\nargs = sys.argv[1:]\n"
+                "end = time.monotonic() + 60\n"
+                f"while not os.path.exists({str(answered)!r}) and time.monotonic() < end:\n"
+                "    time.sleep(0.05)",
+            )
         )
         codex.chmod(codex.stat().st_mode | stat.S_IXUSR)
         env = {
@@ -372,6 +382,7 @@ class PushHookTests(RepositoryFixture):
         self.assertEqual(self.tool("git push", host="claude", env=env).stdout, "")
         self.assertEqual(store.summary_draft("s1")["started"], started)
         store.fail_summary_draft("s1", active, "Late failure.")
+        answered.touch()
         deadline = time.monotonic() + 30
         while store.task_summary("s1") is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))

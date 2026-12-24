@@ -2,9 +2,11 @@
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
@@ -126,6 +128,9 @@ class JudgeTests(ProjectFixture):
         self.s.record_host_turn("new", "new", "turn-1", str(transcript))
         self.s.recall("new", "Fix the refund export.", "turn-1")
 
+    @unittest.skipIf(
+        shutil.which("node", path="/usr/bin:/bin"), "The system path holds Node.js."
+    )
     def test_macos_judge_finds_node_when_the_app_has_only_system_paths(self) -> None:
         self.codex.write_text(
             FAKE_CODEX.format(python="/usr/bin/env node", log=str(self.log))

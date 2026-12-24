@@ -223,7 +223,7 @@ def judge_agent_setting() -> JudgeAgent:
 
 
 def submit_reminder_setting() -> bool:
-    """Whether the prompt hook asks the agent once per task to submit what it proved.
+    """Whether each prompt asks for new knowledge, and one request or reminder follows per task.
 
     A submission stays a candidate until the user or a check verifies it.
     """

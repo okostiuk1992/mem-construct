@@ -28,6 +28,7 @@ from mem_construct.workspace.infrastructure.settings import (
     save_choice,
 )
 from mem_construct.agents.interface.hooks import (
+    CAPTURE_USE,
     MODULES_PER_REQUEST,
     antigravity_tool_request,
     confirmed_push_head,
@@ -207,7 +208,7 @@ class StopHookTests(StopHookFixture):
         self.assertNotIn("mem-construct submit tool", self.prompt(turn="later"))
 
     def test_passed_validation_requests_one_decision_without_a_stop_loop(self):
-        self.assertIn("skip_memory", self.prompt())
+        self.prompt()
         self.change()
         store = Store(self.main, self.base / "state", vectors=False)
         self.addCleanup(store.db.close)
@@ -220,6 +221,26 @@ class StopHookTests(StopHookFixture):
         store.skip_memory("s1", "The tests cover an existing rule.")
         self.assertEqual(self.stop().stdout, "")
         self.assertNotIn("mem-construct submit tool", self.prompt(turn="next"))
+
+    def test_a_reminder_on_a_prompt_replaces_the_request_of_the_stop_hook(self):
+        self.prompt()
+        self.change()
+        self.assertEqual(self.stop().stdout, "")
+        self.assertIn("mem-construct submit tool", self.prompt(turn="next"))
+        store = Store(self.main, self.base / "state", vectors=False)
+        self.addCleanup(store.db.close)
+        store.record_milestone("s1", "Validation", "Tests passed.", "passed")
+        self.assertEqual(self.stop(turn="next").stdout, "")
+
+    def test_a_routine_task_gets_no_request_for_a_decision(self):
+        prompt = self.prompt()
+        self.assertIn(CAPTURE_USE, prompt)
+        self.assertNotIn("skip_memory", prompt)
+        self.assertNotIn("skip-memory", prompt)
+        self.change()
+        self.assertEqual(self.stop().stdout, "")
+        off = {**self.on, "MEMORY_SUBMIT_REMINDER": "off"}
+        self.assertNotIn(CAPTURE_USE, self.prompt(env=off, turn="next"))
 
     def test_no_reminder_without_changes_or_after_a_submission(self):
         self.prompt()

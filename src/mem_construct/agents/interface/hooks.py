@@ -62,6 +62,15 @@ MEMORY_POLICY = (
 )
 
 
+# Most tasks prove nothing new, so a prompt asks for no decision. The stop hook can ask for
+# one after a passing assessment, unless a prompt already sent the reminder of the task.
+CAPTURE_USE = (
+    "If this task proves a project fact, rule, convention or failure cause that later tasks need, "
+    "submit it with evidence after validation. Otherwise, record no memory decision "
+    "unless a hook asks for it."
+)
+
+
 # A result with uncommitted changes is not saved, so the run comes before the edits or after the commit.
 STALE_CHECK_USE = (
     "IDs in stale_checks have a saved check that did not run for a long time. Use these records as usual. "
@@ -577,11 +586,7 @@ def hook(request: object, *, host: str = "codex") -> str:
         # The memory data stays at the end of the text.
         text = placement_guidance(task) + " " + text
     if remind:
-        text = (
-            "After validation of file changes, record a memory decision for this task. "
-            "Submit new reusable knowledge with evidence or call skip_memory with a specific reason. "
-            "If skip_memory is unavailable, use memc skip-memory TASK REASON. " + text
-        )
+        text = CAPTURE_USE + " " + text
     if remind and store.claim_submit_reminder(task):
         text += "\n" + submit_reminder(task)
 

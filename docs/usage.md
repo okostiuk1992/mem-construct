@@ -65,14 +65,14 @@ Only active records go into recall. By default, an allowed test command can [app
 
 1. Give the agent a task in the usual way. You do not need to start memory yourself. The prompt hook does it.
 2. To set the scope yourself, add a label to the prompt, for example `@domain(refunds)`.
-3. With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit new knowledge or explain the skip after validation.
+3. With `MEMORY_SUBMIT_REMINDER=on`, the agent submits knowledge that later tasks need. A routine task needs no decision. After a passing milestone, the stop hook can ask once for a submission or a reason to skip.
 4. Review the candidates when the reminder line tells you to.
 
 The agent can call `skip_memory` or run `memc skip-memory TASK "The tests cover an existing rule."`
 Use a specific reason of up to 500 characters. Exclude sensitive data.
 The task summary shows the reason. A later submission takes precedence in the counts.
-Project **Overview** separates submissions, deliberate skips and missing decisions for tasks with file changes.
-The automatic candidate count can overlap any group. Older tasks can lack a decision.
+**Metrics** separates submissions, deliberate skips and missing decisions for tasks with file changes.
+The automatic candidate count can overlap any group. A routine task usually has no decision.
 
 The reminder line comes after `git pull` or a branch change, and before `git push`:
 

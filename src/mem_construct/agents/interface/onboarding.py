@@ -36,7 +36,7 @@ def detect_agent(agent: str) -> bool:
 
 
 def explain_push_drafts() -> None:
-    print("The agent can request a memory decision after validation.")
+    print("After validation, the stop hook can ask the agent for a memory decision.")
     print(
         "By default, an agent push starts a summary draft without asking for confirmation."
     )

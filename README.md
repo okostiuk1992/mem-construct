@@ -234,8 +234,8 @@ The files that a task changed give its final label. The stop hook labels a task 
 ### Submit reminders
 
 The `Stop` hook records task activity and labels the task from changed files.
-With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit reusable knowledge or explain the skip after validation.
-The hooks can request a missing decision after a passing milestone or on a later prompt.
+With `MEMORY_SUBMIT_REMINDER=on`, each prompt asks the agent to submit only knowledge that later tasks need. A routine task needs no decision.
+Each task also gets at most one request. After a passing milestone, the stop hook asks for a submission or a reason to skip. If a later prompt comes first, it reminds the agent to submit instead.
 The [daily workflow](docs/usage.md#daily-work) explains skip reasons and project counts.
 Automatic push drafts can also propose a memory from validation results, change counts, Python declaration names and related claims.
 Each submission remains a candidate until you or a check verifies it. [Automatic approval](docs/usage.md#automatic-approval) is on by default for facts and pitfalls that a standard test command confirms.

@@ -480,6 +480,8 @@ class IntegrationTests(ProjectFixture):
             ):
                 await client.initialize()
                 tools = await client.list_tools()
+                skip = next(t for t in tools.tools if t.name == "skip_memory")
+                self.assertIn("When a hook asks", skip.description or "")
                 self.assertEqual(
                     {tool.name for tool in tools.tools},
                     {

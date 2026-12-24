@@ -149,7 +149,7 @@ def serve(project: str) -> None:
 
     @server.tool(structured_output=False)
     def skip_memory(task: str, reason: str) -> str:
-        """After validation, explain why the task proved no new reusable knowledge. Exclude sensitive data."""
+        """When a hook asks for a memory decision, explain why the task proved no new reusable knowledge. Exclude sensitive data."""
         with closing(Store(project, vectors=False)) as store:
             store.skip_memory(task, reason)
         return compact_json({"task": task, "skipped": True})

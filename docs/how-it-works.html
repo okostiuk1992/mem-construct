@@ -12,12 +12,12 @@
 <body>
 <main>
   <header class="hero">
-    <span class="eyebrow">MemConstruct · current implementation · frozen/guarded-2026-11-24</span>
+    <span class="eyebrow">MemConstruct 0.6.0 · recall configuration of 2026-12-13</span>
     <h1>How MemConstruct gives a coding agent verified project memory</h1>
-    <p class="lede">MemConstruct keeps checked knowledge about one Git repository. At the start of each task, it gives Codex or Claude Code a small, ranked slice of that knowledge. Agents can propose new knowledge, but only a passing check or a person makes it reusable.</p>
+    <p class="lede">MemConstruct keeps checked knowledge about one Git repository. At the start of each task, it gives Codex, Claude Code or Antigravity a small, ranked slice of that knowledge. Agents can propose new knowledge, but only a passing check or a person makes it reusable.</p>
     <nav class="docs" aria-label="Related documents">
-      <a href="frozen-2026-11-21.html">The previous freeze, 2026-11-21</a>
-      <a href="frozen-diff.html">What changed between the two</a>
+      <a href="frozen-2026-11-21.html">History: the freeze of 2026-11-21</a>
+      <a href="frozen-diff.html">History: the freeze of 2026-11-24</a>
       <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md">Install guide</a>
       <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md">Usage guide</a>
     </nav>
@@ -25,15 +25,15 @@
       <div class="stat" role="listitem"><span class="label">Store</span><span class="big">1 file</span><span class="note">SQLite, one for each repository. Linked worktrees share it.</span></div>
       <div class="stat" role="listitem"><span class="label">Memory per lookup</span><span class="big">≤ 2,048 B</span><span class="note">Complete records only. Set with MEMORY_RECALL_TOKEN_BUDGET. A record from a document brings its document, up to 8,192 B.</span></div>
       <div class="stat" role="listitem"><span class="label">Vector fallback floor</span><span class="big">0.35</span><span class="note">Cosine similarity of all-MiniLM-L6-v2 vectors</span></div>
-      <div class="stat" role="listitem"><span class="label">Model calls to store memory</span><span class="big">0</span><span class="note">Agents write claims. No model extracts them.</span></div>
+      <div class="stat" role="listitem"><span class="label">Extra model calls for a submitted memory</span><span class="big">0</span><span class="note">The agent writes each claim that it submits. After a push, a model can also propose one.</span></div>
     </div>
   </header>
 
   <section aria-labelledby="system">
     <span class="eyebrow">The whole system</span>
     <h2 id="system">One loop with a gate in the middle</h2>
-    <p>The prompt hook gives the agent verified records. The MCP server lets the agent search again and propose records. The stop hook records activity and can request a memory decision after validation. After an agent push, the push hook can start a summary draft. A person or a stored check decides what becomes active.</p>
-    <div class="figure diagram" role="img" aria-label="System diagram. A Codex or Claude Code session sends each prompt to the prompt hook. The hook labels the task with the domain catalog, and ranked recall returns verified records to the agent. During the task the agent calls the mem-construct MCP server to recall, submit and inspect. The stop hook records activity and can request a memory decision after validation. All parts read and write one SQLite store. A local worker computes embeddings for the vector fallback. Candidates pass the verification gate before they become active. Git hooks and maintenance commands read the store.">
+    <p>The prompt hook gives the agent verified records. The MCP server lets the agent search again and propose records. The stop hook records activity and can request a memory decision after validation. After an agent push, the push hook can start a summary draft. A person or a passing check decides what becomes active. By default, MemConstruct runs a check for a new fact or pitfall after the agent stops. The check must be a pytest, unittest, Jest or Vitest command, and a test file that it names must be in Git. A passing test does not prove that the test checks the claim. <strong>Settings</strong> in <code>memc ui</code> turns this step off.</p>
+    <div class="figure diagram" role="img" aria-label="System diagram. A Codex, Claude Code or Antigravity session sends each prompt to the prompt hook. The hook labels the task with the domain catalog, and ranked recall returns verified records to the agent. During the task the agent calls the mem-construct MCP server to recall, submit and inspect. The stop hook records activity and can request a memory decision after validation. All parts read and write one SQLite store. A local worker computes embeddings for the vector fallback. Candidates pass the verification gate before they become active. Git hooks and maintenance commands read the store.">
       <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -44,9 +44,10 @@
         <!-- agent session -->
         <rect class="d-box" x="20" y="50" width="150" height="250" rx="6"/>
         <text class="d-t" x="36" y="78">Agent session</text>
-        <text class="d-s" x="36" y="98">Codex or Claude Code</text>
-        <text class="d-s" x="36" y="128">Reads code, edits,</text>
-        <text class="d-s" x="36" y="144">runs tests</text>
+        <text class="d-s" x="36" y="98">Codex, Claude Code,</text>
+        <text class="d-s" x="36" y="112">Antigravity</text>
+        <text class="d-s" x="36" y="142">Reads code, edits,</text>
+        <text class="d-s" x="36" y="158">runs tests</text>
         <text class="d-s" x="36" y="240">Prompt ↗</text>
         <text class="d-s" x="36" y="256">Tool calls →</text>
         <text class="d-s" x="36" y="272">End of turn →</text>
@@ -134,12 +135,12 @@
     <h2 id="task">What happens during a task</h2>
     <ol class="steps">
       <li><div><h3>The prompt hook starts the task</h3><p>Codex sends <code>session_id</code> and <code>turn_id</code>. Claude Code sends <code>session_id</code> and <code>prompt_id</code>. The session becomes the task ID, so further prompts in the same chat join the same task. The hook opens the store of the repository from the Git common directory, so every linked worktree uses the same store.</p></div></li>
-      <li><div><h3>The classifier labels the task</h3><p>Keyword rules match the prompt against the names and aliases of the domain catalog. A Python module name in the prompt supplies the scope when the keywords find no domain, or only background domains. An explicit <code>@domain(ID)</code> label overrides both. The hook also asks the agent to propose aliases when no domain matched, unless <code>MEMORY_DOMAIN_PROPOSALS</code> is <code>off</code>.</p></div></li>
+      <li><div><h3>The classifier labels the task</h3><p>Keyword rules match the prompt against the names and aliases of the domain catalog. A module name in the prompt supplies the scope when the keywords find no domain, or only background domains. An explicit <code>@domain(ID)</code> label overrides both. The hook also asks the agent to propose aliases when no domain matched, unless <code>MEMORY_DOMAIN_PROPOSALS</code> is <code>off</code>.</p></div></li>
       <li><div><h3>The first lookup sends a small slice</h3><p>Ranked recall selects verified records for the task and its domains. The first lookup sends the best ranked record and up to two close records. When the prompt names several domains, the lookup covers each domain. The first lookup skips only when the ranking finds no record. Then the guarded vector fallback can still send the nearest record.</p></div></li>
-      <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record.</p></div></li>
+      <li><div><h3>The agent works and can ask again</h3><p>The agent calls the MCP tools when it needs more. <code>recall</code> searches again, and <code>stuck=true</code> asks for a record that the task has not seen. <code>inspect</code> shows the evidence and the Git revision of a record. When a source line changed or a saved check failed, recall adds a warning to the record.</p></div></li>
       <li><div><h3>The agent proposes what it learned</h3><p><code>submit</code> stores a candidate with its claim, evidence, scope, kind, an optional example, and an optional check command. A candidate never goes into recall.</p></div></li>
       <li><div><h3>The stop hook records activity</h3><p>After validation, the hook can ask the agent to submit evidence or explain why it skipped submission. Set <code>MEMORY_SUBMIT_REMINDER=off</code> to disable this reminder.</p></div></li>
-      <li><div><h3>A person or a check opens the gate</h3><p><code>memc review</code> shows each candidate. Press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
+      <li><div><h3>A person or a check opens the gate</h3><p>Automatic approval can verify a new fact or pitfall with its test command. Every other candidate waits in <strong>To review</strong> of <code>memc ui</code>, or in <code>memc review</code>. In the terminal, press <code>c</code> to run the proposed check, or <code>a</code> to accept the record with your own proof. A business rule also needs an example that you accept. Only then does the record go into recall.</p></div></li>
     </ol>
   </section>
 
@@ -206,13 +207,13 @@
   <section aria-labelledby="policy">
     <span class="eyebrow">The fixed rule</span>
     <h2 id="policy">How a lookup picks its records</h2>
-    <p>No lookup has a policy choice. Each lookup sends the best ranked record and up to two more records within a score margin. A later record stays when it matches at least as many references as the first one, and its score times 1.25 reaches the first score. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records, and it did not settle on a depth in six 100-task runs. From 2026-11-28 to 2026-11-29, the first lookup sent one record. In the live VibeMemBench runs M1 and M2 of memory-harness, the margin caused no measurable loss, and it fixed one case that one record missed. Until 2026-12-13, a UCB policy chose the action of each follow-up search from task verdicts. Almost every interactive verdict is a pass, so the policy had no signal. A follow-up search now uses the rule of the first lookup. A <code>stuck=true</code> search sends up to two records and prefers the unseen records.</p>
+    <p>No lookup has a policy choice. Each lookup sends the best ranked record and up to two more records within a score margin. A later record stays when it matches at least as many references as the first one, and its score times 1.25 reaches the first score. Until the freeze of 2026-11-28, a UCB policy chose one, two, or three records, and it did not settle on a depth in six 100-task runs. From 2026-11-28 to 2026-11-29, the first lookup sent one record. In the live VibeMemBench runs M1 and M2 of memory-harness, the margin caused no measurable loss, and one case passed more often (8 of 10 runs instead of 3). In the offline fixture, the margin delivers more records that a query does not need: exact deliveries fell from 0.796 to 0.610. Until 2026-12-13, a UCB policy chose the action of each follow-up search from task verdicts. Almost every interactive verdict is a pass, so the policy had no signal. A follow-up search now uses the rule of the first lookup. A <code>stuck=true</code> search sends up to two records and prefers the unseen records.</p>
   </section>
 
   <section aria-labelledby="gate">
     <span class="eyebrow">Trust</span>
     <h2 id="gate">The life of a record</h2>
-    <div class="figure diagram" role="img" aria-label="Record states. An agent submits a candidate. A passing check or an accepted proof makes it active. A rejected candidate becomes forgotten. An active record can be superseded by a newer record, or forgotten. Restore returns a forgotten record to its previous status. Recheck runs the stored check again.">
+    <div class="figure diagram" role="img" aria-label="Record states. An agent submits a candidate. A passing check or an accepted proof makes it active. A rejected candidate becomes forgotten. An active record can be superseded by a newer record, or forgotten. Restore returns a forgotten record to its previous status. A contradicted record stays out of recall until the user supplies new proof. Recheck runs the stored check again.">
       <svg viewBox="0 0 960 200" xmlns="http://www.w3.org/2000/svg">
         <defs>
           <marker id="ch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="d-head"/></marker>
@@ -250,7 +251,7 @@
         <thead><tr><th>Kind</th><th>Use it for</th><th>Extra condition before recall</th></tr></thead>
         <tbody>
           <tr><td><code>fact</code></td><td>A true statement about the code or its environment</td><td>None</td></tr>
-          <tr><td><code>procedure</code></td><td>Steps that worked in this repository</td><td>None.</td></tr>
+          <tr><td><code>procedure</code></td><td>Steps that worked in this repository</td><td>None</td></tr>
           <tr><td><code>decision</code></td><td>A choice that the team made, and why</td><td>None</td></tr>
           <tr><td><code>fix</code></td><td>A verified repair of a known defect</td><td>None</td></tr>
           <tr><td><code>rule</code></td><td>A business rule</td><td>A concrete example that a verifier confirmed</td></tr>
@@ -272,16 +273,16 @@
           <tr><td>Store schema</td><td><code>memory/infrastructure/database.py</code></td><td>The SQLite schema, and the record counts that the UI reads without opening a store.</td></tr>
           <tr><td>Record rules</td><td><code>memory/domain/records.py</code></td><td>The record kinds, statuses, size limits, and check command rules. The store applies them before it writes.</td></tr>
           <tr><td>Policy</td><td><code>memory/domain/policy.py</code></td><td>The score margin that selects the records of a lookup.</td></tr>
-          <tr><td>Checks</td><td><code>memory/application/checks.py</code></td><td>Verifies a record when a check that the user chose to run passes.</td></tr>
+          <tr><td>Checks</td><td><code>memory/application/checks.py</code></td><td>Verifies a record when its check passes. The user starts the check, or automatic approval does.</td></tr>
           <tr><td>Review</td><td><code>memory/interface/review.py</code></td><td>The interactive review queue and the one-line reminder of the Git hooks.</td></tr>
           <tr><td>Classifier</td><td><code>classification/domain/catalog.py</code></td><td>Checks a domain catalog and labels a task with keyword rules and module names. It does no I/O.</td></tr>
-          <tr><td>Catalog files</td><td><code>classification/infrastructure/catalog_files.py</code></td><td>Reads the catalog file, drafts a catalog, and compares the catalog with the Python files that Git tracks.</td></tr>
+          <tr><td>Catalog files</td><td><code>classification/infrastructure/catalog_files.py</code></td><td>Reads the catalog file, drafts a catalog, and compares the catalog with the source files that Git tracks.</td></tr>
           <tr><td>Embeddings</td><td><code>embedding/infrastructure/embedder.py</code></td><td>Asks the worker for vectors.</td></tr>
           <tr><td>Worker</td><td><code>embedding/infrastructure/worker.py</code></td><td>Serves vectors of the pinned embedder on a private socket.</td></tr>
           <tr><td>Project</td><td><code>workspace/infrastructure/project.py</code></td><td>Selects <code>~/.local/state/mem-construct</code>, finds the store folder of a repository, and records the repository of a store.</td></tr>
           <tr><td>Settings</td><td><code>workspace/infrastructure/settings.py</code></td><td>Reads the frozen settings, the repository settings file, and the <code>MEMORY_*</code> settings in the environment.</td></tr>
-          <tr><td>Hooks</td><td><code>agents/interface/hooks.py</code></td><td>The prompt, stop, and push hooks of Codex and Claude Code.</td></tr>
-          <tr><td>MCP server</td><td><code>agents/interface/mcp_server.py</code></td><td>The MCP tools <code>recall</code>, <code>submit</code>, <code>inspect</code>, <code>propose_aliases</code>, and <code>suggest_module_domain</code>.</td></tr>
+          <tr><td>Hooks</td><td><code>agents/interface/hooks.py</code></td><td>The prompt, stop, and push hooks of Codex, Claude Code and Antigravity.</td></tr>
+          <tr><td>MCP server</td><td><code>agents/interface/mcp_server.py</code></td><td>The MCP tools for recall, submission, inspection, task summaries, the domain catalog, memory health, and previews of imports and exports.</td></tr>
           <tr><td>Installer</td><td><code>agents/infrastructure/install*.py</code></td><td>Writes and removes the agent entries, the Git exclude block, the Git hooks, and the command links. It owns only entries with its markers.</td></tr>
           <tr><td>CLI</td><td><code>cli.py</code></td><td>The <code>mem-construct</code> and <code>memc</code> commands. Each command has one handler.</td></tr>
           <tr><td>Web UI</td><td><code>ui/</code></td><td>The local web UI of <code>mem-construct ui</code>.</td></tr>
@@ -337,7 +338,7 @@
   </section>
 
   <footer>
-    <span>MemConstruct 0.1.0 · frozen configuration <code>harness-filenames+minilm-l6-guarded</code>, tag <code>frozen/guarded-2026-11-24</code>.</span>
+    <span>MemConstruct 0.6.0 · frozen configuration <code>harness-filenames+minilm-l6-guarded</code>, tag <code>frozen/guarded-fixed-followup-2026-12-13</code>, with one later change to searches that name a single domain.</span>
     <span>Evidence, screens, and benchmark reports are in <a href="https://github.com/okostiuk1992/memory-harness">memory-harness</a>. The <a href="https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md">related-work notes</a> list the gaps between the papers and this implementation.</span>
   </footer>
 </main>

@@ -36,6 +36,7 @@ li:first-child::before { background: var(--gate); box-shadow: inset 0 0 0 8px va
 li:last-child::before { box-shadow: none; }
 li:last-child::after { content: ""; position: absolute; left: 8px; top: 8px; width: 10px; height: 5px; border: solid var(--sheet); border-width: 0 0 2px 2px; transform: rotate(-45deg); }
 li span, li code { display: block; color: var(--muted); }
+li span code { display: inline; }
 strong { color: var(--ours); }
 h2 { font-size: clamp(1.9rem, 3vw, 2.65rem); letter-spacing: -.035em; }
 #skills { gap: 12px; scroll-margin-top: 40px; }

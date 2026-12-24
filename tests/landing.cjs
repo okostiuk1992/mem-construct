@@ -83,7 +83,7 @@ for (const width of [320, 390, 1280]) {
     assert.equal(await page.evaluate(() => getSelection().toString()), 'memc demo');
 
     const views = page.locator('.gallery nav a');
-    assert.equal(await views.count(), 5);
+    assert.equal(await views.count(), 6);
     for (const view of await views.all()) {
       await view.press('Enter');
       const href = await view.evaluate(link => link.href);

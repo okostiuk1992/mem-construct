@@ -4,7 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MemConstruct · Verified project memory for coding agents</title>
-  <meta name="description" content="Give coding agents verified project rules across tasks. Install MemConstruct from PyPI, explore six free skills, or import your team's shared memories.">
+  <meta name="description" content="Give Codex, Claude Code and Antigravity verified project rules across tasks. Install MemConstruct from PyPI, get six free skills, or import your team's memories.">
+  <link rel="canonical" href="https://okostiuk1992.github.io/mem-construct/">
+  <meta name="theme-color" content="#f5f7f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f161b" media="(prefers-color-scheme: dark)">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="MemConstruct">
+  <meta property="og:title" content="Verified memory for coding agents">
+  <meta property="og:description" content="Your agent recalls a project memory only after you or a passing test confirms it.">
+  <meta property="og:url" content="https://okostiuk1992.github.io/mem-construct/">
+  <meta property="og:image" content="https://okostiuk1992.github.io/mem-construct/social.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="MemConstruct: verified memory for coding agents">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="stylesheet" href="article.css">
   <link rel="stylesheet" href="home.css">
 </head>
@@ -29,7 +42,7 @@
     <section class="intro" aria-label="Overview">
       <div>
         <h1>Verified memory<br>for <em>coding agents.</em></h1>
-        <p>Keep project rules across tasks in a local store for each Git repository. Your agent can recall a rule only after you or a verifier confirms it.</p>
+        <p>Keep project knowledge across tasks in a local store for each Git repository. Codex, Claude Code or Antigravity can recall a memory only after you or a passing test confirms it.</p>
         <div class="paths">
           <a class="primary" href="https://www.agensi.io/skills/memconstruct-starter-kit">Get the free Starter Kit <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           <a href="#demo">Try the demo</a>
@@ -69,25 +82,44 @@
       <p>Run <code>memc ui</code> to open your workspace. Choose a view. Select the preview image to open it at full size.</p>
       <div class="gallery">
         <nav aria-label="Workspace screenshots">
-          <a href="overview.jpeg" data-alt="The shop has two pending reviews and 18 active memories."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
+          <a href="overview.jpeg" data-alt="The shop has two memories to review, two modules without a domain and eight active memories."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
           <a href="recall.jpeg" data-alt="The recall explorer finds a seven-day expiry rule for pending refunds."><b>Recall</b><span>Preview which memories a prompt would retrieve.</span></a>
-          <a href="review-queue.jpeg" data-alt="The review queue shows a proposed refund rule for carrier delays."><b>Review</b><span>Check the claim and its evidence before verification.</span></a>
+          <a href="review-queue.jpeg" data-alt="To review shows a proposed refund rule for carrier delays, with its example and evidence."><b>To review</b><span>Check the claim and its evidence before verification.</span></a>
+          <a href="domains.jpeg" data-alt="The Modules tab lists two source files that need a domain."><b>Domains</b><span>Give each module a domain, so agents recall the right rules.</span></a>
           <a href="ask.jpeg" data-alt="The Ask Codex dialog shows the optional context and repository evidence controls."><b>Ask Codex</b><span>Preview a request with optional repository evidence.</span></a>
           <a href="sharing.jpeg" data-alt="Team sharing shows Git, local file and export actions."><b>Team sharing</b><span>Preview a Git or JSONL import and choose what to export.</span></a>
         </nav>
         <span role="status" class="visually-hidden"></span>
-        <a class="preview" href="overview.jpeg"><span class="visually-hidden">Open full-size image.</span><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The shop has two pending reviews and 18 active memories."></a>
+        <a class="preview" href="overview.jpeg"><span class="visually-hidden">Open full-size image.</span><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The shop has two memories to review, two modules without a domain and eight active memories."></a>
+      </div>
+    </section>
+    <section class="details" id="automatic" aria-labelledby="automatic-title">
+      <div>
+        <h2 id="automatic-title">What runs without a question</h2>
+        <p>These steps are on by default from version 0.6.0. Open <b>Settings</b> in <code>memc ui</code> to turn each one off for one project or for all projects.</p>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060">Read this before you upgrade from 0.5.0</a>
+      </div>
+      <div class="handoff">
+        <dl>
+          <dt>Approval</dt>
+          <dd>After the agent stops, MemConstruct runs the pytest, unittest, Jest or Vitest command that the agent named for a new fact or pitfall. A pass approves the memory. It does not prove that the test checks the claim.</dd>
+          <dt>Summaries</dt>
+          <dd>After an agent push, Codex or Claude receives task evidence and transcript excerpts. It writes the task summary and can propose a memory. <b>Undo</b> restores the previous summary.</dd>
+          <dt>Modules</dt>
+          <dd>The agent can add a new module to the domain catalog in your worktree. You commit the change or undo it.</dd>
+        </dl>
+        <p>Rules, revisions, imports and conflicts always wait for you.</p>
       </div>
     </section>
     <section class="details" aria-labelledby="review">
       <div>
         <h2 id="review">From a claim to a test</h2>
-        <p>On a candidate, expand <b>Not sure? Check the claim first</b>. Then select <b>Get a second opinion</b>. Your judge setting determines which provider appears. You decide what to send, run and accept.</p>
+        <p>On a candidate, expand <b>Not sure? Check the claim first</b>. Then select <b>Get a second opinion from Codex</b>, or from Claude if you chose it in <b>Settings</b>. You decide what to send, run and accept.</p>
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent">Read the verification guide</a>
       </div>
       <ol>
         <li><b>Preview the request</b><span>To include excerpts from the latest local commit, select <b>Include repository evidence</b>. This optional search excludes uncommitted changes. Select the provider button again to preview the request. Check for sensitive data before you select <b>Send request</b>.</span></li>
-        <li><b>Give the test to your agent</b><span>If the result says <b>Needs verification</b>, select <b>Check with agent</b>. Paste the task into Codex or Claude Code in your project. The agent finds or writes a test.</span></li>
+        <li><b>Give the test to your agent</b><span>If the result says <b>Needs verification</b>, select <b>Check with agent</b>. Paste the task into your coding agent in the project. The agent finds or writes a test.</span></li>
         <li><b>Review the test</b><span>Check that the test covers the claim and its boundary case. The agent runs with the permissions that you give it.</span></li>
         <li><b>Confirm the memory</b><span>Run the <code>memc check</code> command that the agent returns. A passing test activates the memory and saves the check. The agent does not confirm the memory.</span></li>
       </ol>
@@ -114,7 +146,7 @@
             <q>Check this checkout before changing any settings.</q>
             <p>Using a store from before 0.4.0? <a href="#upgrade">Back up the entire state directory before this check.</a></p>
             <code>memc doctor</code>
-            <p>The hook_updates list shows an outdated Codex hook. Review the refresh command first. Push hooks can send evidence and transcript excerpts to the judge automatically.</p>
+            <p>The hook_updates list shows an outdated Codex hook. Review the refresh command first. Push hooks can send evidence and transcript excerpts to Codex or Claude automatically.</p>
           </div>
         </article>
         <article id="recall">
@@ -132,7 +164,7 @@
         <article id="learn">
           <div>
             <h3>MemConstruct Learn</h3>
-            <p>Submit a fact, a rule, or a failure cause with evidence. Review the proposed check before you run it.</p>
+            <p>Submit a fact, a rule, or a failure cause with evidence. A passing test can approve a fact. A rule waits for you.</p>
             <a href="https://agensi.io/skills/memconstruct-learn">Get Learn on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
@@ -206,15 +238,15 @@
     <section class="details" id="benchmarks" aria-labelledby="results">
       <div>
         <h2 id="results">How much context did the agent need?</h2>
-        <p>We measured uncached input tokens per solved task in two sde-bench comparisons.</p>
+        <p>We measured uncached input tokens per solved task in two comparisons on sde-bench, which uses one Python codebase.</p>
       </div>
       <div>
         <div class="results">
           <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/c1-2026-11-27.md"><strong>52.8%</strong> less than with memory off <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/c2-2026-11-27.md"><strong>29.6%</strong> less than with BM25 search <svg aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
-        <p>Each comparison ran 61 tasks twice per method in the same session. Select a result to read its methods and uncertainty estimates.</p>
-        <p>These runs used the November 27, 2026 configuration. They did not test follow-up searches or measure total cost. Results can vary by project.</p>
+        <p>Each comparison ran 61 tasks twice per method with Codex and <code>gpt-6.2-sol</code>. Every method solved every task, so the difference is context, not success. The 95% intervals are 45.8% to 58.8% and 21.0% to 37.0%.</p>
+        <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.0 retrieves the same memories for these tasks, but its agent instructions are longer and were not measured. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
       </div>
     </section>
     <section class="details" aria-labelledby="use">
@@ -225,7 +257,7 @@
           <p>Upgrading from before 0.4.0? Stop all MemConstruct processes and hooks. <a href="#upgrade">Back up the entire state directory before upgrading.</a> Migration permanently deletes task verdict data.</p>
           <p>For a new installation on macOS or Linux, run <code>uv tool install mem-construct</code>. Run <code>memc demo</code> to try a temporary project.</p>
           <p>To start using your own Git repository, run <code>memc init</code> there.</p>
-          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a> with MemConstruct 0.5.0 or later. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
+          <p>Install all six skills from <a href="https://pypi.org/project/mem-construct/">PyPI</a>. Run <code>memc skills install --all</code> for Codex or Antigravity. Add <code>--agent claude</code> for Claude Code.</p>
           <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install">Check requirements and connect an agent</a>
         </details>
         <details>

@@ -124,6 +124,44 @@ HOOK_ERRORS = (
 )
 # The Git reminder hooks report these failures. They never fail the Git operation.
 REMINDER_ERRORS = (ValueError, OSError, sqlite3.Error, subprocess.SubprocessError)
+# The summaries in memc --help of the commands that do not set their own.
+COMMAND_HELP = {
+    "mcp": "Run the MCP server. Agents start it.",
+    "trace": "Show the event history of the store.",
+    "doctor": "Check the store, the settings and the agent setup.",
+    "list": "List the memories of this project.",
+    "stats": "Count the tasks that received each memory.",
+    "report": "Summarize tasks, lookups, reviews and alias proposals.",
+    "install": "Install the hooks and the MCP server of an agent.",
+    "uninstall": "Remove the hooks and the MCP server of an agent.",
+    "aliases": "Review and promote the aliases of catalog domains.",
+    "catalog-check": "Check the domain catalog and label sample prompts.",
+    "catalog-draft": "Draft a domain catalog from the tracked source files.",
+    "recheck": "Run saved checks again.",
+    "ui": "Open the local web UI.",
+    "worker": "Serve embeddings for vector search.",
+    "download-model": "Download the pinned embedding model.",
+    "repository-reader": "Serve committed files to the judge. MemConstruct starts it.",
+    "hook": "Answer an agent hook. Agents start it.",
+    "start": "Start a task and get its first memories.",
+    "recall": "Search the verified memories for a task.",
+    "submit": "Propose a memory for review.",
+    "source-lines": "Show or replace the source lines of a memory.",
+    "remind": "Print the work that waits. The Git hooks run it.",
+    "review": "Review the candidates one by one.",
+    "verify": "Confirm a memory with your own proof.",
+    "inspect": "Show a memory with its evidence, checks and proof.",
+    "forget": "Remove a memory from recall. Its history stays.",
+    "restore": "Restore a forgotten or superseded memory.",
+    "pin": "Give a memory priority in Agent Sessions suggestions.",
+    "unpin": "Remove that priority.",
+    "scope": "Change the domains of a memory.",
+    "check": "Confirm a memory with a passing test command.",
+    "task-summary": "Show or replace a task summary.",
+    "summary-draft": "Ask the judge for a task summary.",
+    "auto-approve": "Run the allowed checks of a task. The stop hook runs it.",
+    "milestone": "Record an intermediate assessment of a task.",
+}
 EDIT_OPERATIONS = ("verify", "forget", "restore", "pin", "unpin", "scope")
 
 
@@ -167,9 +205,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--version", action=ShowVersion, nargs=0, help="Show the installed version."
     )
     parser.add_argument("--project", default=".")
-    sub = parser.add_subparsers(dest="op", required=True)
+    sub = parser.add_subparsers(dest="op", required=True, metavar="COMMAND")
 
-    skills = sub.add_parser("skills", help="Manage bundled skills in this worktree.")
+    def add_command(name: str, **options: Any) -> argparse.ArgumentParser:
+        if name in COMMAND_HELP:
+            options["help"] = COMMAND_HELP[name]
+        return sub.add_parser(name, **options)
+
+    skills = add_command("skills", help="Manage bundled skills in this worktree.")
     actions = skills.add_subparsers(dest="action", required=True)
     for action in ("list", "install", "update", "remove"):
         command = actions.add_parser(action)
@@ -182,7 +225,7 @@ def build_parser() -> argparse.ArgumentParser:
         elif action == "remove":
             command.add_argument("name", choices=NAMES)
 
-    init = sub.add_parser("init", help="Prepare local memory for a Git repository.")
+    init = add_command("init", help="Prepare local memory for a Git repository.")
     mode = init.add_mutually_exclusive_group()
     mode.add_argument(
         "--interactive",
@@ -202,24 +245,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="Also configure this agent in the current worktree. Skip Git reminder hooks.",
     )
 
-    sub.add_parser(
+    add_command(
         "demo",
         help="Try verified memory in a temporary Git repository.",
         description="Check a sample fact and recall it in a second task. The demo removes its temporary project and store on exit.",
     )
 
     for op in ("mcp", "trace", "doctor", "list", "stats"):
-        sub.add_parser(op)
+        add_command(op)
 
-    sub.add_parser(
+    add_command(
         "report",
         description="Summarize tasks, lookups, reviews, and alias proposals of this store.",
     )
 
     for op in ("install", "uninstall"):
-        p = sub.add_parser(
+        p = add_command(
             op,
-            description="Install or remove the prompt hook and MCP server of Codex or Claude Code.",
+            description="Install or remove the hooks and the MCP server of Codex, "
+            "Claude Code, or Antigravity.",
         )
         p.add_argument(
             "--all-worktrees",
@@ -242,10 +286,10 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--agent",
             choices=("all", *AGENTS),
-            # Removal touches only the entries that install owns, so it removes both.
+            # Removal touches only the entries that install owns, so it covers all agents.
             default="codex" if op == "install" else "all",
-            help="Use the files of Codex, Claude Code, or both. Install uses codex, "
-            "and uninstall uses all, by default.",
+            help="Use the files of this agent, or of all agents. Install uses "
+            "codex, and uninstall uses all, by default.",
         )
         if op == "install":
             p.add_argument(
@@ -282,7 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
                 help="Remove the saved catalog formatter. Needs --profile.",
             )
 
-    p = sub.add_parser(
+    p = add_command(
         "aliases",
         description="Review the aliases that agents proposed for catalog domains.",
     )
@@ -303,7 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Branch name starting with memc/aliases- for aliases promote --pr.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "catalog-check",
         description="Check the catalog in effect: overlapping aliases, and the domains "
         "of given prompts and of recent task prompts.",
@@ -321,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Strip background scopes from records that also have a foreground domain.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "domain-health",
         allow_abbrev=False,
         help="Review domain activity and preview priority changes.",
@@ -349,7 +393,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Save the approved priorities. Repeat the preview arguments with its token.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "catalog-draft",
         description="Draft a domain catalog from the tracked source files.",
     )
@@ -359,7 +403,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Write the draft to the configured catalog path.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "recheck",
         description="Run the stored verification command of active records again.",
     )
@@ -375,7 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="List checks and deduplicated commands without running them.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "ui",
         description="Start a local web UI to manage the stores of the repositories "
         "on this machine.",
@@ -401,16 +445,16 @@ def build_parser() -> argparse.ArgumentParser:
         "with the parent, also after a crash. The page opens on the project list.",
     )
 
-    sub.add_parser(
+    add_command(
         "worker", description="Serve embeddings of the pinned embedder for the store."
     )
 
-    sub.add_parser(
+    add_command(
         "download-model",
         description="Put the pinned embedder in the local Hugging Face cache.",
     )
 
-    p = sub.add_parser(
+    p = add_command(
         "repository-reader",
         description="Serve the files of one commit to the judge. MemConstruct starts it.",
     )
@@ -418,7 +462,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("commit")
 
     for op in ("hook", "start"):
-        p = sub.add_parser(op)
+        p = add_command(op)
         if op == "hook":
             p.add_argument("--host", choices=AGENTS, default="codex")
         if op == "start":
@@ -426,12 +470,12 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("prompt")
             p.add_argument("--scope", action="append")
 
-    p = sub.add_parser("recall")
+    p = add_command("recall")
     p.add_argument("task")
     p.add_argument("query")
     p.add_argument("--stuck", action="store_true")
 
-    p = sub.add_parser(
+    p = add_command(
         "export-jsonl", help="Print selected active memories as JSON Lines."
     )
     p.add_argument("memory", type=int, nargs="*")
@@ -448,7 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--redact", action="store_true")
     p.add_argument("--out", type=Path)
 
-    p = sub.add_parser(
+    p = add_command(
         "import-jsonl", help="Import shared memories as candidates for local review."
     )
     p.add_argument("file", type=Path)
@@ -458,7 +502,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Preview changes without importing memories.",
     )
 
-    sync = sub.add_parser(
+    sync = add_command(
         "sync", help="Exchange team memories through origin's default branch."
     ).add_subparsers(dest="direction", required=True)
     pull = sync.add_parser("pull")
@@ -469,15 +513,15 @@ def build_parser() -> argparse.ArgumentParser:
     push.add_argument(
         "--direct",
         action="store_true",
-        help="Push directly to main without a draft pull request.",
+        help="Push directly to origin's default branch without a draft pull request.",
     )
     push.add_argument("--redact", action="store_true")
 
-    p = sub.add_parser("skip-memory", help="Record why a task needs no new memory.")
+    p = add_command("skip-memory", help="Record why a task needs no new memory.")
     p.add_argument("task")
     p.add_argument("reason")
 
-    p = sub.add_parser("submit")
+    p = add_command("submit")
     for name in ("task", "text", "evidence"):
         p.add_argument(name)
     p.add_argument("--scope", action="append")
@@ -502,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_source_line_option(p)
 
-    p = sub.add_parser(
+    p = add_command(
         "source-lines",
         description="Replace the source lines that a memory depends on. Without --line, "
         "print them with their state. The claim and its verification stay unchanged.",
@@ -510,20 +554,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("memory", type=int)
     add_source_line_option(p)
 
-    sub.add_parser(
+    add_command(
         "remind",
-        description="Print one line about the records, aliases, modules, and checks "
-        "that wait for you. The Git reminder hooks run it.",
+        description="Print one line about the candidates, aliases, catalog work, source "
+        "reviews, and team changes that wait for you. The Git reminder hooks run it.",
     )
 
-    sub.add_parser(
+    add_command(
         "review",
         description="Review candidate records one by one. Run their proposed checks, "
         "accept them with a proof, or reject them.",
     )
 
     for op in ("verify", "inspect", "forget", "restore", "pin", "unpin", "scope"):
-        p = sub.add_parser(op)
+        p = add_command(op)
         p.add_argument("memory", type=int)
         if op == "verify":
             p.add_argument("proof")
@@ -535,7 +579,7 @@ def build_parser() -> argparse.ArgumentParser:
         if op == "scope":
             p.add_argument("scopes", nargs="+")
 
-    p = sub.add_parser(
+    p = add_command(
         "check",
         description="Run a claim-specific acceptance check selected by the operator.",
     )
@@ -546,7 +590,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("command", nargs=argparse.REMAINDER)
 
-    p = sub.add_parser(
+    p = add_command(
         "task-summary",
         description="Read or replace the overall task summary. Omitted lists become empty.",
     )
@@ -558,7 +602,7 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--" + field, action="append", default=[])
     p.add_argument("--covered-turn")
 
-    p = sub.add_parser(
+    p = add_command(
         "summary-draft",
         description="Generate a task summary draft with the judge agent. It receives the task "
         "evidence and transcripts. The result becomes the task summary. Undo it on the Tasks page.",
@@ -566,17 +610,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("task")
     p.add_argument("--run", type=float, help=argparse.SUPPRESS)
 
-    p = sub.add_parser(
+    p = add_command(
         "auto-approve",
         description="Run the allowed checks of a task on committed files, and approve the "
-        "candidates that need no decision. The stop hook runs this command. Allow test "
-        "commands on the review page.",
+        "candidates that need no decision. The stop hook runs this command. Standard test "
+        "commands are allowed by default. Change the list under To review in memc ui.",
     )
     p.add_argument("task")
 
-    p = sub.add_parser(
+    p = add_command(
         "milestone",
-        description="Record an intermediate assessment without training recall.",
+        description="Record an intermediate assessment. It does not create a memory.",
     )
     p.add_argument("task")
     p.add_argument("title")
@@ -745,8 +789,7 @@ def run_init(a: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
             if agent:
                 print(f"1. Connect {AGENT_NAMES[agent]} in {visible(str(root))}.")
                 explain_automatic_approval()
-                if agent in ("codex", "claude"):
-                    explain_push_drafts()
+                explain_push_drafts()
             else:
                 agent = choose_agent(root)
         with closing(Store(a.project)) as store:
@@ -1604,8 +1647,9 @@ def open_store_command(
                 1, "mem-construct domain-health: This project has no memory store.\n"
             )
         store = Store(a.project, vectors=a.op not in ("domain-health", "skip-memory"))
-    except ValueError as exc:
-        # A bad catalog or setting stops the store. Name it instead of a traceback.
+    except (ValueError, RuntimeError) as exc:
+        # A bad catalog, a bad setting, or a Python without SQLite extensions stops the store.
+        # Name the cause instead of a traceback.
         if a.op == "doctor":
             print(
                 json.dumps({"store_error": str(exc), "settings_error": settings_error})
@@ -1619,13 +1663,18 @@ def open_store_command(
 def main() -> None:
     parser = build_parser()
     a = parser.parse_args()
-    if a.op in DIRECT_COMMANDS:
-        DIRECT_COMMANDS[a.op](a, parser)
-        return
-    command = open_store_command(a, parser)
-    if command is None:
-        return
-    result = STORE_COMMANDS[a.op](command)
+    try:
+        if a.op in DIRECT_COMMANDS:
+            DIRECT_COMMANDS[a.op](a, parser)
+            return
+        command = open_store_command(a, parser)
+        if command is None:
+            return
+        result = STORE_COMMANDS[a.op](command)
+    except (ValueError, RuntimeError) as exc:
+        # The store refuses an unknown ID or a value that breaks a rule. A bad settings file
+        # or a Python without SQLite extensions stops a command that opens its own store.
+        parser.exit(1, f"mem-construct {a.op}: {exc}\n")
     if result is not None:
         print(json.dumps(result, ensure_ascii=False))
 

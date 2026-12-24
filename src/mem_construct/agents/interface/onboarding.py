@@ -36,7 +36,7 @@ def detect_agent(agent: str) -> bool:
 
 
 def explain_push_drafts() -> None:
-    print("Codex and Claude Code can request a memory decision after validation.")
+    print("The agent can request a memory decision after validation.")
     print(
         "By default, an agent push starts a summary draft without asking for confirmation."
     )
@@ -50,7 +50,7 @@ def explain_push_drafts() -> None:
 
 def explain_automatic_approval() -> None:
     print(
-        "After an agent stops, a passing standard test command can approve a new fact."
+        "After an agent stops, a passing standard test command can approve a new fact or pitfall."
     )
     print(
         "The command runs without a question. Turn it off in Settings of memc ui, "

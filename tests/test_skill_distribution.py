@@ -1,15 +1,19 @@
 """Exercise project-local skill installation and the read-only MCP tools."""
 
 import hashlib
+import io
 import json
 import os
 import shlex
 import subprocess
 import sys
+from contextlib import redirect_stderr
+from unittest.mock import patch
 
 from test_repository_install import mcp_calls
 from test_store import ProjectFixture
 
+from mem_construct.cli import main
 from mem_construct.memory.interface.exchange import format_record
 
 
@@ -26,6 +30,44 @@ class DistributionTests(ProjectFixture):
         self.assertEqual(run.returncode, 1 if error else 0, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         return run.stderr if error else run.stdout
+
+    @patch.dict(os.environ, {"COLUMNS": "80"})
+    def test_help_summarizes_each_command(self) -> None:
+        commands = (
+            self.command("--help").split("COMMAND\n", 1)[1].split("\noptions:")[0]
+        )
+        rows = [line for line in commands.splitlines() if line[4:5].strip()]
+        self.assertGreater(len(rows), 40)
+        for row in rows:
+            self.assertGreater(len(row.split()), 1, row)
+
+    def test_a_store_that_cannot_load_extensions_gives_a_message(self) -> None:
+        failure = RuntimeError("This Python cannot load SQLite extensions.")
+        output = io.StringIO()
+        with (
+            patch("mem_construct.cli.Store", side_effect=failure),
+            patch.object(sys, "argv", ["memc", "--project", str(self.root), "list"]),
+            redirect_stderr(output),
+            self.assertRaises(SystemExit) as stop,
+        ):
+            main()
+        self.assertEqual(stop.exception.code, 1)
+        self.assertIn("cannot open the store: This Python", output.getvalue())
+
+    def test_recheck_reports_a_memory_without_a_check(self) -> None:
+        memory = self.record("Round a refund down.", "r")
+        error = self.command("recheck", str(memory), error=True)
+        self.assertIn("must be active and have a stored check", error)
+
+    def test_an_unknown_id_gives_a_message(self) -> None:
+        for command in (
+            ("verify", "99", "Read it."),
+            ("forget", "99"),
+            ("inspect", "99"),
+            ("recall", "no-task", "refund"),
+        ):
+            with self.subTest(command=command):
+                self.assertIn("does not exist", self.command(*command, error=True))
 
     def test_bundle_lifecycle(self) -> None:
         directory = self.root / ".agents/skills"

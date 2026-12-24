@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from mem_construct.agents.infrastructure.install import (
+    codex_worktree_warnings,
     installation_status,
     profile_problems,
 )
@@ -1206,6 +1207,8 @@ class Handler(BaseHTTPRequestHandler):
                 if k in os.environ
             }
             problems = profile_problems(settings, store.root) if run else []
+            if run:
+                problems += codex_worktree_warnings(store.root)
             integrity = store.check_integrity() if run else []
             agents = {}
             for agent in AGENTS:

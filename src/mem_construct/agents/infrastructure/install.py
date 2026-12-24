@@ -27,6 +27,7 @@ from mem_construct.embedding.infrastructure.embedder import embed
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import (
     git,
+    git_common_dir,
     record_project,
     store_folder,
 )
@@ -56,7 +57,10 @@ from mem_construct.agents.infrastructure.install_claude import (
     is_managed_server,
     claude_server_text,
 )
-from mem_construct.agents.infrastructure.install_codex import codex_integration
+from mem_construct.agents.infrastructure.install_codex import (
+    codex_integration,
+    has_codex_prompt_hook,
+)
 from mem_construct.agents.infrastructure.install_antigravity import (
     ANTIGRAVITY_MANIFEST,
     antigravity_integration,
@@ -225,9 +229,46 @@ def worktrees(project: str | Path) -> list[Path]:
             None,
         )
         stale = "bare" in lines or any(n.startswith("prunable") for n in lines)
-        if path and not stale and Path(path).is_dir():
+        # Before Python 3.14, Path.is_dir raises for a folder that is not readable.
+        if path and not stale and os.path.isdir(path):
             roots.append(Path(path))
     return roots
+
+
+def codex_hook_root(project: str | Path) -> Path | None:
+    """Return the folder whose hooks Codex runs in a linked worktree.
+
+    Codex uses the parent of a shared .git folder. With another Git folder, such as
+    repo.git or the folder of a submodule, it runs the hooks of the worktree.
+    """
+    common = git_common_dir(project)
+    return common.parent if common.name == ".git" else None
+
+
+def codex_worktree_warnings(project: str | Path) -> list[str]:
+    """Warn about linked worktrees whose Codex hooks never run."""
+    main = codex_hook_root(project)
+    if main is None or has_codex_prompt_hook(main):
+        return []
+    silent = [str(root) for root in worktrees(project) if has_codex_prompt_hook(root)]
+    if not silent:
+        return []
+    if git(main, "rev-parse", "--is-bare-repository") == "true":
+        # Install needs a checkout, and this folder holds only the Git folder.
+        fix = (
+            "Add the MemConstruct hooks from .codex/hooks.json or .codex/config.toml "
+            f"of a worktree to {main / '.codex/hooks.json'}. Keep its other hooks."
+        )
+    else:
+        fix = (
+            f"Run `{cli_command()} --project {shlex.quote(str(main))} "
+            "init --agent codex`."
+        )
+    return [
+        f"In a linked worktree, Codex runs the hooks of {main}. That folder has no "
+        "readable MemConstruct hooks, so Codex runs no memory hooks in "
+        f"{', '.join(silent)}. {fix}"
+    ]
 
 
 def profile_problems(settings: dict[str, str], root: Path) -> list[str]:
@@ -341,7 +382,7 @@ def cli_command() -> str:
     """Return the command that runs this harness, for the user to type."""
     script = Path(sys.executable).parent / COMMAND_NAMES[0]
     if script.exists():
-        return str(script)
+        return shlex.quote(str(script))
     return shlex.join([sys.executable, "-m", "mem_construct.cli"])
 
 
@@ -669,6 +710,15 @@ def install_repository(
             warnings.extend(refresh_apolo_roles(each))
     if not remove:
         warnings = [*warnings, *ci_fast_path_warnings(root)]
+    if "codex" in agents:
+        # A removal from the main checkout also stops the hooks of the linked worktrees.
+        silent = codex_worktree_warnings(project)
+        if remove and silent:
+            silent.append(
+                "To remove Codex from those linked worktrees instead, run "
+                f"`{cli_command()} uninstall --agent codex --no-git-hooks` in each one."
+            )
+        warnings = [*warnings, *silent]
     if warnings:
         result["warnings"] = warnings
     if (folder / SETTINGS_FILE).exists():

@@ -215,6 +215,8 @@ For Claude Code, run `memc skills update --agent claude`. Restart the UI and con
 
 Before removal, disconnect each agent you configured in each worktree.
 For example, run `memc uninstall --agent codex --no-git-hooks` for Codex.
+Codex runs the hooks of the main checkout in each linked worktree that has a `.codex/` folder. These hooks stop when you remove Codex from the main checkout.
+If you added the hooks to a `.codex/` folder beside a bare `.git` folder, remove them there yourself.
 Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. The local stores remain on disk.
 
 ## Components
@@ -348,7 +350,7 @@ memc install --all-worktrees --agent all --profile guarded \
 
 | Option | Effect |
 |---|---|
-| `--all-worktrees` | Installs into every worktree of the repository. |
+| `--all-worktrees` | Installs into every worktree of the repository. Codex needs the hooks in the main checkout too, because it runs those hooks in a linked worktree. |
 | `--agent all` | Installs for Codex, Claude Code, and Antigravity. Use `codex`, `claude`, or `antigravity` for one agent. |
 | `--profile guarded` | Saves `on` for the domain suggestions, the submit reminders and the task summaries of the repository. They are also `on` by default. |
 | `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
@@ -389,6 +391,7 @@ If you configured MCP globally, the agent can show `false` even when its project
 If `hook_updates` lists an agent, run the listed command in that worktree.
 For example, `memc init --agent claude` refreshes Claude Code hooks and MCP configuration without installing Git reminder hooks.
 Run `memc doctor` again. Check that the agent no longer appears in `hook_updates`.
+If `warnings` reports that Codex runs no memory hooks in a linked worktree, follow the fix in the warning. Codex runs the hooks of the main checkout there.
 If `warnings` reports outdated managed skills, run `memc skills update --agent <agent>` in that worktree.
 
 The [default automation](#connect-an-agent) also applies to this installation.

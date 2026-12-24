@@ -117,6 +117,7 @@ For an authorized refresh, run `memc init --agent codex` or `memc init --agent c
 Use the command for the requested agent only. Run `memc doctor` again and check that its update entry disappeared.
 For example, this command installs Codex integration only in the current worktree.
 It skips shared Git reminder hooks.
+In a linked worktree, Codex runs the hooks of the main checkout. If `warnings` reports this, ask before you apply its fix in that folder.
 
 ```sh
 memc init --agent codex

@@ -8,6 +8,7 @@ from pathlib import Path
 import tomlkit
 
 from mem_construct.agents.infrastructure.install_common import (
+    AGENT_FILES,
     FORWARDED,
     BEGIN,
     END,
@@ -17,6 +18,7 @@ from mem_construct.agents.infrastructure.install_common import (
     current_text,
     marked_blocks,
     hook_object,
+    owns_event,
     update_hooks,
     hook_text,
 )
@@ -61,6 +63,23 @@ def codex_server_text(path: Path, remove: bool) -> str | None:
 
     tomllib.loads(new)
     return new if new.strip() else None
+
+
+def has_codex_prompt_hook(root: Path) -> bool:
+    """Whether a readable Codex file of this folder holds the prompt hook."""
+    files = AGENT_FILES["codex"]
+    for name, parse in (
+        (files.hook_file, json.loads),
+        (files.server_file, tomllib.loads),
+    ):
+        try:
+            doc = parse((root / name).read_text())
+        except (ValueError, OSError):
+            # The other file can still hold the hook.
+            continue
+        if isinstance(doc, dict) and owns_event(doc, "UserPromptSubmit"):
+            return True
+    return False
 
 
 def codex_integration(

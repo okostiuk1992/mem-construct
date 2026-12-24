@@ -115,7 +115,7 @@ Open a new Codex session. Use `/hooks` to review and trust the three project mem
 
 ### Repository settings and worktrees
 
-Linked worktrees share one store, but Codex reads `.codex/` in each worktree. Use `--all-worktrees` to install into every worktree of the repository.
+Linked worktrees share one store, but each worktree needs its own agent files. In a linked worktree, Codex runs the hooks of the main checkout, and only when the worktree also has a `.codex/` folder. Use `--all-worktrees` to install into every worktree of the repository, including the main checkout. When the main checkout has no hooks, `install` and `doctor` show a warning with the fix. In a worktree of a bare repository such as `repo.git`, Codex runs the hooks of the worktree.
 
 ```sh
 mem-construct catalog-draft > ~/memory/platform-domains.json

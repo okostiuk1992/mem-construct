@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,11 +15,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+import tomlkit
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_hybrid import HAS_VECTORS, FakeWorker
 
 from mem_construct.agents.infrastructure.install import (
+    cli_command,
     install_repository,
     refresh_apolo_roles,
     write_or_restore,
@@ -233,6 +236,85 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertIn("mem_construct.cli", self.codex_files(self.linked)["config.toml"])
         self.assertFalse((self.linked / ".mcp.json").exists())
         self.assertFalse((self.main / ".git/hooks/pre-push").exists())
+
+    def codex_warnings(self, cwd: Path, *args: str) -> list[str]:
+        run = self.cli(cwd, *args)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        return [
+            text
+            for text in json.loads(run.stdout).get("warnings", [])
+            if "In a linked worktree, Codex" in text
+        ]
+
+    def test_codex_hooks_only_in_a_linked_worktree_give_a_warning(self) -> None:
+        for args in (("init", "--agent", "codex"), ("install",), ("doctor",)):
+            with self.subTest(args=args):
+                [warning] = self.codex_warnings(self.linked, *args)
+                self.assertIn(f"no memory hooks in {self.linked.resolve()}.", warning)
+        self.assertEqual(self.codex_files(self.main), {})
+
+        # The command in the warning ends it.
+        command = shlex.split(warning.split("`")[1])
+        run = subprocess.run(command, capture_output=True, text=True, env=self.env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("hooks.json", self.codex_files(self.main))
+        self.assertEqual(self.codex_warnings(self.linked, "doctor"), [])
+
+        # A removal from the main checkout stops the hooks of the worktree again.
+        self.assertEqual(len(self.codex_warnings(self.main, "uninstall")), 1)
+        run = self.cli(self.main, "uninstall")
+        self.assertIn(
+            f"`{cli_command()} uninstall --agent codex --no-git-hooks`", run.stdout
+        )
+        self.assertEqual(self.codex_warnings(self.linked, "uninstall"), [])
+
+    def test_no_codex_warning_when_the_worktree_hooks_can_run(self) -> None:
+        self.assertEqual(len(self.codex_warnings(self.linked, "install")), 1)
+        # Claude Code runs the hooks of the worktree.
+        self.assertEqual(
+            self.codex_warnings(self.linked, "init", "--agent", "claude"), []
+        )
+        self.assertEqual(self.codex_warnings(self.main, "install"), [])
+        # One unreadable file does not hide the hook in the other file.
+        config = self.main / ".codex/config.toml"
+        config.write_text("[broken")
+        self.assertEqual(self.codex_warnings(self.linked, "install"), [])
+
+        # The main checkout can hold its hooks in config.toml.
+        hooks = self.main / ".codex/hooks.json"
+        [hook] = json.loads(hooks.read_text())["hooks"]["UserPromptSubmit"][0]["hooks"]
+        hooks.unlink()
+        self.assertEqual(len(self.codex_warnings(self.linked, "install")), 1)
+        config.write_text(
+            tomlkit.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [hook]}]}})
+        )
+        self.assertEqual(self.codex_warnings(self.linked, "install"), [])
+
+    def test_codex_warning_in_worktrees_of_a_bare_repository(self) -> None:
+        # Codex uses the parent of a .git folder, and the worktree for another folder.
+        for name, count in (("repo.git", 0), ("project/.git", 1)):
+            with self.subTest(name=name):
+                bare = self.base / name
+                tree = self.base / f"tree{count}"
+                git("clone", "-q", "--bare", str(self.main), str(bare))
+                git("-C", str(bare), "worktree", "add", "-q", str(tree))
+                self.assertEqual(len(self.codex_warnings(tree, "install")), count)
+
+        [warning] = self.codex_warnings(tree, "doctor")
+        folder = bare.resolve().parent / ".codex"
+        self.assertIn(f"of a worktree to {folder / 'hooks.json'}.", warning)
+        shutil.copytree(tree / ".codex", folder)
+        self.assertEqual(self.codex_warnings(tree, "doctor"), [])
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads each folder")
+    def test_an_unreadable_worktree_does_not_stop_an_install(self) -> None:
+        closed = self.base / "closed"
+        git("-C", str(self.main), "worktree", "add", "-q", str(closed / "tree"))
+        git("-C", str(self.main), "worktree", "lock", str(closed / "tree"))
+        closed.chmod(0)
+        self.addCleanup(closed.chmod, 0o700)
+        # The warning lists the worktrees after the install wrote its files.
+        self.assertEqual(len(self.codex_warnings(self.linked, "install")), 1)
 
     def test_init_reports_a_missing_repository(self) -> None:
         run = self.cli(self.base, "init")

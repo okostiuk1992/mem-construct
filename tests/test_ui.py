@@ -1344,13 +1344,14 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         )
 
     def test_project_diagnostics(self) -> None:
-        with patch(
-            "mem_construct.ui.interface.handler.profile_problems",
-            return_value=["Worker offline."],
+        handler = "mem_construct.ui.interface.handler"
+        with (
+            patch(f"{handler}.profile_problems", return_value=["Worker offline."]),
+            patch(f"{handler}.codex_worktree_warnings", return_value=["No hooks."]),
         ):
             result = self.api("POST", "diagnostics", {}).json()
         self.assertEqual(result["integrity"], [])
-        self.assertEqual(result["problems"], ["Worker offline."])
+        self.assertEqual(result["problems"], ["Worker offline.", "No hooks."])
         self.assertIn("codex", result["agents"])
         self.assertNotIn("settings", result)
         settings = json.loads(self.request("GET", "api/settings").body)

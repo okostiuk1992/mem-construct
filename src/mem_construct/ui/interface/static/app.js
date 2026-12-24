@@ -6172,7 +6172,7 @@ function projectStatus(local, info, catalog) {
       paint(result);
       report.replaceChildren(facts([
         ["SQLite quick check", result.integrity.length ? result.integrity.join(" · ") : "Passed"],
-        ["Vector extension, worker and catalog", result.problems.length ? result.problems.join(" · ") : "Passed"],
+        ["Vector extension, worker, catalog and Codex hooks", result.problems.length ? result.problems.join(" · ") : "Passed"],
       ]));
     } catch (error) { report.textContent = error.message; }
     // A live repaint would erase the report while the user reads it.

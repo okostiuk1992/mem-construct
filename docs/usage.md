@@ -940,6 +940,7 @@ memc stats
 | A task gets the wrong domains. | Run `memc catalog-check --prompt "<the prompt>"`. Review the matches before changing the catalog. |
 | The agent gets an old record. | Compare `memc inspect ID` with current evidence. Review any stored check before running it. |
 | A new worktree has no memory. | Run the install command again with `--all-worktrees`. |
+| Codex gets no memory in a linked worktree. | Run `memc init --agent codex` in the worktree, and follow the warning if it shows one. Codex runs the hooks of the main checkout there, and only when the worktree has a `.codex/` folder. |
 
 ## Task and review history
 

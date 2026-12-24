@@ -10,6 +10,8 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from pathlib import Path
 
+from mem_construct.memory.domain.sharing import redact_output
+
 # The end of a failed check output that the store keeps, so the user can see why it failed.
 OUTPUT_TAIL_LINES = 20
 OUTPUT_TAIL_CHARS = 2000
@@ -92,13 +94,15 @@ def run_saved_check(
 
 
 def output_tail(text: str, *, partial_start: bool = False) -> str:
-    """Keep the last whole lines as a terminal shows them, without color codes.
+    """Keep the last whole lines as a terminal shows them, without color codes and secrets.
 
     A cut line could keep a secret value without its name, so the tail starts at a whole line.
+    A cut key could lose its first line, so the secrets leave before the cut.
     """
-    lines = TERMINAL_CODES.sub("", text).rstrip("\n").split("\n")
+    text = TERMINAL_CODES.sub("", text)
     if partial_start:
-        lines = lines[1:]
+        text = text.partition("\n")[2]
+    lines = redact_output(text).rstrip("\n").split("\n")
     # A carriage return rewrites the line, as a progress bar does.
     lines = [line.rstrip("\r").rsplit("\r", 1)[-1] for line in lines]
     kept = [

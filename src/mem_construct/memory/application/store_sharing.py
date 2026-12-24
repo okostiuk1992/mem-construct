@@ -189,6 +189,9 @@ class SharingStore(ApprovalStore):
                 and record_digest(record) != row["digest"]
             ):
                 record = redact(record)
+                # A later version can redact more than the version that made the export.
+                if record_digest(record) != row["digest"]:
+                    status = "revised"
             if lineage is None and record:
                 lineage = record_digest(record)
             item = change(

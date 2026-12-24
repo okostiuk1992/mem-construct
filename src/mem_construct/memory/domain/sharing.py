@@ -35,18 +35,42 @@ def encode_changes(changes: list[Change]) -> str:
     )
 
 
+KEY_BLOCK = r"-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-]*-----|\Z)"
+# A named value: a key block, a quoted text, an authorization scheme with its value, a flat
+# object or list, or one word. JSON inside a JSON text has a backslash before each quote.
+SECRET_VALUE = (
+    rf"(?:b?[\"']?{KEY_BLOCK}|\\+\"[^\"\\\n]*\\+\""
+    r"|(?:\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'"
+    r"|\{[^{}\n]*\}|\[[^\[\]\n]*\])[^\s,;]*"
+    r"|[\"']?(?:Bearer|Basic)\s+\S+|[^\s,;]+)"
+)
+SECRET_NAME = (
+    r"(?:password|passwd|secret|token|(?:api|access|private|secret)[_-]?key)"
+    r"\\*[\"']?\s*[:=]"
+)
+# A value that is the next secret name, as in nested YAML, stays for its own match.
 SECRET_PATTERN = (
-    r"(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*[^\s,;]+"
-    r"|(?:gh[pousr]_|github_pat_|sk-|AKIA)[\w-]{12,}|Bearer\s+\S+"
+    rf"{SECRET_NAME}+>?\s*(?!null(?:[\s,;}}\]]|$)|[\w-]{{0,40}}{SECRET_NAME})"
+    rf"{SECRET_VALUE}"
+    r"|(?:gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|sk-|AKIA)[\w-]{12,}"
+    r"|(?<![\w-])eyJ[\w-]+\.[\w-]+\.[\w-]+"
+    r"|Bearer\s+\S+|Authorization[\"']?\s*[:=]\s*[\"']?Basic\s+\S+"
     r"|\b[a-z]+://[^/\s@]+@"
 )
 # Secrets only. Local paths stay, because they locate a failure in check output.
-SECRET = re.compile(SECRET_PATTERN, re.IGNORECASE)
+SECRET = re.compile(KEY_BLOCK + "|" + SECRET_PATTERN, re.IGNORECASE)
+# The end of a key whose start is missing, because the output was cut.
+CUT_KEY = re.compile(r"\A[\s\S]*-----END [^-]*PRIVATE KEY-----")
 PRIVATE = re.compile(
     r"(?P<path>(?:/(?:Users|home|private|var/folders|tmp)/|[a-z]:[\\/]Users[\\/]|~/)[^\s,;]+)|"
     + SECRET_PATTERN,
     re.IGNORECASE,
 )
+
+
+def redact_output(text: str) -> str:
+    """Remove secrets from command output. The text can start inside a private key."""
+    return CUT_KEY.sub("[redacted]", SECRET.sub("[redacted]", text))
 
 
 class Finding(TypedDict):

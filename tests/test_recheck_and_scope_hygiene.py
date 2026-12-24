@@ -374,7 +374,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
             len(output_tail(("y" * 300 + "\n") * 30)), OUTPUT_TAIL_CHARS
         )
         # The tail starts at a whole line, so a cut never keeps a secret without its name.
-        lines = [f"line {n} token=secret{n}" + "z" * 150 for n in range(20)]
+        lines = [f"line {n} " + "z" * 170 for n in range(20)]
         tail = output_tail("\n".join(lines)).split("\n")
         self.assertEqual(tail, lines[-len(tail) :])
         self.assertEqual(output_tail("ret123\nnext", partial_start=True), "next")

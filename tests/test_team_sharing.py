@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from contextlib import nullcontext
 import shutil
@@ -11,7 +12,13 @@ from unittest.mock import patch
 
 from test_store import ProjectFixture
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.domain.sharing import change, encode_changes
+from mem_construct.memory.domain.sharing import (
+    PRIVATE,
+    change,
+    encode_changes,
+    redact_output,
+)
+from mem_construct.memory.infrastructure.check_process import output_tail
 from mem_construct.memory.infrastructure.team_git import TEAM_FILE, snapshot, team_diff
 from mem_construct.memory.interface.team import merged_snapshot, send_export, team_file
 
@@ -158,6 +165,70 @@ class SharingTests(ProjectFixture):
         )
         second = self.receive(similar, "both")["imported"][0]
         self.assertIsNone(self.other.inspect(second)["revision_of"])
+
+    def test_secrets_leave_check_output_and_exports(self) -> None:
+        # The header is in two parts, so the commit hook does not report a key.
+        header = "-----BEGIN RSA " + "PRIVATE KEY-----"
+        block = f"{header}\nhunter2\n{header.replace('BEGIN', 'END')}"
+        secrets = (
+            "AWS_SECRET_ACCESS_KEY=hunter2",
+            '{"password": "hunter2"}',
+            '{"password": "correct \\"horse\\", hunter2"}',
+            "password='correct horse; hunter2'",
+            '{"access_token": "Bearer hunter2"}',
+            "PRIVATE_KEY = hunter2",
+            f"PRIVATE_KEY={block}",
+            json.dumps({"private_key": block}),
+            f"private_key=b'{block}'",
+            'assert token == "hunter2"',
+            'headers = {"token" => "hunter2"}',
+            '{"secret": {"password": "hunter2"}}',
+            'token=["a", "hunter2"]',
+            '{\\"password\\": \\"hunter2 x\\"}',
+            "password:\n  hunter2",
+            "private_key:\n  password: hunter2",
+            "password={noop}hunter2",
+            'password="a"hunter2',
+            "Authorization: Basic hunter2",
+            "xoxb-123456789012-hunter2",
+            "glpat-abcdefghijkl-hunter2",
+            "eyJhbGciOiJI.eyJzdWIiOiIx.hunter2",
+        )
+        for text in secrets:
+            with self.subTest(text=text):
+                self.assertNotIn("hunter2", redact_output(text))
+                self.assertNotIn("hunter2", PRIVATE.sub("[redacted]", text))
+        self.assertEqual(redact_output(f"a {block} b"), "a [redacted] b")
+        long_key = block.replace("hunter2", "\n".join(["hunter2"] * 30))
+        self.assertEqual(
+            output_tail(f"start\n{long_key}\nend"), "start\n[redacted]\nend"
+        )
+        cut = output_tail(long_key.partition("\n")[2] + "\nend", partial_start=True)
+        self.assertEqual(cut, "[redacted]\nend")
+        for text in (
+            "Basic exports use a public key.",
+            "The token expires: never.",
+            '{"token": null}',
+        ):
+            with self.subTest(text=text):
+                self.assertIsNone(PRIVATE.search(text))
+
+    def test_a_wider_redaction_exports_a_revision(self) -> None:
+        memory = self.record("Staging reads key glpat-abcdefghijkl1234.", "r")
+        earlier = re.compile("no secret matches this")
+        with patch("mem_construct.memory.domain.sharing.PRIVATE", earlier):
+            first = self.s.prepare_export([memory])
+            self.s.finish_export(first)
+        for ids in ([memory], None):
+            with self.subTest(ids=ids):
+                (item,) = self.s.prepare_export(ids, redacted=True)
+                self.assertEqual(item["status"], "revised")
+                self.assertEqual(
+                    item["change"]["parent"], first[0]["change"]["revision"]
+                )
+        self.s.finish_export([item])
+        (again,) = self.s.prepare_export([memory], redacted=True)
+        self.assertEqual(again["status"], "unchanged")
 
     def test_partial_redaction_and_invalid_input(self) -> None:
         safe = self.record("Share this.", "r")

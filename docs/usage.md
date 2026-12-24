@@ -675,6 +675,7 @@ Agents supply them with the `source_lines` argument of `submit`. The CLI accepts
 To add lines to an existing memory, select **Edit** in the UI, or run `memc source-lines ID --line PATH TEXT`.
 The new lines replace the stored lines. The claim and its verification stay unchanged.
 Copy the whole line. Indentation is not significant.
+The `submit` tool records the commit of the worktree of the task, and takes the domains from the files that changed there. If that worktree is removed, the tool saves the memory from the project folder and reads no changed files.
 MemConstruct refuses a line that no worktree of the repository contains, and a file that Git ignores.
 
 MemConstruct compares the lines with the current commit when you open a page or run a command. It needs no manual check.

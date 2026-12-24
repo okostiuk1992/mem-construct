@@ -864,12 +864,12 @@ class Store(EvidenceStore):
         ).fetchone()[0]
 
 
-def open_task_store(project: str, task: str) -> Store | None:
+def open_task_store(project: str, task: str, *, vectors: bool = False) -> Store | None:
     """Open the store in the worktree of a task, or return None when it is gone.
 
     The MCP server and the shell of the agent can be in another worktree.
     """
-    store = Store(project, vectors=False)
+    store = Store(project, vectors=vectors)
     root = store.task_worktree(task)
     if root == store.root:
         return store
@@ -877,4 +877,4 @@ def open_task_store(project: str, task: str) -> Store | None:
     # Another repository can use the folder of a removed worktree.
     if worktree_in_repository(root, project) != root:
         return None
-    return Store(root, vectors=False)
+    return Store(root, vectors=vectors)

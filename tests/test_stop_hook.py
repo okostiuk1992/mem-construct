@@ -666,7 +666,14 @@ class ModuleRequestTests(StopHookFixture):
                 [item["path"] for item in store.placed_modules()], ["ledger.py"]
             )
 
-    def claude(self, event: str, session: str, cwd: Path, turn: str = "one") -> str:
+    def claude(
+        self,
+        event: str,
+        session: str,
+        cwd: Path,
+        turn: str = "one",
+        prompt: str = "Fix the billing rounding.",
+    ) -> str:
         """Run a Claude Code hook. The session starts in the main worktree."""
         request = {
             "session_id": session,
@@ -674,7 +681,7 @@ class ModuleRequestTests(StopHookFixture):
             "transcript_path": None,
             "cwd": str(cwd),
             "hook_event_name": event,
-            "prompt": "Fix the billing rounding.",
+            "prompt": prompt,
             "stop_hook_active": False,
         }
         env = {**self.on, "CLAUDE_PROJECT_DIR": str(self.main)}
@@ -879,6 +886,61 @@ class ModuleRequestTests(StopHookFixture):
                 self.assertTrue(failed)
                 self.assertIn("does not exist", text)
         self.assertEqual(len(list((self.base / "state").glob("*/store.sqlite3"))), 1)
+
+    def set_task_scope(self, store: Store, scope: str) -> None:
+        with store.db:
+            store.db.execute(
+                "UPDATE tasks SET labels=json_set(labels,'$.scopes',json_array(?))",
+                (scope,),
+            )
+
+    def test_submit_reads_the_worktree_of_the_task(self) -> None:
+        self.share_catalog()
+        git("-C", str(self.linked), "commit", "-q", "--allow-empty", "-m", "Linked")
+        with closing(Store(self.linked, self.base / "state", vectors=False)) as store:
+            head = store.head()
+        self.claude("UserPromptSubmit", "s1", self.linked, prompt="Continue.")
+        # Another chat changes a billing file in the main worktree.
+        self.add("billing.py")
+
+        def submit(text: str) -> tuple[str, str]:
+            call = {"task": "s1", "text": text, "evidence": "A test shows it."}
+            [(failed, reply)] = mcp_calls(self.main, self.on, [("submit", call)])
+            self.assertFalse(failed, reply)
+            with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+                row = store.one(
+                    "SELECT revision,scopes FROM memories WHERE id=?",
+                    (json.loads(reply)["id"],),
+                )
+            return row["revision"], row["scopes"]
+
+        self.assertEqual(submit("Alpha holds."), (head, '["unknown"]'))
+        (self.linked / "billing.py").write_text("RATE = 2\n")
+        self.assertEqual(submit("Beta holds."), (head, '["billing"]'))
+
+    def test_submit_saves_after_the_worktree_is_removed(self) -> None:
+        self.share_catalog()
+        self.claude("UserPromptSubmit", "s1", self.linked, prompt="Continue.")
+        git("-C", str(self.main), "worktree", "remove", "--force", str(self.linked))
+        self.add("billing.py")
+        # Only the catalog of the removed worktree had this domain.
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            self.set_task_scope(store, "rates")
+        call = {"task": "s1", "text": "Alpha holds.", "evidence": "A test shows it."}
+        [(failed, reply)] = mcp_calls(self.main, self.on, [("submit", call)])
+        self.assertFalse(failed, reply)
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            [row] = store.db.execute("SELECT scopes FROM memories").fetchall()
+        self.assertEqual(row["scopes"], '["unknown"]')
+
+    def test_submit_keeps_the_project_scope_of_a_task(self) -> None:
+        self.share_catalog()
+        with closing(Store(self.main, self.base / "state")) as store:
+            store.start("s1", "Continue.")
+            self.set_task_scope(store, "project")
+            memory = store.submit("s1", "Alpha holds.", "A test shows it.")["id"]
+            row = store.one("SELECT scopes FROM memories WHERE id=?", (memory,))
+        self.assertEqual(row["scopes"], '["project"]')
 
     def test_a_symlinked_catalog_changes_only_inside_the_worktree(self) -> None:
         catalog = self.commit_catalog()

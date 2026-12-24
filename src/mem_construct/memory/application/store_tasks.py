@@ -334,9 +334,11 @@ class TaskStore(CatalogStore):
 
         Write nothing for an unknown task, when the task changed more than
         MAX_CHANGED_FILES files, when the files name no domain, or when the label
-        does not change. A task from a store without its start HEAD uses only the
-        worktree changes.
+        does not change. Write nothing from another worktree than the one of the task.
+        A task from a store without its start HEAD uses only the worktree changes.
         """
+        if self.task_worktree(task) != self.root:
+            return
         # Read Git before the write transaction.
         paths = changed_files(self.root, self._task_start_head(task))
         if len(paths) > MAX_CHANGED_FILES:

@@ -1806,6 +1806,28 @@ class RecordStore(SourceLineStore):
             "INSERT INTO confirmed_submissions(memory) VALUES(?)", (memory,)
         )
 
+    def _submission_scopes(
+        self, task: str, text: str, example: str | None, scopes: list[str] | None
+    ) -> list[str]:
+        """Return the supplied domains, or those of the task or the claim without them."""
+        if scopes is None:
+            # A record without scopes takes the domains of the task, so label it first.
+            self.label_from_changes(task)
+        # This read also refuses an unknown task.
+        labels = json.loads(
+            self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
+        )
+        if scopes is not None:
+            return foreground(self.nodes, scope_ids(self.nodes, scopes))
+
+        # Another worktree can have a catalog with more domains than this one.
+        missing = missing_domains(self.nodes, labels["scopes"])
+        inherited = [scope for scope in labels["scopes"] if scope not in missing]
+        ids = foreground(self.nodes, scope_ids(self.nodes, inherited))
+        if ids == ["unknown"] and labels.get("scope_source") != "explicit_tag":
+            return foreground(self.nodes, self._claim_domains(text, example))
+        return ids
+
     def submit(
         self,
         task: str,
@@ -1847,22 +1869,7 @@ class RecordStore(SourceLineStore):
             self._check_portable_command(command)
         lines = self.existing_source_lines(source_lines or [])
         replacements = checked_replacements(replaces or [])
-        if scopes is None:
-            # A record without scopes takes the domains of the task, so label it first.
-            self.label_from_changes(task)
-        labels = json.loads(
-            self.one("SELECT labels FROM tasks WHERE id=?", (task,))["labels"]
-        )
-        ids = foreground(
-            self.nodes,
-            scope_ids(self.nodes, labels["scopes"] if scopes is None else scopes),
-        )
-        if (
-            scopes is None
-            and ids == ["unknown"]
-            and labels.get("scope_source") != "explicit_tag"
-        ):
-            ids = foreground(self.nodes, self._claim_domains(text, example))
+        ids = self._submission_scopes(task, text, example, scopes)
         revision = self.head()
         # The claim alone is compared, so a retry with another example scores the same.
         duplicate = self._nearest_active_record(text.strip())

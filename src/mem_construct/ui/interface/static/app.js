@@ -5142,7 +5142,7 @@ function domainRecommendation(item, report, tasks, digest, check, keep, review) 
           h("p", {}, "This domain matched " + matched + " of " + report.labeled + " matching texts. Other domains also matched " + shared + " of them."),
           evidence && h("p", {}, evidence), h("code", {}, id)),
         helpSection("What changes?",
-          h("p", {}, explanation[action], impact ? " Existing memories keep their saved domains." : "")),
+          h("p", {}, explanation[action], impact ? " Saving also removes background domains from memories that keep a foreground domain." : "")),
         action === "split" && h("p", { class: "muted" }, "Create each new domain on All domains. Then change the domains of the memories.")),
       impact && domainImpact(name, impact, background ? "Background" : "Foreground")),
     impact && affectedTasks(impact.examples, tasks, digest));
@@ -5271,7 +5271,7 @@ async function domainsView() {
     const apply = h("button", { class: "primary" }, "Apply selected changes");
     const warning = h("p", { role: "alert", class: "domain-warning" });
     apply.onclick = () => act(apply, async () => {
-      if (!window.confirm("Apply these catalog changes?\n\n" + list.join("\n") + "\n\nExisting memories keep their saved domains.")) { return; }
+      if (!window.confirm("Apply these catalog changes?\n\n" + list.join("\n") + "\n\nSaving also removes background domains from memories that keep a foreground domain.")) { return; }
       back.disabled = true;
       content.inert = true;
       try {
@@ -5293,7 +5293,7 @@ async function domainsView() {
     content.replaceChildren(h("div", { class: "actions" }, back), h("h1", {}, "Preview changes"),
       h("section", { class: "card current" }, h("h2", {}, "Selected priorities"),
         h("ul", {}, list.map(line => h("li", {}, line))),
-        h("p", { class: "muted" }, "Existing memories keep their saved domains. Nothing has been saved yet.")),
+        h("p", { class: "muted" }, "Saving also removes background domains from memories that keep a foreground domain. Nothing has been saved yet.")),
       h("section", { class: "card" }, h("h2", {}, list.length > 1 ? "Combined impact" : "Impact on recent tasks"),
         domainImpact("selected domains", impact, "Proposed", list.length > 1),
         impact.changed > 0 && h("p", { class: "domain-warning" }, "Check affected tasks for useful domains that would disappear. Fewer matches do not guarantee better recall."),
@@ -6091,7 +6091,7 @@ function recallView() {
   const digest = state.digest;
   const prompt = textField("Sample prompt", "", { multiline: true, rows: 4 });
   prompt.input.maxLength = 2000;
-  const result = h("div", { "aria-live": "polite" });
+  const result = h("div", { class: "recall-preview", "aria-live": "polite" });
   const button = h("button", { class: "primary", onclick: event => act(event.currentTarget, async () => {
     const query = prompt.input.value;
     result.replaceChildren(h("p", { class: "muted" }, "Checking the first lookup…"));
@@ -6106,9 +6106,9 @@ function recallView() {
           ["Delivery order", data.delivery.length ? data.delivery.map(r => [recordReference(r.id), " "]) : "No memories qualified."]]),
         h("p", { class: "muted" }, "Reference matches take priority over the search score. Source expansion can add context after selection."),
         h("h2", {}, counted(matches.length, "ranked match", "ranked matches")),
-        h("p", { class: "muted" }, "The list includes delivered memories and up to five unranked examples. " + data.omitted + " other memories are hidden."),
+        h("p", { class: "muted" }, "The list includes delivered memories and up to five unranked examples. " + counted(data.omitted, "other memory is", "other memories are") + " hidden."),
         h("div", {}, data.ranking.map((r, i) => h("div", { class: "result" },
-          r.key && tag("Rank " + (i + 1)), " ", recordReference(r.id, r.text), " ", tag(r.selected ? "Delivered" : "Excluded", r.selected ? "active" : ""),
+          r.key && tag("Rank " + (i + 1)), " ", recordReference(r.id, inlineCode(r.text)), " ", tag(r.selected ? "Delivered" : "Excluded", r.selected ? "active" : ""),
           h("p", { class: "muted" }, r.key && (r.key[0] + " reference matches · Score " + r.key[1].toFixed(3) + " · "), r.reason)))));
     } catch (error) { result.replaceChildren(h("p", { class: "callout" }, error.message)); }
   }) }, "Preview recall");
@@ -6391,7 +6391,7 @@ function memoryGuide(settings) {
       ["Alt + A / V / R / S", "Approve, focus proof, focus Reject or leave the candidate for later."], ["Alt + N", "Open the next pending item."]])),
     part("Version and updates", false,
       facts([["Package version", settings.version || "Unavailable"], ["Source checkout", settings.commit || "No Git metadata"]]),
-      h("p", {}, "To update, use Check for Updates in the macOS menu bar app."),
+      h("p", {}, "To update a PyPI installation, run ", h("code", {}, "uv tool upgrade mem-construct"), " or ", h("code", {}, "pipx upgrade mem-construct"), ". For a source checkout, use Check for Updates in the macOS menu bar app."),
       h("a", { href: "https://github.com/okostiuk1992/mem-construct/releases", target: "_blank", rel: "noopener noreferrer" }, "Release notes")),
     h("p", {}, h("a", { href: "https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md", target: "_blank", rel: "noopener noreferrer" }, "Read the usage guide")));
 }

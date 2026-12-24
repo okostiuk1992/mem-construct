@@ -257,12 +257,12 @@ test('Memories show evidence below the selected row without narrowing the list',
   assert.ok(await page.locator('#record-detail-1020').isVisible());
   assert.ok(await page.locator('#record-toggle-1020').evaluate(button => {
     const rect = button.getBoundingClientRect();
-    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   }));
   const sort = page.getByLabel('Sort by');
   const search = page.getByPlaceholder('Claim, evidence, proof, or example');
   assert.equal((await sort.boundingBox()).y, (await page.getByLabel('Status').boundingBox()).y);
-  await page.getByRole('button', { name: 'Active (22)' }).click();
+  await page.getByRole('button', { name: 'Active 22' }).click();
   assert.equal((await sort.boundingBox()).width, (await search.boundingBox()).width);
   assert.ok(await first.getByText('Source changed').isVisible());
   assert.ok(await first.getByText('Active', { exact: true }).isHidden());
@@ -306,11 +306,12 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
     assert.ok(await dialog.isHidden());
     assert.ok(await review.evaluate(el => el === document.activeElement));
   }
-  await page.getByRole('button', { name: 'Domain suggestions (2)' }).click();
+  // One reason repeats the whole list, so its filter stays hidden.
+  assert.equal(await page.getByRole('button', { name: /^Domain suggestions/ }).count(), 0);
   for (const id of [7, 8]) {
     await page.locator('#review-domains-' + id).press('Enter');
     await dialog.getByText('Keep current').press('Enter');
-    const target = id === 7 ? page.locator('#review-domains-8') : page.getByRole('button', { name: 'Needs attention (0)' });
+    const target = id === 7 ? page.locator('#review-domains-8') : page.getByRole('button', { name: 'Needs attention 0' });
     assert.ok(await target.evaluate(el => el === document.activeElement));
   }
 });
@@ -321,7 +322,7 @@ test('A long domain check keeps the focus on Stop and leaves the focused row vis
   await page.evaluate(async () => {
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
-    state.recordTab = 'attention';
+    state.recordTab = 'active';
     const records = Array.from({ length: 30 }, (_, id) => ({
       id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep the original reference.',
       scopes_catalog_changed: id > 0, missing_domains: id ? [] : ['Billing'],
@@ -334,7 +335,7 @@ test('A long domain check keeps the focus on Stop and leaves the focused row vis
   const uncovered = button => {
     button.focus();
     const rect = button.getBoundingClientRect();
-    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+    return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   };
   await page.locator('#record-toggle-29').focus();
   assert.ok(await page.locator('#record-toggle-15').evaluate(uncovered));
@@ -348,11 +349,11 @@ test('A long domain check keeps the focus on Stop and leaves the focused row vis
   await page.evaluate(() => finish());
   await page.getByText('checked 1 of 30').waitFor();
   assert.ok(await stop.evaluate(el => el === document.activeElement));
-  const reason = page.locator('#attention-reason-changed');
-  await reason.click();
+  const tab = page.getByRole('button', { name: 'Active 30' });
+  await tab.click();
   await page.evaluate(() => finish());
   await page.getByText('checked 2 of 30').waitFor();
-  assert.ok(await reason.evaluate(el => el === document.activeElement));
+  assert.ok(await tab.evaluate(el => el === document.activeElement));
   await page.getByLabel('Select memory 15', { exact: true }).check();
   const exportSelected = page.getByRole('button', { name: 'Export selected' });
   await exportSelected.focus();
@@ -375,7 +376,7 @@ test('A domain check shows results live and opens each suggestion for review', a
     state.digest = 'example';
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
-    state.recordTab = 'attention';
+    state.recordTab = 'active';
     // Each read returns new objects, as the API does.
     const stored = Array.from({ length: 6 }, (_, id) => ({
       id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep reference ' + id + '.',
@@ -409,8 +410,8 @@ test('A domain check shows results live and opens each suggestion for review', a
   await page.getByText('Revalidate 6 memories').click();
   await answer('agrees');
   await checked(1);
-  assert.equal(await rows.count(), 5);
-  assert.ok(await page.getByRole('button', { name: 'Needs attention (5)' }).isVisible());
+  assert.equal(await rows.getByText('Catalog changed').count(), 5);
+  assert.ok(await page.getByRole('button', { name: 'Needs attention 0' }).isVisible());
   for (const n of [2, 3, 4]) {
     await answer('differs');
     await checked(n);
@@ -429,7 +430,7 @@ test('A domain check shows results live and opens each suggestion for review', a
   for (const label of ['Cancel', 'Skip', 'Keep current', 'Apply changes']) {
     assert.ok(await dialog.getByText(label, { exact: true }).evaluate(button => {
       const rect = button.getBoundingClientRect();
-      return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button;
+      return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     }));
   }
   await dialog.getByText('Skip').click();
@@ -458,7 +459,9 @@ test('A domain check shows results live and opens each suggestion for review', a
   assert.ok(await page.getByText('Retry failed (1)').isVisible());
   await page.getByText('Dismiss results').click();
   assert.equal(await page.getByText('Codex checked').count(), 0);
-  assert.ok(await page.getByRole('button', { name: 'Needs attention 3' }).evaluate(el => el === document.activeElement));
+  assert.ok(await page.getByRole('button', { name: 'Active 6' }).evaluate(el => el === document.activeElement));
+  // The failed check and the two open suggestions wait there.
+  await page.getByRole('button', { name: 'Needs attention 3' }).click();
   assert.ok(await page.getByText('Review 2 suggestions').isVisible());
 });
 
@@ -538,7 +541,7 @@ test('A run keeps refused requests for a retry and protects changed memories', a
     state.digest = 'example';
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
-    state.recordTab = 'attention';
+    state.recordTab = 'active';
     window.stored = [1, 2, 3].map(id => ({
       id, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep reference ' + id + '.',
       record_version: 'v1', scopes_catalog_changed: true,
@@ -571,12 +574,13 @@ test('A run keeps refused requests for a retry and protects changed memories', a
     return window.reads;
   });
   await page.waitForFunction(before => window.reads > before, reads);
-  await page.getByRole('button', { name: 'Needs attention (2)' }).waitFor();
+  await page.locator('tr.selectable:has(#record-toggle-3)').getByText('Catalog changed').waitFor({ state: 'detached' });
   await page.evaluate(() => new Promise(resolve => setTimeout(resolve)));
   assert.ok(await page.getByText('The server refused.').isVisible());
   assert.ok(await page.getByText('Retry failed (1)').isVisible());
   // The store still has the earlier suggestion of memory 1.
   await page.getByText('Dismiss results').click();
+  await page.getByRole('button', { name: /^Needs attention/ }).click();
   await page.getByText('Review 1 suggestion').waitFor();
 });
 
@@ -615,7 +619,7 @@ test('A run updates the page that the user returned to', async t => {
     state.digest = 'example';
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
-    state.recordTab = 'attention';
+    state.recordTab = 'active';
     const stored = [{ id: 1, status: 'active', kind: 'rule', scopes: '["Billing"]', text: 'Keep it.', scopes_catalog_changed: true }];
     projectApi = async path => {
       if (!path.startsWith('records?')) { return {}; }
@@ -634,7 +638,7 @@ test('A run updates the page that the user returned to', async t => {
   await page.evaluate(async () => document.querySelector('.memories').replaceWith(await recordsView()));
   await page.locator('#record-toggle-1').click();
   await page.evaluate(() => answer({ status: 'agrees' }));
-  await page.getByRole('button', { name: 'Needs attention (0)' }).waitFor();
+  await page.getByRole('button', { name: 'Needs attention 0' }).waitFor();
 
   // A run that ends during the first load does not return a page without its table.
   const tables = await page.evaluate(async () => {
@@ -1033,4 +1037,25 @@ test('An investigation can wait, resume or use a clarification without approving
   await button('Close').click();
   await page.evaluate(() => release());
   assert.equal(await page.evaluate(() => confirmations), 3);
+});
+
+test('Recall preview separates its sections and keeps labels compact', async t => {
+  const page = await appPage(t);
+  await page.setViewportSize({ width: 1200, height: 900 });
+  await page.evaluate(() => {
+    projectApi = async () => ({
+      scopes: ['refunds'], source: 'rules', size: 228, budget: 2048, delivery: [{ id: 2 }], omitted: 1,
+      ranking: [{ id: 2, text: 'Use `int()` for refunds.', key: [0, 2.7], selected: true, reason: 'The memory met the rules.' }]
+    });
+    document.body.append(recallView());
+  });
+  await page.fill('textarea', 'When does a refund expire?');
+  await page.click('text=Preview recall');
+  const card = page.locator('.recall-preview .result');
+  await card.waitFor();
+  assert.ok((await card.locator('.tag').first().boundingBox()).width < 100);
+  assert.equal(await card.locator('a code').innerText(), 'int()');
+  assert.match(await page.locator('.recall-preview').innerText(), /1 other memory is hidden\./);
+  const facts = await page.locator('.recall-preview > *').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()).map(box => [box.top, box.bottom]));
+  assert.ok(facts.slice(1).every(([top], i) => top - facts[i][1] >= 12));
 });

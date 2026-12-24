@@ -3,6 +3,16 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Upgrade to 0.6.1
+
+From 0.6.0, upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. The store and the settings do not change.
+Check that `memc --version` shows 0.6.1. If you installed an exact version, uv keeps it. Then run `uv tool install --upgrade mem-construct`. If you use the embedding worker, run `uv tool install --upgrade "mem-construct[embeddings]"` with the `--python` option of your first installation.
+Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`. Then restart the agents and the UI.
+If you use Codex in linked worktrees, run `memc doctor` once. It now shows a warning when a linked worktree has the Codex hooks and the main checkout does not.
+
+From 0.4.0 or 0.5.0, follow the steps for 0.6.0. They install the latest version.
+From an earlier version, first [back up the state directory](#upgrade-to-040). Then follow the steps for 0.6.0.
+
 ## Upgrade to 0.6.0
 
 The upgrade keeps memories, proofs, tasks and summaries. Three defaults change, and more steps run without a question.
@@ -16,25 +26,26 @@ The upgrade keeps memories, proofs, tasks and summaries. Three defaults change, 
 
 **Read this before you keep automatic approval on.**
 MemConstruct runs the test that the agent named, on your computer, with your permissions, after the agent stops.
-It accepts only pytest, unittest, Jest and Vitest commands, and only in a worktree without uncommitted changes.
+It accepts only pytest, unittest, Jest and Vitest commands, and only in a worktree without uncommitted code. Uncommitted catalog changes and new data or binary files do not stop it.
 A test file that the command names must be in Git. A command without a file, such as `pytest`, also runs tests that Git ignores.
 A passing test does not prove that the test checks the claim. Rules, revisions, imports and conflicts always wait for you.
 Turn the setting off if you do not trust the tests that an agent can write or check out.
 
 1. Stop all agents, the UI and the embedding worker. Do not use 0.5.0 with the same store after the upgrade.
 2. Back up the state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default).
-3. To keep the 0.5.0 behavior, export these variables in the shell that starts the agents:
+3. To keep the 0.5.0 value of the three new or changed defaults, export these variables in the shell that starts the agents:
 
    ```sh
    export MEMORY_AUTO_APPROVE=off MEMORY_PLACE_MODULES=off MEMORY_DOMAIN_PROPOSALS=off
    ```
 
+   Push summaries have no setting that asks for your approval first. To stop the drafts, also export `MEMORY_SUMMARY_ON_PUSH=off`.
    For Codex, also turn off **Add new modules to the catalog** in **Settings** of `memc ui` after the upgrade and before you start an agent.
    Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server. For the other agents, **Settings** can replace the variables.
-4. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. The store migrates at the first access.
+4. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check the result with `memc --version`. If uv keeps an exact version, run the [install command for 0.6.1](#upgrade-to-061). The store migrates at the first access.
 5. Run `memc aliases list`. An alias that you accepted in 0.5.0 and that is no longer in the catalog file waits for a new decision.
 6. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
-7. For Antigravity, run `memc install --agent antigravity` again. It adds the push hook.
+7. For Antigravity, run `memc init --agent antigravity` in each worktree that uses it. It adds the push hook and leaves your Git hooks as they are.
 8. Start the agents, the UI and the worker again. A summary draft that waited in 0.5.0 becomes the task summary when you open **Tasks**, **Activity** or **Metrics**.
    If the task has newer prompts or a newer summary, MemConstruct deletes the draft. Approve or copy a draft that you want to keep before you upgrade.
 

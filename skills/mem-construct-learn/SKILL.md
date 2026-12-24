@@ -34,8 +34,9 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
 Reuse the task ID from the prompt hook or a previous CLI lookup.
 With the project's `mem-construct` MCP server, call `submit` with `task`, `text`, `evidence`, and `kind`.
 Include `example` for a rule. Pass a proposed test as an argument list in `check`.
-Omit `scopes` to use the task domains. MemConstruct strips background domains automatically when paired with a foreground domain. If the task lacks a domain, MemConstruct checks the claim and then the example.
-MemConstruct 0.5.0 adds `applies_when`, `exceptions` and `rationale` to MCP submission. Its CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. Later versions add `source_lines` and `replaces` to MCP submission, and `--line PATH TEXT` and `--replaces ID REASON` to the CLI. With older clients, include the conditions and exceptions in the claim.
+Omit `scopes` to use the task domains. In 0.6.0 and later, MemConstruct strips background domains automatically when paired with a foreground domain. If the task lacks a domain, MemConstruct checks the claim and then the example.
+MemConstruct 0.5.0 adds `applies_when`, `exceptions` and `rationale` to MCP submission. Its CLI accepts `--applies-when`, `--exceptions`, and `--rationale`. MemConstruct 0.6.0 adds `source_lines` and `replaces` to MCP submission, and `--line PATH TEXT` and `--replaces ID REASON` to the CLI.
+With clients before 0.5.0, include the conditions and exceptions in the claim. With clients before 0.6.0, name the source file and the replaced memory in the evidence.
 Keep the reason in the evidence.
 
 For CLI access, run `memc` in the target repository.
@@ -55,18 +56,30 @@ task='TASK_ID'
 memc submit "$task" 'Refunds round down to whole cents.' \
   'The boundary test returned 17 cents for 17.9 cents.' \
   --kind rule --example '17.9 cents yields 17 cents.' \
-  --check-command 'python -m unittest tests.test_refund_boundary'
+  --check-command 'python3 -m unittest tests.test_refund_boundary'
 ```
 
 If neither interface works, report the failure.
 If the CLI is missing, suggest `uv tool install mem-construct` or `pipx install mem-construct` from PyPI.
 Do not install software without authorization. See the [installation guide](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#quick-install).
 Report the returned `id`, `status`, and any `possible_duplicate`.
-A candidate stays outside recall until a verifier or the user confirms it.
+A candidate stays outside recall until the user, a verifier, or an automatic check confirms it.
+In 0.6.0 and later, a standard test command in `check` can run without a question after the agent stops.
+If it passes, it can approve a fact or pitfall. Business rules, conflicts and possible duplicates wait for the user.
+Propose only a safe, focused test. The user can set `MEMORY_AUTO_APPROVE` to `off` to stop automatic approval.
 Keep manual verification instructions in the evidence. Never pass them as an executable check.
-Leave verification to the reviewer. The user can inspect the proposed command in `memc review` before running it.
+Do not confirm your own candidate. For a candidate that waits, the user can inspect the proposed command in `memc review` before running it.
 
 For optional assistance in 0.5.0 and later, guide the reviewer to **Get a second opinion** in the UI. Older versions show **Ask Codex** or **Ask Claude**.
 Ask the reviewer to check the exact request for sensitive information before selecting **Send request**. Repository excerpts and local notes are optional.
 A generated test runs with user permissions. Execution, committing and pushing each require a separate decision.
 A passing generated test supplies evidence. The reviewer must still verify the candidate.
+
+## Answer a hook request
+
+These requests need 0.6.0 or later. Skip a request if its tool is unavailable.
+
+- If a hook asks for a memory decision and nothing qualifies, call `skip_memory(task, reason)` or run `memc skip-memory TASK REASON`. Give a specific reason without sensitive data.
+- If a hook asks for the domain of a new module, call `suggest_module_domain` with `task`, `module` and `reason`.
+  Also give exactly one of `domain`, `new_domain` (`id`, `name`, `description`) or `shared=true`.
+  With the status `placed`, include the catalog change in the commit of the module. With `pending`, the user decides. With `covered`, do nothing.

@@ -18,11 +18,16 @@ Only a backup from before migration can restore that data.
 
 Before connecting Codex or Claude Code, explain automatic summary drafts in 0.4.0 and later.
 Agent push hooks can send task evidence and transcript excerpts to the judge without confirmation.
+In 0.6.0 and later, the draft becomes the task summary. The user can undo it on the **Tasks** page.
+To propose a memory, the provider can also receive this summary, change counts, Python declaration names and related claims.
 Explain how to disable drafts before the first push. The developer can export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
 With approval, set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object in the repository store’s `settings.json` as an alternative.
 The agent’s environment overrides the file.
-By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
-Explain that `MEMORY_AUTO_APPROVE=off` disables automatic approval in the same places.
+In 0.6.0 and later, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
+Explain that `MEMORY_AUTO_APPROVE=off` disables automatic approval in the same places. Do not save this setting with an older CLI. It rejects the settings file and stops recall.
+In 0.6.0 and later, an agent can add its new module to an existing domain in the catalog file without a question.
+New domains and shared modules wait for the user. MemConstruct makes no commit.
+To turn this off, use **Add new modules to the catalog** in **Settings** of `memc ui`. In Codex, a shell variable does not stop it.
 After installation, check `hook_updates` in the worktree entry from `memc doctor`. Ask before refreshing hooks.
 
 ## 1. Identify the team project
@@ -70,6 +75,7 @@ Import and review work without the embedding worker. Report reduced search funct
 
 If the repository tracks `.memory/team.jsonl` on `origin`'s default branch, preview changes with `"$memc_path" --project "$project" sync pull --dry-run`.
 Run `"$memc_path" --project "$project" sync pull` to import new or revised team records for local review.
+A conflict or a retraction stops the import. The developer resolves it under **Team sharing** in `memc ui`.
 
 For a standalone JSONL export file, such as `.memory/memories.jsonl` or `memories.jsonl`, check its origin and the project's domain catalog first.
 If the source is unclear or missing, ask for the correct file. Do not combine exports automatically.

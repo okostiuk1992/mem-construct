@@ -99,14 +99,19 @@ For automatic memory, select only the requested agent.
 Use `codex` for Codex, `claude` for Claude Code, or `antigravity` for Antigravity.
 Confirm that the request covers local hooks, MCP configuration, and changes to the shared Git exclude file.
 Before connecting Codex or Claude Code, explain how the hooks use task data.
-The Stop hook records activity and can request a memory decision after validation. It never requests a summary.
-By default, an agent push starts a summary draft without confirmation. The draft becomes the task summary.
+The Stop hook records activity. It can request a memory decision after validation and the domain of each new module. It never requests a summary.
+By default, an agent push starts a summary draft without confirmation.
 The judge provider receives task evidence and transcript excerpts.
-For memory proposals, the provider also receives change counts, Python declaration names and related claims.
+In 0.6.0 and later, the draft becomes the task summary. The user can undo it on the **Tasks** page.
+To propose a memory, the provider can also receive this summary, change counts, Python declaration names and related claims.
 A manual terminal push starts no draft.
 Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
-By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
-Set `MEMORY_AUTO_APPROVE` to `off` to disable automatic approval.
+In 0.6.0 and later, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
+To disable automatic approval, use **Settings** of `memc ui` or set `MEMORY_AUTO_APPROVE` to `off` in the repository settings.
+Do not save this setting with an older CLI. It rejects the settings file and stops recall.
+In 0.6.0 and later, an agent can add its new module to an existing domain in the catalog file without a question.
+New domains and shared modules wait for the user. MemConstruct makes no commit.
+To turn this off, use **Add new modules to the catalog** in **Settings** of `memc ui`. In Codex, a shell variable does not stop it.
 
 For an authorized refresh, run `memc init --agent codex` or `memc init --agent claude` in the affected worktree.
 Use the command for the requested agent only. Run `memc doctor` again and check that its update entry disappeared.
@@ -119,12 +124,10 @@ memc doctor
 ```
 
 After a full project installation, check that the requested agent reports `true` for this worktree.
-For connected Apolo projects, check the automatic role refresh after Codex or Claude installation or removal.
-Run `ah doctor`. Check explorer reads and reviewer restrictions in fresh sessions without retrieving memory.
-If the refresh fails, report the warning and use `apolo-harness-maintenance` for recovery.
-Preserve explicit policies. Keep Antigravity installation separate.
 Report any `not_ignored` paths. Keep machine-specific configuration out of commits.
 If `memc doctor` warns about outdated managed skills after a CLI upgrade, run `memc skills update --agent <agent>`.
+This command updates only the copies that `memc skills install` created. An unmanaged copy, such as one from a ZIP file, stops it.
+For such a copy, install the new ZIP version. As an alternative, move the copy out of the skills folder and run `memc skills install NAME`.
 Report problems and warnings, including worker failures. Without the worker, recall loses its vector fallback.
 
 Tell the user to start a new session.
@@ -144,7 +147,7 @@ memc catalog-check --prompt "$task_prompt"
 Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
 A frequent domain can be useful. A background domain matches automatically only when no foreground domain matches.
 
-If available, show the user **Domain Health** in the project view of `memc ui`.
+If available, show the user **Domains** > **Recommendations** in `memc ui`. Before 0.6.0, this page is **Domain Health**.
 Obtain permission before sending catalog details and aggregate counts to the configured judge.
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.
@@ -153,7 +156,7 @@ Require explicit approval for each catalog, alias, or memory change, including s
 
 ## Optional fast CI for `.memory/` PRs
 
-`memc install`, `memc init --agent`, and `memc doctor` warn when a GitHub pull-request workflow lacks a `.memory/` fast path.
+In 0.6.0 and later, `memc install`, `memc init --agent`, and `memc doctor` warn when a GitHub pull-request workflow lacks a `.memory/` fast path.
 They leave workflow files unchanged because branch protection and release dependencies differ across repositories.
 
 When you add a fast path for `.memory/` pull requests, follow these rules:

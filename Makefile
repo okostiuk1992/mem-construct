@@ -60,6 +60,10 @@ agensi-skills:
 	done
 	"$(PYTHON)" -m zipfile -c dist/mem-construct-architecture.zip \
 		skills/mem-construct-architecture/SKILL.md skills/mem-construct-architecture/check_architecture.py
+	"$(PYTHON)" -c 'from pathlib import Path; from zipfile import ZIP_DEFLATED, ZipFile; \
+		archive = ZipFile("dist/mem-construct-starter-kit.zip", "w", ZIP_DEFLATED); \
+		[archive.write(path, path.relative_to("skills")) for name in ("SKILL.md", "check_architecture.py") \
+		for path in sorted(Path("skills").glob("mem-construct-*/" + name))]; archive.close()'
 
 # This optional check needs Chrome and playwright-core (npm install --no-save --package-lock=false playwright-core@1.58.1).
 .PHONY: test-landing

@@ -309,8 +309,15 @@ class SkillTests(ProjectFixture):
         actions = ("setup", "recall", "learn", "onboard", "maintain", "architecture")
         names = {f"mem-construct-{action}" for action in actions}
         self.assertEqual(
-            {path.stem for path in (self.root / "dist").glob("*.zip")}, names
+            {path.stem for path in (self.root / "dist").glob("*.zip")},
+            names | {"mem-construct-starter-kit"},
         )
+        with ZipFile(self.root / "dist/mem-construct-starter-kit.zip") as kit:
+            files = {f"{name}/SKILL.md" for name in names}
+            files.add("mem-construct-architecture/check_architecture.py")
+            self.assertEqual(set(kit.namelist()), files)
+            for name in files:
+                self.assertEqual(kit.read(name), (SKILLS / name).read_bytes())
         for name in sorted(names):
             with ZipFile(self.root / "dist" / f"{name}.zip") as archive:
                 files = ["SKILL.md"]

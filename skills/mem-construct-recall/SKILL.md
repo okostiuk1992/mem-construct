@@ -54,8 +54,12 @@ Inspect IDs in `omitted_note_ids` only if the task needs the missing context.
 Compare suggested relationships against the claims and their evidence before concluding that rules conflict.
 If evidence conflicts, use MCP `inspect(memory)` or `memc inspect ID` to check provenance.
 Report the relevant record IDs and any unresolved conflict.
-Use records in `stale_checks` as usual. Their saved check did not run for a long time.
-If the task relies on one of them, run `memc recheck ID` when tracked files have no uncommitted changes.
+In 0.6.0 and later, check each ID in `evidence_warnings` against the current code and tests before you use its claim.
+A changed source or a failed check does not disprove a requirement. With MCP, inspect the memory first.
+If the memory has a `source_review` with `pending: false`, and the evidence supports the claim or a proven revision, call `propose_sources` once. The user approves the result.
+In 0.6.0 and later, use records in `stale_checks` as usual. Their saved check did not run for a long time.
+If the task relies on one of them, read its saved command with `memc inspect ID`. The command runs with the user’s permissions.
+If the command is a safe test, run `memc recheck ID` when tracked files have no uncommitted changes.
 Run at most one for each task. Tell the user if it fails.
 An empty result means this lookup returned no records. Continue with repository evidence where appropriate.
 

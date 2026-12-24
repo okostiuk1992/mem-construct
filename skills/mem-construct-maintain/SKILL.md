@@ -51,15 +51,17 @@ memc catalog-check --prompt "$task_prompt"
   Propose a new domain only for a distinct area of work.
 - Check `overlaps`, `stale_module_aliases`, and `stale_shared_modules` against current module names.
   Review pending phrases with `memc aliases list`.
-  Use `memc aliases accept ID` to keep accepted aliases local in the store.
+  Get approval before you accept or promote an alias.
+  In 0.6.0 and later, `memc aliases accept ID` keeps the alias local in the store. In earlier versions, it changes the catalog file.
+  The `local` and `promote` actions require 0.6.0.
   Run `memc aliases local` to list local accepted aliases missing from `.memory/domains.json`.
   Run `memc aliases promote [ID ... | --all]` to write them to the catalog, or add `--pr` for a draft pull request without changing the working tree.
   Test ambiguous phrases with representative prompts for both domains.
 - Review `broad_domains` with the sample size. A frequent domain can represent the project's main feature.
   Check whether it repeatedly matches unrelated tasks alongside a more specific domain.
 - Inspect IDs in `background_scoped_records`.
-  `submit`, `scope`, and `domain-health --apply` strip background scopes automatically beside a foreground domain.
-  Check each legacy claim before running `memc catalog-check --fix-scopes` or `memc scope ID DOMAIN...` with approval.
+  In 0.6.0 and later, `submit`, `scope`, and `domain-health --apply` strip background scopes automatically beside a foreground domain.
+  Check each legacy claim before running `memc catalog-check --fix-scopes` (0.6.0 and later) or `memc scope ID DOMAIN...` with approval.
 
 ## Review domain health
 
@@ -91,7 +93,7 @@ Evaluate each suggestion against the evidence. Distinguish your local assessment
 - **Aliases** can narrow an ambiguous term. Give an example of a narrower phrase.
 - **Merge** suits two domains that cover the same work. `merge_into` names the domain that stays.
 - **Remove** suits a domain that no memory, lookup, match or source file uses.
-  The user applies alias changes, merges and removals in the UI, under **Domains** > **All domains** > **Edit**. Do not edit the catalog by hand for a merge, because the memories must move too.
+  Merge and Remove require 0.6.0. The user applies alias changes, merges and removals in the UI, under **Domains** > **All domains** > **Edit**. Do not edit the catalog by hand for a merge, because the memories must move too.
 - **Split** can separate distinct responsibilities. Identify specific boundaries. Size alone is insufficient.
 - **Keep** the current configuration when the evidence is weak or frequent matches reflect useful work.
 
@@ -120,8 +122,10 @@ Do not run new recall queries during the review. They record lookup events.
 
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
-Use `review_stale()` to find failed rechecks. The overview does not list them.
-Use `review_stale()` to find removed source lines when available. A removed line suggests a review and does not disprove the claim.
+With MCP, use `review_stale()` to find failed rechecks. In 0.6.0 and later, it also lists removed source lines.
+Without MCP, ask the user to open **Health center** in `memc ui`. A removed line suggests a review and does not disprove the claim.
+In 0.6.0 and later, ask the user to review the modules that agents placed, under **Domains** > **Modules** > **Added by agents**. **Undo** removes a module name from the catalog.
+**Memories** marks each automatically approved memory as **Auto-approved**. **Undo approval** returns it to review.
 In 0.5.0 and later, run `memc inspect ID` for each relevant ID in `related`.
 Compare the claims, conditions, exceptions, verified examples and proofs.
 Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.
@@ -138,9 +142,11 @@ Stop after the report unless the user explicitly approves specific actions.
 
 - Show the exact proposed edits. Require explicit approval for each catalog, alias, or memory change, including scope changes.
 - Require separate approval for each stored verification command.
-  Preview stale checks and deduplicated commands with `memc recheck --stale --dry-run` before running `memc recheck --stale` or `memc recheck ID`.
+  With versions before 0.6.0, show the stored check from `memc inspect ID`. Then run `memc recheck ID` after approval.
+  In 0.6.0 and later, preview stale checks and deduplicated commands with `memc recheck --stale --dry-run` before running `memc recheck --stale` or `memc recheck ID`.
   Show the user the stored check from `memc inspect ID` too.
   Ask them to review each record ID, working directory, and command before they run it.
+  `memc recheck ID` also records the result for the other memories with the same command.
   Passing rechecks run each unique command once and refresh `saved_check_revision`.
   Run rechecks without uncommitted changes in tracked files. Otherwise the result has `"saved": false`, and the store does not change.
   If the check changes, request a new review.
@@ -159,5 +165,5 @@ memc domain-health --recent "$recent" --background="$broad" --foreground="$speci
 ```
 
 If the preview no longer matches, stop the save. Show a fresh preview for approval.
-Verify the saved priorities with the local report. Applying background priorities automatically strips those background domains from records that also keep a foreground domain.
+Verify the saved priorities with the local report. In 0.6.0 and later, applying background priorities automatically strips those background domains from records that also keep a foreground domain. Report the IDs in `narrowed_records`.
 Review alias edits and domain splits separately. This command only changes priorities.

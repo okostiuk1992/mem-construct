@@ -8,8 +8,10 @@ from mem_construct.memory.application.store_modules import ModuleStore
 from mem_construct.memory.domain.records import (
     VERIFIABLE_STATUSES,
     RecordChangedError,
+    claim_paths,
 )
 from mem_construct.memory.domain.source_lines import SourceLine, checked_source_lines
+from mem_construct.workspace.infrastructure.project import git_paths
 from mem_construct.workspace.infrastructure.source_lines import (
     LineState,
     SavedLine,
@@ -144,3 +146,31 @@ class SourceLineStore(ModuleStore):
         for row in rows:
             paths.setdefault(int(row["memory"]), set()).add(row["path"])
         return paths
+
+    def missing_claim_paths(self) -> dict[int, list[str]]:
+        """Return the paths that an active claim names and that the worktree lacks.
+
+        A claim can shorten a path, as in "memory/domain/records.py". A path counts as
+        present when a file that Git can commit ends with it.
+        """
+        files = git_paths(
+            self.root, "ls-files", "--cached", "--others", "--exclude-standard"
+        )
+        endings = {
+            file[start:]
+            for file in files
+            for start in (0, *(i + 1 for i, char in enumerate(file) if char == "/"))
+        }
+        missing: dict[int, list[str]] = {}
+        for memory, text in self.db.execute(
+            "SELECT id,text FROM memories WHERE status='active' ORDER BY id"
+        ):
+            # An ignored file is not listed, so the worktree answers for it.
+            absent = [
+                path
+                for path in claim_paths(text)
+                if path not in endings and not (self.root / path).exists()
+            ]
+            if absent:
+                missing[memory] = absent
+        return missing

@@ -803,3 +803,38 @@ class SourceLineTests(ProjectFixture):
         self.assertEqual(cli()[0]["state"], "removed")
         (updated,) = cli("--line", MANIFEST, '"run_at": "document_end"')
         self.assertEqual(updated["state"], "current")
+
+    def test_review_stale_lists_a_claim_that_names_a_missing_file(self) -> None:
+        self.write("x = 1\n", path="src/app/kept.py")
+        self.write("x = 1\n", path="src/app/moved.py")
+        self.commit("Add files")
+        claim = (
+            "`app/kept.py` and `src/app/moved.py` hold the rule. "
+            "See https://example.com/a/guide.html."
+        )
+        memory = self.submit(claim, source_lines=[])
+        self.s.edit(memory, "verify", "Checked.")
+        self.assertEqual(self.s.missing_claim_paths(), {})
+
+        self.git("mv", "src/app/moved.py", "src/app/renamed.py")
+        self.commit("Rename")
+        ((failed, stale),) = mcp_calls(
+            self.root, dict(os.environ), [("review_stale", {})]
+        )
+        self.assertFalse(failed, stale)
+        (row,) = json.loads(stale)
+        self.assertEqual(row["id"], memory)
+        self.assertEqual(row["missing_paths"], ["src/app/moved.py"])
+
+    def test_submit_refuses_a_replacement_that_only_the_text_names(self) -> None:
+        old = self.submit()
+        self.s.edit(old, "verify", "Checked.")
+        text = f"The script runs early. This replaces memory {old}."
+        with self.assertRaisesRegex(ValueError, f"replaces memory {old}"):
+            self.submit(text)
+        self.assertEqual(self.s.inspect(old)["status"], "active")
+        part = self.submit(f"This replaces the first part of memory {old}.")
+        named = self.submit(
+            text, replaces=[{"memory": old, "reason": "The manifest changed."}]
+        )
+        self.assertNotEqual(part, named)

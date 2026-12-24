@@ -721,7 +721,7 @@ If a commit removed a line, the memory shows **Source changed** and the commit. 
 The memory stays active, and agents receive a warning to check the current code before they use it.
 A changed source alone does not add the memory to **Needs attention**. The **Health center** lists the changed sources that need no decision.
 The memory appears under **Needs attention** when an agent suggests a fix, or when you save an investigation. The Git reminder counts these decisions.
-`review_stale()` reports removed lines, failed checks, and catalog changes to agents.
+`review_stale()` reports removed lines, failed checks, claims that name a missing file, and catalog changes to agents.
 A line that exists only in another branch or in uncommitted work causes no flag.
 A moved file or a reworded line causes a flag, even if the claim is still correct.
 

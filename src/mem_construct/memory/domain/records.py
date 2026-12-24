@@ -196,6 +196,27 @@ def checked_replacements(value: object) -> list[Replacement]:
     return list(checked.values())
 
 
+# "This replaces memory 46." A claim that replaces a part, as in "replaces the module
+# part of memory 48", does not match.
+PROSE_REPLACEMENT = re.compile(r"\breplaces?\s+(?:memory|record)\s+#?(\d+)", re.I)
+
+
+def prose_replacements(text: str) -> list[int]:
+    """Return the memory IDs that a claim says it replaces."""
+    return sorted({int(found) for found in PROSE_REPLACEMENT.findall(text)})
+
+
+# A path with a folder and a file extension, for example "ui/interface/handler.py".
+CLAIM_PATH = re.compile(
+    r"(?<![\w./:*-])((?:[\w.-]+/)+[\w.-]*\w\.[A-Za-z0-9]+)(?![\w/*-])"
+)
+
+
+def claim_paths(text: str) -> list[str]:
+    """Return the file paths that a claim names, in order and without repeats."""
+    return list(dict.fromkeys(CLAIM_PATH.findall(text)))
+
+
 class RelatedMemory(TypedDict):
     id: int
     text: str

@@ -42,6 +42,7 @@ from mem_construct.memory.domain.records import (
     Replacement,
     approval_needs_proof,
     checked_replacements,
+    prose_replacements,
     compose_claim,
     is_automatic_approval,
     possible_relation,
@@ -1869,6 +1870,13 @@ class RecordStore(SourceLineStore):
             self._check_portable_command(command)
         lines = self.existing_source_lines(source_lines or [])
         replacements = checked_replacements(replaces or [])
+        unnamed = set(prose_replacements(text)) - {r["memory"] for r in replacements}
+        if unnamed:
+            # Approval retires only the memories in replaces. The others would stay active.
+            raise ValueError(
+                f"The text says that it replaces memory {', '.join(map(str, sorted(unnamed)))}. "
+                "List each one in replaces with a reason, and remove the ID from the text."
+            )
         ids = self._submission_scopes(task, text, example, scopes)
         revision = self.head()
         # The claim alone is compared, so a retry with another example scores the same.

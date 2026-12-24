@@ -246,7 +246,8 @@
           <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/c2-2026-11-27.md"><strong>29.6%</strong> less than with BM25 search <svg aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <p>Each comparison ran 61 tasks twice per method with Codex and <code>gpt-6.2-sol</code>. Every method solved every task, so the difference is context, not success. The 95% intervals are 45.8% to 58.8% and 21.0% to 37.0%.</p>
-        <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.0 retrieves the same memories for these tasks, but its agent instructions are longer and were not measured. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
+        <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.1 retrieves the same memories for these tasks. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
+        <p>The installed hooks add their own instructions. On 12 small tasks, version 0.6.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-061-2026-12-24.md">17.0% less uncached input than 0.6.0</a>. Version 0.6.0 had used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-060-2026-12-24.md">20.7% more than 0.5.0</a> in an earlier run. Versions 0.5.0 and 0.6.1 did not run side by side.</p>
       </div>
     </section>
     <section class="details" aria-labelledby="use">

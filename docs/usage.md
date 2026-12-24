@@ -43,14 +43,17 @@ sequenceDiagram
 stateDiagram-v2
     [*] --> Candidate: The agent submits
     Candidate --> Active: A check passes, or you accept it
+    Active --> Contradicted: you approve Contradict
+    Contradicted --> Active: a new proof or a passing check
     Candidate --> Forgotten: You reject it
     Active --> Active: recheck passes
     Active --> Superseded: verify --replaces
     Active --> Forgotten: forget
     Forgotten --> Active: restore (when it was active)
+    Superseded --> Candidate: restore
 ```
 
-Only active records go into recall. A forgotten record keeps its audit history. `restore` gives a record back its previous status.
+Only active records go into recall. By default, an allowed test command can [approve a new fact or pitfall automatically](#automatic-approval). A forgotten record keeps its audit history. `restore` gives a record back its previous status.
 
 | Kind | Use it for | Needs before recall |
 |---|---|---|
@@ -127,6 +130,7 @@ Press `⌘K` or `Ctrl+K` to find pages, projects, memories, tasks, and alias pro
 The search includes memories, tasks, and proposals only from the current project.
 Use **Project settings** to choose the memory sort order and task view for this project.
 
+- On **Recall explorer**, enter a prompt to see which memories the first lookup would deliver. The preview uses a temporary copy of the store.
 - Use **To review** to verify or reject a candidate, or to leave it for later. The sidebar and the **Memories** page open the same queue.
 - On **Memories**, select a row to show its details below the claim. Select the row again to hide the details.
   **Review** opens the review card of a candidate. **Archive** retires an active memory.
@@ -205,7 +209,7 @@ The request identifies the task summary and its validation results as agent repo
 
 MemConstruct saves the recommendation for a candidate. It leaves active memories unchanged.
 After a new commit, reopen the review to see which recommendations need an update.
-A push alone does not send repository excerpts to a provider.
+A push does not run this repository search. By default, a push by an agent does send task evidence to the judge. See [what leaves this computer](#what-leaves-this-computer).
 Select **Verify against repository** to prepare a fresh request with repository evidence.
 Select **Ask again** to change the context. The dialog keeps the previous assessment while you wait.
 
@@ -327,7 +331,7 @@ To allow other commands in one project, replace the list:
 2. Enter the test commands to allow, one on each line. For example, enter `make test`.
 3. Select **Save**. To use the standard commands again, clear the box and select **Save**.
 
-After an upgrade, a project with an empty list also uses the standard commands. An empty list no longer turns automatic approval off.
+An empty list also uses the standard commands.
 To turn automatic approval off, use [Settings](#settings) for all projects, or **Project settings** for one project. You can also set `MEMORY_AUTO_APPROVE=off`.
 
 After an agent stops, MemConstruct runs the checks of the new candidates of that task in the background. It approves a candidate when all these conditions apply.
@@ -380,8 +384,40 @@ Its **Status** part shows the agent setup, the catalog file and the recall limit
 An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first part when no agent has a current setup, or when the check of an agent failed.
 **Projects with their own values** lists each project setting. The page shows it only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
-A later `memc install --profile` turns on the submission reminder of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.
+A later `memc install --profile` turns on the submission reminder and the task summaries of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.
 The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.
+
+### Other settings
+
+Set these variables in the `settings.json` of a project or in the environment of the agent. The settings pages do not show them.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `MEMORY_TASK_SUMMARIES` | `on` | Track committed changes and task summaries. |
+| `MEMORY_JUDGE_CODEX`, `MEMORY_JUDGE_CLAUDE` | `codex`, `claude` | The command of the judge. |
+| `MEMORY_RECALL_TOKEN_BUDGET` | `2048` | The size limit of a lookup in bytes. |
+| `MEMORY_VECTOR_MIN_SIMILARITY` | `0.35` | The lowest similarity of the vector fallback. |
+
+Set `MEMORY_STATE` only in the environment. It selects the state folder.
+
+### What leaves this computer
+
+The store stays on this computer. The judge is your own Codex or Claude command, and its provider receives each request.
+MemConstruct sends these requests to the judge:
+
+| Action | Data | Before it sends |
+|---|---|---|
+| An agent runs `git push` | The first prompt, summary, milestones, commit subjects, changed file names, worktree paths and transcript excerpts. Transcript excerpts can contain code and tool output. A second request can send the draft summary, change counts, Python declaration names and related claims. | Nothing asks you. Turn off **Task summary after a push** to stop it. |
+| **Get a second opinion**, **Verify against code**, **Update summary** | The request that the dialog shows. In a source review, the judge can also read committed files. | You see the exact request. |
+| **Ask … why it failed** | The claim, evidence, example, proof, command and output. The judge can read committed files. | The button sends it at once. |
+| **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
+| **Check the nearest memories automatically** | The same data for up to 10 memories after a catalog change. | Off by default. After you turn it on, nothing asks you. |
+| **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
+| **Analyze with …** | The catalog and counts. | The button sends it at once. |
+| **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
+
+Your coding agent also receives the recalled memories, and its provider processes them with your prompt.
+A team export goes to the Git remote only after you confirm it.
 
 ## Verify from the command line
 
@@ -519,13 +555,13 @@ Resolve conflicts and confirm retractions in the UI before you retry a blocked i
 | `memc scope ID DOMAIN_ID` | Changes the domains of a record. |
 | `memc pin ID` / `memc unpin ID` | Puts a record first among the related memories that the Agent Sessions view suggests for a domain, or removes that priority. No lookup merges or forgets a record automatically. |
 | `memc forget ID` | Removes a record from recall. Its history stays. |
-| `memc restore ID` | Puts a forgotten record back to its previous status. |
+| `memc restore ID` | Puts a forgotten record back to its previous status. A superseded record returns as a candidate. |
 | `memc trace` | Shows the event history. |
 
 ## Maintain the catalog
 
 Ask [MemConstruct Maintain](../skills/mem-construct-maintain/SKILL.md) to “review project memory health” for a prioritized report.
-The skill requires explicit approval for each catalog, alias, or memory change.
+The skill requires explicit approval for each catalog, alias, or memory change. Separately, agents add the names of their new modules by default. See [Settings](#settings).
 The skill also requests permission before it sends catalog details and counts to the configured judge.
 
 ### Review domains in the CLI
@@ -546,7 +582,8 @@ memc domain-health --background extension --foreground scheduling
 Compare `impact.current` with `impact.background`. The latter contains the proposed result for the entire selection, including foreground changes.
 Check `impact.examples` for the affected task IDs, domain changes, and original deliveries.
 To save the reviewed changes, repeat the preview command with `--apply` and the returned `preview_token`.
-If the token no longer matches, preview the changes again. Existing memories keep their saved domains.
+If the token no longer matches, preview the changes again.
+Saving also removes background domains from memories that keep a foreground domain. The result lists them in `narrowed_records`.
 
 ### Review domains in the UI
 
@@ -613,7 +650,8 @@ Review each reason. Select **Keep current** to dismiss one suggestion for this r
 Select the checkbox beside each priority change you want to test.
 Select **Preview changes**. Check the combined impact before you select **Apply selected changes**.
 Confirm the changes to save them together.
-A background domain matches automatically only when no foreground domain matches. Memories keep their saved domains.
+A background domain matches automatically only when no foreground domain matches.
+Saving also removes background domains from memories that keep a foreground domain.
 
 ```mermaid
 flowchart LR
@@ -625,7 +663,7 @@ flowchart LR
     D --> E
 ```
 
-1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Accepted aliases stay local in the store until you promote them. Reject others with `memc aliases reject 4`.
+1. Run `memc aliases list`. Accept good phrases with `memc aliases accept 3 5`. Accepted aliases stay local in the store until you promote them. Reject others with `memc aliases reject 4`. Take back a local accepted alias with `memc aliases withdraw 3`.
    Run `memc aliases local` to list local accepted aliases that are not yet in `.memory/domains.json`. Run `memc aliases promote --all` (or pass IDs) to write them to the catalog, or add `--pr` to open a draft pull request without changing your working tree.
 2. After you add, rename, or remove a module, run `memc catalog-check`.
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
@@ -693,7 +731,7 @@ They must verify the claim against current evidence before using it. A retry eva
 A restored line clears its source warning. A successful check clears the check warning.
 A failed check alone does not reach **Needs attention**, the Overview, or the project badges. The Health center lists the failed checks that need no decision.
 On **Verification**, select **Ask JUDGE why it failed** to sort a failed check that kept its exit code.
-The judge reads the claim, the command, the output, and the repository at the current commit.
+The judge receives the claim, evidence, example, proof, command and output. It can search and read the committed files of the repository.
 It answers **Check broken**, **Unrelated failure**, **Environment problem**, or **Claim disproved**, with one reason.
 An unrelated failure is a failed test that does not cover the claim.
 For a broken check or an unrelated failure, it can propose a corrected or narrower command as a `memc check` command. A later run of the check needs a new verdict.
@@ -832,7 +870,7 @@ memc milestone TASK 'Caller navigation' partial 'The tests passed. The browser c
 
 A summary update replaces its structured content. Include the decisions and remaining work that still apply.
 The stop hook records task activity.
-Codex or Claude Code can request a missing decision once per task.
+The hook can request a missing decision once per task.
 The latest milestone must have passed for the current turn and code snapshot.
 Otherwise, the next prompt can include the reminder. With `MEMORY_TASK_SUMMARIES=on`, it also tracks committed changes for review.
 A commit alone starts no draft. The Tasks page shows the latest summary and the milestone assessments.
@@ -850,7 +888,7 @@ An identical summary has no Apply action.
 The judge receives this context with the task evidence.
 The complete summary must fit within 24,000 serialized characters. The covered turn identifier can contain at most 200 characters.
 
-When Codex or Claude Code runs `git push`, the push hook starts a background draft immediately for the latest review.
+When Codex, Claude Code, or Antigravity runs `git push`, the push hook starts a background draft immediately for the latest review.
 The hook skips dry runs and failures that the agent reports. It ignores repeated notifications with the same tool use ID.
 The judge agent receives the same task evidence and transcripts as **Update summary**, without a confirmation prompt.
 A session without a task starts no draft.
@@ -903,7 +941,7 @@ memc stats
 | The agent gets an old record. | Compare `memc inspect ID` with current evidence. Review any stored check before running it. |
 | A new worktree has no memory. | Run the install command again with `--all-worktrees`. |
 
-### Task and review history
+## Task and review history
 
 By default, Tasks opens in **Current**, which shows all tasks except dismissed tasks.
 Filter tasks by search text, domain, agent, or start date. Older tasks can lack the agent name or start date.
@@ -926,8 +964,8 @@ Use **Compare memories** to inspect the conditions and exceptions. Read **Eviden
 For a revision with removed source lines, **Approve** opens the [combined review](#review-changes-by-commit).
 For other candidates, select **Approve** to save the submitted evidence or enter your own proof first.
 Select **Later** to keep the candidate in the queue and show the next one.
-Select **Check with agent** to copy the claim and its evidence for your coding agent. The agent returns a short report that you can review and paste as proof.
-The task and **To review** support the same shortcuts. Press `Alt+A` to approve, `Alt+V` to enter proof, `Alt+S` to select **Later**, or `Alt+R` to focus **Reject**.
+You can also [give the test to your coding agent](#give-the-test-to-your-coding-agent).
+The task and **To review** support the same [shortcuts](#use-the-web-ui).
 After you accept or reject a memory, the next pending memory opens. Each memory requires a separate decision.
 Pending memories also appear on **Memories**, under **To review**.
 **Dismiss task** is with **Update summary** at the top of the task, because it acts on the whole task.

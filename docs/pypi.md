@@ -2,7 +2,8 @@
 
 MemConstruct gives coding agents verified project memory across tasks.
 Agents can submit a rule, an example, and the evidence behind it.
-A reviewer or a passing check must confirm a candidate before agents can recall it.
+You or a passing test must confirm a memory before agents can recall it.
+It works with Codex, Claude Code and Antigravity.
 
 Each Git repository has a local SQLite store. Linked worktrees share that store.
 Teammates can exchange selected memories through Git or JSONL and review them locally.
@@ -14,20 +15,25 @@ A hook or `memc doctor` can trigger this migration.
 MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and memory reviews.
 To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
 
-By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
-To disable automatic drafts, open the repository store’s `settings.json` before the first agent push.
-Look for `REPOSITORY-ID/settings.json` under the state directory.
-Set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object.
-The agent’s environment overrides this file. You can also export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
+## What runs automatically
 
-## Review memories in 0.5.0
+MemConstruct runs these steps by default. **Settings** in `memc ui` turns each one off for one project or all projects.
 
-Open **Overview** to find pending reviews. Compare related rules, their conditions and their exceptions.
-Local notes can reach agents during recall. Team exports exclude notes. Keep secrets out of notes.
-Use **Get a second opinion** to preview a review request to Codex or Claude with optional committed repository excerpts.
-Check the request before sending it.
+- After an agent stops, MemConstruct runs the pytest, unittest, Jest or Vitest command that the agent named for a new fact or pitfall. A passing test approves the memory.
+- After an agent push, MemConstruct can send task evidence and transcript excerpts to Codex or Claude. The reply becomes the task summary and can propose a memory. **Undo** restores the previous summary.
+- An agent can add the name of a new module to the domain catalog and propose aliases.
+
+Rules, revisions, imports and conflicts always wait for your decision.
+A passing test does not prove that the test checks the claim, so turn automatic approval off if you do not trust the tests in the repository.
+
+**If you upgrade from 0.5.0**, read the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060) first. Three defaults changed.
+
+## Review memories
+
+Run `memc ui`. **To review** holds new memories, and **Needs attention** holds memories whose sources or checks changed.
+**Get a second opinion** asks Codex or Claude about a memory. You see the request before you send it.
 If the review needs verification, [give the test to your coding agent](https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent).
-Review the test. Then run the returned `memc check` command to confirm the memory.
+Local notes can reach agents during recall. Team exports exclude notes. Keep secrets out of notes.
 
 ## Install
 
@@ -60,7 +66,7 @@ In a terminal, `memc init` detects coding agents and guides you through your fir
 Press Enter to skip agent configuration. Use `memc init --non-interactive` for scripts.
 The `memc ui` command opens the review dashboard.
 To connect one agent, run `memc init --agent codex`, `memc init --agent claude`, or `memc init --agent antigravity`.
-This updates local agent configuration and Git exclusions. Review the project trust settings when you restart the agent.
+This updates the agent configuration on this computer and the Git exclusions. Review the project trust settings when you restart the agent.
 
 ## Install project skills
 

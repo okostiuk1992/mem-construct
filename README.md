@@ -72,8 +72,8 @@ Confirm each finding against project rules. The checker reports possible issues 
 
 MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a fixed lookup rule. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
-For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
-[How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. [The freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) records the previous frozen configuration, and [the freeze comparison](https://okostiuk1992.github.io/mem-construct/frozen-diff.html) shows what changed.
+MemConstruct 0.6.0 turns on [automatic approval, module placement and domain suggestions](docs/install.md#upgrade-to-060) by default. For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
+[How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. Two pages keep the history of the recall configuration: [the freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) and [its change of 2026-11-24](https://okostiuk1992.github.io/mem-construct/frozen-diff.html).
 
 ## Install
 
@@ -168,7 +168,7 @@ A committed `.memory/domains.json` is the best home for a catalog, because the t
 
 A settings file of an earlier version can also name the settings of the frozen configuration. They load when they have the frozen values. The retired settings `MEMORY_ADAPTIVE_INITIAL`, `MEMORY_ADAPTIVE_POLICY` and `MEMORY_INITIAL_SKIP` load with any value and have no effect. `doctor` warns about a retired setting.
 
-`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path, `MEMORY_SOCKET`, `MEMORY_SUMMARY_ON_PUSH`, `MEMORY_AUTO_APPROVE`, `MEMORY_PLACE_MODULES` and the judge settings. The `default` profile also keeps `MEMORY_DOMAIN_PROPOSALS`. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
+`--catalog` saves the absolute path of the catalog as `MEMORY_CATALOG`. A relative path on the command line starts at the current folder. A later `install --profile` keeps the saved catalog path and formatter, `MEMORY_SOCKET`, `MEMORY_SUMMARY_ON_PUSH`, `MEMORY_AUTO_APPROVE`, `MEMORY_PLACE_MODULES` and the judge settings. The `default` profile also keeps `MEMORY_DOMAIN_PROPOSALS`. Other values that you added to the file, such as `MEMORY_RECALL_TOKEN_BUDGET`, are removed. Use `--no-catalog` to remove the saved catalog path. Before it writes, the installer checks the catalog. It also checks that sqlite-vec loads and that the worker answers an embed request. If a check fails, or one worktree has a conflict, the installer changes no file. If a write fails, the installer restores the files that it changed. `uninstall` removes the hook and MCP entries and keeps the settings file. It creates no file in a worktree without the integration. It removes a file that holds nothing after the removal. A new worktree has no integration until you run `install` in it. `doctor` lists the worktrees without one. It also reports a settings file that it cannot read. It runs the same checks as the installer and lists each problem.
 
 ### Command link and reminders
 
@@ -184,18 +184,19 @@ mem-construct install --link-command
 mem-construct: 3 candidates to review (mem-construct review); 1 alias proposals (mem-construct aliases list)
 ```
 
-The line can also name modules without a domain and catalog entries for removed modules. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine.
+The line can also name catalog work, open source reviews and changes in a local `.memory/team.jsonl`. `remind` reads the store and the catalog. It never runs a check, because a check can be slow or need services. It creates no store when the repository has none. A hook never makes the Git command fail. The `pre-push` hook does not block the push, because the store stays on your machine.
 
 The installer refuses to replace a hook that it did not write. It also refuses when `core.hooksPath` points outside the Git folder of the repository. Such a folder holds team files or hooks of other repositories. A refusal stops the install before the first write. Add the `remind` line to that hook yourself, and install with `--no-git-hooks`. `uninstall` removes the hooks that install wrote. Use `uninstall --no-git-hooks` to keep them.
 
-Codex and Claude Code run the `PostToolUse` hook after Bash commands. The hook checks for `git push` in the current repository.
-It skips dry runs and pushes that the agent reports as failed. It shows any pending reminder in `systemMessage`.
+Each agent runs the `PostToolUse` hook after shell commands. The hook checks for `git push` in the current repository.
+It skips dry runs and pushes that the agent reports as failed. Codex and Claude Code show any pending reminder in `systemMessage`. Antigravity shows no line.
 The hook uses the existing store and works independently of the Git hooks.
 
 ### Maintain the catalog
 
 Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review project memory health” for a report.
-The agent needs explicit approval for each catalog, alias, or memory change.
+The skill asks for explicit approval before each catalog, alias, or memory change.
+Separately, agents add the names of their new modules to the catalog file by default. Set [`MEMORY_PLACE_MODULES`](docs/usage.md#settings) to `off` to stop these additions.
 Run [`memc domain-health`](docs/usage.md#review-domains-in-the-cli) to inspect all domains and preview priority changes locally.
 
 For a manual review, use the following steps when you change modules or receive a reminder.
@@ -215,9 +216,10 @@ The keyword rules label a task with a domain when the prompt contains all words 
 mem-construct aliases list
 mem-construct aliases accept 3 5
 mem-construct aliases reject 4
+mem-construct aliases withdraw 3
 ```
 
-`accept` adds the alias to the catalog that is in effect. A catalog in the repository changes in the current worktree only, so commit it to share the alias. `doctor` shows the number of pending proposals in `pending_aliases`. The store keeps the lowercase words of each phrase. It skips a phrase of generic words and a phrase that the domain already has. It also skips a phrase that overlaps the name or an alias of another domain. Such a phrase would make the keyword rules label two domains. Set `MEMORY_DOMAIN_PROPOSALS` on a settings page, not only in the shell. The MCP server reads the settings files when it starts. It adds the `propose_aliases` tool only when the setting is on. A new setting changes the Codex MCP entry, so run `install` again after you update the harness. Aliases from commit subjects and class names gave many wrong terms on a real repository, so the harness does not generate them.
+`accept` keeps the alias in the local store, where recall uses it at once. Run `mem-construct aliases promote --all` to write accepted aliases to the catalog file, or add `--pr` to open a draft pull request. `doctor` shows the number of pending proposals in `pending_aliases`. The store keeps the lowercase words of each phrase. It skips a phrase of generic words and a phrase that the domain already has. It also skips a phrase that overlaps the name or an alias of another domain. Such a phrase would make the keyword rules label two domains. Set `MEMORY_DOMAIN_PROPOSALS` on a settings page, not only in the shell. The MCP server reads the settings files when it starts. It adds the `propose_aliases` tool only when the setting is on. A new setting changes the Codex MCP entry, so run `install` again after you update the harness. Aliases from commit subjects and class names gave many wrong terms on a real repository, so the harness does not generate them.
 
 A prompt that names an issue key, such as `APS-504`, often names no domain. The issue text has the domain words. The project key before the number can be any name of capital letters and digits. The name of a standard, such as `UTF-8` or `SHA-256`, is not an issue key. When such a prompt matches no domain, the prompt hook asks the agent to read the issue. The agent then calls the `recall` tool once with the issue summary and acceptance criteria. The hook sends this request in place of the request for alias proposals. A task without a domain takes the domains of the first agent `recall` that names them. A later prompt does not relabel the task, because a long session can change the topic. Its labels then show `"scope_source": "recall"`. A task with domains keeps the domains of its first prompt.
 
@@ -233,7 +235,7 @@ The files that a task changed give its final label. The stop hook labels a task 
 
 The `Stop` hook records task activity and labels the task from changed files.
 With `MEMORY_SUBMIT_REMINDER=on`, the agent must submit reusable knowledge or explain the skip after validation.
-Codex and Claude Code can request a missing decision after a passing milestone or on a later prompt.
+The hooks can request a missing decision after a passing milestone or on a later prompt.
 The [daily workflow](docs/usage.md#daily-work) explains skip reasons and project counts.
 Automatic push drafts can also propose a memory from validation results, change counts, Python declaration names and related claims.
 Each submission remains a candidate until you or a check verifies it. [Automatic approval](docs/usage.md#automatic-approval) is on by default for facts and pitfalls that a standard test command confirms.
@@ -245,7 +247,7 @@ A commit alone starts no summary draft. You can still update a summary manually.
 
 The judge agent reads the task summary, commits, and transcript excerpts. Your provider receives these excerpts, which can contain sensitive data. Codex runs read-only in a temporary folder, without a shell and without your connected apps. Set `MEMORY_JUDGE_CODEX` to change the default command, `codex`.
 
-To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. A review of changed sources also gets two tools that search and read source files of the latest commit. Your Claude provider then receives the excerpt. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
+To use Claude as the judge, set `MEMORY_JUDGE_PROVIDER` to `claude`. The default is `codex`. The setting applies to each judge, summary, and domain suggestion run. Claude runs `claude --print` in an empty temporary folder with no tools, no settings files, no MCP server, and no saved session. For a review of changed sources or of a failed check, either judge also gets two tools that search and read source files of the latest commit. The provider then receives what the judge reads. `MEMORY_JUDGE_CLAUDE` names the Claude command. The default is `claude` on `PATH`. Prefer a judge from another model family than the agent that did the task.
 
 Select **Get a second opinion** to ask Codex or Claude about a candidate or active memory.
 The judge can recommend acceptance, request verification or recommend rejection. A recommendation alone never activates a memory.
@@ -259,7 +261,7 @@ MemConstruct accepts the old name `MEMORY_AGENT_VERDICTS` in settings files and 
 Within each source, `MEMORY_TASK_SUMMARIES` takes precedence. Version 1 settings files use the old name for compatibility.
 Both profiles enable change tracking and submission reminders by default.
 
-When Codex or Claude Code pushes, the push hook immediately starts a background draft for the latest task review.
+When Codex, Claude Code, or Antigravity pushes, the push hook immediately starts a background draft for the latest task review.
 The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary without changing task domains.
 The draft then becomes the task summary, unless the task changed meanwhile. You can undo it on the task. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
 Use **Settings** in `memc ui` to change such a choice for all projects.
@@ -286,11 +288,11 @@ Claude Code reloads the hook when the settings file changes. It asks you to appr
 
 Use `--agent antigravity` for Antigravity. `--agent all` also installs it. The installer writes the `mem-construct` hook into `.agents/hooks.json` in each worktree. It keeps the other named hooks of the file, and it refuses to replace a `mem-construct` hook that it did not write.
 
-The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook silently records task activity. It sends nothing when the user cancels the turn or the turn fails. The push hook starts a summary draft. It shows no line, because a `PostToolUse` hook cannot show one to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
+The `PreInvocation` hook gives the records to the first model call of each turn. The `Stop` hook records task activity. After a normal stop, it can ask the agent once for a missing memory decision or for the domain of a new module. It asks nothing when the user cancels the turn or the turn fails. The push hook starts a summary draft. It shows no line, because a `PostToolUse` hook cannot show one to the user. The hook takes the task ID from `conversationId` and the turn from `initialNumSteps`.
 
 Antigravity has no MCP file in a worktree, so the installer writes a workspace plugin in `.agents/plugins/mem-construct/`. Its `mcp_config.json` starts the `mem-construct` server with `--project` and the worktree path. Its `plugin.json` marks the folder as a plugin. The installer owns only the server entry that has its `MEM_CONSTRUCT_INSTALL` marker, and it refuses a `plugin.json` of another plugin. Antigravity loads the workspace hooks and the plugin only after you trust the folder.
 
-The prompt hook recalls records automatically. Codex can call the local MCP tools `recall`, `submit`, and `inspect` of the `mem-construct` server. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. Use one worktree at a time for such a task, because the task follows the worktree of its latest prompt. The headless runner passes the same context directly through the local Codex CLI.
+The prompt hook recalls records automatically. The agent can call the local MCP tools of the `mem-construct` server, such as `recall`, `submit`, and `inspect`. A new chat starts a new task by default. Further prompts in the same chat reuse its task ID. A caller can set `MEMORY_TASK` to group prompts explicitly. Use one worktree at a time for such a task, because the task follows the worktree of its latest prompt. The headless runner passes the same context directly through the local Codex CLI.
 
 For long chats, agents can maintain a revisioned task summary and record intermediate milestone assessments. The Tasks page shows this context. Each milestone identifies its summary revision and repository snapshot. See [task context](docs/usage.md#maintain-context-for-a-long-task) for the tools and CLI commands. Summaries and milestones do not become verified memory records.
 
@@ -338,7 +340,7 @@ mem-construct review
 
 For each candidate, `review` shows the claim, the evidence, the proposed example, and the proposed check. Press `c` to run an available executable check. For manual steps, verify the claim yourself and press `a` to enter proof. If the check passes, the record becomes active and the harness keeps the check for `recheck`. Press `a` to accept the record with your own proof. Press `e` to change the example, `d` to change the domains, `r` to reject the record, `s` to skip it, or `q` to stop. A business rule becomes active only with an example that you accept.
 
-An agent proposes a check with the `check` argument of the MCP tool `submit`, as an argument list. The CLI takes `submit --check-command`. The harness stores the command and runs it only when you press `c` in `review`. It runs without a shell, in the worktree root. The store refuses a check with a control character. `review` shows each other control character of the agent text as an escape sequence. If another process decides on a record while `review` waits, `review` changes nothing on that record.
+An agent proposes a check with the `check` argument of the MCP tool `submit`, as an argument list. The CLI takes `submit --check-command`. The harness stores the command. It runs when you press `c` in `review`. By default, MemConstruct also runs an allowed test command of a new fact or pitfall after an agent stops. See [automatic approval](docs/usage.md#automatic-approval). The command runs without a shell, in the worktree root. The store refuses a check with a control character. `review` shows each other control character of the agent text as an escape sequence. If another process decides on a record while `review` waits, `review` changes nothing on that record.
 
 Use `--line PATH TEXT` to name a source line that the claim depends on. The review flags the memory when a commit removes the line.
 Use `--replaces ID REASON` to name a memory that the claim replaces. The approval of the new memory retires it. The MCP argument is `replaces`.
@@ -398,9 +400,13 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
 | Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Open **Needs attention** to decide on active memories with a problem, and to [review source changes by commit](docs/usage.md#review-changes-by-commit). Select an active memory to inspect its proof, add a local note or propose a revision. |
 | [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
+| Team sharing | Preview team memories from Git or a JSONL file. Choose the memories to export. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
+| Recall explorer | Try a prompt on a temporary copy of the store, and see which memories it would deliver. |
 | Health center | See the background signals: failed checks, changed sources, catalog changes, domain checks of candidates, and memories without a recall or a check. Check the evidence files. |
 | Metrics | An overview, the tasks that received each record, and **Metric details**. The `stats` command counts tasks per memory. |
+| Activity | The events of the store, with filters. |
+| Project settings | The automation of one project, its agent setup and its diagnostics. |
 
 Use **All projects** to return to the workspace. Use **Settings** to change the [defaults for all projects](docs/usage.md#settings). See the [usage guide](docs/usage.md) for navigation and review shortcuts.
 

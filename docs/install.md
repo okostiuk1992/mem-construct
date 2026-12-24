@@ -3,6 +3,46 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Upgrade to 0.6.0
+
+The upgrade keeps memories, proofs, tasks and summaries. Three defaults change, and more steps run without a question.
+
+| Behavior | Setting | 0.5.0 | 0.6.0 |
+|---|---|---|---|
+| A passing test approves a new fact or pitfall | `MEMORY_AUTO_APPROVE` | Not available | On |
+| The agent adds the name of a new module to `.memory/domains.json` | `MEMORY_PLACE_MODULES` | Not available | On |
+| The agent proposes aliases and domains | `MEMORY_DOMAIN_PROPOSALS` | Off | On |
+| The draft after a push becomes the task summary | `MEMORY_SUMMARY_ON_PUSH` | On, with your approval | On, with **Undo** |
+
+**Read this before you keep automatic approval on.**
+MemConstruct runs the test that the agent named, on your computer, with your permissions, after the agent stops.
+It accepts only pytest, unittest, Jest and Vitest commands, and only in a worktree without uncommitted changes.
+A test file that the command names must be in Git. A command without a file, such as `pytest`, also runs tests that Git ignores.
+A passing test does not prove that the test checks the claim. Rules, revisions, imports and conflicts always wait for you.
+Turn the setting off if you do not trust the tests that an agent can write or check out.
+
+1. Stop all agents, the UI and the embedding worker. Do not use 0.5.0 with the same store after the upgrade.
+2. Back up the state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default).
+3. To keep the 0.5.0 behavior, export these variables in the shell that starts the agents:
+
+   ```sh
+   export MEMORY_AUTO_APPROVE=off MEMORY_PLACE_MODULES=off MEMORY_DOMAIN_PROPOSALS=off
+   ```
+
+   For Codex, also turn off **Add new modules to the catalog** in **Settings** of `memc ui` after the upgrade and before you start an agent.
+   Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server. For the other agents, **Settings** can replace the variables.
+4. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. The store migrates at the first access.
+5. Run `memc aliases list`. An alias that you accepted in 0.5.0 and that is no longer in the catalog file waits for a new decision.
+6. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
+7. For Antigravity, run `memc install --agent antigravity` again. It adds the push hook.
+8. Start the agents, the UI and the worker again. A summary draft that waited in 0.5.0 becomes the task summary when you open **Tasks**, **Activity** or **Metrics**.
+   If the task has newer prompts or a newer summary, MemConstruct deletes the draft. Approve or copy a draft that you want to keep before you upgrade.
+
+An alias that you accept now stays in your store, also after someone removes it from the catalog file. Run `memc aliases withdraw ID` to take it back. Run `memc aliases promote --all` to write the accepted aliases to the catalog file.
+
+**To return to 0.5.0**, first remove `MEMORY_AUTO_APPROVE` and `MEMORY_PLACE_MODULES` from `REPOSITORY-ID/settings.json` in the state directory.
+Version 0.5.0 rejects a settings file that contains them, and recall stops.
+
 ## Upgrade to 0.4.0
 
 **If your store predates 0.4.0**, stop all agents, the UI and other processes that use MemConstruct.
@@ -12,11 +52,9 @@ A hook or `memc doctor` can trigger this migration.
 MemConstruct keeps tasks, summaries, milestones, verified memories, proofs and memory reviews.
 To recover the deleted data, stop MemConstruct and restore the backup with the previous version.
 
-By default, Codex and Claude Code push hooks can send task evidence and transcript excerpts to the judge for summary drafts without confirmation.
-To disable automatic drafts, open the repository store’s `settings.json` before the first agent push.
-Look for `REPOSITORY-ID/settings.json` under the state directory.
-Set `"MEMORY_SUMMARY_ON_PUSH": "off"` inside the `settings` object.
-The agent’s environment overrides this file. You can also export `MEMORY_SUMMARY_ON_PUSH=off` before starting the agent.
+By default, an agent push can send task evidence and transcript excerpts to the judge for a summary draft without confirmation.
+To disable the drafts before the first push, run `memc ui`, select **Settings**, and turn off **Task summary after a push**.
+You can also export `MEMORY_SUMMARY_ON_PUSH=off` before you start the agent.
 
 The CLI no longer supports `outcome` or `verdicts`.
 Use `MEMORY_TASK_SUMMARIES` for task summaries. MemConstruct still accepts the old name `MEMORY_AGENT_VERDICTS`.
@@ -74,7 +112,7 @@ Use `--interactive` to request prompts explicitly.
 
 ### Manage project skills
 
-MemConstruct 0.5.0 includes Setup, Recall, Learn, Onboard, Maintain, and Architecture.
+MemConstruct 0.5.0 and later include Setup, Recall, Learn, Onboard, Maintain, and Architecture.
 Use `memc skills list` in the target Git worktree to see each installation status.
 These commands use the files in the installed package. They do not download skills or configure hooks.
 
@@ -92,6 +130,7 @@ Review the changes before committing them. Restart the agent to load the skills.
 
 The installer refuses to overwrite modified or unmanaged directories.
 Extra files, including `.DS_Store` on macOS, make a skill appear modified.
+A copy from an Agensi ZIP file is also unmanaged. Install its new version from Agensi, or replace it with the bundled copy.
 Move your custom copy outside the destination before reinstalling.
 Use `memc skills list` after an interrupted operation. If the installer reports a backup, inspect it before restoring the directory to the displayed destination.
 Check for hidden `.mem-construct-*` directories inside the skills folder after an interruption.
@@ -128,6 +167,14 @@ Choose the command for your agent.
 This command updates the agent configuration in the current worktree and the local Git exclusions.
 It skips Git reminder hooks. Restart the agent. Review its project trust settings.
 
+These choices are on by default after you connect an agent:
+
+- A push by the agent sends task evidence and transcript excerpts to the judge for a summary draft, without a confirmation.
+- A passing standard test command can approve a new fact or pitfall after the agent stops. The command runs without a question and with your permissions.
+- The agent adds the names of its new modules to the domain catalog file. MemConstruct makes no commit.
+
+To change them, run `memc ui` and select **Settings**. See [what leaves this computer](usage.md#what-leaves-this-computer).
+
 ### Apolo role refresh
 
 The installer checks `AGENTS.override.md` before `AGENTS.md`. The first nonempty guide must contain the Apolo harness start marker.
@@ -160,12 +207,11 @@ Keep the worker running while you use vector search. Start the worker before you
 
 ### Update or remove the PyPI package
 
-Read the [upgrade warning](#upgrade-to-040) before you update an existing installation.
+Read the [upgrade notes](#upgrade-to-060) before you update an existing installation.
 
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
 After upgrading, refresh installed skills in each worktree. Run `memc skills update` for Codex or Antigravity.
 For Claude Code, run `memc skills update --agent claude`. Restart the UI and connected agents.
-Version 0.5.0 adds local notes and a [test task for your coding agent](usage.md#give-the-test-to-your-coding-agent).
 
 Before removal, disconnect each agent you configured in each worktree.
 For example, run `memc uninstall --agent codex --no-git-hooks` for Codex.
@@ -182,11 +228,11 @@ Then run `uv tool uninstall mem-construct` or `pipx uninstall mem-construct`. Th
 | Worker | A local process that computes embeddings with `sentence-transformers/all-MiniLM-L6-v2`. It serves requests through a private Unix socket. Without it, the store uses full-text search only. |
 | Domain catalog | A JSON file that lists the business domains of the repository, with names and aliases. The classifier uses it to give each task a scope. |
 | Prompt hook | It labels the task and gives the agent verified records. It can remind the agent once per task to submit evidence from earlier work. |
-| Stop hook | It records task activity and changed files. After validation, it can request a missing memory decision. It also asks for the domain of each new module, unless `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` are `off`. |
+| Stop hook | It records task activity and changed files. It starts the allowed checks of new candidates in the background, unless `MEMORY_AUTO_APPROVE` is `off`. After validation, it can request a missing memory decision. It also asks for the domain of each new module, unless `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` are `off`. |
 | Push hook | After an agent runs `git push`, this `PostToolUse` hook shows pending reminders. It starts a background summary draft unless `MEMORY_SUMMARY_ON_PUSH` is `off`. |
-| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, `inspect`, `suggest_module_domain`, and `propose_aliases`. With `MEMORY_DOMAIN_PROPOSALS=off`, it does not give `propose_aliases`. |
+| MCP server `mem-construct` | Gives the agent the tools `recall`, `submit`, `skip_memory`, `inspect`, `propose_sources`, `suggest_module_domain`, and `propose_aliases`, the task summary and milestone tools, and the [read-only previews](#preview-memory-changes-through-mcp). With `MEMORY_DOMAIN_PROPOSALS=off`, it does not give `propose_aliases`. |
 | Settings file | `settings.json` in the store folder. It holds the profile, the catalog path, and the worker socket for every worktree. |
-| Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when records or catalog work wait for you. |
+| Git reminder hooks | `post-merge`, `post-checkout`, and `pre-push` hooks. Install adds them unless you give `--no-git-hooks`. They print one line when candidates, catalog work, source reviews, or team changes wait for you. |
 
 ```mermaid
 flowchart LR
@@ -304,7 +350,7 @@ memc install --all-worktrees --agent all --profile guarded \
 |---|---|
 | `--all-worktrees` | Installs into every worktree of the repository. |
 | `--agent all` | Installs for Codex, Claude Code, and Antigravity. Use `codex`, `claude`, or `antigravity` for one agent. |
-| `--profile guarded` | Saves `on` for the domain suggestions and the submit reminders of the repository. Both are also `on` by default. |
+| `--profile guarded` | Saves `on` for the domain suggestions, the submit reminders and the task summaries of the repository. They are also `on` by default. |
 | `--catalog PATH` | Saves the catalog path in `settings.json`. Leave it out to use `.memory/domains.json`. |
 | `--no-git-hooks` | Skips the Git reminder hooks. Install adds them by default. Use it when the repository has its own `post-merge`, `post-checkout`, or `pre-push` hook, or a `core.hooksPath` outside `.git`. |
 
@@ -345,12 +391,7 @@ For example, `memc init --agent claude` refreshes Claude Code hooks and MCP conf
 Run `memc doctor` again. Check that the agent no longer appears in `hook_updates`.
 If `warnings` reports outdated managed skills, run `memc skills update --agent <agent>` in that worktree.
 
-By default, a push from Codex, Claude Code, or Antigravity sends task evidence and transcript excerpts to the judge provider without confirmation.
-Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable automatic drafts.
-
-By default, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
-Set `MEMORY_AUTO_APPROVE` to `off` to disable [automatic approval](usage.md#automatic-approval).
-To change these choices for all projects, run `memc ui` and select **Settings**.
+The [default automation](#connect-an-agent) also applies to this installation.
 
 ### 7. Approve the hook and the MCP server in each agent
 
@@ -370,8 +411,8 @@ For a PyPI installation, see [Update or remove the PyPI package](#update-or-remo
 ## Package skills for Agensi
 
 Run `make agensi-skills` in the MemConstruct checkout.
-The target creates six independent ZIP files in `dist/`.
-Each archive contains one `SKILL.md` at its root.
+The target creates six independent ZIP files and `mem-construct-starter-kit.zip` in `dist/`.
+Each skill archive contains one `SKILL.md` at its root. The Starter Kit contains one folder for each skill.
 The Architecture archive also includes `check_architecture.py`. Keep both files together after extraction.
 For separate submissions, follow the [Agensi creator guide](https://www.agensi.io/learn/how-to-sell-skills-on-agensi).
 

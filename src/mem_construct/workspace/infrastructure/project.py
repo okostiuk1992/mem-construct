@@ -347,6 +347,17 @@ def git_common_dir(cwd: str | Path) -> Path:
     return Path(common).resolve()
 
 
+def worktree_in_repository(cwd: str | Path, project: str | Path) -> Path | None:
+    """Return the worktree of cwd, or None outside the worktrees of the project repository."""
+    try:
+        if git_common_dir(cwd) != git_common_dir(project):
+            return None
+        return Path(git(cwd, "rev-parse", "--show-toplevel"))
+    except subprocess.CalledProcessError:
+        # The folder does not exist, or it is not in a worktree.
+        return None
+
+
 def state_root(state: str | Path | None = None) -> Path:
     """Return the folder that holds one store folder for each repository."""
     return Path(state or os.getenv("MEMORY_STATE") or default_state_root())

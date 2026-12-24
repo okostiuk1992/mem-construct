@@ -34,6 +34,7 @@ from mem_construct.workspace.infrastructure.project import git
 
 # With more modules than this, the catalog needs new domains before a user can place each module.
 UNPLACED_MODULES_MAX = 50
+USER_REMOVED_NAME = "The user removed this module name from the catalog."
 
 
 def needs_more_domains(gaps: dict[str, list[Any]]) -> bool:
@@ -193,21 +194,26 @@ class ModuleStore(TaskStore):
         }
 
     def claim_module_request(self, task: str, modules: list[str]) -> list[str]:
-        """Mark modules as asked. Return those that no other hook claimed first.
-
-        new_modules returns a placed module only when the catalog lost its name.
-        """
+        """Mark modules as asked. Return those that no other hook claimed first."""
         with self.db:
-            return [
-                path
-                for path in modules
-                if self.db.execute(
-                    """INSERT INTO module_suggestions(path,task) VALUES(?,?)
-                    ON CONFLICT(path) DO UPDATE SET task=excluded.task,suggestion=NULL
-                    WHERE json_extract(suggestion,'$.state')='placed'""",
-                    (path, task),
-                ).rowcount
-            ]
+            return [path for path in modules if self._claim_request(task, path)]
+
+    def _claim_request(
+        self, task: str, path_of_module: str, *, take_unanswered: bool = False
+    ) -> bool:
+        """Give the request for a module to the task. The caller owns the transaction.
+
+        The caller names a placed module only when this catalog does not have its name.
+        With take_unanswered, the task also takes a request that no agent answered.
+        """
+        claimed = self.db.execute(
+            """INSERT INTO module_suggestions(path,task) VALUES(?,?)
+            ON CONFLICT(path) DO UPDATE SET task=excluded.task,suggestion=NULL
+            WHERE json_extract(suggestion,'$.state')='placed'
+            OR (? AND suggestion IS NULL)""",
+            (path_of_module, task, take_unanswered),
+        )
+        return claimed.rowcount == 1
 
     def suggest_module(
         self,
@@ -221,52 +227,58 @@ class ModuleStore(TaskStore):
 
         With place, write the name to the catalog, so one commit can hold both.
         """
+        files = worktree_code_files(self.root)
+        if path_of_module not in files:
+            raise ValueError(
+                f"{self.root} has no code file {path_of_module}. Use its path from the "
+                "repository root."
+            )
         for item in self.placed_modules():
             if item["path"] == path_of_module:
                 # The agent can call again when it lost the first answer.
                 return self._placed_answer(path_of_module, item["domain"])
+        gaps = self._gaps_in(files)
+        if path_of_module not in gaps["uncovered_modules"]:
+            return ModuleAnswer(
+                module=path_of_module,
+                status="covered",
+                next="The catalog already covers this file, or its name or folder shows "
+                "that it needs no domain, such as a test, a script, or a migration. "
+                "Do not call again for it.",
+            )
         if problem := self.module_suggestion_problem(path_of_module, suggestion):
             raise ValueError(problem)
-        files = worktree_code_files(self.root)
-        gaps = self._gaps_in(files)
         if needs_more_domains(gaps):
             return pending_module(
                 path_of_module,
                 "Too many modules have no domain, so domains come first.",
             )
 
-        uncovered = path_of_module in gaps["uncovered_modules"]
-        if (
-            uncovered
-            and self.has_task(task)
-            and path_of_module in self._unasked_files(task)
-        ):
-            self.claim_module_request(task, [path_of_module])
-        saved = self._save_suggestion(task, path_of_module, suggestion)
-        if not uncovered:
-            return pending_module(
-                path_of_module,
-                "The catalog already covers this module, or the file does not exist.",
-            )
+        added = path_of_module in self._files_added_by_task(task)
+        saved = self._save_suggestion(task, path_of_module, suggestion, added=added)
         if place:
             return self._place_module(path_of_module, saved, files)
         return pending_module(path_of_module, "The suggestion is saved.")
 
     def _save_suggestion(
-        self, task: str, path_of_module: str, suggestion: ModuleSuggestion
+        self,
+        task: str,
+        path_of_module: str,
+        suggestion: ModuleSuggestion,
+        *,
+        added: bool,
     ) -> SavedSuggestion:
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
+            if added:
+                # Another task can hold the request for a file that it did not add.
+                self._claim_request(task, path_of_module, take_unanswered=True)
             row = self.db.execute(
-                "SELECT 1 FROM module_suggestions WHERE path=? AND task=?",
-                (path_of_module, task),
+                "SELECT task FROM module_suggestions WHERE path=?", (path_of_module,)
             ).fetchone()
-            if row is None:
-                raise ValueError(
-                    "Name a module without a domain that this task added. Use its "
-                    "path from the repository root."
-                )
             earlier = self._saved_suggestions().get(path_of_module)
+            if row is None or row["task"] != task:
+                raise ValueError(self._request_problem(task, path_of_module, earlier))
             # A later suggestion does not cancel an Undo of the user.
             undone = earlier is not None and earlier["state"] == "undone"
             saved: SavedSuggestion = {
@@ -275,6 +287,29 @@ class ModuleStore(TaskStore):
             }
             self._write_suggestion(path_of_module, saved)
         return saved
+
+    def _request_problem(
+        self, task: str, path_of_module: str, earlier: SavedSuggestion | None
+    ) -> str:
+        """Return why a task cannot suggest the domain of a module."""
+        if earlier is not None and earlier["state"] == "undone":
+            return USER_REMOVED_NAME
+        if earlier is not None:
+            return (
+                "Another task already suggested a domain for this module. The user "
+                "decides later."
+            )
+        if self.db.execute(
+            "SELECT 1 FROM task_earlier_files WHERE task=?", (task,)
+        ).fetchone():
+            return (
+                f"Name a module that this task added. The task did not add "
+                f"{path_of_module}, or the file is older than its work in this worktree."
+            )
+        return (
+            "MemConstruct does not know which files this task added. The task is "
+            "unknown, or it started without a catalog."
+        )
 
     def _write_suggestion(self, path_of_module: str, saved: SavedSuggestion) -> None:
         self.db.execute(
@@ -348,7 +383,7 @@ class ModuleStore(TaskStore):
             item["state"] == "undone" and module_name(path).casefold() == name
             for path, item in saved.items()
         ):
-            return "The user removed this module name from the catalog."
+            return USER_REMOVED_NAME
         catalog, root = self.catalog_path().resolve(), self.root.resolve()
         if not catalog.is_relative_to(root):
             return "The catalog is not in this worktree."

@@ -63,7 +63,7 @@ class SummaryStore(ReportStore):
     def _task_head(self, task: str) -> str | None:
         """Return HEAD of the task worktree, or None when Git cannot read it."""
         try:
-            return git(self._task_worktree(task), "rev-parse", "HEAD")
+            return git(self.task_worktree(task), "rev-parse", "HEAD")
         except (OSError, subprocess.CalledProcessError):
             return None
 
@@ -167,19 +167,13 @@ class SummaryStore(ReportStore):
         assert result is not None
         return result
 
-    def _task_worktree(self, task: str) -> Path:
-        row = self.db.execute(
-            "SELECT root FROM task_worktrees WHERE task=?", (task,)
-        ).fetchone()
-        return Path(row["root"]) if row else self.root
-
     def _validate_worktree(self, root: Path) -> None:
         if not root.is_absolute() or git_common_dir(root) != git_common_dir(self.root):
             raise ValueError("The assessment worktree belongs to another repository.")
 
     def assessment_context(self, task: str) -> AssessmentContext:
         summary = self.task_summary(task)
-        root = self._task_worktree(task)
+        root = self.task_worktree(task)
         self._validate_worktree(root)
         review = self.db.execute(
             # Only separate legacy reviews assess a pinned turn. Live tasks assess current edits.

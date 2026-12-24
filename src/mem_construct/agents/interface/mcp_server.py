@@ -28,7 +28,11 @@ from mem_construct.classification.infrastructure.catalog_files import (
     shared_modules,
 )
 from mem_construct.classification.domain.modules import checked_module_suggestion
-from mem_construct.memory.application.store import Store, SAVED_QUERY_MAX_CHARS
+from mem_construct.memory.application.store import (
+    open_task_store,
+    Store,
+    SAVED_QUERY_MAX_CHARS,
+)
 from mem_construct.memory.interface.exchange import parse_exchange
 from mem_construct.memory.interface.review import catalog_scope_problems
 from mem_construct.workspace.infrastructure.project import store_exists
@@ -341,13 +345,16 @@ def serve(project: str) -> None:
             new_domain: dict[str, str] | None = None,
             shared: bool = False,
         ) -> str:
-            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description, or shared=true. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Do not edit the catalog."""
+            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description, or shared=true. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Status covered means that the file needs no domain. Do not edit the catalog."""
             if [domain is not None, new_domain is not None, shared].count(True) != 1:
                 raise ValueError("Supply one of domain, new_domain, or shared=true.")
             suggestion = checked_module_suggestion(
                 {"domain": domain, "new_domain": new_domain, "reason": reason}
             )
-            with closing(Store(project, vectors=False)) as store:
+            task_store = open_task_store(project, task)
+            if task_store is None:
+                raise ValueError("The worktree of this task does not exist.")
+            with closing(task_store) as store:
                 place = current_choice("MEMORY_PLACE_MODULES", applied, project)
                 answer = store.suggest_module(
                     task, module, suggestion, place=place == "on"

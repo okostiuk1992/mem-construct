@@ -643,6 +643,9 @@ flowchart LR
    The stop hook asks an agent once about each module without a domain that its task added. To stop these requests, set `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` to `off`.
    Files from other people, such as those of a `git pull`, and new files from before the task do not count.
    One request names at most 10 modules. The agent calls the MCP tool `suggest_module_domain`.
+   MemConstruct uses the worktree of the latest prompt of the task. When a new prompt comes from another worktree, the task starts again there. The commits and files that this worktree already has do not count for the task, and its summary no longer reads the commits of the previous worktree.
+   If another task has a request that no agent answered, the task that added the file can still answer.
+   The status `covered` means that the file needs no domain. The catalog already covers it, or its name or folder shows this, such as a test, a script, or a migration.
    The tab shows its suggestion and reason in the row when Git tracks the file in the worktree of the project page. With `MEMORY_PLACE_MODULES=off`, the catalog changes only when you save.
    With `MEMORY_PLACE_MODULES=on`, the default, the agent gives the domain before it commits a new module.
    MemConstruct then adds the module name to that domain in the catalog of the worktree. It makes no commit. The agent includes the change in the commit of the module.

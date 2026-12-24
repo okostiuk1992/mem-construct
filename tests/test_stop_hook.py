@@ -32,6 +32,7 @@ from mem_construct.agents.interface.hooks import (
     antigravity_tool_request,
     confirmed_push_head,
     push_hook,
+    stop_hook,
 )
 from mem_construct.agents.infrastructure.install_common import (
     HOOK_MARKER,
@@ -520,7 +521,7 @@ class ModuleRequestTests(StopHookFixture):
             ({"new_domain": {"id": "rates"}}, "id, name, and description"),
             ({"new_domain": {**new, "id": "billing"}}, "exists"),
             ({"shared": True, "module": "earlier.py"}, "this task added"),
-            ({"shared": True, "task": "other"}, "this task added"),
+            ({"shared": True, "task": "other"}, "which files this task added"),
         ):
             with self.subTest(fields=fields):
                 failed, text = self.suggest(**fields)
@@ -631,10 +632,8 @@ class ModuleRequestTests(StopHookFixture):
             store.undo_placed_module(module)
 
     def test_two_worktrees_can_place_the_same_path(self) -> None:
-        catalog = self.commit_catalog()
-        git("-C", str(self.linked), "reset", "-q", "--hard", "main-worktree/HEAD")
         # Each worktree reads its own catalog.
-        self.on["MEMORY_CATALOG"] = ".memory/domains.json"
+        catalog, linked = self.share_catalog()
         self.prompt()
         self.prompt("s2", cwd=self.linked)
         self.add("ledger.py", "rates.py")
@@ -658,7 +657,6 @@ class ModuleRequestTests(StopHookFixture):
         self.assertEqual(
             [json.loads(text)["status"] for _, text in replies], ["placed", "pending"]
         )
-        linked = self.linked / ".memory/domains.json"
         self.assertIn("ledger", self.aliases(linked))
         self.assertNotIn("rates", self.aliases(linked))
         self.assertEqual(self.aliases(catalog), ["ledger", "rates"])
@@ -667,6 +665,220 @@ class ModuleRequestTests(StopHookFixture):
             self.assertEqual(
                 [item["path"] for item in store.placed_modules()], ["ledger.py"]
             )
+
+    def claude(self, event: str, session: str, cwd: Path, turn: str = "one") -> str:
+        """Run a Claude Code hook. The session starts in the main worktree."""
+        request = {
+            "session_id": session,
+            "prompt_id": turn,
+            "transcript_path": None,
+            "cwd": str(cwd),
+            "hook_event_name": event,
+            "prompt": "Fix the billing rounding.",
+            "stop_hook_active": False,
+        }
+        env = {**self.on, "CLAUDE_PROJECT_DIR": str(self.main)}
+        run = self.cli(
+            cwd, "hook", "--host", "claude", stdin=json.dumps(request), env=env
+        )
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        return run.stdout
+
+    def share_catalog(self) -> tuple[Path, Path]:
+        """Commit the catalog in both worktrees. Return their catalog files."""
+        catalog = self.commit_catalog()
+        git("-C", str(self.linked), "reset", "-q", "--hard", "main-worktree/HEAD")
+        self.on["MEMORY_CATALOG"] = ".memory/domains.json"
+        return catalog, self.linked / ".memory/domains.json"
+
+    def test_a_claude_chat_in_a_linked_worktree_places_its_own_module(self) -> None:
+        catalog, linked = self.share_catalog()
+        before = self.aliases(catalog)
+        self.claude("UserPromptSubmit", "s1", self.linked)
+        # Another chat adds a file in the main worktree.
+        self.add("shipping.py")
+        self.assertEqual(self.claude("Stop", "s1", self.linked), "")
+
+        (self.linked / "src").mkdir()
+        (self.linked / "src/ledger.py").write_text("RATE = 1\n")
+        # The shell can be in a folder of the worktree.
+        reply = self.claude("Stop", "s1", self.linked / "src")
+        self.assertIn('["src/ledger.py"]', json.loads(reply)["reason"])
+        # The server runs in the main worktree.
+        answer = self.answer(domain="billing", module="src/ledger.py")
+        self.assertEqual(answer["status"], "placed")
+        self.assertEqual(self.aliases(linked), [*before, "ledger"])
+        self.assertEqual(self.aliases(catalog), before)
+
+    def test_a_chat_that_moves_does_not_own_the_files_of_the_new_worktree(self) -> None:
+        self.share_catalog()
+        # The first contents of each turn are known only with the change reviews.
+        self.on["MEMORY_AGENT_VERDICTS"] = "on"
+        self.claude("UserPromptSubmit", "s1", self.main)
+        (self.linked / "shipping.py").write_text("RATE = 1\n")
+        git("-C", str(self.linked), "add", "-A")
+        git("-C", str(self.linked), "commit", "-q", "-m", "Shipping")
+        (self.linked / "rates.py").write_text("RATE = 1\n")
+        # Only the shell is in the linked worktree until the next prompt.
+        self.assertEqual(self.claude("Stop", "s1", self.linked), "")
+        self.assertEqual(self.worked("s1"), 0)
+        self.claude("UserPromptSubmit", "s1", self.linked, "two")
+        self.assertEqual(self.claude("Stop", "s1", self.linked, "two"), "")
+        self.assertEqual(self.worked("s1"), 0)
+        # A retry of the first prompt does not move the task back.
+        self.claude("UserPromptSubmit", "s1", self.main, "one")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            turns = store.db.execute("SELECT turn FROM review_turns").fetchall()
+        self.assertEqual([row["turn"] for row in turns], ["two"])
+        (self.linked / "ledger.py").write_text("RATE = 1\n")
+        reply = self.claude("Stop", "s1", self.linked, "two")
+        self.assertIn('["ledger.py"]', json.loads(reply)["reason"])
+        for module in ("shipping.py", "rates.py"):
+            failed, text = self.suggest(domain="billing", module=module)
+            self.assertTrue(failed)
+            self.assertIn("older than its work", text)
+
+    def worked(self, task: str) -> int:
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            return store.one("SELECT worked FROM task_stops WHERE task=?", (task,))[
+                "worked"
+            ]
+
+    def test_a_move_drops_the_unanswered_requests(self) -> None:
+        self.share_catalog()
+        (self.linked / "ledger.py").write_text("RATE = 1\n")
+        self.claude("UserPromptSubmit", "s1", self.main)
+        self.add("ledger.py")
+        self.assertIn("ledger.py", self.claude("Stop", "s1", self.main))
+        self.claude("UserPromptSubmit", "s1", self.linked, "two")
+        failed, text = self.suggest(domain="billing")
+        self.assertTrue(failed)
+        self.assertIn("older than its work", text)
+
+    def test_the_approval_runs_in_the_worktree_of_the_task(self) -> None:
+        self.share_catalog()
+        self.claude("UserPromptSubmit", "s1", self.linked)
+        request = {
+            "session_id": "s1",
+            "cwd": str(self.main),
+            "hook_event_name": "Stop",
+            "stop_hook_active": False,
+        }
+        hooks = "mem_construct.agents.interface.hooks"
+        with (
+            patch.dict("os.environ", {**self.on, "CLAUDE_PROJECT_DIR": str(self.main)}),
+            patch(f"{hooks}.automatic_approval_setting", return_value=True),
+            patch.object(Store, "automatic_candidates", return_value=iter([{}])),
+            patch(f"{hooks}.start_in_background") as start,
+        ):
+            stop_hook(request, host="claude")
+        self.assertEqual(Path(start.call_args.args[0]).resolve(), self.linked.resolve())
+
+    def test_the_hooks_work_after_the_worktree_of_the_task_is_removed(self) -> None:
+        self.share_catalog()
+        self.claude("UserPromptSubmit", "s1", self.linked)
+        git("-C", str(self.main), "worktree", "remove", "--force", str(self.linked))
+        self.add("shipping.py")
+        self.assertEqual(self.claude("Stop", "s1", self.main), "")
+        event = {
+            "cwd": str(self.main),
+            "session_id": "s1",
+            "tool_name": "Bash",
+            "tool_input": {"command": "git push origin HEAD"},
+        }
+        summary = "mem_construct.agents.application.summarize_task.start_summary_draft"
+        env = {
+            **self.on,
+            "CLAUDE_PROJECT_DIR": str(self.main),
+            "MEMORY_AGENT_VERDICTS": "on",
+            "MEMORY_SUMMARY_ON_PUSH": "on",
+        }
+        with patch.dict("os.environ", env), patch(summary) as start:
+            self.assertIn("summary draft", push_hook(event, host="claude") or "")
+        start.assert_called_once()
+
+    def test_a_task_from_an_older_store_gets_its_worktree(self) -> None:
+        self.share_catalog()
+        self.claude("UserPromptSubmit", "s1", self.main)
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            with store.db:
+                store.db.execute("DELETE FROM task_worktrees")
+        self.claude("UserPromptSubmit", "s1", self.linked, "two")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            root = store.task_worktree("s1")
+        self.assertEqual(root.resolve(), self.linked.resolve())
+
+    def test_a_move_starts_no_review_range_from_the_new_worktree(self) -> None:
+        self.share_catalog()
+        git("-C", str(self.main), "commit", "-q", "--allow-empty", "-m", "Foreign")
+        self.on["MEMORY_AGENT_VERDICTS"] = "on"
+        self.claude("UserPromptSubmit", "s1", self.main)
+        self.add("ledger.py")
+        self.commit("Own")
+        self.claude("Stop", "s1", self.main)
+
+        def commits() -> list[str]:
+            with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+                return [line.split(" ", 1)[1] for line in store.review_commits("s1")]
+
+        self.assertEqual(commits(), ["Own"])
+        self.claude("UserPromptSubmit", "s1", self.linked, "two")
+        self.assertEqual(commits(), [])
+
+    def test_a_shell_in_the_git_folder_uses_the_project_folder(self) -> None:
+        self.claude("UserPromptSubmit", "s1", self.main / ".git")
+        with closing(Store(self.main, self.base / "state", vectors=False)) as store:
+            self.assertTrue(store.has_task("s1"))
+
+    def test_the_task_that_added_a_module_takes_an_unanswered_request(self) -> None:
+        catalog = self.commit_catalog()
+        self.prompt("other")
+        self.prompt("s1")
+        self.add("ledger.py", "rates.py")
+        self.assertIn("ledger.py", self.asked(session="other"))
+        answer = self.answer(domain="billing")
+        self.assertEqual(answer["status"], "placed")
+        self.assertIn("ledger", self.aliases(catalog))
+        # An answer of another task stays.
+        shared = {"module": "rates.py", "shared": True}
+        self.assertEqual(self.answer(**shared, task="other")["status"], "pending")
+        failed, text = self.suggest(domain="billing", module="rates.py")
+        self.assertTrue(failed)
+        self.assertIn("Another task already suggested", text)
+
+    def test_the_answer_names_the_reason_for_a_file_without_a_request(self) -> None:
+        self.commit_catalog()
+        self.prompt()
+        (self.main / "scripts").mkdir()
+        self.add("billing.py", "test_ledger.py", "scripts/deploy.py")
+        for module in ("billing.py", "test_ledger.py", "scripts/deploy.py"):
+            answer = self.answer(domain="billing", module=module)
+            self.assertEqual(answer["status"], "covered")
+        self.add("ledger.py", "rates.py")
+        self.assertEqual(self.answer(domain="billing")["status"], "placed")
+        (self.main / "ledger.py").unlink()
+        for fields, problem in (
+            ({"module": "ledger.py"}, "has no code file ledger.py"),
+            ({"module": "rates.py", "task": "other"}, "does not know which files"),
+        ):
+            failed, text = self.suggest(domain="billing", **fields)
+            self.assertTrue(failed)
+            self.assertIn(problem, text)
+
+    def test_a_removed_worktree_is_reported(self) -> None:
+        self.share_catalog()
+        self.claude("UserPromptSubmit", "s1", self.linked)
+        git("-C", str(self.main), "worktree", "remove", "--force", str(self.linked))
+        for reuse in (None, "folder", "repository"):
+            with self.subTest(reuse=reuse):
+                if reuse:
+                    self.linked.mkdir(exist_ok=True)
+                if reuse == "repository":
+                    git("init", "-q", str(self.linked))
+                failed, text = self.suggest(domain="billing")
+                self.assertTrue(failed)
+                self.assertIn("does not exist", text)
+        self.assertEqual(len(list((self.base / "state").glob("*/store.sqlite3"))), 1)
 
     def test_a_symlinked_catalog_changes_only_inside_the_worktree(self) -> None:
         catalog = self.commit_catalog()

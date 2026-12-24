@@ -34,6 +34,7 @@ from mem_construct.memory.domain.sources import (
     SOURCE_DELIVERY_BYTES,
     linked_source,
 )
+from mem_construct.workspace.infrastructure.project import worktree_in_repository
 from mem_construct.workspace.infrastructure.settings import (
     FIRST_LOOKUP_MARGIN_SETTING,
     FIXED_SETTINGS,
@@ -861,3 +862,19 @@ class Store(EvidenceStore):
             SELECT 1 FROM json_each(m.scopes) WHERE value IN (SELECT value FROM json_each(?)))""",
             (json.dumps(sorted(in_family)),),
         ).fetchone()[0]
+
+
+def open_task_store(project: str, task: str) -> Store | None:
+    """Open the store in the worktree of a task, or return None when it is gone.
+
+    The MCP server and the shell of the agent can be in another worktree.
+    """
+    store = Store(project, vectors=False)
+    root = store.task_worktree(task)
+    if root == store.root:
+        return store
+    store.close()
+    # Another repository can use the folder of a removed worktree.
+    if worktree_in_repository(root, project) != root:
+        return None
+    return Store(root, vectors=False)

@@ -50,9 +50,16 @@ def repository_worktrees(store: Store) -> str:
 
 
 def prepare_summary(
-    store: Store, task: str, additional_context: str = "", *, end: str = "HEAD"
+    store: Store,
+    task: str,
+    additional_context: str = "",
+    *,
+    pushed: tuple[str, str] | None = None,
 ) -> PreparedSummary:
-    """Capture the task evidence and revision before summary generation."""
+    """Capture the task evidence and revision before summary generation.
+
+    pushed is the commit range of a push. Without it, the range ends at HEAD.
+    """
     if not isinstance(additional_context, str):
         raise ValueError("Supply text for the additional summary context.")
     if len(additional_context) > SUMMARY_CONTEXT_MAX_CHARS:
@@ -61,7 +68,7 @@ def prepare_summary(
         )
     evidence = store.summary_evidence(task)
     summary = evidence["summary"]
-    start = evidence["start_head"]
+    start, end = pushed or (evidence["start_head"], "HEAD")
     commits = ""
     if start and start != "unborn":
         try:
@@ -106,14 +113,13 @@ def start_pushed_summary_draft(
 
 def draft_summary(store: Store, task: str, judge: JudgeAgent, run: float) -> None:
     """Generate the summary draft outside the store lock."""
+    # A prompt from another worktree changes the start of the task during the run.
+    commits = store.push_range(task, run)
     try:
         for attempt in range(SUMMARY_DRAFT_ATTEMPTS):
             if not store.summary_draft_running(task, run):
                 return
-            commits = store.push_range(task, run)
-            prepared = prepare_summary(
-                store, task, end=commits[1] if commits else "HEAD"
-            )
+            prepared = prepare_summary(store, task, pushed=commits)
             proposal = run_summary_generation(judge, prepared.prompt)
             if not store.summary_draft_running(task, run):
                 return

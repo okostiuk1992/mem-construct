@@ -93,6 +93,15 @@ class TaskChat(TypedDict):
     session: str
 
 
+# The state of a worktree before the work of a task. A move to another worktree replaces it.
+WORKTREE_BASELINE_TABLES = (
+    "task_worktrees",
+    "task_heads",
+    "task_earlier_files",
+    "review_turns",
+)
+
+
 class TaskDeletionPreview(TypedDict):
     task: str
     title: str
@@ -185,27 +194,13 @@ class TaskStore(CatalogStore):
         if row is None:
             labels = classify(prompt, self.nodes, explicit=scopes)
             # Read Git before the write transaction.
-            head = self.head()
-            earlier = sorted(uncommitted_new_files(self.root)) if self.nodes else None
+            head, earlier = self._read_baseline()
             with self.db:
                 self.db.execute(
                     "INSERT OR IGNORE INTO tasks VALUES(?,?,?)",
                     (task, json.dumps(labels), MODE),
                 )
-                self.db.execute(
-                    "INSERT OR IGNORE INTO task_heads(task,head) VALUES(?,?)",
-                    (task, head),
-                )
-                # Without a row, the stop hook asks the task about no module.
-                if earlier is not None:
-                    self.db.execute(
-                        "INSERT OR IGNORE INTO task_earlier_files(task,paths) VALUES(?,?)",
-                        (task, json.dumps(earlier)),
-                    )
-                self.db.execute(
-                    "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)",
-                    (task, str(self.root)),
-                )
+                self._insert_baseline(task, head, earlier)
             try:
                 record_project(self.root, self.folder)
             except (OSError, ValueError, subprocess.CalledProcessError):
@@ -213,6 +208,61 @@ class TaskStore(CatalogStore):
                 pass
 
         return self.task_labels(task)
+
+    def task_worktree(self, task: str) -> Path:
+        """Return the worktree of the latest prompt of a task."""
+        row = self.db.execute(
+            "SELECT root FROM task_worktrees WHERE task=?", (task,)
+        ).fetchone()
+        return Path(row["root"]) if row else self.root
+
+    def follow_worktree(self, task: str, session: str, turn: str) -> None:
+        """Start the task again in this worktree when a new prompt comes from it.
+
+        The commits and files that the worktree already has can belong to another task.
+        A retry of an earlier prompt does not move the task back.
+        """
+        row = self.db.execute(
+            "SELECT root FROM task_worktrees WHERE task=?", (task,)
+        ).fetchone()
+        # A task from an older store has no row.
+        if row is not None and row["root"] == str(self.root):
+            return
+        if self.db.execute(
+            "SELECT 1 FROM host_turns WHERE session=? AND turn=?", (session, turn)
+        ).fetchone():
+            return
+        # Read Git before the write transaction.
+        head, earlier = self._read_baseline()
+        with self.db:
+            for table in WORKTREE_BASELINE_TABLES:
+                self.db.execute(f"DELETE FROM {table} WHERE task=?", (task,))
+            # The requests name files of the previous worktree.
+            self.db.execute(
+                "DELETE FROM module_suggestions WHERE task=? AND suggestion IS NULL",
+                (task,),
+            )
+            self._insert_baseline(task, head, earlier)
+
+    def _read_baseline(self) -> tuple[str, list[str] | None]:
+        """Return HEAD and the uncommitted new files, or no files without a catalog."""
+        earlier = sorted(uncommitted_new_files(self.root)) if self.nodes else None
+        return self.head(), earlier
+
+    def _insert_baseline(self, task: str, head: str, earlier: list[str] | None) -> None:
+        """Save the state that this worktree had before the work of the task."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO task_heads(task,head) VALUES(?,?)", (task, head)
+        )
+        # Without a row, the stop hook asks the task about no module.
+        if earlier is not None:
+            self.db.execute(
+                "INSERT OR IGNORE INTO task_earlier_files(task,paths) VALUES(?,?)",
+                (task, json.dumps(earlier)),
+            )
+        self.db.execute(
+            "INSERT OR IGNORE INTO task_worktrees VALUES(?,?)", (task, str(self.root))
+        )
 
     def task_labels(self, task: str) -> dict[str, Any]:
         """Return the stored labels of a task."""
@@ -311,12 +361,12 @@ class TaskStore(CatalogStore):
 
     def _files_added_by_task(self, task: str) -> set[str]:
         row = self.db.execute(
-            """SELECT o.started,f.paths FROM tasks t LEFT JOIN task_origin o ON o.task=t.id
-            LEFT JOIN task_earlier_files f ON f.task=t.id WHERE t.id=?""",
-            (task,),
+            """SELECT o.started,f.paths FROM task_earlier_files f JOIN task_worktrees w USING(task)
+            LEFT JOIN task_origin o USING(task) WHERE f.task=? AND w.root=?""",
+            (task, str(self.root)),
         ).fetchone()
-        if row["paths"] is None:
-            # Without the files from before the task, its own files are unknown.
+        if row is None:
+            # Without the files from before the task in this worktree, its own are unknown.
             return set()
         added = uncommitted_new_files(self.root) | own_committed_new_files(
             self.root, self._task_start_head(task), row["started"]
@@ -395,7 +445,11 @@ class TaskStore(CatalogStore):
         """Capture the contents and the review summary revision that precede a prompt.
 
         This happens once per turn. A task without a summary has revision 0.
+        A retry of an earlier prompt captures nothing, because later work can exist.
         """
+        latest = self._latest_review_turn(task, session)
+        if latest is not None and latest["turn"] != turn:
+            return
         if self.db.execute(
             "SELECT 1 FROM review_turns WHERE session=? AND turn=?", (session, turn)
         ).fetchone():

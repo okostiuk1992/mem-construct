@@ -42,10 +42,13 @@ class PlacedModule(TypedDict):
 
 
 class ModuleAnswer(TypedDict):
-    """The result of an agent suggestion. A pending one waits for the user."""
+    """The result of an agent suggestion.
+
+    A pending one waits for the user. covered: the file needs no suggestion.
+    """
 
     module: str
-    status: Literal["pending", "placed"]
+    status: Literal["pending", "placed", "covered"]
     next: str
 
 

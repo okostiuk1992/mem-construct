@@ -20,6 +20,7 @@ from mem_construct.workspace.infrastructure.project import (
     git,
     git_common_dir,
     store_exists,
+    worktree_in_repository,
 )
 from mem_construct.workspace.infrastructure.settings import (
     apply_settings,
@@ -31,7 +32,11 @@ from mem_construct.workspace.infrastructure.settings import (
     submit_reminder_setting,
     summary_on_push_setting,
 )
-from mem_construct.memory.application.store import RecallResult, Store
+from mem_construct.memory.application.store import (
+    RecallResult,
+    Store,
+    open_task_store,
+)
 from mem_construct.memory.interface.review import reminder
 
 CODEX_SUGGESTION_PREFIX = (
@@ -497,15 +502,16 @@ def _run_push_hook(payload: ToolRequest, host: str) -> str | None:
     apply_settings(project)
     # Check the setting before any write, so a bad value changes nothing.
     draft = summary_on_push_setting()
+    session = payload["session_id"]
     store = Store(project, vectors=False)
     lines = [reminder(store)]
-    session = payload["session_id"]
     if draft and session:
         task = hook_task(session)
         if store.has_task(task):
-            if change_reviews_setting():
-                store.claim_change_review(
-                    task, session, payload["turn_id"], store.read_worktree()
+            task_store = open_task_store(project, task)
+            if change_reviews_setting() and task_store is not None:
+                task_store.claim_change_review(
+                    task, session, payload["turn_id"], task_store.read_worktree()
                 )
             event = payload["event"]
             if store.record_summary_push(task, session=session, event=event):
@@ -530,8 +536,11 @@ def hook_task(session_id: str) -> str:
 def hook_project(host: str, cwd: str) -> str:
     """Return the folder of the project whose store the hook uses."""
     # The cwd of Claude Code follows the shell, so it can be in another repository.
-    # CLAUDE_PROJECT_DIR is the folder where the session started, like the MCP server.
-    return (host == "claude" and os.getenv("CLAUDE_PROJECT_DIR")) or cwd
+    # CLAUDE_PROJECT_DIR can be the main worktree for a session in a linked one.
+    project = os.getenv("CLAUDE_PROJECT_DIR") if host == "claude" else None
+    if not project or cwd == project or worktree_in_repository(cwd, project):
+        return cwd
+    return project
 
 
 def hook(request: object, *, host: str = "codex") -> str:
@@ -551,6 +560,7 @@ def hook(request: object, *, host: str = "codex") -> str:
     place = place_modules_setting()
     store = Store(project)
     store.start(task, prompt)
+    store.follow_worktree(task, payload["session_id"], payload["turn_id"])
     store.record_host_turn(
         task,
         payload["session_id"],
@@ -603,8 +613,9 @@ def stop_hook(
     applied = apply_settings(project)
     # Check the setting before any write, so a bad value changes nothing.
     approve = automatic_approval_setting()
-    store = Store(project, vectors=False)
-    if not store.has_task(task):
+    store = open_task_store(project, task)
+    # Without its worktree, the task has no code to assess until its next prompt.
+    if store is None or not store.has_task(task):
         return None
     content = store.read_worktree() if change_reviews_setting() else None
     worked = store.has_task_commits(task) or store.has_task_changes(
@@ -618,7 +629,7 @@ def stop_hook(
     if approve and next(store.automatic_candidates(task), None) is not None:
         # The checks can take minutes, so the agent does not wait for them.
         # It reads the settings files itself, so the user can turn it off during a check.
-        start_in_background(project, "auto-approve", task, without=applied)
+        start_in_background(str(store.root), "auto-approve", task, without=applied)
     if not worked or not can_continue or payload["active"]:
         return None
     return "\n".join(claim_stop_requests(store, task)) or None

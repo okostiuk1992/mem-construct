@@ -119,7 +119,7 @@ class Agent:
     hook_file: str
     server_file: str
     # Claude Code sends the shell folder as cwd. With --host claude, the hook uses
-    # CLAUDE_PROJECT_DIR, the folder where the session started.
+    # CLAUDE_PROJECT_DIR when that folder is in another repository.
     hook_args: tuple[str, ...] = ()
     # An Antigravity plugin needs a manifest beside its MCP configuration.
     manifest_file: str | None = None

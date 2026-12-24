@@ -207,10 +207,16 @@ class EvidenceStore(SummaryStore):
         return sorted(reviews, key=lambda r: (r["created"] or "", r["id"]))
 
     def review_commits(self, task: str) -> list[str]:
-        """List recent commit subjects between the task start and its recorded review."""
+        """List recent commit subjects between the task start and its recorded review.
+
+        A move to another worktree deletes the review turns before it, so a review of such
+        a turn has no start.
+        """
         row = self.db.execute(
             """SELECT h.head, r.commit_hash FROM change_reviews r
-            JOIN task_heads h ON h.task=r.task WHERE r.task=?""",
+            JOIN task_heads h ON h.task=r.task WHERE r.task=? AND NOT EXISTS(
+                SELECT 1 FROM host_turns t LEFT JOIN review_turns v USING(session,turn)
+                WHERE t.rowid=r.turn_revision AND v.turn IS NULL)""",
             (task,),
         ).fetchone()
         if not row:
@@ -410,7 +416,7 @@ class EvidenceStore(SummaryStore):
         return {
             "task": task,
             "summary": summary,
-            "worktree_root": str(self._task_worktree(task)),
+            "worktree_root": str(self.task_worktree(task)),
             "covered_turn": turn or (summary["covered_turn"] if summary else None),
             "milestones": self.task_milestones(task),
             "labels": labels,
@@ -470,7 +476,7 @@ class EvidenceStore(SummaryStore):
             "task_summary": self.task_summary(task) if task else None,
             "transcripts": self._task_transcripts(task),
             "start_head": self._task_start_head(task),
-            "worktree_root": str(self._task_worktree(task)) if task else str(self.root),
+            "worktree_root": str(self.task_worktree(task)) if task else str(self.root),
         }
 
 

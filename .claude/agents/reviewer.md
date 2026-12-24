@@ -1,7 +1,7 @@
 ---
 # Role profile adapted from apolo-agent-harness at 78ad94dc310408cdc4e1a565d8767eb335b567b7.
 name: reviewer
-description: This agent reviews code changes independently and does not change files. Use it for the final review procedure in docs/engineering/development-loop.md.
+description: This agent reviews code changes independently and does not change files. Use it for the final review in the shared development and review loop.
 tools: Read, Grep, Glob
 model: inherit
 effort: high

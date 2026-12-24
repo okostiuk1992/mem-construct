@@ -14,15 +14,24 @@ The benchmarks, evaluations, and recorded results are in [memory-harness](https:
 
 ## Development
 
-Check the branch and working tree before editing. Preserve existing work.
-For a substantial change, trace the affected entry points and their callers before choosing where to edit.
-Use the read-only `explorer` role for a bounded investigation when delegation is authorized.
-Codex loads `explorer` from `.codex/agents/explorer.toml`. Claude Code loads it from `.claude/agents/explorer.md`.
+Keep transcripts out of Git.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
-After validation, follow the [development loop](docs/engineering/development-loop.md) for review.
-Codex loads `reviewer` from `.codex/agents/reviewer.toml`. Claude Code loads it from `.claude/agents/reviewer.md`.
-After the `reviewer` loop stops successfully, follow [cross-model review](docs/engineering/development-loop.md#cross-model-review).
-Follow [learn from issues](docs/engineering/development-loop.md#learn-from-issues).
+
+## External review
+
+Use the shared review selection in `~/personal-projects/agent-harness/README.md` with these stricter limits.
+
+- Give external reviewers pinned commit IDs and a scoped read-only Git reader. Never send a patch or give direct checkout access.
+- Exclude secrets, transcripts, and local settings for every provider.
+- For Claude, use the shared scoped Claude review.
+- For Codex, use the same scoped snapshot, page confirmation, and cleanup. Run it from an empty directory with `--ephemeral --ignore-user-config -s read-only`.
+  Give it only the scoped reader. Disable its shell, web search, hooks, apps, plugins, and delegation.
+  Do not use the shared Codex repository command here, because it can read the whole checkout.
+- Do not use the shared Gemini patch review here, because it sends a patch.
+- For a joint review, provide the commit range of each project and check the contract between them.
+- Include in-scope local edits only through the frozen snapshot of the scoped reader (`--local`).
+  For a review of specific commits, exclude local edits and report them.
+- Never commit, push, or send a patch to obtain coverage. If scoped access fails, report incomplete coverage.
 
 ## Architecture
 
@@ -85,7 +94,6 @@ Use cases and boundaries:
 
 ## Coding
 
-- Reuse existing configuration, contracts, and helpers. Prefer the standard library before adding a dependency.
 - Name constants and configuration fields for the project concept they represent. Trace producers and consumers before changing a field.
 - Keep the `MEMORY_*` setting names. Existing settings files and agent configuration use them.
 - Run only the frozen configuration. `src/mem_construct/frozen-config.json` is the one source of its values. A new freeze in memory-harness changes them.
@@ -112,13 +120,4 @@ Use cases and boundaries:
 - Add an architecture check to `tests/test_architecture.py` when a new layer rule can be checked.
 - Exercise changed behavior through its normal entry point. Use raw inputs when testing CLI, hook, or MCP parsing.
 - For changed persistence or state transitions, cover relevant older stores, retries, partial failures, and project isolation.
-- Keep new checks reachable through an existing Make target or a documented evaluation command.
 - For retrieval, classifier, or policy changes, run `make live-deliveries` and `make screen-built` in memory-harness before and after the change.
-- Diagnose failures and rerun the original check after a fix. Report baseline failures and checks that could not run.
-
-## Writing
-
-Use ASD-STE100 guidance for technical English. On this Mac, read `~/.codex/skills/asd-ste100/SKILL.md` before writing.
-Use active voice, complete sentences, and one instruction per sentence.
-Limit procedural sentences to 20 words and descriptive sentences to 25 words when meaning permits.
-Keep temporary investigation notes and transcripts out of Git.

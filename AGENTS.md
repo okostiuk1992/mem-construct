@@ -17,22 +17,6 @@ The benchmarks, evaluations, and recorded results are in [memory-harness](https:
 Keep transcripts out of Git.
 Run `make setup EXTRAS=embeddings` for checks that need the worker.
 
-## External review
-
-Use the shared review selection in `~/personal-projects/agent-harness/README.md` with these stricter limits.
-
-- Give external reviewers pinned commit IDs and a scoped read-only Git reader. Never send a patch or give direct checkout access.
-- Exclude secrets, transcripts, and local settings for every provider.
-- For Claude, use the shared scoped Claude review.
-- For Codex, use the same scoped snapshot, page confirmation, and cleanup. Run it from an empty directory with `--ephemeral --ignore-user-config -s read-only`.
-  Give it only the scoped reader. Disable its shell, web search, hooks, apps, plugins, and delegation.
-  Do not use the shared Codex repository command here, because it can read the whole checkout.
-- Do not use the shared Gemini patch review here, because it sends a patch.
-- For a joint review, provide the commit range of each project and check the contract between them.
-- Include in-scope local edits only through the frozen snapshot of the scoped reader (`--local`).
-  For a review of specific commits, exclude local edits and report them.
-- Never commit, push, or send a patch to obtain coverage. If scoped access fails, report incomplete coverage.
-
 ## Architecture
 
 `tests/test_architecture.py` checks each architecture rule that a test can check.

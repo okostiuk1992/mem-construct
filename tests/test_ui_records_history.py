@@ -146,6 +146,8 @@ function text(node){return typeof node==="string" ? node : [node.textContent||""
             text=True,
             capture_output=True,
             check=False,
+            # An endless loop in the page then fails the test.
+            timeout=60,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 

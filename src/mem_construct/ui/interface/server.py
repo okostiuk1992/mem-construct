@@ -41,6 +41,8 @@ from mem_construct.ui.interface.background_checks import (
     judge_memories,
     judge_modules,
     module_check_wait,
+    prepare_plan,
+    tidy_plan_wait,
 )
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
@@ -117,6 +119,9 @@ class UIServer(ThreadingHTTPServer):
         self.module_checks = BackgroundChecks(
             self.store_opener, module_check_wait, judge_modules
         )
+        self.tidy_checks = BackgroundChecks(
+            self.store_opener, tidy_plan_wait, prepare_plan
+        )
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -148,7 +153,11 @@ class UIServer(ThreadingHTTPServer):
                 # Keep the counts under the store lock. A promotion then cannot clear
                 # the cache before older counts fill it.
                 self.project_work_counts[digest] = (changed, now, counts)
-                for checks in (self.catalog_checks, self.module_checks):
+                for checks in (
+                    self.catalog_checks,
+                    self.module_checks,
+                    self.tidy_checks,
+                ):
                     checks.start_due(digest, checks.find_wait(store))
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message

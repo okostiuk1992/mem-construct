@@ -828,8 +828,8 @@ class HandlerTests(ServerFixture):
             ("tagged", "Print the shipping label @domain(b) @domain(s)"),
         ):
             self.s.start(task, prompt)
-            self.s.record_host_turn(task, "session", "turn", None)
-            self.s.recall(task, prompt, "turn")
+            self.s.record_host_turn(task, task, task, None)
+            self.s.recall(task, prompt, task)
         # The task has the title that the Tasks page gives a prompt.
         self.assertEqual(
             tasks(), [{"id": "label", "title": "Print the shipping label"}]

@@ -471,6 +471,8 @@ class Handler(BaseHTTPRequestHandler):
                 preferences = view_preferences(store.folder, changes)
             if changes and "autoModuleCheck" in changes:
                 self.server.module_checks.end_pause(digest)
+            if changes and "autoTidyPlan" in changes:
+                self.server.tidy_checks.end_pause(digest)
             return self.send_json(HTTPStatus.OK, preferences)
         if parts == ["approvals"]:
             allowed = None if get else approval_commands_value(self.body())
@@ -908,6 +910,9 @@ class Handler(BaseHTTPRequestHandler):
     def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
         recent = self.analysis_window(body)
         judge = self.domain_judge(body)
+        if self.server.tidy_checks.is_running(digest):
+            # Two runs would ask the judge twice, and the later one would replace the plan.
+            raise ValueError("MemConstruct prepares the plan now. Try again later.")
         plan = prepare_tidy_plan(self.server.store_opener(digest), judge, recent)
         return {"plan": plan}
 

@@ -432,6 +432,7 @@ MemConstruct sends these requests to the judge:
 | **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
 | **Prepare a plan** in **Tidy up** | The data of **Analyze with …**, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
+| **Tidy-up plan in the background** | The same data as **Prepare a plan**, for the last 50 tasks. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest a fix** in **Alias overlaps** | The catalog fields and the aliases of the two domains, their shared terms, and the number of recent tasks. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
 
@@ -610,6 +611,7 @@ Open **Domains** in the project sidebar, or select **Review domain health** on *
 **Tidy up** gathers the suggested changes of the catalog in one plan. Select **Prepare a plan** to ask the judge about the domains and the pairs of overlapping domains that changed a recent task. The plan also takes the suggestions that the modules already have.
 The plan lists **Safe changes** (terms, kept overlaps and places of modules), changes that **need a look** (a merge, a removal, or the priority of a domain) and **Advice** that it cannot apply. The safe changes are selected. Select **Apply** to save the selected changes one after another. A change that the catalog refuses stays in the plan. After the saved changes, the plan drops each other change that the new catalog cannot take.
 The store keeps the latest plan. A plan for an earlier catalog cannot be applied, so prepare a new one.
+To let MemConstruct prepare the plan by itself, open **Project settings** and turn on **Tidy-up plan in the background**. The UI server then prepares a new plan when the project has no plan, after a change of the catalog, and after 20 new tasks. It waits until the catalog file has been unchanged for 5 minutes. It only prepares the plan: you still select and apply the changes. While the menu bar app runs, it needs no open page.
 The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.

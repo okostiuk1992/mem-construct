@@ -5641,6 +5641,8 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
           h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying, onclick: event => act(event.currentTarget, prepare) },
             plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`),
           running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`)),
+        h("p", { class: "row-meta muted" }, `The plan in the background is ${state.preferences?.autoTidyPlan === "on" ? "on" : "off"}. `,
+          h("a", { href: `#/${digest}/settings/automation` }, "Change it in Project settings")),
         plan && !running ? planNodes() : null)];
     },
   };
@@ -6882,6 +6884,8 @@ function catalogChangeRows() {
       `${state.judge} checks the domains of each affected memory in the background.`),
     row("autoDomainApply", "Save the suggested domains",
       "A suggestion of the domain check replaces the domains of the memory. You can undo each change. This needs the domain check."),
+    row("autoTidyPlan", "Tidy-up plan in the background",
+      `${state.judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. Nothing changes before you apply a change.`),
     row("autoModuleCheck", "Domain check of new modules",
       `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];

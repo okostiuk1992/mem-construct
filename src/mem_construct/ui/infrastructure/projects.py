@@ -34,6 +34,7 @@ class ViewPreferences(TypedDict, total=False):
     autoDomainCheck: str
     autoDomainApply: str
     autoModuleCheck: str
+    autoTidyPlan: str
     domain: str
     issue: str
 
@@ -47,6 +48,7 @@ VIEW_OPTIONS = {
     "autoDomainCheck": ("on", "off"),
     "autoDomainApply": ("on", "off"),
     "autoModuleCheck": ("on", "off"),
+    "autoTidyPlan": ("on", "off"),
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }

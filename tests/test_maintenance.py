@@ -159,6 +159,74 @@ class MaintenanceTests(ServerFixture):
                 run.join(30)
         self.assertIn("ledger.py", self.maintenance()["suggestions"])
 
+    def poll_tidy_plan(self) -> dict | None:
+        """Poll the project list as the menu bar app does, and wait for a background plan."""
+        self.server.project_work_counts.clear()
+        self.request("GET", "api/projects")
+        check = self.server.tidy_checks.checks.get(self.digest)
+        run = check.running if check else None
+        if run is not None:
+            run.join(30)
+        return self.api("GET", "catalog/tidy").json()["plan"]
+
+    def test_the_background_prepares_the_tidy_plan_when_it_is_due(self) -> None:
+        health = {"suggestions": []}
+        # The other background checks ask the judge too, so they are off here.
+        other = {"autoModuleCheck": "off", "autoDomainCheck": "off"}
+        self.assertEqual(self.api("POST", "preferences", other).status, 200)
+        with patch(JUDGE, return_value=json.dumps(health)) as judge:
+            # Without the setting, no poll asks the judge.
+            self.quiet_catalog()
+            self.assertIsNone(self.poll_tidy_plan())
+            judge.assert_not_called()
+            reply = self.api("POST", "preferences", {"autoTidyPlan": "on"})
+            self.assertEqual(reply.json()["autoTidyPlan"], "on")
+            # The plan waits for a quiet catalog.
+            os.utime(self.root / ".memory/domains.json")
+            self.assertIsNone(self.poll_tidy_plan())
+            judge.assert_not_called()
+            self.quiet_catalog()
+            plan = self.poll_tidy_plan()
+            self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 50))
+            calls = judge.call_count
+            # A current plan needs no new one.
+            self.server.tidy_checks.checks.clear()
+            self.assertEqual(self.poll_tidy_plan()["token"], plan["token"])
+            self.assertEqual(judge.call_count, calls)
+
+            def add_tasks(first: int, last: int) -> dict:
+                for number in range(first, last + 1):
+                    task = f"task-{number}"
+                    self.s.start(task, "Refund")
+                    self.s.record_host_turn(task, task, task, None)
+                    self.s.recall(task, "Refund", task)
+                self.server.tidy_checks.checks.clear()
+                return self.poll_tidy_plan()
+
+            # Nineteen new tasks do not make the plan old. The twentieth does.
+            self.assertEqual(add_tasks(1, 19)["token"], plan["token"])
+            newer = add_tasks(20, 20)
+            self.assertNotEqual(newer["token"], plan["token"])
+            self.assertEqual(newer["latest_task"], "task-20")
+            # The count starts again at the newest task of the new plan.
+            self.assertEqual(add_tasks(21, 39)["token"], newer["token"])
+            newer = add_tasks(40, 40)
+            self.assertEqual(newer["latest_task"], "task-40")
+            # A plan of an earlier version names no newest task. A poll reads it without an error.
+            earlier = {k: v for k, v in newer.items() if k != "latest_task"}
+            self.s.save_tidy_plan(earlier)
+            self.server.tidy_checks.checks.clear()
+            newer = self.poll_tidy_plan()
+            self.assertEqual(newer["latest_task"], "task-40")
+            # A change of the catalog makes the plan old too.
+            path = self.root / ".memory/domains.json"
+            data = json.loads(path.read_text())
+            data["domains"].append({"id": "y", "name": "Yards"})
+            path.write_text(json.dumps(data))
+            self.quiet_catalog()
+            self.server.tidy_checks.checks.clear()
+            self.assertNotEqual(self.poll_tidy_plan()["token"], newer["token"])
+
     def test_the_module_check_waits_for_a_quiet_catalog(self) -> None:
         self.allow_module_check()
         os.utime(self.root / ".memory/domains.json")

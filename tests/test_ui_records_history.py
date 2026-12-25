@@ -390,6 +390,13 @@ const first=open(null);
 assert.equal(first.count(),undefined);
 assert.ok(button(first.page,"Prepare a plan with Codex"));
 assert.ok(!button(first.page,"Apply"));
+// The tab names the setting of the plan in the background, with the link to it.
+assert.match(text(first.page),/The plan in the background is off\./);
+assert.ok(nodes(first.page).some(n=>n.tag==="a"&&n.attrs.href==="#/p/settings/automation"));
+vm.runInContext('state.preferences={autoTidyPlan:"on"}',context);
+assert.match(text(context.h("div",{},first.nodes())),/The plan in the background is on\./);
+assert.equal(context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs?.name==="autoTidyPlan"&&n.checked).attrs.value,"on");
+vm.runInContext('state.preferences={}',context);
 // While the judge reads, the tab says so and the action is off.
 const run=button(first.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
 assert.match(text(first.page),/Codex is reading the catalog/);

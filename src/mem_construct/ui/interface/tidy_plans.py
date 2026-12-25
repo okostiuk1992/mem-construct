@@ -67,6 +67,7 @@ def prepare_tidy_plan(
             recent=recent,
             catalog_version=version,
             tasks=len(lookups),
+            latest_task=lookups[0]["task"] if lookups else None,
             items=checked_tidy_items(store, items, problems),
             problems=problems,
         )

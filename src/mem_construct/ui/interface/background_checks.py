@@ -13,10 +13,17 @@ from mem_construct.agents.application.suggest_task_domains import (
     judge_waiting_modules,
     revalidate_catalog_change,
 )
+from mem_construct.agents.application.tidy_catalog import tidy_plan_due
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.application.store_catalog import CATALOG_QUIET_SECONDS
+from mem_construct.memory.application.store_catalog import (
+    CATALOG_CHANGED,
+    CATALOG_QUIET_SECONDS,
+)
 from mem_construct.ui.infrastructure.projects import view_preferences
+from mem_construct.memory.interface.review import RECENT_TASKS
 from mem_construct.ui.interface.requests import HTTPProblem
+from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
+from mem_construct.workspace.infrastructure.settings import judge_agent_setting
 
 # A background check of a project starts at most once in this time.
 CHECK_RETRY_SECONDS = 60
@@ -28,6 +35,9 @@ CHECK_STOPPED = (
     "You stopped it. It starts again after "
     f"{CHECK_ERROR_RETRY_SECONDS // 60} minutes, or after the next catalog change."
 )
+# The background plan of the catalog is old after this many new tasks. Each plan asks the
+# judge, so one new task is no reason for a plan.
+TIDY_NEW_TASKS = 20
 # What a store or its repository can report when the server opens and reads it.
 STORE_ERRORS = (
     ValueError,
@@ -157,6 +167,11 @@ class BackgroundChecks:
             check.running.start()
             return check.describe_run()
 
+    def is_running(self, digest: str) -> bool:
+        with self.lock:
+            check = self.checks.get(digest)
+            return check is not None and check.running is not None
+
     def stop(self, digest: str) -> BackgroundRun:
         """Ask the running check of a project to stop after its current item."""
         with self.lock:
@@ -231,3 +246,31 @@ def judge_modules(open_store: OpenStore, proceed: Proceed) -> str | None:
         return proceed(done, total)
 
     return judge_waiting_modules(open_store, allowed)
+
+
+def tidy_plan_wait(store: Store) -> float | None:
+    """Return the seconds until the plan of the catalog is due, or None when no plan waits.
+
+    The project must allow the plan. It is due without an earlier plan, after a change
+    of the catalog, and after TIDY_NEW_TASKS new tasks. It waits for a quiet catalog.
+    """
+    if view_preferences(store.folder, None).get("autoTidyPlan") != "on":
+        return None
+    if not tidy_plan_due(store, TIDY_NEW_TASKS):
+        return None
+    return store.catalog_quiet_wait()
+
+
+def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
+    """Prepare the plan of the catalog with the judge of the project. A plan has no steps to stop at."""
+    with open_store(False):
+        # The settings of the repository name the judge while its store is open.
+        judge = judge_agent_setting()
+    try:
+        prepare_tidy_plan(open_store, judge, RECENT_TASKS)
+    except ValueError as exc:
+        # A change of the catalog during the run is no failure of the judge. The plan
+        # for the new catalog is due after the quiet time, without the pause of an error.
+        if str(exc) != CATALOG_CHANGED:
+            raise
+    return None

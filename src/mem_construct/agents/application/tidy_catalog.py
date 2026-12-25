@@ -73,8 +73,10 @@ class TidyPlan(TypedDict):
     judge: str
     recent: int
     catalog_version: str
-    # The recent tasks that the plan read.
+    # The recent tasks that the plan read, and the newest of them. A plan of an
+    # earlier version names no newest task.
     tasks: int
+    latest_task: NotRequired[str | None]
     items: list[TidyItem]
     # The parts that the judge could not answer.
     problems: list[str]
@@ -314,6 +316,19 @@ def checked_tidy_items(
             continue
         checked.append(item)
     return checked
+
+
+def tidy_plan_due(store: Store, new_tasks: int) -> bool:
+    """Whether the store needs a new plan: it has none, the catalog changed, or new tasks came.
+
+    new_tasks is the number of tasks after the plan that make it old.
+    """
+    plan = cast(TidyPlan | None, store.tidy_plan())
+    if plan is None or plan["catalog_version"] != store.current_catalog_version():
+        return True
+    # The newest tasks come first. The plan is old when its newest task is not among them.
+    tasks = [lookup["task"] for lookup in store.recent_task_lookups(new_tasks)]
+    return len(tasks) == new_tasks and plan.get("latest_task") not in tasks
 
 
 def save_tidy_plan(store: Store, plan: TidyPlan) -> None:

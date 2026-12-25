@@ -16,7 +16,10 @@ jobs:
         with:
           persist-credentials: false
       # The runner image has Node.js and Chrome. The tests load the page files and need no Python.
+      # The layout checks measure text. Inter is the font of the UI where the system has no Apple font.
       - name: Run the browser tests of the landing page and the UI
         run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends fonts-inter
           npm install --no-save --package-lock=false playwright-core@1.58.1
           make test-landing

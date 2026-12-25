@@ -227,6 +227,74 @@ class MaintenanceTests(ServerFixture):
             self.server.tidy_checks.checks.clear()
             self.assertNotEqual(self.poll_tidy_plan()["token"], newer["token"])
 
+    def test_the_background_applies_only_the_safe_changes_of_its_plan(self) -> None:
+        other = {"autoModuleCheck": "off", "autoDomainCheck": "off"}
+        self.assertEqual(self.api("POST", "preferences", other).status, 200)
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["domains"].append({"id": "x", "name": "Exports", "aliases": ["export"]})
+        data["domains"].append({"id": "y", "name": "Yards", "aliases": ["yard gate"]})
+        path.write_text(json.dumps(data))
+        blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+        health = {
+            "suggestions": [
+                {
+                    **blank,
+                    "id": "s",
+                    "action": "aliases",
+                    "add_aliases": ["parcel post"],
+                    "reason": "Tasks say it.",
+                },
+                {
+                    **blank,
+                    "id": "x",
+                    "action": "merge",
+                    "merge_into": "b",
+                    "reason": "Exports are bills.",
+                },
+                {
+                    **blank,
+                    "id": "y",
+                    "action": "aliases",
+                    "drop_aliases": ["yard gate"],
+                    "reason": "No task says it.",
+                },
+            ]
+        }
+
+        def kinds(items: list[dict]) -> list[str]:
+            return sorted(item["kind"] for item in items)
+
+        def aliases(domain: str) -> list[str]:
+            catalog = json.loads(path.read_text())["domains"]
+            return next(d for d in catalog if d["id"] == domain).get("aliases", [])
+
+        with patch(JUDGE, return_value=json.dumps(health)):
+            # A plan in the background changes nothing without the second setting.
+            self.api("POST", "preferences", {"autoTidyPlan": "on"})
+            self.quiet_catalog()
+            plan = self.poll_tidy_plan()
+            self.assertEqual(kinds(plan["items"]), ["aliases", "aliases", "merge"])
+            self.assertNotIn("applied", plan)
+            self.assertEqual(aliases("s"), [])
+            # With it, the next plan saves the new term. The merge waits for the user,
+            # and so does the change that takes a term away.
+            self.api("POST", "preferences", {"autoTidyApply": "on"})
+            self.s.save_tidy_plan({**plan, "catalog_version": "old"})
+            self.server.tidy_checks.checks.clear()
+            plan = self.poll_tidy_plan()
+        self.assertEqual(aliases("s"), ["parcel post"])
+        self.assertEqual(kinds(plan["items"]), ["aliases", "merge"])
+        self.assertEqual([item["domain"] for item in plan["applied"]], ["s"])
+        self.assertEqual(aliases("y"), ["yard gate"])
+        self.assertIn("x", {d["id"] for d in json.loads(path.read_text())["domains"]})
+        # The plan is for the catalog that the change made, so the user can apply the merge.
+        merge = next(item["id"] for item in plan["items"] if item["kind"] == "merge")
+        body = {"token": plan["token"], "items": [merge]}
+        self.assertEqual(
+            self.api("POST", "catalog/tidy/apply", body).json()["applied"], 1
+        )
+
     def test_the_module_check_waits_for_a_quiet_catalog(self) -> None:
         self.allow_module_check()
         os.utime(self.root / ".memory/domains.json")

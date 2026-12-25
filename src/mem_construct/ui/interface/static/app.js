@@ -5620,12 +5620,18 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
       h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
       stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
+      // The project let the server save these. They are in the catalog file now.
+      plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
+        h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. Commit the catalog file to share them. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
+        h("ul", { class: "module-rows", "aria-label": "Applied by itself" }, plan.applied.map(item =>
+          h("li", { class: "tidy-row" }, h("span", {}, TIDY_TEXTS[item.kind](item)), h("p", { class: "muted" }, item.reason))))] : null,
       groups.flatMap(([heading, text, items]) => [h("h3", {}, heading + " ", tag(String(items.length))), h("p", { class: "muted" }, text),
         h("ul", { class: "module-rows", "aria-label": heading }, items.map(row))]),
       applicable().length ? h("div", { class: "actions" }, applyButton) : null,
       // A part without an answer can hold a change, so the plan is not complete then.
-      !groups.length && h("p", {}, plan.problems.length ? "The plan is not complete. Prepare a new plan."
-        : "The plan has no change. The catalog needs no tidy-up for these tasks."),
+      !groups.length && plan.problems.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
+      !groups.length && !plan.problems.length && !plan.applied?.length
+        ? h("p", {}, "The plan has no change. The catalog needs no tidy-up for these tasks.") : null,
     ];
   }
   return {
@@ -6886,6 +6892,8 @@ function catalogChangeRows() {
       "A suggestion of the domain check replaces the domains of the memory. You can undo each change. This needs the domain check."),
     row("autoTidyPlan", "Tidy-up plan in the background",
       `${state.judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. Nothing changes before you apply a change.`),
+    row("autoTidyApply", "Apply the safe tidy-up changes",
+      "After a plan in the background, MemConstruct saves the changes that take nothing away: new terms, and kept overlaps without an effect. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
     row("autoModuleCheck", "Domain check of new modules",
       `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];

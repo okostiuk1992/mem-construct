@@ -80,6 +80,8 @@ class TidyPlan(TypedDict):
     items: list[TidyItem]
     # The parts that the judge could not answer.
     problems: list[str]
+    # The safe changes that the server saved by itself after it prepared this plan.
+    applied: NotRequired[list[TidyItem]]
 
 
 def overlap_pairs(
@@ -364,12 +366,15 @@ class TidyResult(TypedDict):
     failed: list[FailedItem]
 
 
-def apply_tidy_items(store: Store, token: str, ids: list[str]) -> TidyResult:
+def apply_tidy_items(
+    store: Store, token: str, ids: list[str], *, by_itself: bool = False
+) -> TidyResult:
     """Save the selected changes of the plan, one after another, and keep the rest in the plan.
 
     The plan must be for the catalog as it is now. A change that the store refuses stays
     in the plan with its reason, and the changes before it stay saved. The other
-    changes are then checked against the new catalog.
+    changes are then checked against the new catalog. With by_itself, the plan lists
+    the saved changes, because no user selected them.
     """
     plan = cast(TidyPlan | None, store.tidy_plan())
     if plan is None or plan["token"] != token:
@@ -397,5 +402,33 @@ def apply_tidy_items(store: Store, token: str, ids: list[str]) -> TidyResult:
             left = [item for item in plan["items"] if item["id"] not in applied]
             plan["items"] = checked_tidy_items(store, left, plan["problems"])
             plan["catalog_version"] = store.current_catalog_version()
+            if by_itself:
+                plan["applied"] = [item for item in chosen if item["id"] in applied]
             save_tidy_plan(store, plan)
     return TidyResult(plan=plan, applied=len(applied), failed=failed)
+
+
+def applies_by_itself(item: TidyItem) -> bool:
+    """Whether the server can save a change without a look of the user.
+
+    Such a change takes no term from a domain and moves nothing: it adds terms, or keeps
+    an overlap that changed no recent task. A removed term or the place of a module
+    changes which memories a task gets, so the user selects those.
+    """
+    if item["kind"] == "keep_overlap":
+        return True
+    return item["kind"] == "aliases" and not item["drop_aliases"]
+
+
+def apply_safe_items(store: Store, token: str) -> None:
+    """Save the changes of a plan that need no look, and list them in the plan as applied.
+
+    token names the plan that the server prepared. Another plan, or a plan that a
+    user changed meanwhile, stays as it is.
+    """
+    plan = cast(TidyPlan | None, store.tidy_plan())
+    if plan is None or plan.get("token") != token:
+        return
+    ids = [item["id"] for item in plan["items"] if applies_by_itself(item)]
+    if ids:
+        apply_tidy_items(store, token, ids, by_itself=True)

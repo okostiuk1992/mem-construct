@@ -13,7 +13,10 @@ from mem_construct.agents.application.suggest_task_domains import (
     judge_waiting_modules,
     revalidate_catalog_change,
 )
-from mem_construct.agents.application.tidy_catalog import tidy_plan_due
+from mem_construct.agents.application.tidy_catalog import (
+    apply_safe_items,
+    tidy_plan_due,
+)
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import (
     CATALOG_CHANGED,
@@ -262,12 +265,20 @@ def tidy_plan_wait(store: Store) -> float | None:
 
 
 def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
-    """Prepare the plan of the catalog with the judge of the project. A plan has no steps to stop at."""
+    """Prepare the plan of the catalog with the judge of the project. A plan has no steps to stop at.
+
+    If the project allows it, the safe changes of the new plan are then saved.
+    """
     with open_store(False):
         # The settings of the repository name the judge while its store is open.
         judge = judge_agent_setting()
     try:
-        prepare_tidy_plan(open_store, judge, RECENT_TASKS)
+        plan = prepare_tidy_plan(open_store, judge, RECENT_TASKS)
+        with open_store(False) as store:
+            # The user can turn a setting off while the judge reads.
+            allowed = view_preferences(store.folder, None)
+            if allowed.get("autoTidyPlan") == allowed.get("autoTidyApply") == "on":
+                apply_safe_items(store, plan["token"])
     except ValueError as exc:
         # A change of the catalog during the run is no failure of the judge. The plan
         # for the new catalog is due after the quiet time, without the pause of an error.

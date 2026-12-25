@@ -430,6 +430,12 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/app
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
 
+// The changes that the server saved by itself are listed apart, without a box.
+const auto=open({...plan,items:[],problems:[],applied:[plan.items[0]]});
+assert.match(text(auto.page),/Applied by itself\s+1[^]*Calls: remove nextiva, and add phone call[^]*Reason of t1\./);
+assert.equal(boxes(auto.page).length,0);
+assert.doesNotMatch(text(auto.page),/The plan has no change/);
+assert.equal(context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs?.name==="autoTidyApply"&&n.checked).attrs.value,"off");
 // A plan for an earlier catalog cannot be applied.
 const old=open(plan,"v2");
 assert.match(text(old.page),/The catalog changed after this plan\./);

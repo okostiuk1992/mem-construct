@@ -629,8 +629,9 @@ function restoreView(route) {
 }
 
 // The sections of Settings. One shows at a time, and the address names it: #/settings/help.
+// Without a name in the address, the page chooses the section.
 const SETTINGS_SECTIONS = [["appearance", "Appearance"], ["automation", "Automation"], ["projects", "Project values"], ["help", "Help"]];
-// The sections of Project settings: #/<project>/settings/view. Without a name, the page chooses the section.
+// The sections of Project settings: #/<project>/settings/view.
 const PROJECT_SETTINGS_SECTIONS = [["automation", "Automation"], ["view", "View"], ["status", "Status"]];
 
 function parseHash() {
@@ -646,7 +647,7 @@ function parseHash() {
     return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null, section };
   }
   if (parts[0] === "settings") {
-    const section = SETTINGS_SECTIONS.some(([name]) => name === parts[1]) ? parts[1] : "appearance";
+    const section = SETTINGS_SECTIONS.some(([name]) => name === parts[1]) ? parts[1] : null;
     return { digest: null, view: "workspace-settings", section };
   }
   return { digest: null, view: "projects" };
@@ -6459,19 +6460,13 @@ async function settingsView() {
     status: h("section", {}, h("h2", {}, "Status"), projectStatus(local, info, catalog)),
   };
   // Status is the first section, and the one that opens, when the setup of an agent needs work.
-  const [, , last] = PROJECT_SETTINGS_SECTIONS;
-  const sections = setupProblem(info.agents) ? [last, ...PROJECT_SETTINGS_SECTIONS.slice(0, 2)] : PROJECT_SETTINGS_SECTIONS;
-  const tabs = settingsTabs(sections, name => {
-    // The page stays as it is, so the button keeps the focus. The address changes for the back button.
-    history.pushState(null, "", `#/${digest}/settings/${name}`);
-    show(name);
-  });
-  function show(shown) {
-    for (const [name] of sections) { panels[name].hidden = name !== shown; }
-    tabs.paint(shown);
-  }
+  const isStatus = ([name]) => name === "status";
+  const sections = setupProblem(info.agents)
+    ? [...PROJECT_SETTINGS_SECTIONS.filter(isStatus), ...PROJECT_SETTINGS_SECTIONS.filter(section => !isStatus(section))]
+    : PROJECT_SETTINGS_SECTIONS;
+  const tabs = settingsSections(sections, panels, name => `#/${digest}/settings/${name}`, parseHash().section || sections[0][0]);
 
-  show(parseHash().section || sections[0][0]);
+  tabs.paint();
   return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
     h("div", { class: "actions muted" }, h("code", {}, local.root), copyButton("path", local.root)),
     tabs.node, sections.map(([name]) => panels[name]));
@@ -6652,17 +6647,31 @@ function projectChoices(settings, digest, more = () => []) {
 }
 
 // The settings of all projects, and a short guide.
-// The tabs of a settings page. A section with a count of 0 has no tab.
-function settingsTabs(sections, select) {
-  const buttons = sections.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => select(name) }));
+// The tabs of a settings page, which shows one of its sections at a time. `address` gives the link
+// of a section. A section with a count of 0 has no tab, and the first section shows in its place.
+function settingsSections(sections, panels, address, opened) {
+  let current = opened;
+  let counts = {};
+  const buttons = sections.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => {
+    // The page stays as it is, so the button keeps the focus. The address changes for the back button.
+    history.pushState(null, "", address(name));
+    current = name;
+    show();
+  } }));
+  function show() {
+    const shown = counts[current] === 0 ? sections[0][0] : current;
+    sections.forEach(([name, label], i) => {
+      panels[name].hidden = name !== shown;
+      buttons[i].hidden = counts[name] === 0;
+      buttons[i].replaceChildren(...tabContent(label, counts[name] || undefined));
+      buttons[i].setAttribute("aria-pressed", String(name === shown));
+    });
+  }
   return {
     node: h("div", { class: "page-tabs", role: "group", "aria-label": "Settings sections" }, buttons),
-    paint(current, counts = {}) {
-      sections.forEach(([name, label], i) => {
-        buttons[i].hidden = counts[name] === 0;
-        buttons[i].replaceChildren(...tabContent(label, counts[name] || undefined));
-        buttons[i].setAttribute("aria-pressed", String(name === current));
-      });
+    paint(next = {}) {
+      counts = next;
+      show();
     },
   };
 }
@@ -6670,15 +6679,6 @@ function settingsTabs(sections, select) {
 async function workspaceSettingsView() {
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
-  let section = parseHash().section;
-  const tabs = settingsTabs(SETTINGS_SECTIONS, name => {
-    // The page stays as it is, so the button keeps the focus. The address changes for the back button.
-    history.pushState(null, "", "#/settings/" + name);
-    section = name;
-    show();
-  });
-  // The number of rows and problems in Projects with their own values. Without one, the section has no tab.
-  let own = 0;
   const defaultsProblem = h("div", {});
   const settings = await api("settings");
   const nameOf = (digest, id) => {
@@ -6703,13 +6703,13 @@ async function workspaceSettingsView() {
         h("td", {}, choiceName(project.values[choice.key]), project.values[choice.key] === choice.value ? h("span", { class: "muted" }, " · same as the default") : null),
         h("td", {}, reset(`reset-${choice.key}-${digest}`, choice.key, [digest], "Use default")))));
     const problems = projects.filter(([, project]) => project.problem);
-    own = rows.length + problems.length;
     differences.replaceChildren(h("h2", {}, "Projects with their own values"),
       ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest, "problem-" + digest), " · ", project.problem)),
       rows.length ? h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Project", "Setting", "Value", "Action"].map(name => h("th", { scope: "col" }, name)))),
         h("tbody", {}, rows))) : "");
-    show();
+    // Without a row or a problem, Projects with their own values has no tab.
+    tabs.paint({ projects: rows.length + problems.length });
   }
 
   const panels = {
@@ -6724,11 +6724,7 @@ async function workspaceSettingsView() {
     projects: differences,
     help: h("section", {}, h("h2", {}, "Help"), memoryGuide(settings)),
   };
-  function show() {
-    const shown = section === "projects" && !own ? "appearance" : section;
-    for (const [name] of SETTINGS_SECTIONS) { panels[name].hidden = name !== shown; }
-    tabs.paint(shown, { projects: own });
-  }
+  const tabs = settingsSections(SETTINGS_SECTIONS, panels, name => "#/settings/" + name, parseHash().section || "appearance");
 
   paint(settings);
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),

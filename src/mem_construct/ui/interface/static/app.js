@@ -6179,26 +6179,54 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
 
   const save = paths => saveModules(paths, choiceOf, digest);
   const saveAll = h("button", { type: "button", onclick: event => act(event.currentTarget, () => save(modules.filter(choiceOf))) }, "Save all");
-  const updateSaveAll = () => { saveAll.disabled = !modules.some(choiceOf); };
-  const rows = modules.map(path => moduleRow(path, { digest, domains: catalog.domains, choiceOf, save, updateSaveAll }));
-  for (const row of rows) { painters.set(moduleKey(digest, row.path), row.paint); }
-  const suggestAll = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, async () => {
-    // One judge run at a time, on one version of the catalog. A choice that the user made stays.
-    const creators = [create, ...rows.map(row => row.review)];
-    for (const creator of creators) { creator.disabled = true; }
-    try {
-      for (const row of rows) {
-        const hasDraft = moduleChoices.get(moduleKey(digest, row.path))?.draft;
-        if (!choiceOf(row.path) && !hasDraft) { await row.suggest(); }
+  const draftOf = path => moduleChoices.get(moduleKey(digest, path))?.draft;
+  // A file with a chosen domain or a draft of a new domain needs no suggestion.
+  const needsSuggestion = path => !choiceOf(path) && !draftOf(path);
+  const suggestAll = h("button", { type: "button", class: "primary", onclick: async event => {
+    await act(event.currentTarget, async () => {
+      // One judge run at a time, on one version of the catalog. A choice that the user made stays.
+      const creators = [create, reviewNext, ...rows.map(row => row.review)];
+      for (const creator of creators) { creator.disabled = true; }
+      try {
+        for (const row of rows) {
+          if (needsSuggestion(row.path)) { await row.suggest(); }
+        }
+      } finally {
+        for (const creator of creators) { creator.disabled = false; }
       }
-    } finally {
-      for (const creator of creators) { creator.disabled = false; }
-    }
-  }) }, "Suggest domains");
+    });
+    // The action enables its button again, also when no file waits.
+    updateActions();
+  } }, "Suggest domains");
   const create = h("button", { type: "button", onclick: () => moduleDomainDialog(digest) }, "New domain");
+  // The drafts are on the rows. This button opens the first one, so the user does not look for it.
+  const reviewNext = h("button", { type: "button", onclick: () => {
+    const path = modules.find(draftOf);
+    moduleDomainDialog(digest, path, draftOf(path));
+  } });
+  const settled = h("span", { class: "row-meta muted", role: "status" });
+  let checking = false;
+  // Without a file to ask about, Suggest domains does nothing, so it is off and says why.
+  function updateActions() {
+    const waiting = modules.some(needsSuggestion);
+    saveAll.disabled = !modules.some(choiceOf);
+    suggestAll.disabled = checking || !waiting;
+    suggestAll.classList.toggle("primary", waiting);
+    const drafts = modules.filter(draftOf).length;
+    reviewNext.hidden = !drafts;
+    reviewNext.replaceChildren(...tabContent(drafts > 1 ? "Review new domains" : "Review new domain", drafts > 1 ? drafts : undefined));
+    reviewNext.classList.toggle("primary", !waiting);
+    settled.textContent = waiting ? "" : "Each file has a suggestion or a domain.";
+  }
+  const rows = modules.map(path => moduleRow(path, { digest, domains: catalog.domains, choiceOf, save, updateActions }));
+  for (const row of rows) { painters.set(moduleKey(digest, row.path), row.paint); }
   // A live render that does not paint can clear the painters. The shown page then still has the latest rows.
   const shown = () => state.digest === digest && state.view === "aliases" && (state.modulePainters ?? painters) === painters;
-  const check = moduleCheckPanel(digest, suggestAll, shown, async () => {
+  const setChecking = running => {
+    checking = running;
+    updateActions();
+  };
+  const check = moduleCheckPanel(digest, setChecking, shown, async () => {
     const found = await projectApi("catalog/modules", undefined, digest);
     // A newer page can offer other domains, so an old one must not change the choices.
     if (!shown()) { return; }
@@ -6210,18 +6238,21 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
     h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. "
       + "An agent can suggest the domain of a module that it adds. For other suggestions, "
       + state.judge + " receives the first 200 lines of each file. Nothing changes in the catalog before you save."),
-    h("div", { class: "actions" }, suggestAll, modules.length > 1 && saveAll, create),
+    h("div", { class: "actions" }, suggestAll, reviewNext, modules.length > 1 && saveAll, create, settled),
     check,
     h("div", { class: "module-rows" }, rows.map(row => row.node)));
 }
 
 // The state of the background check, and Stop. fillIn shows the suggestions that the check saved.
-function moduleCheckPanel(digest, suggestAll, shown, fillIn) {
+function moduleCheckPanel(digest, setChecking, shown, fillIn) {
   const panel = h("div", { class: "actions module-check" });
   let locked = false;
   const paint = run => {
     // The background check reads the same files, so the button waits for its end.
-    if (locked || run?.running) { suggestAll.disabled = locked = Boolean(run?.running); }
+    if (locked || run?.running) {
+      locked = Boolean(run?.running);
+      setChecking(locked);
+    }
     panel.replaceChildren(...moduleCheckStatus(run, stop));
   };
   async function stop(event) {
@@ -6308,7 +6339,7 @@ async function saveModules(paths, choiceOf, digest) {
   }
 }
 
-function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
+function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
   const key = moduleKey(digest, path);
   const reason = h("p", { class: "muted", role: "status" });
   const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
@@ -6328,7 +6359,7 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateSaveAll }) {
     reason.textContent = choice?.reason || "";
     review.hidden = !choice?.draft;
     add.disabled = !select.value;
-    updateSaveAll();
+    updateActions();
   }
   async function suggest() {
     reason.textContent = state.judge + " is reading the file…";

@@ -686,6 +686,7 @@ flowchart LR
 3. Check `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules` against the tracked files.
    Propose corrections to aliases or `shared_modules` for review.
    In the UI, open **Domains** > **Modules**. Select **Suggest domains** to ask the judge about each module without a domain.
+   The button is off when each module has a chosen domain or a draft of a new domain. **Review new domain** then opens the first draft.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
    MemConstruct keeps each suggestion until you save a domain, so the rows stay filled in after a reload.
    The judge also starts by itself. To stop that, open **Project settings** and turn off **Domain check of new modules**. The setting applies to the project.

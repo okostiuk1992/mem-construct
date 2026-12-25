@@ -117,6 +117,35 @@ assert.doesNotMatch(text(panel),/Unrelated/);
 assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
 """)
 
+    def test_suggest_domains_is_off_when_no_module_waits(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.view="aliases";state.preferences={autoModuleCheck:"off"};moduleChoices.clear();globalThis.opened=[];moduleDomainDialog=(...args)=>opened.push(args);',context);
+const catalog={domains:[{id:"calls",name:"Calls"}]};
+const draft={id:"rates",name:"Rates"};
+const open=suggestions=>context.h("div",{},context.modulesTab({...NO_MAINTENANCE,count:2,uncovered_modules:["a.py","b.py"],suggestions},catalog,"project"));
+const button=(page,label)=>nodes(page).find(n=>n.tag==="button"&&text(n).trim().startsWith(label));
+// A module without a suggestion waits, so the button is on.
+const waiting=open({"a.py":{domain:"calls",new_domain:null,reason:"It dials."}});
+assert.equal(button(waiting,"Suggest domains").disabled,false);
+assert.doesNotMatch(text(waiting),/Each file has a suggestion/);
+assert.equal(button(waiting,"Review new domain").hidden,true);
+// Each module has a domain or a draft of a new domain: nothing is left to ask.
+vm.runInContext("moduleChoices.clear()",context);
+const settled=open({"a.py":{domain:"calls",new_domain:null,reason:"It dials."},"b.py":{domain:null,new_domain:draft,reason:"It holds rates."}});
+assert.equal(button(settled,"Suggest domains").disabled,true);
+assert.match(text(settled),/Each file has a suggestion or a domain\./);
+// One button opens the first draft, so the user does not look for its row.
+const review=nodes(settled).find(n=>n.tag==="button"&&text(n).trim()==="Review new domain"&&!n.attrs["aria-label"]);
+assert.equal(review.hidden,false);
+review.attrs.onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(context.opened)),[["project","b.py",draft]]);
+// A choice that the user removes makes the module wait again.
+const select=nodes(settled).find(n=>n.tag==="select");
+select.value="";
+select.attrs.onchange();
+assert.equal(button(settled,"Suggest domains").disabled,false);
+""")
+
     def run_frontend(self, assertions: str) -> None:
         source = (
             Path(__file__).parents[1] / "src/mem_construct/ui/interface/static/app.js"

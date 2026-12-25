@@ -235,8 +235,11 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .choices { display: grid; gap: 12px; }
 .choice-row { display: grid; grid-template-columns: minmax(0, 1fr) 9.5rem; gap: 4px 24px; align-items: start; }
 .choice-row + .choice-row { border-top: 1px solid var(--rule); padding-top: 12px; }
-.choices > h3 { color: var(--muted); border-block-end: 1px solid var(--rule); padding-block-end: 6px; }
-.choice-row + h3, .choices > h3:first-child { margin-block-start: 12px; }
+/* A group heading stands apart by space, not by a rule: the rules divide the rows of one group. */
+/* Its size is between the section heading and the name of a row. */
+.choices > h3 { font-size: 0.9375rem; font-weight: 700; }
+.choice-row + h3 { margin-block-start: 20px; }
+.choices > h3:first-child { margin-block-start: 8px; }
 .choice-row > label { display: contents; }
 .choice-row select { grid-area: 1 / 2 / 3 / 3; }
 .choice-row > :not(label) { grid-column: 1; }

@@ -1040,30 +1040,27 @@ class RecordStore(SourceLineStore):
         Only a difference of the current catalog applies, and only to an active memory.
         A suggestion without a catalog domain waits for the user.
         """
-        row = self.db.execute(
-            """SELECT m.scopes,r.suggestions,r.catalog_version FROM memories m
-            JOIN record_domain_reviews r ON r.memory=m.id
-            WHERE m.id=? AND m.status='active' AND r.status='differs'""",
-            (memory,),
-        ).fetchone()
-        if row is None or row["catalog_version"] not in (
-            self.equivalent_catalog_versions()
-        ):
-            return False
-        suggested = [
-            item["id"]
-            for item in json.loads(row["suggestions"])
-            if item["id"] in self.nodes
-        ]
-        if not suggested:
-            return False
-
-        # The edit refuses a memory that changed after this read.
-        version = self.inspect(memory)["record_version"]
-        saved = self.edit(
-            memory, "scope", scopes=suggested, expect="active", expected_version=version
-        )
         with self.db:
+            # One transaction reads the suggestion, saves the domains and keeps the Undo.
+            self.db.execute("BEGIN IMMEDIATE")
+            row = self.db.execute(
+                """SELECT m.scopes,r.suggestions,r.catalog_version FROM memories m
+                JOIN record_domain_reviews r ON r.memory=m.id
+                WHERE m.id=? AND m.status='active' AND r.status='differs'""",
+                (memory,),
+            ).fetchone()
+            if row is None or row["catalog_version"] not in (
+                self.equivalent_catalog_versions()
+            ):
+                return False
+            suggested = [
+                item["id"]
+                for item in json.loads(row["suggestions"])
+                if item["id"] in self.nodes
+            ]
+            if not suggested:
+                return False
+            saved = self._edit_record(memory, "scope", "", scopes=suggested)
             self.db.execute(
                 "INSERT OR REPLACE INTO automatic_domain_changes VALUES(?,?,?,?)",
                 (memory, row["scopes"], saved["scopes"], time.time()),
@@ -1082,11 +1079,12 @@ class RecordStore(SourceLineStore):
 
     def undo_domain_change(self, memory: int) -> None:
         """Restore the domains that an automatic judge check replaced."""
-        previous = self.automatic_domain_changes().get(memory)
-        if previous is None:
-            raise ValueError("The domains of this memory changed again.")
-        self.edit(memory, "scope", scopes=previous or ["unknown"])
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            previous = self.automatic_domain_changes().get(memory)
+            if previous is None:
+                raise ValueError("The domains of this memory changed again.")
+            self._edit_record(memory, "scope", "", scopes=previous or ["unknown"])
             self.db.execute(
                 "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
             )

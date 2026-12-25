@@ -276,6 +276,45 @@ assert.deepEqual(calls.map(([path,aliases])=>aliases.length),[200,200,50]);
 """
         )
 
+    def test_the_page_names_a_review_agent_that_changed_elsewhere(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+state.view="records";state.digest="p";state.judge="Codex";
+globalThis.painted=0;globalThis.asked=[];globalThis.agent="Claude";globalThis.said=[];
+document.visibilityState="visible";
+projectApi=async(path,options,digest)=>{asked.push([path,digest]);if(agent===null){throw new Error("Down.");}return {agent};};
+canRepaint=()=>true;render=async()=>{painted+=1;};say=(message,bad)=>said.push([message,Boolean(bad)]);
+`,context);
+const state=()=>vm.runInContext("[state.judge,painted,asked.length]",context);
+// The user comes back to the page after another window changed the agent.
+await context.refreshJudge();
+assert.deepEqual(JSON.parse(JSON.stringify(state())),["Claude",1,1]);
+assert.deepEqual(JSON.parse(JSON.stringify(context.asked[0])),["judge","p"]);
+// The same agent paints nothing.
+await context.refreshJudge();
+assert.deepEqual(JSON.parse(JSON.stringify(state())),["Claude",1,2]);
+// A page that the user edits takes the name and keeps its text.
+vm.runInContext('agent="Codex";canRepaint=()=>false',context);
+await context.refreshJudge();
+assert.deepEqual(JSON.parse(JSON.stringify(state())),["Codex",1,3]);
+// A hidden page, a page of all projects and a page before its first load ask nothing.
+vm.runInContext('document.visibilityState="hidden"',context);
+await context.refreshJudge();
+vm.runInContext('document.visibilityState="visible";state.view="projects"',context);
+await context.refreshJudge();
+vm.runInContext('state.view="records";state.judge=null',context);
+await context.refreshJudge();
+assert.equal(context.asked.length,3);
+// A failed request is said, and the name stays.
+vm.runInContext('state.judge="Codex";agent=null',context);
+await context.refreshJudge();
+assert.deepEqual(JSON.parse(JSON.stringify([state()[0],context.said])),["Codex",[["Down.",true]]]);
+// An answer for a project that the user left changes nothing.
+vm.runInContext('agent="Claude";projectApi=async()=>{state.digest="q";return {agent};}',context);
+await context.refreshJudge();
+assert.equal(state()[0],"Codex");
+""")
+
     def test_the_tidy_up_tab_shows_one_plan_and_applies_the_selected_changes(
         self,
     ) -> None:

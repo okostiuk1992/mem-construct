@@ -896,6 +896,24 @@ function showLive(problem) {
   label.title = problem ? `The page cannot update: ${problem}` : "The tables update when a store changes.";
 }
 
+// Another window or the command line can change the review agent. The page asks for it again
+// when the user comes back, so each button names the agent that gets the request.
+async function refreshJudge() {
+  if (document.visibilityState !== "visible" || globalPage() || state.judge === null) { return; }
+  const digest = state.digest;
+  let agent;
+  try {
+    ({ agent } = await projectApi("judge", undefined, digest));
+  } catch (error) {
+    say(error.message, true);
+    return;
+  }
+  if (state.digest !== digest || agent === state.judge) { return; }
+  state.judge = agent;
+  // A page that the user edits keeps its text. Its next paint has the new name.
+  if (canRepaint()) { await render(undefined, true); }
+}
+
 async function pollProjects() {
   try {
     if (document.visibilityState !== "visible") { return; }
@@ -7125,6 +7143,8 @@ document.addEventListener("DOMContentLoaded", () => {
     if (event.code === "KeyA" && !event.target.closest("input,textarea,select,[contenteditable]")) { event.preventDefault(); $("[data-approve]")?.click(); }
     if (event.code === "KeyS") { event.preventDefault(); $("[data-skip]")?.click(); }
   });
+  document.addEventListener("visibilitychange", refreshJudge);
+  window.addEventListener("focus", refreshJudge);
   window.addEventListener("hashchange", event => {
     $("dialog.quick-search[open]")?.close();
     const old = new URL(event.oldURL).hash;

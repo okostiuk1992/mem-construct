@@ -310,6 +310,37 @@ context.started[1].resolve("saved");
 assert.equal(await second,"saved");
 """)
 
+    def test_settings_show_one_section_at_a_time(self) -> None:
+        self.run_frontend(r"""
+const D="d".repeat(64);
+const settings={choices:[{key:"MEMORY_AUTO_APPROVE",options:["on","off"],value:"on",environment:null}],
+ projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};
+context.settings=settings;
+vm.runInContext(`document.documentElement={dataset:{}};act=(_,work)=>work();history.pushState=(state,title,hash)=>{location.hash=hash;};
+state.projects=[{digest:"${D}",name:"Demo",available:true}];api=async()=>settings;`,context);
+const tab=(page,name)=>nodes(page).find(n=>n.attrs?.id==="settings-tab-"+name);
+const shown=page=>page.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim());
+let page=await context.workspaceSettingsView();
+assert.deepEqual(shown(page),["Appearance and startup"]);
+assert.equal(tab(page,"appearance").attrs["aria-pressed"],"true");
+// No project has its own value, so that section has no tab.
+assert.equal(tab(page,"projects").hidden,true);
+tab(page,"help").attrs.onclick();
+assert.deepEqual(shown(page),["Help"]);
+assert.equal(vm.runInContext("location.hash",context),"#/settings/help");
+// The address names the section. A section without content opens the first one.
+settings.projects={[D]:{values:{MEMORY_AUTO_APPROVE:"off"},problem:null}};
+vm.runInContext('location.hash="#/settings/projects"',context);
+page=await context.workspaceSettingsView();
+assert.deepEqual(shown(page),["Projects with their own values"]);
+assert.match(text(tab(page,"projects")),/Project values\s+1/);
+// The last own value goes: the section and its tab go with it.
+settings.projects={};
+await nodes(page).find(n=>n.attrs?.id===`reset-MEMORY_AUTO_APPROVE-${D}`).attrs.onclick({currentTarget:{}});
+assert.deepEqual(shown(page),["Appearance and startup"]);
+assert.equal(tab(page,"projects").hidden,true);
+""")
+
     def test_settings_hold_the_theme_and_the_startup_page(self) -> None:
         self.run_frontend(r"""
 const settings={choices:[],projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};

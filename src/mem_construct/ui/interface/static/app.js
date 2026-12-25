@@ -639,7 +639,8 @@ function parseHash() {
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
     return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
   }
-  return { digest: null, view: parts[0] === "settings" ? "workspace-settings" : "projects" };
+  if (parts[0] === "settings") { return { digest: null, view: "workspace-settings", section: parts[1] || "" }; }
+  return { digest: null, view: "projects" };
 }
 
 // Parts of other pages moved. Their earlier links open the current place.
@@ -6439,7 +6440,7 @@ async function settingsView() {
     h("div", { class: "actions muted" }, h("code", {}, local.root), copyButton("path", local.root)),
     first && status,
     h("h2", {}, "Automation"),
-    h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings" }, "Change the defaults for all projects"), "."),
+    h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings/automation" }, "Change the defaults for all projects"), "."),
     projectChoices(settings, digest, catalogChangeRows),
     h("h2", {}, "View"),
     h("div", { class: "choices" },
@@ -6628,9 +6629,19 @@ function projectChoices(settings, digest, more = () => []) {
 }
 
 // The settings of all projects, and a short guide.
+// The sections of Settings. One shows at a time, and the address names it: #/settings/help.
+const SETTINGS_SECTIONS = [["appearance", "Appearance"], ["automation", "Automation"], ["projects", "Project values"], ["help", "Help"]];
+
 async function workspaceSettingsView() {
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
+  const buttons = new Map(SETTINGS_SECTIONS.map(([name]) => [name, h("button", { type: "button", id: "settings-tab-" + name, onclick: () => {
+    // The page stays as it is, so the button keeps the focus. The address changes for the back button.
+    history.pushState(null, "", "#/settings/" + name);
+    show();
+  } })]));
+  // The number of rows and problems in Projects with their own values. Without one, the section has no tab.
+  let own = 0;
   const defaultsProblem = h("div", {});
   const settings = await api("settings");
   const nameOf = (digest, id) => {
@@ -6655,25 +6666,42 @@ async function workspaceSettingsView() {
         h("td", {}, choiceName(project.values[choice.key]), project.values[choice.key] === choice.value ? h("span", { class: "muted" }, " · same as the default") : null),
         h("td", {}, reset(`reset-${choice.key}-${digest}`, choice.key, [digest], "Use default")))));
     const problems = projects.filter(([, project]) => project.problem);
-    differences.hidden = !rows.length && !problems.length;
+    own = rows.length + problems.length;
     differences.replaceChildren(h("h2", {}, "Projects with their own values"),
       ...problems.map(([digest, project]) => h("p", { class: "callout" }, nameOf(digest, "problem-" + digest), " · ", project.problem)),
       rows.length ? h("div", { class: "table-wrap" }, h("table", {},
         h("thead", {}, h("tr", {}, ["Project", "Setting", "Value", "Action"].map(name => h("th", { scope: "col" }, name)))),
         h("tbody", {}, rows))) : "");
+    show();
+  }
+
+  const panels = {
+    appearance: h("section", {}, h("h2", {}, "Appearance and startup"),
+      h("div", { class: "choices" }, themeRow(),
+        settingRow("Open at startup", "The page that shows when you open MemConstruct.",
+          segments("startup", "Open at startup", [["projects", "Overview"], ["resume", "Last project"]],
+            state.workspace.startup === "resume" ? "resume" : "projects", input => saveWorkspace({ startup: input.value }))))),
+    automation: h("section", {}, h("h2", {}, "Automation defaults"),
+      h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
+      defaultsProblem, choices),
+    projects: differences,
+    help: h("section", {}, h("h2", {}, "Help"), memoryGuide(settings)),
+  };
+  function show() {
+    const wanted = parseHash().section;
+    const shown = wanted in panels && (wanted !== "projects" || own) ? wanted : "appearance";
+    for (const [name, label] of SETTINGS_SECTIONS) {
+      panels[name].hidden = name !== shown;
+      buttons.get(name).hidden = name === "projects" && !own;
+      buttons.get(name).replaceChildren(...tabContent(label, name === "projects" ? own : undefined));
+      buttons.get(name).setAttribute("aria-pressed", String(name === shown));
+    }
   }
 
   paint(settings);
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
-    h("h2", {}, "Appearance and startup"),
-    h("div", { class: "choices" }, themeRow(),
-      settingRow("Open at startup", "The page that shows when you open MemConstruct.",
-        segments("startup", "Open at startup", [["projects", "Overview"], ["resume", "Last project"]],
-          state.workspace.startup === "resume" ? "resume" : "projects", input => saveWorkspace({ startup: input.value })))),
-    h("h2", {}, "Automation defaults"),
-    h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
-    defaultsProblem, choices, differences,
-    h("h2", {}, "Help"), memoryGuide(settings));
+    h("div", { class: "page-tabs", role: "group", "aria-label": "Settings sections" }, [...buttons.values()]),
+    Object.values(panels));
 }
 
 function themeRow() {

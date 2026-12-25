@@ -375,7 +375,8 @@ If the team file contains the memory, archive it instead.
 ## Settings
 
 Select **Settings** in the header to change the theme, the startup page and the defaults for all projects on this computer.
-Its **Help** part explains how MemConstruct works. It also lists the keyboard shortcuts and the version.
+The page shows one section at a time: **Appearance**, **Automation**, **Project values** and **Help**. The address names the section, for example `#/settings/help`.
+The **Help** section explains how MemConstruct works. It also lists the keyboard shortcuts and the version.
 You can also press `⌘K` or `Ctrl+K` and search for a theme.
 
 | Setting | Variable | Default |
@@ -398,7 +399,7 @@ To change one project, open the project and select **Project settings**.
 The page marks a value that differs from the default with **Changed**.
 Its **Status** part shows the agent setup, the catalog file and the recall limits. Select **Run diagnostics** there to check the store.
 An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first part when no agent has a current setup, or when the check of an agent failed.
-**Projects with their own values** lists each project setting. The page shows it only when a project has one. Select **Use default** to remove one.
+The **Project values** section lists each project setting. The page shows this section only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
 A later `memc install --profile` turns on the submission reminder and the task summaries of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.
 The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.

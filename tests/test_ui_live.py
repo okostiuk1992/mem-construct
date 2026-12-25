@@ -287,36 +287,56 @@ assert.ok(!live.classes.has("off"));
     def test_the_switcher_lists_the_recent_projects_first(self) -> None:
         self.run_frontend(
             r"""
-const select = node("select");
-found["#project-select"] = select;
+const list = node("div"), name = node("span"), search = node("input", {value: ""}), links = node("nav");
+Object.assign(found, {"#project-list": list, "#project-name": name, "#project-search": search, "#project-links": links});
 context.list = Array.from({length: 7}, (_, i) => project(String(i).repeat(64), 100 - i));
 run(`state.projects = list; state.view = "records";`);
-const labels = () => select.children.filter((option) => option.tag !== "hr").map((option) => option.attrs.value);
+const rows = () => links.children.filter((row) => row.tag === "a");
+const hrefs = () => rows().map((row) => row.attrs.href.split("/")[1]);
+const more = () => links.children.find((row) => row.tag === "button");
+const text = (row) => JSON.stringify(row.children);
 run("paintProjectSwitcher(state.projects[6])");
-assert.deepEqual(labels(), ["", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest, "more"],
-  "the five recent projects, the current one, and More projects");
-select.children = [];
-doc.activeElement = select;
+assert.deepEqual(hrefs(), ["overview", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest],
+  "All projects, the five recent projects and the current one");
+assert.match(text(more()), /More projects… \(1\)/);
+assert.equal(name.textContent, context.list[6].name, "the button names the shown project");
+assert.equal(rows()[6].attrs["aria-current"], "page");
+assert.equal(rows()[1].attrs.href, "#/" + context.list[0].digest + "/memories", "a row keeps the page");
+// A row shows the folder and the last change of its project.
+assert.match(text(rows()[1]), /\/r\/0000/);
+links.children = [];
+list.matchSelectors = [":popover-open"];
 run("paintProjectSwitcher(state.projects[0])");
-assert.deepEqual(select.children, [], "no repaint while the user picks a project");
+assert.deepEqual(links.children, [], "no repaint while the user picks a project");
 run("state.allProjects = true; paintProjectSwitcher(state.projects[0], true)");
-assert.equal(labels().length, 8, "More projects shows all of them");
-// A line separates the workspace from the projects, and the projects from More projects.
-run("state.allProjects = false; paintProjectSwitcher(state.projects[0], true)");
-assert.deepEqual(select.children.map((option) => option.tag === "hr" ? "-" : "o").join(""), "o-ooooo-o");
-// A project with work names how much waits.
+assert.equal(rows().length, 8, "More projects shows all of them");
+assert.equal(more(), undefined);
+// A project with work names how much waits. The shown project has its counts on the page.
 context.list[1].records = {candidate: 2, active: 1}; context.list[1].open_reviews = 1;
 run("paintProjectSwitcher(state.projects[0], true)");
-const names = select.children.map((option) => option.children.join(""));
-assert.match(names[3], / · 3 waiting$/);
-assert.doesNotMatch(names[2], /waiting/);
-// The shown project has its counts on the page, so the closed list shows only its name.
+assert.match(text(rows()[2]), /3 waiting/);
+assert.doesNotMatch(text(rows()[1]), /waiting/);
 run("paintProjectSwitcher(state.projects[1], true)");
-assert.doesNotMatch(select.children[3].children.join(""), /waiting/);
-run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; state.allProjects=false; paintProjectSwitcher(list[0],true)");
-assert.deepEqual(labels(),["",context.list[0].digest,"more"]);
+assert.doesNotMatch(text(rows()[2]), /waiting/);
+// A search reads all projects, by name or by folder, and offers no other row.
+run("state.allProjects = false");
+search.value = " /R/66 ";
+run("paintProjectSwitcher(state.projects[0], true)");
+assert.deepEqual(hrefs(), [context.list[6].digest]);
+search.value = "nothing";
+run("paintProjectSwitcher(state.projects[0], true)");
+assert.match(text(links.children[0]), /No project matches/);
+search.value = "";
+// A hidden project shows only after More projects.
+run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; paintProjectSwitcher(list[0],true)");
+assert.deepEqual(hrefs(),["overview",context.list[0].digest]);
+assert.match(text(more()), /\(1\)/);
 run("state.allProjects=true;paintProjectSwitcher(list[0],true)");
-assert.deepEqual(labels(),["",context.list[0].digest,context.list[1].digest]);
+assert.deepEqual(hrefs(),["overview",context.list[0].digest,context.list[1].digest]);
+// On the page of all projects, that row is the current one.
+run(`state.view = "projects"; paintProjectSwitcher(null, true)`);
+assert.equal(name.textContent, "All projects");
+assert.equal(rows()[0].attrs["aria-current"], "page");
 """
         )
 

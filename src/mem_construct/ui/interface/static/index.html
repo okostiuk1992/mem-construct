@@ -17,8 +17,14 @@
     <button id="quick-search" type="button" aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button>
     <span class="live" title="The tables update when a store changes.">Live</span>
     <div class="switcher">
-      <label for="project-select" class="visually-hidden">Project</label>
-      <select id="project-select"></select>
+      <button id="project-button" type="button" popovertarget="project-list">
+        <span class="visually-hidden">Project: </span><span id="project-name">All projects</span>
+      </button>
+      <div id="project-list" popover="auto">
+        <label for="project-search" class="visually-hidden">Find a project</label>
+        <input id="project-search" type="search" placeholder="Find a project" autocomplete="off">
+        <nav id="project-links" aria-label="Projects"></nav>
+      </div>
     </div>
     <a id="workspace-settings" href="#/settings">Settings</a>
   </div>

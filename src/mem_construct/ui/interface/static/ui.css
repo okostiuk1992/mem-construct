@@ -75,7 +75,30 @@ code { overflow-wrap: anywhere; }
 .live.off::before { background: var(--del); box-shadow: none; }
 .switcher { display: flex; gap: 8px; align-items: center; font-size: var(--text-md); min-width: 0; }
 .header-controls label { color: var(--muted); flex: none; }
-.switcher select { width: min(240px, 45vw); }
+#project-button { width: min(240px, 45vw); display: flex; justify-content: space-between; gap: 8px; text-align: start; }
+#project-button::after { content: "▾" / ""; color: var(--muted); }
+#project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The project list opens below its button. Without anchor positioning, the browser centers it. */
+#project-list {
+  width: min(26rem, calc(100vw - 16px)); max-height: min(30rem, 80dvh); overflow: auto; padding: 8px;
+  color: var(--ink); background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius-md);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.16);
+}
+@supports (position-area: block-end) {
+  #project-list {
+    inset: auto; margin: 4px 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  }
+}
+#project-search { width: 100%; margin-bottom: 6px; }
+#project-links { display: grid; gap: 2px; }
+.project-row { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm); color: inherit; text-decoration: none; }
+.project-row:hover, .project-row:focus-visible { background: var(--ours-soft); }
+.project-row-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.project-row[aria-current="page"] .project-row-name::before { content: "✓" / ""; color: var(--ours); }
+.project-row small { overflow-wrap: anywhere; }
+#more-projects { justify-self: start; }
 /* A badge counts one kind of work that waits for the user, in the color of that kind. */
 .count:empty { display: none; }
 .count {
@@ -91,7 +114,7 @@ code { overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .header-controls { width: 100%; gap: 12px; }
   .switcher { flex: 1; }
-  .switcher select { width: 100%; }
+  #project-button { width: 100%; }
 }
 main { max-width: var(--layout-width); margin: 0 auto; padding-block: 24px 72px; }
 main[aria-busy="true"] { opacity: 0.55; transition: opacity 0.2s 0.15s; }
@@ -998,7 +1021,7 @@ a.queue-card { color: var(--ink); text-decoration: none; border: 1px solid var(-
 @media (max-width: 600px) {
   .bar { gap: 8px; padding-block: 10px; }
   .header-controls { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; }
-  .switcher select { width: 100%; }
+  #project-button { width: 100%; }
   .live { position: absolute; right: 16px; top: 14px; }
   .tabs a { font-size: var(--text-sm); }
 }

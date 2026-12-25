@@ -438,31 +438,68 @@ function currentPage() {
   return ["review", "records"].includes(state.view) ? "memories" : state.view;
 }
 
-// The switcher lists the projects that changed last. "More projects" adds the others.
+// The switcher lists the projects that changed last. "More projects" adds the others,
+// and a search reads all of them.
 const RECENT_PROJECTS = 5;
-const MORE_PROJECTS = "more";
 
-function paintProjectSwitcher(project, force = false) {
-  const select = $("#project-select");
-  // A repaint would close the list or move the highlight while the user picks a project.
-  if (!force && document.activeElement === select) { return; }
+function switcherProjects(project, query) {
   const available = state.projects.filter(p => p.available);
+  if (query) { return available.filter(p => `${projectLabel(p)} ${p.root}`.toLowerCase().includes(query)); }
   const recent = available.filter(p => !displayFor(p).hidden);
   const shown = state.allProjects ? available : recent.filter((p, i) => i < RECENT_PROJECTS || p === project);
-  if (project?.available && !shown.includes(project)) shown.push(project);
-  const label = (p) => available.some((other) => other !== p && projectLabel(other) === projectLabel(p)) ? p.root : projectLabel(p);
-  const hiddenCount = available.length - shown.length;
+  if (project?.available && !shown.includes(project)) { shown.push(project); }
+  return shown;
+}
+
+function paintProjectSwitcher(project, force = false) {
+  const list = $("#project-list");
+  // A repaint would move the rows while the user picks a project.
+  if (!force && list.matches(":popover-open")) { return; }
+  const here = project?.available && !globalPage() ? project : null;
+  $("#project-name").textContent = here ? projectLabel(here) : "All projects";
+  const query = $("#project-search").value.trim().toLowerCase();
+  const shown = switcherProjects(project, query);
+  const hiddenCount = query ? 0 : state.projects.filter(p => p.available).length - shown.length;
+  const page = globalPage() ? "overview" : currentPage();
   // The count shows where work waits, so the user does not open each project to look.
-  // The pages of the shown project already count its work, and the closed list shows its name.
-  const waiting = (p) => p === project && !globalPage() ? 0
-    : projectQueues.reduce((n, queue) => n + queue.count(p), 0) + (p.maintenance || 0);
-  const name = (p) => waiting(p) ? `${label(p)} · ${waiting(p)} waiting` : label(p);
-  // A line separates the workspace, the projects, and the action that lists more of them.
-  const options = [h("option", { value: "" }, "All projects"), shown.length && h("hr", {}),
-    ...shown.map((p) => h("option", { value: p.digest }, name(p)))];
-  if (hiddenCount) { options.push(h("hr", {}), h("option", { value: MORE_PROJECTS }, `More projects… (${hiddenCount})`)); }
-  select.replaceChildren(...options.filter(Boolean));
-  select.value = project?.available && !globalPage() ? project.digest : "";
+  // The pages of the shown project already count its work.
+  const waiting = (p) => p === here ? 0 : projectQueues.reduce((n, queue) => n + queue.count(p), 0) + (p.maintenance || 0);
+  const row = (p) => h("a", { class: "project-row", href: `#/${p.digest}/${page}`, "aria-current": p === here && "page" },
+    h("span", { class: "project-row-name" }, projectLabel(p), waiting(p) ? tag(`${waiting(p)} waiting`, "candidate") : null),
+    h("small", { class: "muted" }, p.root, p.changed ? " · " + changeAge(p.changed) : ""));
+  $("#project-links").replaceChildren(...[
+    !query && h("a", { class: "project-row", href: "#/overview", "aria-current": !here && "page" },
+      h("span", { class: "project-row-name" }, "All projects")),
+    ...shown.map(row),
+    query && !shown.length && h("p", { class: "muted" }, "No project matches."),
+    hiddenCount > 0 && h("button", { type: "button", id: "more-projects", class: "quiet", onclick: () => {
+      state.allProjects = true;
+      paintProjectSwitcher(currentProject(), true);
+      $("#project-search").focus();
+    } }, `More projects… (${hiddenCount})`),
+  ].filter(Boolean));
+}
+
+// The list is navigation: links that Tab reaches. The arrow keys also move between the rows.
+function wireProjectSwitcher() {
+  const list = $("#project-list"), search = $("#project-search"), links = $("#project-links");
+  list.addEventListener("toggle", (event) => {
+    if (event.newState !== "open") { return; }
+    search.value = "";
+    paintProjectSwitcher(currentProject(), true);
+    search.focus();
+  });
+  search.addEventListener("input", () => paintProjectSwitcher(currentProject(), true));
+  links.addEventListener("click", (event) => { if (event.target.closest("a")) { list.hidePopover(); } });
+  list.addEventListener("keydown", (event) => {
+    const rows = [...links.querySelectorAll("a, button")];
+    // Enter in the search opens the first match.
+    if (event.key === "Enter" && event.target === search && search.value.trim()) { rows[0]?.click(); }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) { return; }
+    event.preventDefault();
+    const next = rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
+    (next < 0 ? search : rows[Math.min(next, rows.length - 1)] || search).focus();
+  });
 }
 
 function updateChrome() {
@@ -6712,20 +6749,7 @@ function applyTheme(theme, persist = true) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-  $("#project-select").addEventListener("change", (event) => {
-    const digest = event.target.value;
-    if (digest === MORE_PROJECTS) {
-      state.allProjects = true;
-      paintProjectSwitcher(currentProject(), true);
-      try {
-        event.target.showPicker?.();
-      } catch {
-        // The browser opens the list only after a click of the user. The longer list shows at the next click.
-      }
-      return;
-    }
-    location.hash = digest ? `#/${digest}/${globalPage() ? "overview" : currentPage()}` : "#/overview";
-  });
+  wireProjectSwitcher();
   const nav = $(".tabs");
   const toggle = $("#nav-toggle");
   const small = window.matchMedia("(max-width: 979px)");

@@ -28,7 +28,6 @@ from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
-    used_domains,
     sample_fingerprint,
 )
 from mem_construct.memory.application.store_modules import (
@@ -64,7 +63,6 @@ from mem_construct.agents.application.summarize_task import (
 from mem_construct.agents.infrastructure.open_chat import OpenedChat, open_chat
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
-    analyze_domain_skew,
     domain_usage,
     judge_module_domain,
     overlap_tasks,
@@ -72,7 +70,6 @@ from mem_construct.agents.application.suggest_task_domains import (
     usage_overlaps,
     preview_domain_change,
     replay_tasks,
-    preview_priorities,
     propose_new_domain,
     revalidate_record_domains,
     suggest_task_domains,
@@ -551,21 +548,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.domain_health(digest, self.body())
             )
-        if parts == ["catalog", "domains", "analyze"] and method == "POST":
-            return self.send_json(
-                HTTPStatus.OK, self.analyze_domain_skew(digest, self.body())
-            )
-        if parts == ["catalog", "domains", "priorities"] and method == "POST":
-            return self.send_json(
-                HTTPStatus.OK, self.domain_priorities(digest, self.body())
-            )
         if parts == ["catalog", "domains", "change"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.change_domain(digest, self.body())
-            )
-        if parts == ["catalog", "domains", "background"] and method == "POST":
-            return self.send_json(
-                HTTPStatus.OK, self.mark_domain_background(digest, self.body())
             )
         if parts == ["tasks", "domains"] and method == "POST":
             return self.send_json(
@@ -1039,62 +1024,6 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("The judge changed. Reload Domains and analyze again.")
         return judge
 
-    def analyze_domain_skew(self, digest: str, body: dict) -> dict[str, object]:
-        recent = self.analysis_window(body)
-        with self.server.open_store(digest, vectors=False) as store:
-            sample = catalog_sample(store, recent)
-            nodes = store.nodes
-            version = store.current_catalog_version()
-            files = store.domain_files() if "recent" in body else None
-            judge = self.domain_judge(body)
-        return {
-            "agent": judge.name,
-            "version": version,
-            "sample": sample_fingerprint(sample),
-            **analyze_domain_skew(
-                judge,
-                nodes,
-                sample["labels"],
-                sample["lookups"],
-                sample["active"] if "recent" in body else None,
-                files=files,
-                used=used_domains(sample),
-            ),
-        }
-
-    def domain_priorities(self, digest: str, body: dict) -> dict[str, object]:
-        recent = self.analysis_window(body)
-        changes = body.get("changes")
-        version = text_value(body, "version", 128)
-        operation = choice_value(body, "operation", ("preview", "apply"))
-        if not version or not operation or not isinstance(changes, dict) or not changes:
-            raise ValueError(
-                "Supply the operation, catalog version and domain priorities."
-            )
-        if not all(isinstance(value, bool) for value in changes.values()):
-            raise ValueError("Each background setting must be true or false.")
-        with self.server.open_store(digest, vectors=False) as store:
-            if "agent" in body:
-                self.domain_judge(body)
-            sample = None
-            data_version = None
-            if "sample" in body and store.current_catalog_version() == version:
-                data_version = store.store_data_version()
-                sample = catalog_sample(store, recent)
-                if text_value(body, "sample", 64) != sample_fingerprint(sample):
-                    raise ValueError(
-                        "The task or memory sample changed. Analyze domain health again."
-                    )
-            if operation == "apply":
-                store.set_domain_priorities(changes, version, data_version=data_version)
-                store.narrow_background_scopes()
-                return {"version": store.current_catalog_version()}
-            if store.current_catalog_version() != version:
-                raise ValueError("The catalog changed. Analyze domain health again.")
-            nodes = store.nodes
-            lookups = sample["lookups"] if sample else store.recent_task_lookups(recent)
-        return {"impact": preview_priorities(nodes, changes, lookups)}
-
     @staticmethod
     def reviewed_tidy_item(body: dict) -> tuple[str, str] | None:
         """Return the token of a tidy-up plan and its change that the user saves in the
@@ -1135,16 +1064,6 @@ class Handler(BaseHTTPRequestHandler):
             "uncovered_modules": plan["uncovered_modules"],
             "impact": preview_domain_change(nodes, plan["nodes"], change, lookups),
         }
-
-    def mark_domain_background(self, digest: str, body: dict) -> dict[str, str]:
-        # Existing catalog IDs can exceed the limit for new domains.
-        domain = text_value(body, "id", BODY_MAX_BYTES)
-        version = text_value(body, "version", 128)
-        if not domain or not version:
-            raise ValueError("Supply the domain ID and the catalog version.")
-        with self.server.open_store(digest, vectors=False) as store:
-            store.mark_domain_background(domain, version)
-        return {"id": domain}
 
     def confirm_task_domains(self, digest: str, body: dict) -> dict[str, object]:
         task = text_value(body, "task", 200)

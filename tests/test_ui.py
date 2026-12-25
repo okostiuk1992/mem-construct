@@ -1,5 +1,6 @@
 """The project record of a store, and the HTTP handlers of memc ui, through raw requests."""
 
+import io
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -19,6 +20,7 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
+from mem_construct.cli import main as cli_main
 from mem_construct.agents.application.review_sources import propose_source_review
 from mem_construct.agents.application.suggest_task_domains import (
     CATALOG_PROMPT_MAX_CHARS,
@@ -279,6 +281,33 @@ class ServerFixture(ProjectFixture):
             "-c",
             f"import sys; open({str(self.marker)!r}, 'a').write('x'); sys.exit({code})",
         ]
+
+    def domain_health(self, *args: str) -> tuple[int, dict]:
+        """Run memc domain-health in this process, so a test can replace the judge.
+
+        Return the exit code and the printed JSON. A refused command prints no JSON.
+        """
+        out, err = io.StringIO(), io.StringIO()
+        argv = ["memc", "--project", str(self.root), "domain-health", *args]
+        code = 0
+        with (
+            patch.object(sys, "argv", argv),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            try:
+                cli_main()
+            except SystemExit as exc:
+                code = int(exc.code or 0)
+        if code == 0:
+            return code, json.loads(out.getvalue())
+        self.assertEqual(out.getvalue(), "")
+        return code, {"error": err.getvalue()}
+
+    def analyze_domains(self, recent: int = 50) -> dict:
+        code, report = self.domain_health("--recent", str(recent), "--analyze", "codex")
+        self.assertEqual(code, 0, report)
+        return report
 
 
 class HandlerTests(ServerFixture):
@@ -620,64 +649,6 @@ class HandlerTests(ServerFixture):
         ):
             task = self.api("POST", "tasks/domains/suggest", {"task": "old"}).json()
             self.assertEqual(task["suggestions"], [background])
-
-    def test_domain_skew_uses_catalog_matches_and_waits_for_approval(self) -> None:
-        self.addCleanup(self.s.close)
-        path = self.s.catalog_path()
-        catalog = json.loads(path.read_text())
-        catalog["domains"].append({"id": "app", "name": "App", "background": True})
-        catalog["shared_modules"] = ["helpers"]
-        path.write_text(json.dumps(catalog))
-        original = path.read_bytes()
-        self.s.record_host_turn("old", "session", "turn", None)
-        self.s.recall("old", "Private prompt about shipping and billing.", "turn")
-        memory = self.record("Private claim about shipping and refunds.", "s")
-        self.candidate("App shipping and billing.")
-        self.candidate("App shipping.")
-        self.candidate("Refunds only.")
-        self.candidate("No match. @domain(removed)")
-        archived = self.candidate("Shipping and billing in the past.")
-        self.s.edit(archived, "forget")
-
-        suggestion = {"id": "s", "reason": "Shipping spans multiple features."}
-        replies = [suggestion, suggestion]
-        for key in ("removed", "app", "r", "project", "unknown"):
-            replies.append({"id": key, "reason": "Invalid suggestion."})
-        with self.summary_domains(replies) as agent:
-            response = self.api("POST", "catalog/domains/analyze", {})
-        self.assertEqual(response.status, 200, response.body)
-        report = response.json()
-        self.assertEqual(report["labeled"], 5)
-        self.assertEqual(len(report["suggestions"]), 1)
-        proposed = report["suggestions"][0]
-        impact = proposed.pop("impact")
-        self.assertEqual(
-            proposed, {**suggestion, "name": "Shipping", "matched": 4, "shared": 3}
-        )
-        self.assertEqual(impact["tasks"], 1)
-        self.assertEqual(impact["current"]["average_domains"], 2)
-        self.assertEqual(impact["background"]["average_domains"], 1)
-        prompt = agent.call_args.args[1]
-        self.assertNotIn("Private", prompt)
-        counts = json.loads(prompt.split("Candidate counts:\n")[1])
-        self.assertEqual(counts["s"], {"matched": 4, "shared": 3, "partners": 2})
-        self.assertEqual(path.read_bytes(), original)
-
-        approval = {"id": "s", "version": report["version"]}
-        for _ in range(2):
-            self.assertEqual(
-                self.api("POST", "catalog/domains/background", approval).status, 200
-            )
-        catalog["domains"][2]["background"] = True
-        self.assertEqual(json.loads(path.read_text()), catalog)
-        self.assertEqual(json.loads(self.s.inspect(memory)["scopes"]), ["s"])
-        for text, expected in (("Shipping and billing", ["b"]), ("Shipping", ["s"])):
-            preview = self.api("POST", "recall-preview", {"prompt": text}).json()
-            self.assertEqual(preview["scopes"], expected)
-        with self.summary_domains() as agent:
-            response = self.api("POST", "catalog/domains/analyze", {})
-            self.assertEqual(response.json()["suggestions"], [])
-            agent.assert_not_called()
 
     def test_a_kept_overlap_is_listed_apart_until_its_alias_leaves(self) -> None:
         path = self.root / ".memory/domains.json"
@@ -1136,7 +1107,8 @@ class HandlerTests(ServerFixture):
         self.addCleanup(self.s.close)
         path = self.s.catalog_path()
         original = path.read_bytes()
-        report = self.api("POST", "catalog/domains/health", {}).json()
+        code, preview = self.domain_health("--background", "s")
+        self.assertEqual(code, 0, preview)
 
         def lookup(root: Path, path: Path, text: str, command: str) -> str:
             other = type(self.s)(root)
@@ -1150,25 +1122,16 @@ class HandlerTests(ServerFixture):
         with patch(
             "mem_construct.memory.application.store_catalog.format_catalog", lookup
         ):
-            response = self.api(
-                "POST",
-                "catalog/domains/priorities",
-                {
-                    "version": report["version"],
-                    "sample": report["sample"],
-                    "changes": {"s": True},
-                    "operation": "apply",
-                },
+            code, refused = self.domain_health(
+                "--background", "s", "--apply", preview["preview_token"]
             )
-        self.assertEqual(response.status, 400, response.body)
+        self.assertEqual(code, 1, refused)
         self.assertEqual(path.read_bytes(), original)
 
     def test_domain_health_rejects_a_changed_judge_before_sending(self) -> None:
         self.addCleanup(self.s.close)
         with self.summary_domains() as agent:
-            response = self.api(
-                "POST", "catalog/domains/analyze", {"recent": 10, "agent": "Claude"}
-            )
+            response = self.api("POST", "catalog/tidy/prepare", {"agent": "Claude"})
             agent.assert_not_called()
         self.assertEqual(response.status, 400)
 
@@ -1180,9 +1143,8 @@ class HandlerTests(ServerFixture):
             json.dumps({**json.loads(path.read_text()), "domains": domains})
         )
         with self.summary_domains() as agent:
-            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
-        self.assertEqual(response.status, 200, response.body)
-        self.assertEqual(len(response.json()["usage"]), len(domains))
+            report = self.analyze_domains(10)
+        self.assertEqual(len(report["usage"]), len(domains))
         self.assertIn('"d449"', agent.call_args.args[1])
 
     def test_domain_health_checks_hidden_parent_independently(self) -> None:
@@ -1211,9 +1173,7 @@ class HandlerTests(ServerFixture):
         self.s.record_host_turn("child", "child", "child-turn", None)
         self.s.recall("child", "@domain(settings)", "child-turn")
         with self.summary_domains():
-            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
-        self.assertEqual(response.status, 200, response.body)
-        usage = response.json()["usage"]
+            usage = self.analyze_domains(10)["usage"]
         self.assertEqual(usage["account"]["hidden"], 1)
         self.assertTrue(usage["settings"]["last_lookup"])
         self.assertIsNone(usage["account"]["last_lookup"])
@@ -1255,9 +1215,7 @@ class HandlerTests(ServerFixture):
             agent.assert_not_called()
             self.assertNotIn("Private", json.dumps(local))
             self.assertEqual(local["tasks"], 10)
-            response = self.api("POST", "catalog/domains/analyze", {"recent": 10})
-        self.assertEqual(response.status, 200, response.body)
-        report = response.json()
+            report = self.analyze_domains(10)
         for key in ("agent", "sample", "version", "usage"):
             self.assertEqual(local[key], report[key])
         self.assertEqual(
@@ -1279,40 +1237,36 @@ class HandlerTests(ServerFixture):
             report["suggestions"][1]["impact"]["background"]["matching_tasks"], 10
         )
 
-        route = "catalog/domains/priorities"
-        request = {
-            "recent": 10,
-            "version": report["version"],
-            "sample": report["sample"],
-            "agent": report["agent"],
-            "operation": "preview",
-            "changes": {"s": True, "app": False},
-        }
-        impact = self.api("POST", route, request).json()["impact"]
+        changes = ("--recent", "10", "--background", "s", "--foreground", "app")
+        code, preview = self.domain_health(*changes)
+        self.assertEqual(code, 0, preview)
+        impact = preview["impact"]
         self.assertEqual(impact["changed"], 10)
         example = impact["examples"][0]
         self.assertEqual(example["task"], "example-10")
         self.assertEqual(example["current"], ["b", "s"])
         self.assertEqual(example["proposed"], ["app", "b"])
         self.assertIn(memory, example["delivered"])
-        self.assertEqual(
-            self.api("POST", route, {**request, "sample": "old"}).status, 400
-        )
-        request["operation"] = "apply"
-        for invalid in (
-            {"agent": "Claude"},
-            {"sample": "old"},
-            {"recent": 3},
-            {"changes": {"s": 1}},
-            {"changes": {"s": True, "missing": False}},
-            {"version": "old"},
+        # The command saves only the changes of the preview that it showed.
+        codes = []
+        for refused in (
+            (*changes, "--apply", "old"),
+            (
+                "--recent",
+                "10",
+                "--background",
+                "s",
+                "--apply",
+                preview["preview_token"],
+            ),
+            ("--recent", "10", "--background", "missing"),
         ):
-            self.assertEqual(
-                self.api("POST", route, {**request, **invalid}).status, 400
-            )
+            codes.append(self.domain_health(*refused)[0])
+        # The command refuses the first two. Its parser refuses a domain that the catalog lacks.
+        self.assertEqual(codes, [1, 1, 2])
         self.assertEqual(path.read_bytes(), original)
-        for _ in range(2):
-            self.assertEqual(self.api("POST", route, request).status, 200)
+        token = preview["preview_token"]
+        self.assertEqual(self.domain_health(*changes, "--apply", token)[0], 0)
         updated = self.api("GET", "catalog").json()["domains"]
         self.assertEqual([row["id"] for row in updated if row["background"]], ["s"])
 
@@ -1338,16 +1292,19 @@ class HandlerTests(ServerFixture):
         self.s.catalog_path().write_bytes(original)
         history = self.s.trace_tables()
         suggestions = [
-            {"id": key, "reason": "This domain often matches other features."}
+            {
+                "id": key,
+                "action": "background",
+                "reason": "This domain often matches other features.",
+            }
             for key in ("s", "b")
         ]
         with self.summary_domains(suggestions) as agent:
-            response = self.api("POST", "catalog/domains/analyze", {})
-        self.assertEqual(response.status, 200, response.body)
+            report = self.analyze_domains()
         agent.assert_called_once()
         self.assertNotIn("refund.py", agent.call_args.args[1])
-        self.assertNotIn("refund.py", response.body.decode())
-        shipping, billing = response.json()["suggestions"]
+        self.assertNotIn("refund.py", json.dumps(report))
+        shipping, billing = report["suggestions"]
         impact = shipping["impact"]
         self.assertEqual(impact["tasks"], 6)
         self.assertEqual(impact["skipped"], 2)
@@ -1373,36 +1330,38 @@ class HandlerTests(ServerFixture):
         path.write_text(json.dumps(catalog))
         for index in range(5):
             self.candidate(f"Extension billing rule {index}.")
-        suggestion = {"id": domain, "reason": "The extension is a shared platform."}
+        suggestion = {
+            "id": domain,
+            "action": "background",
+            "reason": "The extension is a shared platform.",
+        }
         with self.summary_domains([suggestion]):
-            report = self.api("POST", "catalog/domains/analyze", {}).json()
+            report = self.analyze_domains()
         proposal = report["suggestions"][0]
         self.assertEqual(proposal["impact"]["tasks"], 0)
         self.assertIsNone(proposal["impact"]["current"]["average_domains"])
-        selected = proposal["id"]
-        approval = {"id": selected, "version": report["version"]}
-        response = self.api("POST", "catalog/domains/background", approval)
-        self.assertEqual(response.status, 200, response.body)
+        # The user previews and saves the change of the priority with the command.
+        code, preview = self.domain_health("--background", proposal["id"])
+        self.assertEqual(code, 0, preview)
+        saved = ("--background", proposal["id"], "--apply", preview["preview_token"])
+        self.assertEqual(self.domain_health(*saved)[0], 0)
         self.assertTrue(json.loads(path.read_text())["domains"][-1]["background"])
 
-    def test_domain_skew_skips_weak_evidence_and_rejects_stale_changes(self) -> None:
+    def test_domain_health_reports_a_failed_judge_and_rejects_stale_changes(
+        self,
+    ) -> None:
         self.addCleanup(self.s.close)
         path = self.s.catalog_path()
-        analyze = "catalog/domains/analyze"
-        apply = "catalog/domains/background"
         with self.summary_domains() as agent:
-            for index in range(4):
-                self.candidate(f"Shipping and billing rule {index}.")
-            self.assertEqual(self.api("POST", analyze, {}).json()["suggestions"], [])
-            agent.assert_not_called()
-            self.candidate("Refunds only.")
             agent.side_effect = RuntimeError("The judge did not start.")
-            self.assertEqual(self.api("POST", analyze, {}).status, 500)
+            code, refused = self.domain_health("--analyze", "codex")
+            self.assertEqual(code, 1, refused)
+            self.assertIn("The judge did not start.", refused["error"])
             agent.side_effect = None
-            report = self.api("POST", analyze, {}).json()
-            self.assertEqual(report["suggestions"], [])
+            self.assertEqual(self.analyze_domains()["suggestions"], [])
 
-        approval = {"id": "s", "version": report["version"]}
+        code, preview = self.domain_health("--background", "s")
+        self.assertEqual(code, 0, preview)
         edited = json.loads(path.read_text())
         edited["domains"].append({"id": "extra", "name": "Extra"})
 
@@ -1410,13 +1369,14 @@ class HandlerTests(ServerFixture):
             path.write_text(json.dumps(edited))
             return text
 
+        saved = ("--background", "s", "--apply", preview["preview_token"])
         with patch(
             "mem_construct.memory.application.store_catalog.format_catalog",
             side_effect=edit_during_format,
         ):
-            self.assertEqual(self.api("POST", apply, approval).status, 400)
-        for body in (approval, {"id": "s"}, {**approval, "id": "missing"}):
-            self.assertEqual(self.api("POST", apply, body).status, 400)
+            self.assertEqual(self.domain_health(*saved)[0], 1)
+        # The preview was for the earlier catalog, so the command saves nothing later.
+        self.assertEqual(self.domain_health(*saved)[0], 1)
         self.assertEqual(json.loads(path.read_text()), edited)
 
     def test_large_catalog_preserves_ids_in_task_and_record_proposals(self) -> None:

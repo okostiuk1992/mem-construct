@@ -501,9 +501,7 @@ class DomainSuggestionTests(ServerFixture):
                 self.minimum,
             ),
         ):
-            reply = self.api("POST", "catalog/domains/analyze", {"recent": 10})
-        self.assertEqual(reply.status, 200, reply.body)
-        return reply.json()["suggestions"]
+            return self.analyze_domains(10)["suggestions"]
 
     minimum = 0
 

@@ -123,9 +123,6 @@ class CatalogStore(StoreConnection):
             if self._save_catalog(path, previous, data):
                 return entry
 
-    def mark_domain_background(self, domain: str, expected_version: str) -> None:
-        self.set_domain_priorities({domain: True}, expected_version)
-
     def store_data_version(self) -> int:
         """Detect commits from other connections during a catalog update."""
         return int(self.db.execute("PRAGMA data_version").fetchone()[0])

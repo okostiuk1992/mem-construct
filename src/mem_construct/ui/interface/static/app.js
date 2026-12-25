@@ -808,7 +808,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.unshared_aliases, p.maintenance, p.automatic_domains, p.catalog_check_error, p.module_check_error, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.unshared_aliases, p.maintenance, p.automatic_domains, p.tidy_changes, p.tidy_plan_error, p.catalog_check_error, p.module_check_error, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -959,6 +959,7 @@ function projectIcon(d) {
 }
 
 const MODULES_PATH = "aliases?tab=modules";
+const TIDY_PATH = "aliases?tab=tidy";
 
 function modulesText(n) {
   return counted(n, "update", "updates") + " to make in the domain catalog";
@@ -1138,6 +1139,8 @@ function overviewPanels(projects, feeds, scoped, filter) {
       note("records?judged=1", `${counted(project.automatic_domains, "memory has", "memories have")} domains from the judge. Undo or keep them.`);
     }
     if (project.catalog_check_error) { note("records", `The background domain check stopped. ${project.catalog_check_error}`); }
+    if (project.tidy_changes) { note(TIDY_PATH, `The tidy-up plan of the catalog has ${counted(project.tidy_changes, "change", "changes")}. Select and apply them.`); }
+    if (project.tidy_plan_error) { note(TIDY_PATH, `The tidy-up plan in the background stopped. ${project.tidy_plan_error}`); }
     if (project.module_check_error) { note(MODULES_PATH, `The background module check stopped. ${project.module_check_error}`); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
@@ -5536,8 +5539,8 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
 const tidyRuns = new Set();
 // The groups of a tidy-up plan by the risk of a change: its heading and what the group means.
 const TIDY_GROUPS = [
-  ["safe", "Safe changes", "These change terms and places of modules. They move no memory."],
-  ["review", "Needs a look", "These move the memories of a domain or change which domains a task gets. Read each one."],
+  ["safe", "Safe changes", "These add terms, or keep an overlap that changed no recent task. They take nothing away."],
+  ["review", "Needs a look", "These remove terms, place modules, move the memories of a domain or change its priority. Read each one."],
   ["advice", "Advice", "The plan cannot apply these. Change the domains yourself."],
 ];
 // What each kind of change does, in the words of its row.
@@ -5558,10 +5561,30 @@ const TIDY_TEXTS = {
 // The Tidy up tab of one project: one plan of the changes that the judge suggests for the catalog.
 // The user selects changes and applies them together. reload loads the page again after a change of the catalog.
 function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, repaint, reload, stillShown }) {
-  let plan = saved;
+  let { plan, run } = saved;
+  // A plan of an earlier version lists the parts without an answer among its problems.
+  const unanswered = () => plan.unanswered ?? plan.problems;
+  // The server prepares a plan now. The tab asks until that run ends, and then shows its plan.
+  // The page stays as it is meanwhile, with the boxes that the user selected.
+  async function followRun() {
+    while (run.running) {
+      await new Promise(resolve => { setTimeout(resolve, CATALOG_RUN_POLL_SECONDS * 1000); });
+      if (!stillShown() || tidyRuns.has(digest)) { return; }
+      const next = await projectApi("catalog/tidy", undefined, digest);
+      if (!stillShown() || tidyRuns.has(digest)) { return; }
+      run = next.run;
+      if (run.running) { continue; }
+      const fresh = next.plan?.token !== plan?.token;
+      // A plan that saved changes by itself is for a newer catalog than the one of this page.
+      if (fresh && next.plan.catalog_version !== catalogVersion) { return reload(); }
+      if (fresh) { plan = next.plan; chosen = new Set(safe()); }
+      repaint();
+    }
+  }
   const safe = () => plan ? plan.items.filter(item => item.risk === "safe").map(item => item.id) : [];
   // The safe changes are selected at the start. The user selects each other change.
   let chosen = new Set(safe());
+  if (run.running) { followRun().catch(error => { if (stillShown()) { say(error.message, true); } }); }
   const applicable = () => plan ? plan.items.filter(item => item.risk !== "advice") : [];
   // A plan for an earlier catalog can name a domain or a term that is gone.
   const stale = () => Boolean(plan) && plan.catalog_version !== catalogVersion;
@@ -5577,14 +5600,14 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
     tidyRuns.add(digest);
     repaint();
     try {
-      plan = (await projectApi("catalog/tidy/prepare", { body: { recent, agent: judge } }, digest)).plan;
+      ({ plan, run } = await projectApi("catalog/tidy/prepare", { body: { recent, agent: judge } }, digest));
       chosen = new Set(safe());
     } finally {
       tidyRuns.delete(digest);
       // Another repaint of the page made a new tab. It reads the plan from the server.
       if (stillShown()) { repaint(); } else { await reload(); }
     }
-    const problems = plan.problems.length ? ` ${judge} did not answer each part.` : "";
+    const problems = unanswered().length ? ` ${judge} did not answer each part.` : "";
     say(`The plan has ${counted(applicable().length, "change", "changes")}.${problems}`, Boolean(problems));
   }
   // The server applies the changes one after another. A refused change stays in the plan.
@@ -5619,7 +5642,10 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
     return [
       h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
       stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
+      (plan.unanswered ?? []).map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
+      plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
+        + `${plan.judge} reads the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
         h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. Commit the catalog file to share them. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
@@ -5629,8 +5655,8 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
         h("ul", { class: "module-rows", "aria-label": heading }, items.map(row))]),
       applicable().length ? h("div", { class: "actions" }, applyButton) : null,
       // A part without an answer can hold a change, so the plan is not complete then.
-      !groups.length && plan.problems.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
-      !groups.length && !plan.problems.length && !plan.applied?.length
+      !groups.length && unanswered().length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
+      !groups.length && !unanswered().length && !plan.applied?.length
         ? h("p", {}, "The plan has no change. The catalog needs no tidy-up for these tasks.") : null,
     ];
   }
@@ -5638,16 +5664,22 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
     count: () => plan ? applicable().length : undefined,
     nodes() {
       const running = tidyRuns.has(digest);
+      const background = state.preferences?.autoTidyPlan === "on";
+      const bySelf = background && state.preferences?.autoTidyApply === "on";
       paintApply();
       return [h("section", { class: "card tidy-groups" },
         h("div", { class: "card-head" }, h("h2", {}, "Tidy up the catalog")),
         h("p", { class: "muted" }, "One plan gathers the changes that " + judge + " suggests for the domains, their overlaps and the modules. "
-          + judge + " gets the catalog and counts, without a prompt or a memory. Nothing changes before you apply a change."),
+          + judge + " gets the catalog and counts, without a prompt or a memory. "
+          + (bySelf ? "After a plan in the background, MemConstruct saves the safe changes by itself. Each other change waits for you."
+            : "Nothing changes before you apply a change.")),
         h("div", { class: "actions" }, windowControl(),
-          h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying, onclick: event => act(event.currentTarget, prepare) },
+          h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying || run.running, onclick: event => act(event.currentTarget, prepare) },
             plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`),
-          running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`)),
-        h("p", { class: "row-meta muted" }, `The plan in the background is ${state.preferences?.autoTidyPlan === "on" ? "on" : "off"}. `,
+          running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`),
+          !running && run.running && h("span", { class: "row-meta muted", role: "status" }, spinner(), " MemConstruct prepares a plan in the background…")),
+        run.error && !run.running ? h("p", { class: "callout" }, `The plan in the background stopped. ${run.error} MemConstruct tries again in an hour, or after a change of the catalog.`) : null,
+        h("p", { class: "row-meta muted" }, `The plan in the background is ${background ? "on" : "off"}${bySelf ? ", and it saves the safe changes" : ""}. `,
           h("a", { href: `#/${digest}/settings/automation` }, "Change it in Project settings")),
         plan && !running ? planNodes() : null)];
     },
@@ -5975,7 +6007,7 @@ async function domainsView() {
       domain => changeDomain(domain, "All domains"))]],
     ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
   ];
-  const tidy = tidyTab(tidyPlan.plan, { digest, recent, judge, catalogVersion: catalog.version,
+  const tidy = tidyTab(tidyPlan, { digest, recent, judge, catalogVersion: catalog.version,
     windowControl: () => windowControl("Read the last"),
     stillShown: () => isCurrent() && section.isConnected,
     repaint: () => {
@@ -6037,7 +6069,8 @@ async function domainsView() {
   return section;
 }
 
-// A link to a proposal opens the proposals, tab=promote opens the aliases to promote, and tab=modules opens the modules.
+// A link to a proposal opens the proposals, tab=promote opens the aliases to promote, tab=modules opens the modules,
+// and tab=tidy opens the tidy-up plan.
 // A link with tab=health opens the catalog tabs.
 // Otherwise the page opens the tab the user chose last, then the first tab with a decision.
 function firstDomainsTab(views, params, linked, remembered, currentReport) {
@@ -6045,6 +6078,7 @@ function firstDomainsTab(views, params, linked, remembered, currentReport) {
   if (linked) { return "Proposals"; }
   if (params.get("tab") === "promote") { return "To promote"; }
   if (params.get("tab") === "modules") { return "Modules"; }
+  if (params.get("tab") === "tidy") { return "Tidy up"; }
   if (params.get("tab") === "health") { return remembered && !DOMAIN_ACTION_TABS.includes(remembered) ? remembered : catalogTab; }
   return remembered || views.find(([label, count]) => DOMAIN_ACTION_TABS.includes(label) && count)?.[0] || catalogTab;
 }
@@ -6893,7 +6927,7 @@ function catalogChangeRows() {
     row("autoTidyPlan", "Tidy-up plan in the background",
       `${state.judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. Nothing changes before you apply a change.`),
     row("autoTidyApply", "Apply the safe tidy-up changes",
-      "After a plan in the background, MemConstruct saves the changes that take nothing away: new terms, and kept overlaps without an effect. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
+      "After a plan in the background, MemConstruct saves its safe changes: new terms, and kept overlaps without an effect. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
     row("autoModuleCheck", "Domain check of new modules",
       `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];

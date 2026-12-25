@@ -80,7 +80,10 @@ from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
     OVERLAP_FIELDS,
 )
-from mem_construct.agents.application.tidy_catalog import apply_tidy_items
+from mem_construct.agents.application.tidy_catalog import (
+    apply_tidy_items,
+    unanswered_part,
+)
 from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
@@ -521,7 +524,9 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["catalog", "tidy"] and get:
             with self.server.open_store(digest, vectors=False) as store:
-                return self.send_json(HTTPStatus.OK, {"plan": store.tidy_plan()})
+                plan = store.tidy_plan()
+            run = self.server.tidy_checks.describe(digest)
+            return self.send_json(HTTPStatus.OK, {"plan": plan, "run": run})
         if parts == ["catalog", "tidy", "prepare"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.prepare_tidy_plan(digest, self.body())
@@ -910,11 +915,12 @@ class Handler(BaseHTTPRequestHandler):
     def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
         recent = self.analysis_window(body)
         judge = self.domain_judge(body)
-        if self.server.tidy_checks.is_running(digest):
-            # Two runs would ask the judge twice, and the later one would replace the plan.
-            raise ValueError("MemConstruct prepares the plan now. Try again later.")
-        plan = prepare_tidy_plan(self.server.store_opener(digest), judge, recent)
-        return {"plan": plan}
+        with self.server.tidy_checks.run_now(digest) as ended_early:
+            plan = prepare_tidy_plan(self.server.store_opener(digest), judge, recent)
+            unanswered = unanswered_part(plan)
+            if unanswered:
+                ended_early(unanswered)
+        return {"plan": plan, "run": self.server.tidy_checks.describe(digest)}
 
     def apply_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
         token = text_value(body, "token", 64)

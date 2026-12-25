@@ -104,6 +104,8 @@ class WorkCounts(TypedDict):
     maintenance: int | None
     # The memories whose domains came from the judge, while Undo can restore them.
     automatic_domains: int | None
+    # The changes of the tidy-up plan that the user can apply.
+    tidy_changes: int | None
 
 
 class Project(WorkCounts):
@@ -125,6 +127,8 @@ class Project(WorkCounts):
     catalog_check_error: str | None
     # Why the background module check of the project stopped early.
     module_check_error: str | None
+    # Why the latest tidy-up plan in the background stopped early.
+    tidy_plan_error: str | None
 
 
 def last_change(folder: Path) -> float:
@@ -164,8 +168,10 @@ def describe_project(folder: Path) -> Project:
         unshared_aliases=None,
         maintenance=None,
         automatic_domains=None,
+        tidy_changes=None,
         catalog_check_error=None,
         module_check_error=None,
+        tidy_plan_error=None,
     )
 
     try:

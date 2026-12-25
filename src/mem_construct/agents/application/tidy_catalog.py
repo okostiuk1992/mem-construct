@@ -31,10 +31,12 @@ from mem_construct.workspace.infrastructure.settings import JudgeAgent
 # The user can apply a safe change without a look at each memory. It moves no memory.
 SAFE, REVIEW, ADVICE = "safe", "review", "advice"
 # The risk of each kind of change. A split has no step that the plan can apply.
+# A safe change takes nothing away: the page selects it at the start, and the server
+# can save it by itself. alias_risk and overlap_items give the two safe cases.
 ITEM_RISKS = {
-    "aliases": SAFE,
-    "keep_overlap": SAFE,
-    "place_module": SAFE,
+    "aliases": REVIEW,
+    "keep_overlap": REVIEW,
+    "place_module": REVIEW,
     "merge": REVIEW,
     "remove": REVIEW,
     "background": REVIEW,
@@ -78,8 +80,13 @@ class TidyPlan(TypedDict):
     tasks: int
     latest_task: NotRequired[str | None]
     items: list[TidyItem]
-    # The parts that the judge could not answer.
+    # The changes that the catalog cannot take, each with its reason.
     problems: list[str]
+    # The parts that the judge did not answer. A plan of an earlier version lists
+    # them in problems.
+    unanswered: NotRequired[list[str]]
+    # The pairs of overlapping domains past OVERLAP_PAIRS_MAX that the judge did not read.
+    unread_pairs: NotRequired[int]
     # The safe changes that the server saved by itself after it prepared this plan.
     applied: NotRequired[list[TidyItem]]
 
@@ -93,6 +100,11 @@ def overlap_pairs(
         pair = frozenset((overlap["domain"], overlap["also_labels"]))
         pairs.setdefault(pair, []).append(overlap)
     return list(pairs.values())
+
+
+def alias_risk(dropped: list[str]) -> str:
+    """Return the risk of a change of terms. A removed term changes which memories a task gets."""
+    return REVIEW if dropped else SAFE
 
 
 def health_items(
@@ -125,6 +137,7 @@ def health_items(
             item["drop_aliases"] = suggestion.get("drop_aliases", [])
             if not item["add_aliases"] and not item["drop_aliases"]:
                 continue
+            item["risk"] = alias_risk(item["drop_aliases"])
         if kind == "merge":
             into = suggestion.get("merge_into")
             if not into:
@@ -140,12 +153,14 @@ def overlap_items(
     lookups: list[TaskLookup],
     overlaps: list[dict[str, str]],
     whole_window: bool,
-    problems: list[str],
-) -> list[TidyItem]:
-    """Return a change for each pair of overlapping domains that waits for the user.
+    unanswered: list[str],
+) -> tuple[list[TidyItem], int]:
+    """Return a change for each pair of overlapping domains that waits for the user,
+    and the number of pairs that the judge did not read.
 
-    The judge reads the pairs that changed the domains of a recent task. A pair without
-    such a task is kept, when the tasks show the whole use of the project.
+    The judge reads the pairs that changed the domains of a recent task, up to
+    OVERLAP_PAIRS_MAX. A pair without such a task is kept, when the tasks show the
+    whole use of the project. Only that keep is safe.
     """
     replay = replay_tasks(nodes, lookups)
     counted = []
@@ -156,7 +171,7 @@ def overlap_items(
     counted.sort(key=lambda pair: pair[0], reverse=True)
 
     items = []
-    asked = 0
+    asked, unread = 0, 0
     for count, rows in counted:
         if not count:
             if whole_window:
@@ -171,12 +186,13 @@ def overlap_items(
                 )
             continue
         if asked == OVERLAP_PAIRS_MAX:
+            unread += 1
             continue
         asked += 1
         try:
             suggestion = suggest_overlap(judge, nodes, rows, lookups)
         except RuntimeError as exc:
-            problems.append(str(exc))
+            unanswered.append(str(exc) or type(exc).__name__)
             continue
         domain = suggestion["id"]
         # suggest_overlap gives a domain with each change of aliases.
@@ -185,7 +201,7 @@ def overlap_items(
                 TidyItem(
                     id="",
                     kind="keep_overlap",
-                    risk=SAFE,
+                    risk=REVIEW,
                     reason=suggestion["reason"],
                     overlaps=rows,
                 )
@@ -195,14 +211,14 @@ def overlap_items(
             TidyItem(
                 id="",
                 kind="aliases",
-                risk=SAFE,
+                risk=alias_risk(suggestion["drop_aliases"]),
                 reason=suggestion["reason"],
                 domain=domain,
                 add_aliases=suggestion["add_aliases"],
                 drop_aliases=suggestion["drop_aliases"],
             )
         )
-    return items
+    return items, unread
 
 
 def module_items(
@@ -213,7 +229,7 @@ def module_items(
         TidyItem(
             id="",
             kind="place_module",
-            risk=SAFE,
+            risk=REVIEW,
             reason=suggestion["reason"],
             domain=suggestion["domain"],
             module=path,
@@ -221,6 +237,14 @@ def module_items(
         for path, suggestion in suggestions.items()
         if suggestion["domain"] in nodes
     ]
+
+
+class TidyDraft(TypedDict):
+    """The changes that the judge suggested, before the catalog checks them."""
+
+    items: list[TidyItem]
+    unanswered: list[str]
+    unread_pairs: int
 
 
 def draft_tidy_items(
@@ -235,23 +259,26 @@ def draft_tidy_items(
     overlaps: list[dict[str, str]],
     whole_window: bool,
     modules: Mapping[str, ModuleSuggestion],
-) -> tuple[list[TidyItem], list[str]]:
-    """Ask the judge for the changes of the catalog, and return them with the failed parts.
+) -> TidyDraft:
+    """Ask the judge for the changes of the catalog.
 
     The judge gets the catalog and counts, as the analysis and the overlap suggestion do.
-    A part that fails leaves the other parts in the plan.
+    A part that fails leaves the other parts in the draft.
     """
-    problems: list[str] = []
+    unanswered: list[str] = []
     items: list[TidyItem] = []
     try:
         items += health_items(judge, nodes, labels, lookups, active, files, used)
     except RuntimeError as exc:
-        problems.append(str(exc))
-    items += overlap_items(judge, nodes, lookups, overlaps, whole_window, problems)
+        unanswered.append(str(exc) or type(exc).__name__)
+    pairs, unread = overlap_items(
+        judge, nodes, lookups, overlaps, whole_window, unanswered
+    )
+    items += pairs
     items += module_items(nodes, modules)
     for number, item in enumerate(items, 1):
         item["id"] = f"t{number}"
-    return items, problems
+    return TidyDraft(items=items, unanswered=unanswered, unread_pairs=unread)
 
 
 def domain_change(store: Store, item: TidyItem) -> DomainChange:
@@ -321,16 +348,33 @@ def checked_tidy_items(
 
 
 def tidy_plan_due(store: Store, new_tasks: int) -> bool:
-    """Whether the store needs a new plan: it has none, the catalog changed, or new tasks came.
+    """Whether the store needs a new plan: it has none, the catalog changed, the judge
+    left a part without an answer, or new tasks came.
 
     new_tasks is the number of tasks after the plan that make it old.
     """
     plan = cast(TidyPlan | None, store.tidy_plan())
     if plan is None or plan["catalog_version"] != store.current_catalog_version():
         return True
+    if unanswered_part(plan):
+        return True
     # The newest tasks come first. The plan is old when its newest task is not among them.
     tasks = [lookup["task"] for lookup in store.recent_task_lookups(new_tasks)]
     return len(tasks) == new_tasks and plan.get("latest_task") not in tasks
+
+
+def unanswered_part(plan: TidyPlan) -> str | None:
+    """Return why the judge left a part of the plan without an answer, or None."""
+    unanswered = plan.get("unanswered")
+    return unanswered[0] if unanswered else None
+
+
+def count_tidy_changes(store: Store) -> int:
+    """Count the changes that the user can apply now. A plan for an earlier catalog has none."""
+    plan = cast(TidyPlan | None, store.tidy_plan())
+    if plan is None or plan["catalog_version"] != store.current_catalog_version():
+        return 0
+    return sum(item["risk"] != ADVICE for item in plan["items"])
 
 
 def save_tidy_plan(store: Store, plan: TidyPlan) -> None:
@@ -408,18 +452,6 @@ def apply_tidy_items(
     return TidyResult(plan=plan, applied=len(applied), failed=failed)
 
 
-def applies_by_itself(item: TidyItem) -> bool:
-    """Whether the server can save a change without a look of the user.
-
-    Such a change takes no term from a domain and moves nothing: it adds terms, or keeps
-    an overlap that changed no recent task. A removed term or the place of a module
-    changes which memories a task gets, so the user selects those.
-    """
-    if item["kind"] == "keep_overlap":
-        return True
-    return item["kind"] == "aliases" and not item["drop_aliases"]
-
-
 def apply_safe_items(store: Store, token: str) -> None:
     """Save the changes of a plan that need no look, and list them in the plan as applied.
 
@@ -429,6 +461,6 @@ def apply_safe_items(store: Store, token: str) -> None:
     plan = cast(TidyPlan | None, store.tidy_plan())
     if plan is None or plan.get("token") != token:
         return
-    ids = [item["id"] for item in plan["items"] if applies_by_itself(item)]
+    ids = [item["id"] for item in plan["items"] if item["risk"] == SAFE]
     if ids:
         apply_tidy_items(store, token, ids, by_itself=True)

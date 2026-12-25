@@ -17,24 +17,20 @@ from typing import Any, cast
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
-from mem_construct.agents.application.review_sources import propose_source_review
 from test_store import ProjectFixture
-from mem_construct.memory.domain.records import CheckVerdict, RecordChangedError
-from mem_construct.memory.interface.review import reminder
 
+from mem_construct.agents.application.review_sources import propose_source_review
 from mem_construct.agents.application.suggest_task_domains import (
     CATALOG_PROMPT_MAX_CHARS,
 )
+from mem_construct.agents.application.tidy_catalog import module_items
+from mem_construct.agents.infrastructure.domain_suggestions import OVERLAP_SCHEMA
 from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.agents.infrastructure.judge import EVIDENCE_MAX_CHARS
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
-from mem_construct.workspace.infrastructure.project import (
-    PROJECT_FILE,
-    read_project,
-    store_folder,
-)
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
-from mem_construct.agents.application.tidy_catalog import module_items
+from mem_construct.memory.domain.records import CheckVerdict, RecordChangedError
+from mem_construct.memory.interface.review import reminder
 from mem_construct.ui.infrastructure.projects import (
     VIEW_DEFAULTS,
     describe_project,
@@ -43,6 +39,11 @@ from mem_construct.ui.infrastructure.projects import (
 from mem_construct.ui.interface import server as server_module
 from mem_construct.ui.interface.background_checks import CHECK_STOPPED
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
+from mem_construct.workspace.infrastructure.project import (
+    PROJECT_FILE,
+    read_project,
+    store_folder,
+)
 
 PASS = [sys.executable, "-c", "print('1 passed')"]
 OMIT = object()
@@ -924,16 +925,17 @@ class HandlerTests(ServerFixture):
             suggestion("x", "merge", merge_into="b", reason="Exports are bills."),
             suggestion("r", "split", reason="Two kinds of refunds."),
         ]
-        self.assertEqual(self.api("GET", "catalog/tidy").json(), {"plan": None})
+        idle = {"plan": None, "run": IDLE_CATALOG_RUN}
+        self.assertEqual(self.api("GET", "catalog/tidy").json(), idle)
         with self.summary_domains(health) as judge:
             reply = self.api("POST", "catalog/tidy/prepare", {"recent": 50})
         self.assertEqual(reply.status, 200, reply.body)
         plan = reply.json()["plan"]
         # No recent task got both domains of the pair, so the judge reads only the catalog once.
         judge.assert_called_once()
-        self.assertEqual(
-            (plan["judge"], plan["recent"], plan["problems"]), ("Codex", 50, [])
-        )
+        self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 50))
+        answered = (plan["problems"], plan["unanswered"], plan["unread_pairs"])
+        self.assertEqual(answered, ([], [], 0))
         items = {item["kind"]: item for item in plan["items"]}
         self.assertEqual(
             {kind: item["risk"] for kind, item in items.items()},
@@ -995,13 +997,59 @@ class HandlerTests(ServerFixture):
         self.assertEqual([item["kind"] for item in saved()["items"]], ["split"])
         self.assertEqual(apply([kinds["merge"]]).status, 400)
 
+    def test_the_tidy_plan_reads_the_pairs_with_the_most_tasks(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        names = ["Amber", "Birch", "Cedar", "Dune", "Elm", "Fern"]
+        for number, name in enumerate(names):
+            term = f"{name.lower()} tag"
+            data["domains"].append({"id": f"p{number}", "name": name})
+            data["domains"].append(
+                {"id": f"q{number}", "name": f"Queue {number}", "aliases": [term]}
+            )
+            self.s.start(term, f"Print the {term}")
+            self.s.record_host_turn(term, term, term, None)
+            self.s.recall(term, f"Print the {term}", term)
+        path.write_text(json.dumps(data))
+        split = {"id": "r", "action": "split", "reason": "Two kinds of refunds."}
+        blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+        keep = {"action": "keep", "id": None, "reason": "Both areas print it."}
+
+        def answer(judge: object, prompt: str, schema: dict) -> str:
+            if schema is OVERLAP_SCHEMA:
+                return json.dumps({**blank, **keep})
+            return json.dumps({"suggestions": [{**blank, **split}]})
+
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, side_effect=answer) as judge:
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        # The judge reads the catalog once and five pairs. The plan counts the sixth.
+        self.assertEqual((judge.call_count, plan["unread_pairs"]), (6, 1))
+        kinds = [(item["kind"], item["risk"]) for item in plan["items"]]
+        # An overlap that changed a task and that the judge keeps needs a look.
+        self.assertEqual(
+            kinds, [("split", "advice")] + [("keep_overlap", "review")] * 5
+        )
+
+        def waiting() -> int:
+            self.server.project_work_counts.clear()
+            return self.request("GET", "api/projects").json()[0]["tidy_changes"]
+
+        # The project list counts the changes that the user can apply, without advice.
+        self.assertEqual(waiting(), 5)
+        # A plan for an earlier catalog has no change to apply.
+        data["domains"].append({"id": "y", "name": "Yards"})
+        path.write_text(json.dumps(data))
+        self.assertEqual(waiting(), 0)
+
     def test_the_tidy_plan_keeps_the_other_parts_when_the_judge_fails(self) -> None:
         self.addCleanup(self.s.close)
         target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
         with patch(target, return_value="no JSON"):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         self.assertEqual(plan["items"], [])
-        self.assertEqual(len(plan["problems"]), 1)
+        self.assertEqual((len(plan["unanswered"]), plan["problems"]), (1, []))
         # A module with a suggestion for a domain of the catalog is a change of the plan.
         suggestions = {
             "ledger.py": {"domain": "b", "new_domain": None, "reason": "Bills."},
@@ -1010,7 +1058,7 @@ class HandlerTests(ServerFixture):
         (item,) = module_items({"b": {}}, suggestions)
         self.assertEqual(
             (item["kind"], item["module"], item["risk"]),
-            ("place_module", "ledger.py", "safe"),
+            ("place_module", "ledger.py", "review"),
         )
 
     def test_domain_health_rejects_lookup_during_format(self) -> None:

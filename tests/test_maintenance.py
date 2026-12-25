@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -11,16 +12,17 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_ui import IDLE_CATALOG_RUN, ServerFixture
 
+from mem_construct.agents.application.tidy_catalog import apply_safe_items
 from mem_construct.classification.domain.catalog import classify
-from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
 from mem_construct.classification.domain.changes import DomainMerge
 from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
+from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
 from mem_construct.memory.application.store_modules import (
     UNPLACED_MODULES_MAX,
     ModuleStore,
 )
 from mem_construct.ui.infrastructure.projects import view_preferences
-from mem_construct.ui.interface.background_checks import CHECK_STOPPED
+from mem_construct.ui.interface.background_checks import CHECK_RUNS, CHECK_STOPPED
 
 
 def git(root: Path, *args: str) -> str:
@@ -165,7 +167,8 @@ class MaintenanceTests(ServerFixture):
         self.request("GET", "api/projects")
         check = self.server.tidy_checks.checks.get(self.digest)
         run = check.running if check else None
-        if run is not None:
+        # A request of the user can hold the check from this thread.
+        if run is not None and run is not threading.current_thread():
             run.join(30)
         return self.api("GET", "catalog/tidy").json()["plan"]
 
@@ -275,11 +278,21 @@ class MaintenanceTests(ServerFixture):
             self.quiet_catalog()
             plan = self.poll_tidy_plan()
             self.assertEqual(kinds(plan["items"]), ["aliases", "aliases", "merge"])
+            # Only the change that takes nothing away is safe.
+            risks = {item["domain"]: item["risk"] for item in plan["items"]}
+            self.assertEqual(risks, {"s": "safe", "x": "review", "y": "review"})
             self.assertNotIn("applied", plan)
+            # The project list counts the changes that wait in the plan.
+            self.server.project_work_counts.clear()
+            row = self.request("GET", "api/projects").json()[0]
+            self.assertEqual((row["tidy_changes"], row["tidy_plan_error"]), (3, None))
+            # The changes of a plan that is not the plan of the server stay unsaved.
+            self.api("POST", "preferences", {"autoTidyApply": "on"})
+            apply_safe_items(self.s, "another plan")
+            self.assertEqual(aliases("s"), [])
             self.assertEqual(aliases("s"), [])
             # With it, the next plan saves the new term. The merge waits for the user,
             # and so does the change that takes a term away.
-            self.api("POST", "preferences", {"autoTidyApply": "on"})
             self.s.save_tidy_plan({**plan, "catalog_version": "old"})
             self.server.tidy_checks.checks.clear()
             plan = self.poll_tidy_plan()
@@ -294,6 +307,133 @@ class MaintenanceTests(ServerFixture):
         self.assertEqual(
             self.api("POST", "catalog/tidy/apply", body).json()["applied"], 1
         )
+
+    def tidy_plan_in_background(self) -> None:
+        """Let only the tidy-up plan ask the judge in the background."""
+        choice = {
+            "autoModuleCheck": "off",
+            "autoDomainCheck": "off",
+            "autoTidyPlan": "on",
+            "autoTidyApply": "on",
+        }
+        self.assertEqual(self.api("POST", "preferences", choice).status, 200)
+        self.quiet_catalog()
+
+    def test_one_tidy_plan_runs_at_a_time(self) -> None:
+        self.tidy_plan_in_background()
+        checks = self.server.tidy_checks
+        with patch(JUDGE, return_value=json.dumps({"suggestions": []})) as judge:
+            # While a request of the user prepares the plan, the background starts no run,
+            # and a second request is refused.
+            with checks.run_now(self.digest):
+                self.assertIsNone(self.poll_tidy_plan())
+                reply = self.api("POST", "catalog/tidy/prepare", {})
+                self.assertEqual(
+                    (reply.status, reply.json()["error"]), (400, CHECK_RUNS)
+                )
+                running = self.api("GET", "catalog/tidy").json()["run"]["running"]
+                self.assertTrue(running)
+            judge.assert_not_called()
+            # Then the request runs, and its plan is current for the background.
+            reply = self.api("POST", "catalog/tidy/prepare", {}).json()
+            self.assertFalse(reply["run"]["running"])
+            calls = judge.call_count
+            self.assertEqual(self.poll_tidy_plan()["token"], reply["plan"]["token"])
+            self.assertEqual(judge.call_count, calls)
+        # A request that fails gives the check back.
+        with self.assertRaises(KeyError), checks.run_now(self.digest):
+            raise KeyError
+        self.assertFalse(checks.describe(self.digest)["running"])
+        # While the background prepares the plan, a request of the user is refused.
+        self.s.save_tidy_plan({**reply["plan"], "catalog_version": "old"})
+        checks.checks.clear()
+        refused = []
+
+        def answer(*args: object) -> str:
+            second = self.api("POST", "catalog/tidy/prepare", {})
+            refused.append((second.status, second.json()["error"]))
+            return json.dumps({"suggestions": []})
+
+        with patch(JUDGE, side_effect=answer):
+            self.assertNotEqual(self.poll_tidy_plan()["token"], reply["plan"]["token"])
+        self.assertEqual(refused, [(400, CHECK_RUNS)])
+
+    def test_a_setting_that_goes_off_during_the_plan_stops_the_automatic_save(
+        self,
+    ) -> None:
+        self.tidy_plan_in_background()
+        path = self.root / ".memory/domains.json"
+        before = path.read_text()
+        blank = {"drop_aliases": [], "merge_into": None, "reason": "Tasks say it."}
+        term = {**blank, "id": "s", "action": "aliases", "add_aliases": ["parcel"]}
+
+        def answer(*args: object) -> str:
+            # The user turns the plan off while the judge reads.
+            view_preferences(self.s.folder, {"autoTidyPlan": "off"})
+            return json.dumps({"suggestions": [term]})
+
+        with patch(JUDGE, side_effect=answer):
+            plan = self.poll_tidy_plan()
+        self.assertEqual([item["risk"] for item in plan["items"]], ["safe"])
+        self.assertNotIn("applied", plan)
+        self.assertEqual(path.read_text(), before)
+
+    def test_a_catalog_change_during_the_plan_is_no_failure(self) -> None:
+        self.tidy_plan_in_background()
+        path = self.root / ".memory/domains.json"
+
+        def answer(*args: object) -> str:
+            data = json.loads(path.read_text())
+            data["domains"].append({"id": "y", "name": "Yards"})
+            path.write_text(json.dumps(data))
+            return json.dumps({"suggestions": []})
+
+        with patch(JUDGE, side_effect=answer):
+            self.assertIsNone(self.poll_tidy_plan())
+        # The run left no error, so the plan for the new catalog waits only for the quiet time.
+        self.assertIsNone(self.server.tidy_checks.latest_error(self.digest))
+
+    def test_a_plan_without_an_answer_is_tried_again_after_the_pause(self) -> None:
+        self.tidy_plan_in_background()
+        checks = self.server.tidy_checks
+        with patch(JUDGE, return_value="no JSON") as judge:
+            plan = self.poll_tidy_plan()
+            self.assertEqual((plan["items"], len(plan["unanswered"])), ([], 1))
+            # The run ended as a failure. The project list and the tab name the reason.
+            error = checks.latest_error(self.digest)
+            self.assertEqual(error, plan["unanswered"][0])
+            self.server.project_work_counts.clear()
+            row = self.request("GET", "api/projects").json()[0]
+            self.assertEqual(row["tidy_plan_error"], error)
+            self.assertEqual(
+                self.api("GET", "catalog/tidy").json()["run"]["error"], error
+            )
+            # The next poll waits, as after each failure of the judge.
+            calls = judge.call_count
+            checks.checks[self.digest].ended = time.monotonic() - 120
+            self.assertEqual(self.poll_tidy_plan()["token"], plan["token"])
+            self.assertEqual(judge.call_count, calls)
+        # After the pause, the plan is due again, because a part has no answer.
+        checks.checks[self.digest].ended = time.monotonic() - 2 * 3600
+        with patch(JUDGE, return_value=json.dumps({"suggestions": []})):
+            newer = self.poll_tidy_plan()
+        self.assertNotEqual(newer["token"], plan["token"])
+        self.assertEqual(newer["unanswered"], [])
+        self.assertIsNone(checks.latest_error(self.digest))
+        # A plan of the user without an answer is a failure too, so the background waits.
+        with patch(JUDGE, return_value="no JSON") as judge:
+            reply = self.api("POST", "catalog/tidy/prepare", {}).json()
+            self.assertEqual(reply["run"]["error"], reply["plan"]["unanswered"][0])
+            calls = judge.call_count
+            self.assertEqual(self.poll_tidy_plan()["token"], reply["plan"]["token"])
+            self.assertEqual(judge.call_count, calls)
+        # A complete plan of the user ends the failure.
+        with patch(JUDGE, return_value=json.dumps({"suggestions": []})):
+            reply = self.api("POST", "catalog/tidy/prepare", {}).json()
+        self.assertIsNone(reply["run"]["error"])
+        self.server.project_work_counts.clear()
+        row = self.request("GET", "api/projects").json()[0]
+        self.assertIsNone(row["tidy_plan_error"])
 
     def test_the_module_check_waits_for_a_quiet_catalog(self) -> None:
         self.allow_module_check()

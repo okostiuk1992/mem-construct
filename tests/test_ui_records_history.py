@@ -46,7 +46,7 @@ projectApi = async (path, options) => {
   if (path === "catalog/modules") { return {count: 0}; }
   if (path === "dashboard") { return {}; }
   if (path.endsWith("/health")) { return local; }
-  if (path === "catalog/tidy") { return {plan: null}; }
+  if (path === "catalog/tidy") { return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}}; }
   if (path.endsWith("/priorities")) {
     if (options.body.operation === "preview") { return {impact}; }
     return new Promise((resolve, reject) => { globalThis.fail = reject; });
@@ -363,21 +363,29 @@ assert.deepEqual(calls.map(([path,aliases])=>aliases.length),[200,200,50]);
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"old",name:"Old calls"}]};act=(_,work)=>work();tidyRuns.clear();say=(message,bad)=>said.push([message,Boolean(bad)]);globalThis.said=[];',context);
 const item=(id,kind,risk,fields)=>({id,kind,risk,reason:"Reason of "+id+".",...fields});
-const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:50,catalog_version:"v1",tasks:9,problems:["The judge did not answer for one pair."],items:[
- item("t1","aliases","safe",{domain:"calls",add_aliases:["phone call"],drop_aliases:["nextiva"]}),
+const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:50,catalog_version:"v1",tasks:9,problems:["Old calls: The catalog no longer has this domain."],unanswered:["The judge did not answer for one pair."],unread_pairs:2,items:[
+ item("t1","aliases","review",{domain:"calls",add_aliases:["phone call"],drop_aliases:["nextiva"]}),
  item("t2","merge","review",{domain:"old",merge_into:"calls",memories:3}),
  item("t3","split","advice",{domain:"usage"}),
  item("t4","keep_overlap","safe",{overlaps:[{domain:"calls",alias:"nextiva",also_labels:"usage"}]}),
- item("t5","place_module","safe",{domain:"usage",module:"src/sync.py"})]};
+ item("t5","place_module","review",{domain:"usage",module:"src/sync.py"}),
+ item("t6","aliases","safe",{domain:"usage",add_aliases:["meter"],drop_aliases:[]})]};
+const idle={wait:0,running:false,error:null,done:0,total:0,stopping:false};
 const calls=[];
 let answer, shown=true, reloads=0;
+// The test runs each timer of the page itself.
+const timers=[];
+context.setTimeout=work=>{timers.push(work);};
+const tick=async()=>{timers.shift()();await new Promise(resolve=>setImmediate(resolve));};
+let tidyReply;
 context.projectApi=async(path,options)=>{
+  if(path==="catalog/tidy"){return tidyReply;}
   calls.push([path,options.body]);
   if(path.endsWith("/prepare")){return new Promise(resolve=>{answer=resolve;});}
   return {applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 };
-const open=(saved,version="v1")=>{
-  const tab=context.tidyTab(saved,{digest:"p",recent:50,judge:"Codex",catalogVersion:version,windowControl:()=>"Read the last 50 tasks",
+const open=(saved,version="v1",run=idle)=>{
+  const tab=context.tidyTab({plan:saved,run},{digest:"p",recent:50,judge:"Codex",catalogVersion:version,windowControl:()=>"Read the last 50 tasks",
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
@@ -402,37 +410,41 @@ const run=button(first.page,"Prepare a plan with Codex").attrs.onclick({currentT
 assert.match(text(first.page),/Codex is reading the catalog/);
 assert.equal(button(first.page,"Prepare a plan with Codex").disabled,true);
 assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/prepare",{recent:50,agent:"Codex"}]]);
-answer({plan});
+answer({plan,run:idle});
 await run;
 // A part without an answer is said with the count.
-assert.deepEqual(context.said.splice(0),[["The plan has 4 changes. Codex did not answer each part.",true]]);
+assert.deepEqual(context.said.splice(0),[["The plan has 5 changes. Codex did not answer each part.",true]]);
 
 // The plan lists its changes by risk. The safe changes are selected, and advice has no box.
 const tab=first;
-assert.equal(tab.count(),4);
+assert.equal(tab.count(),5);
 assert.match(text(tab.page),/Plan of[^]*by Codex, for the last 50 tasks\./);
 assert.match(text(tab.page),/The judge did not answer for one pair\./);
-assert.match(text(tab.page),/Safe changes\s+3[^]*Calls: remove nextiva, and add phone call[^]*Reason of t1\.[^]*Keep the overlap of Calls and Usage: nextiva[^]*Place src\/sync\.py in Usage/);
-assert.match(text(tab.page),/Needs a look\s+1[^]*Merge Old calls into Calls\. 3 memories move[^]*Advice\s+1[^]*Split Usage/);
-assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,true,false]);
+// A change that the catalog refused has its own line, and so have the pairs that the judge did not read.
+assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);
+assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs with the most tasks first\./);
+// Only a change that takes nothing away is safe. A removed term and the place of a module need a look.
+assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the overlap of Calls and Usage: nextiva[^]*Usage: add meter/);
+assert.match(text(tab.page),/Needs a look\s+3[^]*Calls: remove nextiva, and add phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls\. 3 memories move[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage/);
+assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,false]);
 // A screen reader reads the reason of a change with its box.
-assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-reason-t1");
-assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-reason-t1"&&/Reason of t1/.test(text(n))));
-assert.match(text(button(tab.page,"Apply")),/Apply 3 selected changes/);
+assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-reason-t4");
+assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-reason-t4"&&/Reason of t4/.test(text(n))));
+assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 // The user selects the merge and leaves one safe change out.
-const [aliases,keep,place,merge]=boxes(tab.page);
+const [keep,,,merge]=boxes(tab.page);
 merge.checked=true;merge.attrs.onchange();
 keep.checked=false;keep.attrs.onchange();
-assert.match(text(button(tab.page,"Apply")),/Apply 3 selected changes/);
+assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 await button(tab.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t1","t5","t2"]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"]}]]);
 // The catalog changed, so the page loads again. A refused change is named.
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
 
 // The changes that the server saved by itself are listed apart, without a box.
-const auto=open({...plan,items:[],problems:[],applied:[plan.items[0]]});
-assert.match(text(auto.page),/Applied by itself\s+1[^]*Calls: remove nextiva, and add phone call[^]*Reason of t1\./);
+const auto=open({...plan,items:[],problems:[],unanswered:[],applied:[plan.items[5]]});
+assert.match(text(auto.page),/Applied by itself\s+1[^]*Usage: add meter[^]*Reason of t6\./);
 assert.equal(boxes(auto.page).length,0);
 assert.doesNotMatch(text(auto.page),/The plan has no change/);
 assert.equal(context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs?.name==="autoTidyApply"&&n.checked).attrs.value,"off");
@@ -443,16 +455,65 @@ assert.equal(button(old.page,"Apply").disabled,true);
 assert.ok(boxes(old.page).every(box=>box.attrs.disabled));
 assert.ok(button(old.page,"Prepare a new plan"));
 // A plan without a change says so. A plan without an answer is not complete, and advice alone has no Apply.
-assert.match(text(open({...plan,items:[],problems:[]}).page),/The plan has no change\./);
+assert.match(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change\./);
 assert.match(text(open({...plan,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
+// A plan of an earlier version lists the parts without an answer among its problems.
+const {unanswered,...earlier}=plan;
+assert.match(text(open({...earlier,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
+// The text says what changes by itself, as the two settings of the project allow.
+assert.match(text(open(plan).page),/Nothing changes before you apply a change\./);
+vm.runInContext('state.preferences={autoTidyPlan:"on",autoTidyApply:"on"}',context);
+assert.match(text(open(plan).page),/MemConstruct saves the safe changes by itself\. Each other change waits for you\.[^]*The plan in the background is on, and it saves the safe changes\./);
+vm.runInContext('state.preferences={autoTidyApply:"on"}',context);
+assert.match(text(open(plan).page),/Nothing changes before you apply a change\.[^]*The plan in the background is off\./);
+vm.runInContext('state.preferences={}',context);
+// While the server prepares a plan, the tab says so, and the user cannot start a second run.
+const busy=open(plan,"v1",{...idle,running:true});
+assert.match(text(busy.page),/MemConstruct prepares a plan in the background/);
+assert.equal(button(busy.page,"Prepare a new plan").disabled,true);
+// The tab asks until the run ends. The page and the selected boxes stay meanwhile.
+const picked=boxes(busy.page)[3];
+picked.checked=true;picked.attrs.onchange();
+const before=reloads;
+tidyReply={plan,run:{...idle,running:true}};
+await tick();
+assert.match(text(busy.page),/MemConstruct prepares a plan in the background/);
+assert.equal(timers.length,1);
+// A run that left the plan as it was changes only the state of the run.
+tidyReply={plan,run:idle};
+await tick();
+assert.doesNotMatch(text(busy.page),/MemConstruct prepares a plan in the background/);
+assert.match(text(button(busy.page,"Apply")),/Apply 3 selected changes/);
+assert.equal(timers.length,0);
+// A new plan for the same catalog shows in the tab, without a new page.
+const fresh=open(plan,"v1",{...idle,running:true});
+tidyReply={plan:{...plan,token:"k2",items:[plan.items[5]]},run:idle};
+await tick();
+assert.equal(fresh.count(),1);
+assert.equal(reloads,before);
+// A plan that saved changes by itself is for a newer catalog, so the page loads again.
+open(plan,"v1",{...idle,running:true});
+tidyReply={plan:{...plan,token:"k3",catalog_version:"v2"},run:idle};
+await tick();
+assert.equal(reloads,before+1);
+// A tab that the user left asks no more.
+shown=false;
+open(plan,"v1",{...idle,running:true});
+await tick();
+assert.equal(timers.length,0);
+shown=true;
+// A run in the background that stopped names its reason.
+assert.match(text(open(plan,"v1",{...idle,error:"The judge has no quota."}).page),/The plan in the background stopped\. The judge has no quota\. MemConstruct tries again in an hour/);
+assert.doesNotMatch(text(open(plan).page),/in the background stopped/);
 assert.ok(!button(open({...plan,items:[plan.items[2]]}).page,"Apply"));
 // A run that ends after the user left the page loads the page that shows now.
 shown=false;
 const late=open(null);
+const loaded=reloads;
 const leaving=button(late.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
-answer({plan});
+answer({plan,run:idle});
 await leaving;
-assert.equal(reloads,2);
+assert.equal(reloads,loaded+1);
 """)
 
     def test_the_domains_page_opens_alias_overlaps_with_its_tasks(self) -> None:
@@ -466,7 +527,7 @@ projectApi=async(path,options)=>{
   requests.push(path);
   if(path==="catalog/overlaps/keep"){return {kept_overlaps:options.body.overlaps};}
   return ({aliases:[],"aliases/local":[],"catalog/modules":{count:0},dashboard:{reviews:[],aliases:[],tasks:[]},
-   "catalog/tidy":{plan:null},
+   "catalog/tidy":{plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}},
    "catalog/domains/health":{agent:"Codex",tasks:2,kept_overlaps:[],
     usage:{calls:{active:0,overlaps:[overlaps[0]]},usage:{active:0,overlaps:[overlaps[1]]}},
     overlap_tasks:[{...overlaps[0],tasks:[{id:"t1",title:"Sync the calls"}]},{...overlaps[1],tasks:[]}]},
@@ -797,7 +858,7 @@ context.projectApi=async (path,options)=>{
   if (path==="catalog/modules") { return maintenance; }
   if (path==="aliases"||path==="aliases/local") { return []; }
   if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{},kept_overlaps:[],overlap_tasks:[]}; }
-  if (path==="catalog/tidy") { return {plan:null}; }
+  if (path==="catalog/tidy") { return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}}; }
   if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
   if (path==="catalog/modules/suggest") { return {suggestion:{domain:"calls",new_domain:null,reason:"It syncs calls."}}; }
   if (path==="catalog/modules/assign"&&options.body.module===context.refused) { throw new Error("Refused."); }
@@ -1683,7 +1744,7 @@ projectApi=async(path,options,digest)=>{
   if(path==="aliases"||path==="aliases/local"){return [];}
   if(path==="catalog/modules"){return {count:0};}
   if(path==="dashboard"){return {};}
-  if(path==="catalog/tidy"){return {plan:null};}
+  if(path==="catalog/tidy"){return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}};}
   if(path==="catalog/domains/health"){
     return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}},kept_overlaps:[],overlap_tasks:[]};
   }
@@ -1950,7 +2011,7 @@ projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
   "catalog/modules":{count:0},
-  "catalog/tidy":{plan:null},
+  "catalog/tidy":{plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}},
   "catalog/domains/health":{agent:"Codex",tasks:0,usage:{},kept_overlaps:[],overlap_tasks:[]},
   dashboard:{reviews:[],aliases:[],tasks:[],unshared_aliases:2,domain_decisions:2},
 })[path];
@@ -2059,7 +2120,7 @@ projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
   if(path==="aliases/local"){return [];}
   if(path==="catalog/modules"){return {count:0};}
-  if(path==="catalog/tidy"){return {plan:null};}
+  if(path==="catalog/tidy"){return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}};}
   if(path==="catalog/domains/health"){return {agent:"Codex",tasks:0,usage:{},kept_overlaps:[],overlap_tasks:[]};}
   if(path==="dashboard"){return {reviews:[],aliases:[],tasks:[],unshared_aliases:0};}
   return options.body.ids.map(id=>{

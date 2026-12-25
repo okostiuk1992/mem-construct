@@ -4,7 +4,8 @@ import sqlite3
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TypedDict
 
@@ -16,6 +17,7 @@ from mem_construct.agents.application.suggest_task_domains import (
 from mem_construct.agents.application.tidy_catalog import (
     apply_safe_items,
     tidy_plan_due,
+    unanswered_part,
 )
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import (
@@ -41,6 +43,7 @@ CHECK_STOPPED = (
 # The background plan of the catalog is old after this many new tasks. Each plan asks the
 # judge, so one new task is no reason for a plan.
 TIDY_NEW_TASKS = 20
+CHECK_RUNS = "MemConstruct does this now. Try again later."
 # What a store or its repository can report when the server opens and reads it.
 STORE_ERRORS = (
     ValueError,
@@ -170,10 +173,38 @@ class BackgroundChecks:
             check.running.start()
             return check.describe_run()
 
-    def is_running(self, digest: str) -> bool:
+    def describe(self, digest: str) -> BackgroundRun:
+        """Describe the check of a project without starting one."""
         with self.lock:
-            check = self.checks.get(digest)
-            return check is not None and check.running is not None
+            return self.checks.get(digest, BackgroundCheck()).describe_run()
+
+    @contextmanager
+    def run_now(self, digest: str) -> Iterator[Callable[[str], None]]:
+        """Hold the check of a project for a run that a request of the user makes.
+
+        A check in the background cannot start meanwhile. Two runs would ask the judge
+        twice, and the later one would replace the result of the other.
+        The run calls the returned function with the reason when it ends early. A run
+        that ends is the latest check, so the next one waits as after a check in the
+        background. A run that raises leaves the earlier end and error.
+        """
+        with self.lock:
+            check = self.checks.setdefault(digest, BackgroundCheck())
+            if check.running is not None:
+                raise ValueError(CHECK_RUNS)
+            check.done, check.total, check.stopping = 0, 0, False
+            check.running = threading.current_thread()
+        errors: list[str] = []
+        ended = False
+        try:
+            yield errors.append
+            ended = True
+        finally:
+            with self.lock:
+                check.running, check.stopping = None, False
+                if ended:
+                    check.ended = time.monotonic()
+                    check.error = errors[0] if errors else None
 
     def stop(self, digest: str) -> BackgroundRun:
         """Ask the running check of a project to stop after its current item."""
@@ -268,6 +299,8 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
     """Prepare the plan of the catalog with the judge of the project. A plan has no steps to stop at.
 
     If the project allows it, the safe changes of the new plan are then saved.
+    A part that the judge did not answer ends the run as a failure, so the next plan
+    waits as after each failure of the judge.
     """
     with open_store(False):
         # The settings of the repository name the judge while its store is open.
@@ -284,4 +317,5 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
         # for the new catalog is due after the quiet time, without the pause of an error.
         if str(exc) != CATALOG_CHANGED:
             raise
-    return None
+        return None
+    return unanswered_part(plan)

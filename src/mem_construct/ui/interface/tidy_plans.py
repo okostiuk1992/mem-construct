@@ -41,7 +41,7 @@ def prepare_tidy_plan(
     lookups = sample["lookups"]
     # Fewer tasks than the window, or the largest window, show the whole recent use.
     whole_window = len(lookups) < recent or recent == max(DOMAIN_HEALTH_WINDOWS)
-    items, problems = draft_tidy_items(
+    draft = draft_tidy_items(
         judge,
         nodes,
         sample["labels"],
@@ -61,6 +61,7 @@ def prepare_tidy_plan(
     with open_store(False) as store:
         if store.current_catalog_version() != version:
             raise ValueError(CATALOG_CHANGED)
+        problems: list[str] = []
         plan = TidyPlan(
             created=datetime.now(UTC).isoformat(timespec="seconds"),
             judge=judge.name,
@@ -68,8 +69,10 @@ def prepare_tidy_plan(
             catalog_version=version,
             tasks=len(lookups),
             latest_task=lookups[0]["task"] if lookups else None,
-            items=checked_tidy_items(store, items, problems),
+            items=checked_tidy_items(store, draft["items"], problems),
             problems=problems,
+            unanswered=draft["unanswered"],
+            unread_pairs=draft["unread_pairs"],
         )
         save_tidy_plan(store, plan)
     return plan

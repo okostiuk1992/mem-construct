@@ -30,6 +30,7 @@ from mem_construct.memory.application.store import (
 
 from mem_construct.memory.application.store_modules import maintenance_count
 from mem_construct.agents.application.suggest_task_domains import OpenStore
+from mem_construct.agents.application.tidy_catalog import count_tidy_changes
 from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,
@@ -80,6 +81,7 @@ def count_work(store: Store, project: Project) -> WorkCounts:
         if project["records"]["active"]
         else 0,
         "automatic_domains": len(store.automatic_domain_changes()),
+        "tidy_changes": count_tidy_changes(store),
     }
 
 
@@ -142,6 +144,7 @@ class UIServer(ThreadingHTTPServer):
         digest, changed = project["digest"], project["changed"]
         project["catalog_check_error"] = self.catalog_checks.latest_error(digest)
         project["module_check_error"] = self.module_checks.latest_error(digest)
+        project["tidy_plan_error"] = self.tidy_checks.latest_error(digest)
         cached = self.project_work_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:

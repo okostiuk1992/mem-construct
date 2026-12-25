@@ -42,6 +42,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.memory.application.store_catalog import TaskLookup
+from mem_construct.memory.application.store_tasks import query_title
 from mem_construct.memory.domain.tasks import DomainReview
 from mem_construct.workspace.infrastructure.settings import (
     JudgeAgent,
@@ -49,6 +50,8 @@ from mem_construct.workspace.infrastructure.settings import (
 )
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
+# The start of a domain tag in a prompt, as in @domain(billing).
+DOMAIN_TAG = "@domain("
 # The aliases of a domain that the judge reads for an overlap.
 OVERLAP_ALIASES_MAX = 200
 COMPACT_DESCRIPTION_MAX_CHARS = 120
@@ -340,11 +343,16 @@ def domain_usage(
     return usage
 
 
+class OverlapTask(TypedDict):
+    id: str
+    title: str
+
+
 class OverlapTasks(TypedDict):
     domain: str
     alias: str
     also_labels: str
-    tasks: list[str]
+    tasks: list[OverlapTask]
 
 
 def usage_overlaps(usage: dict[str, DomainUsage]) -> list[dict[str, str]]:
@@ -357,14 +365,23 @@ def overlap_tasks(
     """Return the recent tasks that each overlap gave both of its domains.
 
     A task counts when its prompt has each word of the term, also in a file name, and
-    the current catalog gives it both domains. An overlap without such a task had no
+    the current catalog gives it both domains. A prompt with a domain tag does not
+    count, because the tag sets its domains. An overlap without such a task had no
     effect in these tasks.
     """
     if not overlaps:
         return []
     prompts = [
-        (lookup["task"], frozenset(terms(lookup["prompt"])), domains)
+        (
+            OverlapTask(
+                id=lookup["task"],
+                title=query_title(lookup["prompt"]) or lookup["task"],
+            ),
+            frozenset(terms(lookup["prompt"])),
+            domains,
+        )
         for lookup, domains in replay
+        if DOMAIN_TAG not in lookup["prompt"]
     ]
     found = []
     for overlap in overlaps:
@@ -401,7 +418,8 @@ def suggest_overlap(
         raise ValueError("The catalog changed. Reload the page.")
     (pair,) = pairs
     replay = replay_tasks(nodes, lookups)
-    tasks = {task for item in overlap_tasks(overlaps, replay) for task in item["tasks"]}
+    found = overlap_tasks(overlaps, replay)
+    tasks = {task["id"] for item in found for task in item["tasks"]}
     payload = {
         "domains": [
             {

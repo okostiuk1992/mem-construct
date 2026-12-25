@@ -350,6 +350,30 @@ class DomainChangeTests(ServerFixture):
         with self.reopen() as store:
             self.assertEqual(store.nodes["x"]["aliases"], ["sync_orders"])
 
+    def test_a_merge_moves_the_kept_overlaps_and_a_removal_drops_them(self) -> None:
+        # Exports and Archive each have a term that also labels Shipping.
+        self.write(
+            {"id": "x", "name": "Exports", "aliases": ["shipping export"]},
+            {"id": "y", "name": "Archive", "aliases": ["shipping archive"]},
+        )
+        export = {"domain": "x", "alias": "shipping export", "also_labels": "s"}
+        archive = {"domain": "y", "alias": "shipping archive", "also_labels": "s"}
+        with self.reopen() as store:
+            store.keep_overlaps([export, archive])
+            store.change_domain(DomainMerge("x", "r"), store.current_catalog_version())
+        moved = {**export, "domain": "r"}
+        with self.reopen() as store:
+            # The alias is now a term of Refunds, and the choice of the user stays.
+            self.assertCountEqual(store.kept_overlaps(), [moved, archive])
+            version = store.current_catalog_version()
+            store.change_domain(DomainRemoval("y"), version)
+        with self.reopen() as store:
+            self.assertEqual(store.kept_overlaps(), [moved])
+            rows = store.db.execute("SELECT domain,alias,other FROM kept_overlaps")
+            self.assertEqual(
+                [tuple(row) for row in rows], [("r", "shipping export", "s")]
+            )
+
     def test_a_failed_commit_restores_the_catalog(self) -> None:
         self.write({"id": "x", "name": "Exports"})
         before = self.s.catalog_path().read_bytes()

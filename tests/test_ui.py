@@ -691,21 +691,6 @@ class HandlerTests(ServerFixture):
         overlaps = [overlap for row in usage.values() for overlap in row["overlaps"]]
         label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
         self.assertIn(label, overlaps)
-        # No task has the term in its prompt, so the overlap had no effect yet.
-        self.assertIn({**label, "tasks": []}, health()["overlap_tasks"])
-        # A task counts when its prompt has the term and gets both domains.
-        self.addCleanup(self.s.close)
-        for task, prompt in (
-            ("label", "Print the shipping label"),
-            ("bill", "Billing"),
-            # Both domains without the term: another term gave them.
-            ("both", "Billing and shipping"),
-        ):
-            self.s.start(task, prompt)
-            self.s.record_host_turn(task, "session", "turn", None)
-            self.s.recall(task, prompt, "turn")
-        self.assertIn({**label, "tasks": ["label"]}, health()["overlap_tasks"])
-        usage = health()["usage"]
         self.assertEqual(health()["kept_overlaps"], [])
         other = {**label, "alias": "parcel"}
         # One row that the catalog does not have refuses the whole request.
@@ -743,6 +728,43 @@ class HandlerTests(ServerFixture):
         billing["aliases"] = []
         path.write_text(json.dumps(data))
         self.assertEqual(health()["kept_overlaps"], [])
+
+    def test_an_overlap_names_the_recent_tasks_that_got_both_domains(self) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+        label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
+
+        def tasks() -> list[dict]:
+            found = self.api("POST", "catalog/domains/health", {}).json()
+            (row,) = [
+                row
+                for row in found["overlap_tasks"]
+                if row["alias"] == "shipping label"
+            ]
+            self.assertEqual({**row, "tasks": []}, {**label, "tasks": []})
+            return row["tasks"]
+
+        # No task has the term in its prompt, so the overlap had no effect yet.
+        self.assertEqual(tasks(), [])
+        self.addCleanup(self.s.close)
+        for task, prompt in (
+            ("label", "Print the shipping label"),
+            ("bill", "Billing"),
+            # Both domains without the term: another term gave them.
+            ("both", "Billing and shipping"),
+            # A tag sets the domains of its prompt, so the term did not.
+            ("tagged", "Print the shipping label @domain(b) @domain(s)"),
+        ):
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, "session", "turn", None)
+            self.s.recall(task, prompt, "turn")
+        # The task has the title that the Tasks page gives a prompt.
+        self.assertEqual(
+            tasks(), [{"id": "label", "title": "Print the shipping label"}]
+        )
 
     def test_the_judge_suggests_a_fix_for_one_pair_of_overlaps(self) -> None:
         path = self.root / ".memory/domains.json"

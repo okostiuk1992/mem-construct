@@ -167,122 +167,135 @@ assert.match(text(run),/Each file has a suggestion or a domain\./);
 
     def test_alias_overlaps_lists_each_pair_of_domains_once(self) -> None:
         self.run_frontend(r"""
-vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();',context);
+vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();overlapSuggestions.clear();',context);
 const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"},
  {domain:"auth",alias:"record",also_labels:"calls"}];
+const task=(id,title=id)=>({id,title});
+const local=kept=>({kept_overlaps:kept,usage:{calls:{overlaps:[overlaps[0]]},usage:{overlaps:[overlaps[1]]},auth:{overlaps:[overlaps[2]]}},
+ overlap_tasks:[{...overlaps[0],tasks:[task("t 1","Sync the calls"),task("t2")]},{...overlaps[1],tasks:[task("t2")]},{...overlaps[2],tasks:[]}]});
 const calls=[];
-let open=false;
-const tasksOf={nextiva:["t1","t2"],sync_nextiva:["t2"],record:[]};
-const suggestions=new Map();
-const actions={edit:id=>calls.push(["edit",id]),decide:async(decision,group)=>calls.push([decision,group.overlaps.map(row=>row.alias)]),
- asking:group=>group.domains.includes("auth"),suggest:async group=>calls.push(["suggest",group.domains]),suggestionOf:group=>suggestions.get(group.domains.join()),
- review:suggestion=>calls.push(["review",suggestion.id]),
- keptOpen:()=>open,showKept:value=>{open=value;},windowControl:context.h("div",{},"Tasks in the last 50 tasks"),
- taskLinks:rows=>[...new Set(rows.flatMap(row=>tasksOf[row.alias]))].map(id=>context.h("a",{href:"#"+id},id))};
-const rows=page=>nodes(page).filter(n=>n.tag==="tr"&&n.children[0].tag==="th"&&n.children[0].attrs.scope==="row");
+let shown=true, answer;
+context.projectApi=async(path,options)=>{
+  calls.push([path,options.body.overlaps.map(row=>row.alias)]);
+  if(path.endsWith("/suggest")){context.asked=options.body;return new Promise(resolve=>{answer=resolve;});}
+  return {kept_overlaps:path.endsWith("/keep")?options.body.overlaps:[]};
+};
+const open=kept=>{
+  const tab=context.overlapsTab(local(kept),{digest:"p",recent:50,judge:"Codex",windowControl:()=>context.h("div",{},"Tasks in the last 50 tasks"),
+   editDomain:id=>calls.push(["edit",id]),reviewChange:suggestion=>calls.push(["review",suggestion.id]),
+   repaint:()=>{tab.page=context.h("div",{},tab.nodes());},stillShown:()=>shown});
+  tab.page=context.h("div",{},tab.nodes());
+  return tab;
+};
+const rows=page=>nodes(page).filter(n=>n.attrs?.class==="overlap-row");
+const lists=page=>nodes(page).filter(n=>n.attrs?.class==="module-rows").map(n=>n.attrs["aria-label"]);
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
-// The two sides of one pair are one row, with the terms of each domain.
-const page=context.h("div",{},context.overlapTable(overlaps,[],actions));
-assert.equal(context.overlapGroups(overlaps).length,2);
-const [pair,single]=rows(page);
-// A task that two terms of one pair matched counts once. The pair with the most tasks is first.
-assert.match(text(pair),/2 tasks[^]*t1[^]*t2/);
-assert.match(text(single),/No task/);
-assert.match(text(page),/Tasks in the last 50 tasks/);
-assert.equal(rows(context.h("div",{},context.overlapTable([...overlaps].reverse(),[],actions)))[0].children[0].children[0],pair.children[0].children[0]);
-assert.match(text(pair),/Calls and Usage[^]*Calls:\s+nextiva[^]*Usage:\s+sync_nextiva/);
-assert.match(text(single),/Sign in and Calls|Calls and Sign in/);
-assert.doesNotMatch(text(single),/Calls:/);
-button(pair,"Edit Usage").attrs.onclick();
-await button(pair,"Keep").attrs.onclick({currentTarget:{}});
-assert.deepEqual(calls.splice(0),[["edit","usage"],["keep",["nextiva","sync_nextiva"]]]);
-// The judge suggests on request. A change of aliases opens for review, and keep needs no other button.
-await button(pair,"Suggest a fix").attrs.onclick({currentTarget:{}});
-assert.deepEqual(calls.splice(0),[["suggest",["calls","usage"]]]);
-assert.doesNotMatch(text(page),/Codex suggests/);
-// The button of a pair that the judge reads now is off, also after a repaint.
-assert.deepEqual([button(pair,"Suggest a fix").disabled,button(single,"Suggest a fix").disabled],[false,true]);
-suggestions.set("calls,usage",{judge:"Codex",action:"aliases",id:"calls",add_aliases:["nextiva calls"],drop_aliases:["nextiva"],reason:"It names the vendor."});
-suggestions.set("auth,calls",{judge:"Claude",action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."});
-const suggested=context.h("div",{},context.overlapTable(overlaps,[],actions));
-assert.match(text(rows(suggested)[0]),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. It names the vendor\./);
-assert.equal(button(rows(suggested)[0],"Review change").attrs["aria-label"],"Review the change of Calls");
-button(rows(suggested)[0],"Review change").attrs.onclick();
-assert.deepEqual(calls.splice(0),[["review","calls"]]);
-// Each suggestion names the judge that gave it.
-assert.match(text(rows(suggested)[1]),/Claude suggests to keep this overlap\. Both apply\./);
-assert.ok(!button(rows(suggested)[1],"Review change"));
 const keptList=root=>nodes(root).find(n=>n.attrs?.class==="section-disclosure");
-assert.ok(!keptList(page));
-// A kept pair is listed apart, with the way back.
-const kept=context.h("div",{},context.overlapTable(overlaps.slice(2),overlaps.slice(0,2),actions));
-assert.equal(rows(kept).length,2);
-const details=keptList(kept);
-assert.match(text(details),/Kept\s+1[^]*Calls and Usage/);
-assert.equal(details.attrs["aria-label"],undefined);
-assert.deepEqual(nodes(kept).filter(n=>n.tag==="table").map(n=>n.attrs["aria-label"]),["Overlaps that wait for your decision","Kept overlaps"]);
-// The list stays open for the next decision, because the page keeps what the user opened.
+const said=[];
+vm.runInContext("say=message=>said.push(message);globalThis.said=[];",context);
+
+// The two sides of one pair are one row, with the terms of each domain. The pair with the most tasks is first.
+const tab=open([]);
+assert.equal(tab.count(),2);
+let [pair,single]=rows(tab.page);
+assert.match(text(pair),/Calls and Usage[^]*Calls:\s+nextiva[^]*Usage:\s+sync_nextiva/);
+assert.doesNotMatch(text(single),/Calls:/);
+// A task of two terms of one pair counts once. The server names each task.
+assert.match(text(pair),/2 recent tasks/);
+assert.deepEqual(nodes(pair).filter(n=>n.tag==="a").map(n=>[n.attrs.href,text(n).trim()]),[["#/p/tasks?task=t%201","Sync the calls"],["#/p/tasks?task=t2","t2"]]);
+assert.ok(nodes(pair).some(n=>n.attrs["aria-label"]==="2 recent tasks of Calls and Usage"));
+assert.match(text(single),/No recent task/);
+assert.match(text(tab.page),/Tasks in the last 50 tasks/);
+assert.deepEqual(lists(tab.page),["Overlaps that wait for your decision"]);
+assert.ok(!keptList(tab.page));
+button(pair,"Edit Usage").attrs.onclick();
+assert.deepEqual(calls.splice(0),[["edit","usage"]]);
+
+// The judge suggests on request. The row shows that it reads, then its answer, without a repaint.
+const ask=button(pair,"Suggest a fix");
+assert.equal(ask.attrs["aria-label"],"Suggest a fix: Calls and Usage");
+const asking=ask.attrs.onclick({currentTarget:{}});
+assert.match(text(pair),/Codex is reading the two domains/);
+assert.deepEqual(JSON.parse(JSON.stringify(context.asked)),{overlaps:overlaps.slice(0,2),recent:50,agent:"Codex"});
+// A repaint during the run keeps the button of that pair off.
+tab.page=context.h("div",{},tab.nodes());
+[pair,single]=rows(tab.page);
+assert.deepEqual([button(pair,"Suggest a fix").disabled,button(single,"Suggest a fix").disabled],[true,false]);
+answer({suggestion:{action:"aliases",id:"calls",add_aliases:["nextiva calls"],drop_aliases:["nextiva"],reason:"It names the vendor."}});
+await asking;
+assert.match(text(pair),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. It names the vendor\./);
+assert.doesNotMatch(text(pair),/is reading/);
+assert.deepEqual(context.said,["Codex gave a suggestion for Calls and Usage."]);
+assert.equal(button(pair,"Review change").attrs["aria-label"],"Review the change of Calls");
+button(pair,"Review change").attrs.onclick();
+assert.deepEqual(calls.splice(0),[["catalog/overlaps/suggest",["nextiva","sync_nextiva"]],["review","calls"]]);
+// A suggestion to keep needs no other button. An answer for a page that the user left is not announced.
+shown=false;
+const second=button(single,"Suggest a fix").attrs.onclick({currentTarget:{}});
+answer({suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."}});
+await second;
+assert.match(text(single),/Codex suggests to keep this overlap\. Both apply\./);
+assert.ok(!button(single,"Review change"));
+assert.equal(context.said.length,1);
+shown=true;
+calls.splice(0);
+
+// Keep moves the pair to its own list, and the tab counts only the pairs that wait.
+await button(pair,"Keep").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.splice(0),[["catalog/overlaps/keep",["nextiva","sync_nextiva"]]]);
+assert.equal(tab.count(),1);
+assert.equal(context.said.at(-1),"Kept the overlap of Calls and Usage.");
+const details=keptList(tab.page);
+assert.match(text(details),/Kept\s+1[^]*Calls and Usage[^]*2 recent tasks/);
+assert.deepEqual(lists(tab.page),["Overlaps that wait for your decision","Kept overlaps"]);
+// A kept pair needs no suggestion. The list stays open for the next decision.
+assert.ok(!button(details,"Suggest a fix"));
 assert.equal(details.attrs.open,false);
 details.attrs.ontoggle({target:{open:true}});
-assert.equal(keptList(context.h("div",{},context.overlapTable([],overlaps,actions))).attrs.open,true);
 await button(details,"List again").attrs.onclick({currentTarget:{}});
-assert.deepEqual(calls.at(-1),["restore",["nextiva","sync_nextiva"]]);
-// A kept pair needs no suggestion.
-assert.ok(!button(details,"Suggest a fix"));
-// Without an open overlap, the page says so and still shows the kept ones.
-assert.match(text(context.h("div",{},context.overlapTable([],overlaps,actions))),/No overlap waits for your decision\./);
-assert.match(text(context.h("div",{},context.overlapTable([],[],actions))),/No names or aliases match unrelated domains\./);
+assert.equal(tab.count(),2);
+assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again.");
+// Without an open overlap, the page says so and still shows the kept ones with the task window.
+const allKept=open(overlaps);
+assert.match(text(allKept.page),/Tasks in the last 50 tasks[^]*No overlap waits for your decision\.[^]*Kept\s+2/);
+assert.equal(allKept.count(),0);
+vm.runInContext("emptyLocal={kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
+assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",recent:50,judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
 """)
 
-    def test_alias_overlaps_names_the_recent_tasks_of_each_pair(self) -> None:
+    def test_the_domains_page_opens_alias_overlaps_with_its_tasks(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
 state.digest="p";state.view="aliases";
-globalThis.requests=[];globalThis.kept=[];
+globalThis.requests=[];
 const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"}];
 loadCatalog=async()=>({catalog:"domains.json",domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"}]});
 projectApi=async(path,options)=>{
   requests.push(path);
-  if(path==="catalog/overlaps/keep"){kept=options.body.overlaps;return {kept_overlaps:kept};}
-  if(path==="catalog/overlaps/suggest"){globalThis.asked=options.body;return {suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."}};}
+  if(path==="catalog/overlaps/keep"){return {kept_overlaps:options.body.overlaps};}
   return ({aliases:[],"aliases/local":[],"catalog/modules":{count:0},dashboard:{reviews:[],aliases:[],tasks:[]},
-   tasks:[{id:"t 1",query_title:"Sync the calls"}],
-   "catalog/domains/health":{agent:"Codex",tasks:2,kept_overlaps:kept,
+   "catalog/domains/health":{agent:"Codex",tasks:2,kept_overlaps:[],
     usage:{calls:{active:0,overlaps:[overlaps[0]]},usage:{active:0,overlaps:[overlaps[1]]}},
-    overlap_tasks:[{...overlaps[0],tasks:["t 1","t2"]},{...overlaps[1],tasks:["t2"]}]},
+    overlap_tasks:[{...overlaps[0],tasks:[{id:"t1",title:"Sync the calls"}]},{...overlaps[1],tasks:[]}]},
   })[path];
 };
 `,context);
 const page=await context.domainsView();
+page.isConnected=true;
 const tab=()=>nodes(page).find(n=>n.tag==="button"&&text(n).includes("Alias overlaps"));
-// The two terms are one pair, and a task of both terms counts once.
 assert.match(text(tab()),/Alias overlaps\s+1/);
 tab().attrs.onclick();
-assert.ok(context.requests.includes("tasks"));
-const links=()=>nodes(page).filter(n=>n.tag==="a"&&n.attrs.href.includes("/tasks?task=")).map(n=>[n.attrs.href,text(n).trim()]);
-assert.deepEqual(links(),[["#/p/tasks?task=t%201","Sync the calls"],["#/p/tasks?task=t2","t2"]]);
-assert.ok(nodes(page).some(n=>n.attrs["aria-label"]==="2 tasks of calls and usage"));
+assert.match(text(page),/calls and usage[^]*1 recent task[^]*Sync the calls/);
+// The page needs no list of all tasks for the titles.
+assert.ok(!context.requests.includes("tasks"));
 const taskWindow=()=>nodes(page).filter(n=>n.attrs["aria-label"]==="Recent tasks").length;
 assert.equal(taskWindow(),1);
-// The judge gets the rows of the pair and the task window. The tab keeps its answer.
+// A decision paints only this tab again, and the count of the tab follows.
 vm.runInContext("act=(_,work)=>work();",context);
-page.isConnected=true;
-await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest a fix").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(context.asked)),{overlaps:[{domain:"calls",alias:"nextiva",also_labels:"usage"},
- {domain:"usage",alias:"sync_nextiva",also_labels:"calls"}],recent:50,agent:"Codex"});
-assert.match(text(page),/Codex suggests to keep this overlap\. Both apply\./);
-// An answer for a page that the user left changes nothing there.
-page.isConnected=false;
-vm.runInContext("overlapSuggestions.clear()",context);
-await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest a fix").attrs.onclick({currentTarget:{}});
-assert.equal(vm.runInContext("overlapSuggestions.size",context),1);
-page.isConnected=true;
-// A kept pair still names its tasks, so the task window stays.
 await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Keep").attrs.onclick({currentTarget:{}});
 assert.match(text(tab()),/Alias overlaps\s+0/);
 assert.match(text(page),/No overlap waits for your decision\.[^]*Kept\s+1/);
 assert.equal(taskWindow(),1);
-assert.equal(links().length,2);
 """)
 
     def run_frontend(self, assertions: str) -> None:

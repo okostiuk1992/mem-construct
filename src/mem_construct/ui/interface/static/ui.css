@@ -373,6 +373,13 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .module-row + .module-row { border-top: 1px solid var(--rule); }
 .module-row code { overflow-wrap: anywhere; }
 .module-row > .tag { justify-self: start; }
+/* A pair of domains in Alias overlaps: its name, its details, then the actions on them.
+   The names of two domains and four buttons do not fit one line. */
+.overlap-row { display: grid; gap: 6px; padding: 12px 14px; }
+.overlap-row + .overlap-row { border-top: 1px solid var(--rule); }
+.overlap-row > * { margin: 0; }
+.overlap-row > .actions { order: 1; margin-block-start: 4px; }
+.overlap-row code { overflow-wrap: anywhere; }
 .module-row p { grid-column: 1 / -1; margin: 0; }
 .module-row p:empty { display: none; }
 .module-check { margin-block-end: 10px; }

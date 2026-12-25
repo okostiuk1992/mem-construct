@@ -108,9 +108,11 @@ class DomainStore(RecordStore):
                 self._move_memories(change, changed)
                 self._move_task_domains(change)
                 self._move_aliases(change)
+                self._move_kept_overlaps(change)
             else:
                 self._require_unused_domain(change)
                 self._move_task_domains(change)
+                self._move_kept_overlaps(change)
                 self.db.execute(
                     "DELETE FROM alias_proposals WHERE domain=?", (change.id,)
                 )
@@ -267,6 +269,23 @@ class DomainStore(RecordStore):
                 )
             else:
                 self.db.execute("DELETE FROM task_domains WHERE task=?", (row["task"],))
+
+    def _move_kept_overlaps(self, change: DomainMerge | DomainRemoval) -> None:
+        """Keep the choice of the user for the overlaps of a domain that merges.
+
+        An overlap between the two merged domains is no overlap in one domain, and a
+        removed domain has none.
+        """
+        if isinstance(change, DomainMerge):
+            for column in ("domain", "other"):
+                self.db.execute(
+                    f"UPDATE OR IGNORE kept_overlaps SET {column}=? WHERE {column}=?",
+                    (change.into, change.id),
+                )
+        self.db.execute(
+            "DELETE FROM kept_overlaps WHERE ? IN (domain,other) OR domain=other",
+            (change.id,),
+        )
 
     def _move_aliases(self, change: DomainMerge) -> None:
         # An accepted alias stays accepted, also when the other domain has a row for it.

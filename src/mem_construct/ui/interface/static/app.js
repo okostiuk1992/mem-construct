@@ -5346,61 +5346,119 @@ function overlapGroups(overlaps) {
 function overlapRows(label, overlaps, { taskLinks, actions, note = () => null }) {
   const groups = overlapGroups(overlaps).map(group => ({ ...group, tasks: taskLinks(group.overlaps) }));
   groups.sort((a, b) => b.tasks.length - a.tasks.length);
-  return h("div", { class: "table-wrap" }, h("table", { "aria-label": label },
-    h("thead", {}, h("tr", {}, ["Domains", "Terms that match both", "Recent tasks", "Actions"].map(label => h("th", { scope: "col" }, label)))),
-    h("tbody", {}, groups.map(group => h("tr", {},
-      h("th", { scope: "row" }, group.domains.map(domainName).join(" and ")),
-      h("td", {}, group.domains.map(id => {
+  return h("div", { class: "module-rows", role: "group", "aria-label": label }, groups.map(group => {
+    const pair = group.domains.map(domainName).join(" and ");
+    const count = counted(group.tasks.length, "recent task", "recent tasks");
+    return h("div", { class: "overlap-row" },
+      h("strong", {}, pair),
+      h("div", { class: "actions" }, actions(group)),
+      group.domains.map(id => {
         const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
         return terms.length ? h("div", {}, domainName(id) + ": ", h("code", {}, terms.join(", "))) : null;
-      }), note(group)),
-      h("td", {}, group.tasks.length ? h("details", {},
-        h("summary", { "aria-label": `${counted(group.tasks.length, "task", "tasks")} of ${group.domains.map(domainName).join(" and ")}` },
-          counted(group.tasks.length, "task", "tasks")), group.tasks.map(link => h("div", {}, link))) : "No task"),
-      h("td", {}, h("div", { class: "actions" }, actions(group))))))));
+      }),
+      group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),
+        group.tasks.map(link => h("div", {}, link))) : h("div", { class: "muted" }, "No recent task"),
+      note(group));
+  }));
 }
 
-// keptOpen() tells whether Kept is open, and showKept sets it, so a decision does not close the list.
 // What the judge suggests for a pair. The user reviews a change of aliases in the dialog of the domain.
 // The status line of the page announces a new suggestion, so this note is no live region.
 function overlapSuggestionNote(suggestion, review) {
-  if (suggestion.action === "keep") {
-    return h("p", { class: "muted" }, `${suggestion.judge} suggests to keep this overlap. ${suggestion.reason}`);
-  }
+  if (suggestion.action === "keep") { return [`${suggestion.judge} suggests to keep this overlap. ${suggestion.reason}`]; }
   const added = suggestion.add_aliases.length ? `, and add ${suggestion.add_aliases.join(", ")}` : "";
-  return h("p", { class: "muted" },
-    `${suggestion.judge} suggests for ${domainName(suggestion.id)}: remove ${suggestion.drop_aliases.join(", ")}${added}. ${suggestion.reason} `,
-    h("button", { type: "button", "aria-label": "Review the change of " + domainName(suggestion.id), onclick: () => review(suggestion) }, "Review change"));
+  return [`${suggestion.judge} suggests for ${domainName(suggestion.id)}: remove ${suggestion.drop_aliases.join(", ")}${added}. ${suggestion.reason} `,
+    h("button", { type: "button", "aria-label": "Review the change of " + domainName(suggestion.id), onclick: () => review(suggestion) }, "Review change")];
 }
 
-// suggest asks the judge about a pair, asking tells whether it reads the pair now, and suggestionOf
-// gives its answer while the page keeps it.
-function overlapTable(overlaps, kept, { edit, decide, keptOpen, showKept, taskLinks, windowControl, suggest, asking, suggestionOf, review }) {
-  if (!overlaps.length && !kept.length) { return [empty("No names or aliases match unrelated domains.")]; }
-  const decisionButton = (decision, label, group) => h("button", { type: "button",
-    "aria-label": `${label}: ${group.domains.map(domainName).join(" and ")}`,
+// The Alias overlaps tab of one project. It holds what the user did on the tab while the page stays:
+// the kept pairs, the open list of them, and the pairs that the judge reads now.
+// editDomain and reviewChange open the dialog of a domain. repaint paints the tab again when it shows.
+function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, reviewChange, repaint, stillShown }) {
+  let kept = local.kept_overlaps;
+  let keptOpen = false;
+  const asked = new Set();
+  // The note of each pair in the shown rows. A new answer fills it in place, so the focus stays on its button.
+  let notes = new Map();
+  const tasksOf = new Map(local.overlap_tasks.map(item => [overlapKey(item), item.tasks]));
+  const keyOf = group => overlapGroupKey(digest, group, recent);
+  const pairName = group => group.domains.map(domainName).join(" and ");
+  // An overlap that the user decided to keep is not work, so the tab counts and lists it apart.
+  const waiting = () => {
+    const keys = new Set(kept.map(overlapKey));
+    return Object.values(local.usage).flatMap(row => row.overlaps).filter(overlap => !keys.has(overlapKey(overlap)));
+  };
+  // The recent tasks that the terms of one pair gave both domains, each once, as links.
+  function taskLinks(rows) {
+    const tasks = new Map(rows.flatMap(row => tasksOf.get(overlapKey(row))).map(task => [task.id, task.title]));
+    return [...tasks].map(([id, title]) => h("a", { href: `#/${digest}/tasks?task=${encodeURIComponent(id)}` }, title));
+  }
+  function paintNote(group) {
+    const suggestion = overlapSuggestions.get(keyOf(group));
+    notes.get(keyOf(group))?.replaceChildren(...asked.has(keyOf(group)) ? [spinner(), ` ${judge} is reading the two domains…`]
+      : suggestion ? overlapSuggestionNote(suggestion, reviewChange) : []);
+  }
+  function note(group) {
+    notes.set(keyOf(group), h("p", { class: "muted" }));
+    paintNote(group);
+    return notes.get(keyOf(group));
+  }
+  // The judge gets the two domains, their shared terms and the number of recent tasks. It changes nothing.
+  async function suggest(group) {
+    asked.add(keyOf(group));
+    paintNote(group);
+    try {
+      const reply = await projectApi("catalog/overlaps/suggest", { body: { overlaps: group.overlaps, recent, agent: judge } }, digest);
+      overlapSuggestions.set(keyOf(group), { ...reply.suggestion, judge });
+    } finally {
+      asked.delete(keyOf(group));
+      paintNote(group);
+    }
+    // The user can open another page while the judge reads. The answer then waits on this tab.
+    if (stillShown()) { say(`${judge} gave a suggestion for ${pairName(group)}.`); }
+  }
+  // The catalog stays the same, so only this tab is painted again.
+  async function decide(decision, group) {
+    const reply = await projectApi(`catalog/overlaps/${decision}`, { body: { overlaps: group.overlaps } }, digest);
+    kept = reply.kept_overlaps;
+    if (!stillShown()) { return; }
+    repaint();
+    say(decision === "keep" ? `Kept the overlap of ${pairName(group)}.` : `Listed the overlap of ${pairName(group)} again.`);
+  }
+  const decisionButton = (decision, label, group) => h("button", { type: "button", "aria-label": `${label}: ${pairName(group)}`,
     onclick: event => act(event.currentTarget, () => decide(decision, group)) }, label);
-  const open = overlaps.length ? h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
-    h("p", { class: "muted" }, "Each pair of domains below shares a term, so one prompt can get both domains. "
-      + "Use a more specific term, or keep the overlap when such a prompt needs both. "
-      + "Recent tasks lists the tasks whose prompt has such a term and that got both domains. Without a task, the overlap had no effect."),
-    overlapRows("Overlaps that wait for your decision", overlaps, {
-      taskLinks,
-      note: group => suggestionOf(group) && overlapSuggestionNote(suggestionOf(group), review),
-      actions: group => [
-        ...group.domains.map(id => h("button", { type: "button", class: "quiet", onclick: () => edit(id) }, "Edit " + domainName(id))),
-        h("button", { type: "button", "aria-label": `Suggest a fix: ${group.domains.map(domainName).join(" and ")}`, disabled: asking(group),
+
+  function waitingList(overlaps) {
+    if (!overlaps.length) { return empty("No overlap waits for your decision."); }
+    return h("section", { class: "card" },
+      h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
+      h("p", { class: "muted" }, "Each pair of domains below shares a term, so one prompt can get both domains. "
+        + "Use a more specific term, or keep the overlap when such a prompt needs both. "
+        + "Each pair names its recent tasks: the tasks whose prompt has such a term and that got both domains. Without one, the overlap had no effect."),
+      overlapRows("Overlaps that wait for your decision", overlaps, { taskLinks, note, actions: group => [
+        ...group.domains.map(id => h("button", { type: "button", class: "quiet", onclick: () => editDomain(id) }, "Edit " + domainName(id))),
+        h("button", { type: "button", "aria-label": `Suggest a fix: ${pairName(group)}`, disabled: asked.has(keyOf(group)),
           onclick: event => act(event.currentTarget, () => suggest(group)) }, "Suggest a fix"),
-        decisionButton("keep", "Keep", group)],
-    })) : empty("No overlap waits for your decision.");
-  const decided = kept.length ? h("details", { class: "section-disclosure", open: keptOpen(), ontoggle: event => showKept(event.target.open) },
-    h("summary", {}, "Kept ", tag(String(overlapGroups(kept).length))),
-    h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, "You decided to keep these overlaps. List again returns one to the list above."),
-      overlapRows("Kept overlaps", kept, { taskLinks, actions: group => [decisionButton("restore", "List again", group)] }))) : null;
-  // The kept pairs count the same tasks, so the task window is above both lists.
-  return [windowControl, open, decided].filter(Boolean);
+        decisionButton("keep", "Keep", group)] }));
+  }
+  // The list stays open after a decision, because the tab keeps what the user opened.
+  function keptList() {
+    return h("details", { class: "section-disclosure", open: keptOpen, ontoggle: event => { keptOpen = event.target.open; } },
+      h("summary", {}, "Kept ", tag(String(overlapGroups(kept).length))),
+      h("div", { class: "disclosure-body" },
+        h("p", { class: "muted" }, "You decided to keep these overlaps. List again returns one to the list above."),
+        overlapRows("Kept overlaps", kept, { taskLinks, actions: group => [decisionButton("restore", "List again", group)] })));
+  }
+  return {
+    count: () => overlapGroups(waiting()).length,
+    nodes() {
+      const overlaps = waiting();
+      notes = new Map();
+      if (!overlaps.length && !kept.length) { return [empty("No names or aliases match unrelated domains.")]; }
+      // The kept pairs count the same tasks, so the task window is above both lists.
+      return [windowControl(), waitingList(overlaps), kept.length ? keptList() : null].filter(Boolean);
+    },
+  };
 }
 
 function affectedTasks(examples, tasks, digest) {
@@ -5486,7 +5544,7 @@ async function domainsView() {
   const report = saved?.recent === recent ? saved : null;
   // An earlier load of this page can end after a later one. It must not take the page hooks.
   const run = state.renderCount;
-  const [catalog, local, reportTasks, proposals, localAliases, modules, feed] = await Promise.all([
+  const [catalog, local, rows, proposals, localAliases, modules, feed] = await Promise.all([
     loadCatalog(true), projectApi("catalog/domains/health", { body: { recent } }, digest),
     report?.suggestions.some(item => item.impact) ? projectApi("tasks") : [],
     projectApi("aliases"),
@@ -5495,21 +5553,11 @@ async function domainsView() {
     // The memory decisions are extra. The page works without them.
     projectApi("dashboard").catch(error => ({ error: error.message })),
   ]);
-  // Alias overlaps names the tasks of its overlaps, also without a report.
-  const namesTasks = !reportTasks.length && local.overlap_tasks.some(item => item.tasks.length);
-  const rows = namesTasks ? await projectApi("tasks") : reportTasks;
   if (state.digest !== digest || state.renderCount !== run) { return h("section"); }
   if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload the page."); }
   const judge = local.agent;
   const tasks = new Map(rows.map(task => [task.id, task]));
   const stale = report && (report.version !== local.version || report.sample !== local.sample || report.judge !== judge);
-  // An overlap that the user decided to keep is not work, so the tab counts and lists it apart.
-  let keptOverlaps = local.kept_overlaps;
-  let keptOpen = false;
-  const waitingOverlaps = () => {
-    const kept = new Set(keptOverlaps.map(overlapKey));
-    return Object.values(local.usage).flatMap(row => row.overlaps).filter(overlap => !kept.has(overlapKey(overlap)));
-  };
   const selected = new Map();
   const running = domainRuns.has(digest);
   const section = h("section", { class: "domain-health" });
@@ -5730,55 +5778,20 @@ async function domainsView() {
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain),
       domain => changeDomain(domain, "All domains"))]],
-    ["Alias overlaps", overlapGroups(waitingOverlaps()).length, () => overlapTable(waitingOverlaps(), keptOverlaps, {
-      edit: id => changeDomain(catalog.domains.find(domain => domain.id === id), "Alias overlaps"),
-      decide: decideOverlaps,
-      suggest: suggestOverlapFix,
-      asking: group => askedOverlaps.has(overlapGroupKey(digest, group, recent)),
-      suggestionOf: group => overlapSuggestions.get(overlapGroupKey(digest, group, recent)),
-      review: suggestion => changeDomain(catalog.domains.find(domain => domain.id === suggestion.id), "Alias overlaps", { ...suggestion, mode: "edit" }),
-      taskLinks: overlapTaskLinks,
-      windowControl: h("div", { class: "actions" }, windowControl("Tasks in the last")),
-      keptOpen: () => keptOpen,
-      showKept: open => { keptOpen = open; },
-    })],
+    ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
   ];
-  // The recent tasks that the overlaps of one pair gave both domains, each once, as links.
-  const tasksOfOverlap = new Map(local.overlap_tasks.map(item => [overlapKey(item), item.tasks]));
-  function overlapTaskLinks(rows) {
-    const found = rows.flatMap(row => tasksOfOverlap.get(overlapKey(row)));
-    return [...new Set(found)].map(id => h("a", { href: `#/${digest}/tasks?task=${encodeURIComponent(id)}` },
-      tasks.has(id) ? taskTitle(tasks.get(id), id) : id));
-  }
-  // The judge gets the two domains, their shared terms and the number of recent tasks. It changes nothing.
-  // The pairs that the judge reads now. A repaint of the tab keeps their buttons off.
-  const askedOverlaps = new Set();
-  async function suggestOverlapFix(group) {
-    const key = overlapGroupKey(digest, group, recent);
-    askedOverlaps.add(key);
-    try {
-      const reply = await projectApi("catalog/overlaps/suggest", { body: { overlaps: group.overlaps, recent, agent: judge } }, digest);
-      overlapSuggestions.set(key, { ...reply.suggestion, judge });
-    } finally {
-      askedOverlaps.delete(key);
-    }
-    // The user can open another page or tab while the judge reads. The answer then waits on this tab.
-    if (!isCurrent() || !section.isConnected) { return; }
-    say(`${judge} gave a suggestion for ${group.domains.map(domainName).join(" and ")}.`);
-    if (shown !== "Alias overlaps" || controls.hidden) { return; }
-    show("Alias overlaps");
-    tabs.querySelector(PRESSED_TAB)?.focus();
-  }
-  // The catalog stays the same, so only this tab is painted again. The pressed tab gets the focus of the removed button.
-  async function decideOverlaps(decision, group) {
-    const reply = await projectApi(`catalog/overlaps/${decision}`, { body: { overlaps: group.overlaps } }, digest);
-    keptOverlaps = reply.kept_overlaps;
-    if (!isCurrent()) { return; }
-    show("Alias overlaps");
-    tabs.querySelector(PRESSED_TAB)?.focus();
-    const pair = group.domains.map(domainName).join(" and ");
-    say(decision === "keep" ? `Kept the overlap of ${pair}.` : `Listed the overlap of ${pair} again.`);
-  }
+  const overlaps = overlapsTab(local, { digest, recent, judge,
+    windowControl: () => h("div", { class: "actions" }, windowControl("Tasks in the last")),
+    editDomain: id => changeDomain(catalog.domains.find(domain => domain.id === id), "Alias overlaps"),
+    reviewChange: suggestion => changeDomain(catalog.domains.find(domain => domain.id === suggestion.id), "Alias overlaps", { ...suggestion, mode: "edit" }),
+    stillShown: () => isCurrent() && section.isConnected,
+    // The pressed tab gets the focus of a button that the repaint removes.
+    repaint: () => {
+      if (shown !== "Alias overlaps" || controls.hidden) { return; }
+      show("Alias overlaps");
+      tabs.querySelector(PRESSED_TAB)?.focus();
+    },
+  });
   let shown;
   let analysisReady = false;
   shownDomainsPage = { digest, section, tab: () => shown, markReady: () => { analysisReady = true; } };

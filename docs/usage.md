@@ -266,6 +266,8 @@ Select **Apply all** to save each suggestion that names a domain.
 
 To save the suggested domains without a decision, also select **Save the domains that the judge suggests**.
 The memory then shows **Domains changed by the judge** and its earlier domains. Select **Undo** to restore them.
+Select **Keep** to accept the new domains, which removes the tag.
+While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
 
 A difference appears as **Domain suggestions**. Without that second setting, the judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.

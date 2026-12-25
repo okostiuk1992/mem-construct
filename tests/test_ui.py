@@ -1938,6 +1938,15 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertIsNone(restored["automatic_domains"])
         self.assertFalse(restored["scopes_catalog_changed"])
         self.assertEqual(self.api("POST", undo, {}).status, 400)
+        # Keep drops the Undo and leaves the saved domains.
+        again = check("vouchers", autoDomainApply="on")
+        self.assertEqual(again["automatic_domains"], ["s"])
+        keep = f"records/{memory}/domains/automatic/keep"
+        kept = self.api("POST", keep, {}).json()
+        self.assertEqual(json.loads(kept["scopes"]), ["b"])
+        self.assertIsNone(kept["automatic_domains"])
+        self.assertEqual(self.api("POST", undo, {}).status, 400)
+        self.assertEqual(self.api("POST", keep, {}).status, 200)
 
     def test_a_background_check_stops_after_three_judge_failures(self) -> None:
         for number in range(4):

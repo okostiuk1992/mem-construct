@@ -732,6 +732,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.undo_domain_change(digest, memory)
                 )
+            if action == ["domains", "automatic", "keep"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.keep_domain_change(digest, memory)
+                )
             if action == ["domains", "keep"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.keep_record_scopes(digest, memory)
@@ -1071,6 +1075,11 @@ class Handler(BaseHTTPRequestHandler):
     def undo_domain_change(self, digest: str, memory: int) -> dict[str, object]:
         with self.server.open_store(digest, vectors=False) as store:
             store.undo_domain_change(memory)
+            return find_record(store, memory)
+
+    def keep_domain_change(self, digest: str, memory: int) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            store.keep_domain_change(memory)
             return find_record(store, memory)
 
     def sort_check_failure(self, digest: str, memory: int) -> dict[str, object]:

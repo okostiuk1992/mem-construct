@@ -2778,6 +2778,10 @@ async function recordsView(linkedRecord) {
     const rows = attention ? paintReasons(records.filter(needsAttention)) : records;
     visible = rows.filter(record => inMemoryTab(record.status, state.recordTab)
       && (!state.filters.status || record.status === state.filters.status));
+    const automatic = state.recordTab === "active" ? visible.filter(record => record.automatic_domains) : [];
+    // The last Undo or Keep ends the filter, and so does another tab.
+    if (!automatic.length) { state.automaticOnly = null; }
+    if (state.automaticOnly === state.digest) { visible = automatic; }
     if (sort.value !== "id") {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
     }
@@ -2791,6 +2795,7 @@ async function recordsView(linkedRecord) {
     const batches = attention && ["", "source"].includes(state.attentionReason)
       ? sourceGroups(visible, state.digest, catalog.source_batch_max) : null;
     table.replaceChildren(...[
+      automaticDomainActions(automatic, loadTable, paintRows),
       memoryToolbar(visible, revalidate, attention, () => reviewSuggestions(), () => applySuggestions(visible, loadTable)), batches,
       recordTable(visible, loadTable, paintRows, revalidate, selectable)].filter(Boolean));
   }
@@ -3992,6 +3997,46 @@ function domainIssueActions(shown) {
   ].filter(Boolean);
 }
 
+// Undo restores the earlier domains. Keep only drops the Undo, so the memory leaves this list.
+async function settleDomainChanges(records, action, reload) {
+  const digest = state.digest;
+  const path = action === "undo" ? "domains/undo" : "domains/automatic/keep";
+  let done = 0;
+  let problem = "";
+  for (const record of records) {
+    try {
+      await projectApi(`records/${record.id}/${path}`, { body: {} }, digest);
+      done++;
+    } catch (error) {
+      problem = error.message;
+    }
+  }
+  if (state.digest !== digest) { return null; }
+  const result = action === "undo" ? `MemConstruct restored the earlier domains of ${counted(done, "memory", "memories")}.`
+    : `${counted(done, "memory", "memories")} ${done === 1 ? "keeps" : "keep"} the domains of the judge.`;
+  say(problem ? `${result} ${counted(records.length - done, "memory", "memories")} failed. ${problem}` : result, Boolean(problem));
+  return reload();
+}
+
+// The judge saved these domains without a decision, so the Active tab lists them for one look.
+function automaticDomainActions(changed, reload, repaint) {
+  if (!changed.length) { return null; }
+  const only = state.automaticOnly === state.digest;
+  const count = changed.length;
+  return h("div", { class: "actions catalog-change memory-toolbar" },
+    h("span", { class: "memory-count", role: "status" },
+      `The judge changed the domains of ${counted(count, "memory", "memories")}.`),
+    h("button", { type: "button", id: "show-automatic-domains", "aria-pressed": String(only), onclick: () => {
+      state.automaticOnly = only ? null : state.digest;
+      state.openRecord = null;
+      repaint();
+    } }, only ? "Show all memories" : count === 1 ? "Show it" : "Show them"),
+    h("button", { type: "button", id: "undo-automatic-domains", onclick: () => settleDomainChanges(changed, "undo", reload) },
+      count === 1 ? "Undo" : `Undo all ${count}`),
+    h("button", { type: "button", id: "keep-automatic-domains", class: "quiet", onclick: () => settleDomainChanges(changed, "keep", reload) },
+      count === 1 ? "Keep" : `Keep all ${count}`));
+}
+
 function runResults(job) {
   return [`${job.agrees.size} agreed`, `${job.differs} with suggestions`, job.failed && `${job.failed} failed`].filter(Boolean).join(" · ");
 }
@@ -4172,16 +4217,14 @@ function revalidationResult(item, reload) {
   if (item.automatic_domains) {
     const before = item.automatic_domains.filter(id => id !== "unknown").map(domainName).join(", ") || "none";
     return h("div", { class: "row-meta muted" }, `Earlier domains: ${before} `,
-      h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: async (event) => {
+      h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: (event) => {
         event.stopPropagation();
-        try {
-          await projectApi(`records/${item.id}/domains/undo`, { body: {} });
-          say("MemConstruct restored the earlier domains.");
-        } catch (error) {
-          say(error.message, true);
-        }
-        return reload();
-      } }, "Undo"));
+        return settleDomainChanges([item], "undo", reload);
+      } }, "Undo"), " ",
+      h("button", { type: "button", id: `keep-domains-${item.id}`, class: "quiet", onclick: (event) => {
+        event.stopPropagation();
+        return settleDomainChanges([item], "keep", reload);
+      } }, "Keep"));
   }
   if (!recordDomainIssue(item) && job?.agrees.has(item.id) && job.agrees.get(item.id) === item.record_version) {
     return h("div", { class: "row-meta muted" }, `${job.judge} agrees`);

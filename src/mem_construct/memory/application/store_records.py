@@ -1091,6 +1091,13 @@ class RecordStore(SourceLineStore):
                 "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
             )
 
+    def keep_domain_change(self, memory: int) -> None:
+        """Keep the domains that an automatic judge check saved, and drop its Undo."""
+        with self.db:
+            self.db.execute(
+                "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
+            )
+
     def _reclaim_catalog_check(self, version: str) -> list[int]:
         """Claim again the picked memories that the judge did not finish, once the claim is old.
 

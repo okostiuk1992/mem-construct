@@ -1357,6 +1357,25 @@ assert.match(text(result),/Earlier domains:/);
 await nodes(result).find(n=>n.tag==="button").attrs.onclick({stopPropagation(){}});
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/undo"]);
 assert.equal(reloads,1);
+// Keep drops only the Undo.
+await nodes(result).find(n=>n.attrs.id==="keep-domains-1").attrs.onclick({stopPropagation(){}});
+assert.equal(context.calls[1],"records/1/domains/automatic/keep");
+// The Active tab counts these memories, and offers one decision for all of them.
+const changed=[record,{...record,id:2}];
+let repaints=0;
+const bar=()=>context.automaticDomainActions(changed,()=>reloads++,()=>repaints++);
+assert.equal(context.automaticDomainActions([],()=>0,()=>0),null);
+assert.match(text(bar()),/The judge changed the domains of 2 memories\..*Show them.*Undo all 2.*Keep all 2/);
+const press=id=>nodes(bar()).find(n=>n.attrs.id===id).attrs.onclick();
+press("show-automatic-domains");
+assert.equal(repaints,1);
+assert.match(text(bar()),/Show all memories/);
+vm.runInContext("calls=[]",context);
+await press("keep-automatic-domains");
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/automatic/keep","records/2/domains/automatic/keep"]);
+await press("undo-automatic-domains");
+assert.equal(context.calls.length,4);
+assert.equal(reloads,4);
 """)
 
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:

@@ -18,6 +18,10 @@
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="MemConstruct: verified memory for coding agents">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Verified memory for coding agents">
+  <meta name="twitter:description" content="Your agent recalls a project memory only after you or a passing test confirms it.">
+  <meta name="twitter:image" content="https://okostiuk1992.github.io/mem-construct/social.png">
+  <meta name="twitter:image:alt" content="MemConstruct: verified memory for coding agents">
   <link rel="stylesheet" href="article.css">
   <link rel="stylesheet" href="home.css">
 </head>
@@ -82,21 +86,22 @@
       <p>Run <code>memc ui</code> to open your workspace. Choose a view. Select the preview image to open it at full size.</p>
       <div class="gallery">
         <nav aria-label="Workspace screenshots">
-          <a href="overview.jpeg" data-alt="The shop has two memories to review, two modules without a domain and eight active memories."><b>Overview</b><span>Find pending reviews, failed checks and recent tasks.</span></a>
+          <a href="overview.jpeg" data-alt="The shop has two memories to review, a tidy-up plan with four changes, two modules without a domain and eight active memories."><b>Overview</b><span>Find pending reviews, catalog work and recent tasks.</span></a>
           <a href="recall.jpeg" data-alt="The recall explorer finds a seven-day expiry rule for pending refunds."><b>Recall</b><span>Preview which memories a prompt would retrieve.</span></a>
           <a href="review-queue.jpeg" data-alt="To review shows a proposed refund rule for carrier delays, with its example and evidence."><b>To review</b><span>Check the claim and its evidence before verification.</span></a>
-          <a href="domains.jpeg" data-alt="The Modules tab lists two source files that need a domain."><b>Domains</b><span>Give each module a domain, so agents recall the right rules.</span></a>
+          <a href="domains.jpeg" data-alt="The Tidy up tab shows one plan for the domain catalog, with a safe change that is selected and three changes that need a look."><b>Domains</b><span>Tidy the domain catalog with one plan. Apply only the changes that you select.</span></a>
           <a href="ask.jpeg" data-alt="The Ask Codex dialog shows the optional context and repository evidence controls."><b>Ask Codex</b><span>Preview a request with optional repository evidence.</span></a>
           <a href="sharing.jpeg" data-alt="Team sharing shows Git, local file and export actions."><b>Team sharing</b><span>Preview a Git or JSONL import and choose what to export.</span></a>
         </nav>
         <span role="status" class="visually-hidden"></span>
-        <a class="preview" href="overview.jpeg"><span class="visually-hidden">Open full-size image.</span><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The shop has two memories to review, two modules without a domain and eight active memories."></a>
+        <a class="preview" href="overview.jpeg"><span class="visually-hidden">Open full-size image.</span><img src="overview.jpeg" width="1440" height="810" loading="lazy" decoding="async" alt="The shop has two memories to review, a tidy-up plan with four changes, two modules without a domain and eight active memories."></a>
       </div>
     </section>
     <section class="details" id="automatic" aria-labelledby="automatic-title">
       <div>
         <h2 id="automatic-title">What runs without a question</h2>
-        <p>These steps are on by default from version 0.6.0. Open <b>Settings</b> in <code>memc ui</code> to turn each one off for one project or for all projects.</p>
+        <p>The first three steps are on by default from version 0.6.0. Open <b>Settings</b> in <code>memc ui</code> to turn each one off for one project or for all projects. The domain checks are on by default from version 0.7.0. Turn them off in <b>Project settings</b> of each project. A check can start when the UI first reads a project, so the upgrade notes show how to turn the checks off before that.</p>
+        <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070">Read this before you upgrade from 0.6.1</a>
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060">Read this before you upgrade from 0.5.0</a>
       </div>
       <div class="handoff">
@@ -107,6 +112,8 @@
           <dd>After an agent push, Codex or Claude receives task evidence and transcript excerpts. It writes the task summary and can propose a memory. <b>Undo</b> restores the previous summary.</dd>
           <dt>Modules</dt>
           <dd>The agent can add a new module to the domain catalog in your worktree. You commit the change or undo it.</dd>
+          <dt>Domain checks</dt>
+          <dd>While <code>memc ui</code> or the menu bar app runs, Codex or Claude checks the domains of your memories after a catalog change, and suggests a domain for each committed module without one. It receives the claim, evidence and example of each affected memory, the path and the first 200 lines of each such module, and the domain catalog. Each suggestion waits for you.</dd>
         </dl>
         <p>Rules, revisions, imports and conflicts always wait for you.</p>
       </div>
@@ -140,7 +147,7 @@
           <div>
             <h3>MemConstruct Setup</h3>
             <p>Check an existing installation or set up the CLI in a Git project. Choose whether to add agent hooks and MCP.</p>
-            <a href="https://agensi.io/skills/memconstruct-setup">Get Setup on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="https://www.agensi.io/skills/memconstruct-setup">Get Setup on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
             <q>Check this checkout before changing any settings.</q>
@@ -153,7 +160,7 @@
           <div>
             <h3>MemConstruct Recall</h3>
             <p>Find verified records for a task. Check conditions and exceptions against current code. Local notes give agents unverified context.</p>
-            <a href="https://agensi.io/skills/memconstruct-recall">Get Recall on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="https://www.agensi.io/skills/memconstruct-recall">Get Recall on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
             <q>How do refunds round fractional cents?</q>
@@ -165,7 +172,7 @@
           <div>
             <h3>MemConstruct Learn</h3>
             <p>Submit a fact, a rule, or a failure cause with evidence. A passing test can approve a fact. A rule waits for you.</p>
-            <a href="https://agensi.io/skills/memconstruct-learn">Get Learn on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="https://www.agensi.io/skills/memconstruct-learn">Get Learn on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
             <q>Save the refund rule with the boundary test.</q>
@@ -177,7 +184,7 @@
           <div>
             <h3>MemConstruct Onboard</h3>
             <p>Clone or reuse a team project, check the CLI, and import a trusted JSONL export. You control the local review.</p>
-            <a href="https://agensi.io/skills/memconstruct-onboard">Get Onboard on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+            <a href="https://www.agensi.io/skills/memconstruct-onboard">Get Onboard on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
           </div>
           <div class="example">
             <q>Import the team’s refund rule into my checkout.</q>
@@ -219,7 +226,7 @@
         <p>For a new project, run <code>memc init</code> in your repository. Verify a rule locally and recall it across tasks. Linked worktrees share the same store.</p>
         <h3>With a team</h3>
         <p>Bring your team’s verified rules into a new checkout. Run <code>memc ui</code> in the project. Open <b>Team sharing</b>.</p>
-        <a href="https://agensi.io/skills/memconstruct-onboard">Get the Onboard skill <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+        <a href="https://www.agensi.io/skills/memconstruct-onboard">Get the Onboard skill <svg aria-hidden="true"><use href="#arrow"/></svg></a>
       </div>
       <div class="handoff">
         <h3>Share selected memories</h3>
@@ -247,7 +254,7 @@
         </div>
         <p>Each comparison ran 61 tasks twice per method with Codex and <code>gpt-6.2-sol</code>. Every method solved every task, so the difference is context, not success. The 95% intervals are 45.8% to 58.8% and 21.0% to 37.0%.</p>
         <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.1 retrieves the same memories for these tasks. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
-        <p>The installed hooks add their own instructions. On 12 small tasks, version 0.6.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-061-2026-12-24.md">17.0% less uncached input than 0.6.0</a>. Version 0.6.0 had used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-060-2026-12-24.md">20.7% more than 0.5.0</a> in an earlier run. Versions 0.5.0 and 0.6.1 did not run side by side.</p>
+        <p>The installed hooks add their own instructions. On 12 small tasks, version 0.6.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-061-2026-12-24.md">17.0% less uncached input than 0.6.0</a>. Version 0.6.0 had used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-060-2026-12-24.md">20.7% more than 0.5.0</a> in an earlier run. Versions 0.5.0 and 0.6.1 did not run side by side. Version 0.7.0 changes no hook text. On the delivery checks of memory-harness, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-070-2026-12-25.md">it delivers the same memories as 0.6.1</a>. The descriptions of three MCP tools are longer, and we did not measure the tokens of 0.7.0.</p>
       </div>
     </section>
     <section class="details" aria-labelledby="use">
@@ -271,7 +278,7 @@
   </main>
   <footer>
     <span>MemConstruct · MIT license</span>
-    <a href="https://agensi.io/creators/oleksandr-kostiuk">Oleksandr Kostiuk on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+    <a href="https://www.agensi.io/creators/oleksandr-kostiuk">Oleksandr Kostiuk on Agensi <svg aria-hidden="true"><use href="#arrow"/></svg></a>
   </footer>
   <script>
     const copy = document.querySelector('.command button');

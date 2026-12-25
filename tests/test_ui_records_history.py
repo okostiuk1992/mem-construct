@@ -144,6 +144,21 @@ const select=nodes(settled).find(n=>n.tag==="select");
 select.value="";
 select.attrs.onchange();
 assert.equal(button(settled,"Suggest domains").disabled,false);
+// During a run, an answer for one module does not turn the button on for the next one.
+vm.runInContext("moduleChoices.clear();act=(_,work)=>work();",context);
+let answer;
+context.projectApi=()=>new Promise(resolve=>{answer=resolve;});
+const run=open({});
+const ask=button(run,"Suggest domains");
+const asked=ask.attrs.onclick({currentTarget:{}});
+answer({suggestion:{domain:"calls",new_domain:null,reason:"It dials."}});
+await new Promise(resolve=>setImmediate(resolve));
+assert.match(text(run),/It dials\./);
+assert.equal(ask.disabled,true);
+answer({suggestion:{domain:"calls",new_domain:null,reason:"It dials too."}});
+await asked;
+assert.equal(ask.disabled,true);
+assert.match(text(run),/Each file has a suggestion or a domain\./);
 """)
 
     def run_frontend(self, assertions: str) -> None:

@@ -6183,6 +6183,9 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
   // A file with a chosen domain or a draft of a new domain needs no suggestion.
   const needsSuggestion = path => !choiceOf(path) && !draftOf(path);
   const suggestAll = h("button", { type: "button", class: "primary", onclick: async event => {
+    // Each answer paints its row, which updates the buttons. The button stays off until the run ends.
+    asking = true;
+    updateActions();
     await act(event.currentTarget, async () => {
       // One judge run at a time, on one version of the catalog. A choice that the user made stays.
       const creators = [create, reviewNext, ...rows.map(row => row.review)];
@@ -6196,6 +6199,7 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
       }
     });
     // The action enables its button again, also when no file waits.
+    asking = false;
     updateActions();
   } }, "Suggest domains");
   const create = h("button", { type: "button", onclick: () => moduleDomainDialog(digest) }, "New domain");
@@ -6205,12 +6209,14 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
     moduleDomainDialog(digest, path, draftOf(path));
   } });
   const settled = h("span", { class: "row-meta muted", role: "status" });
+  // A run of this page and a background check both read the files. One runs at a time.
+  let asking = false;
   let checking = false;
   // Without a file to ask about, Suggest domains does nothing, so it is off and says why.
   function updateActions() {
     const waiting = modules.some(needsSuggestion);
     saveAll.disabled = !modules.some(choiceOf);
-    suggestAll.disabled = checking || !waiting;
+    suggestAll.disabled = asking || checking || !waiting;
     suggestAll.classList.toggle("primary", waiting);
     const drafts = modules.filter(draftOf).length;
     reviewNext.hidden = !drafts;

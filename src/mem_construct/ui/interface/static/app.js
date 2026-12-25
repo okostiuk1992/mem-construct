@@ -5359,11 +5359,12 @@ function overlapRows(label, groups, { actions, note = () => null, edit = null })
       h("div", { class: "overlap-terms" },
         group.domains.map(id => {
           const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
-          // The link follows the name, so it has the same place in each row.
+          // The link follows the name in the same line of text. A space that does not break keeps it
+          // beside the last word of a long name.
           return h("div", { class: "overlap-domain" },
-            h("div", { class: "overlap-name" }, h("span", { class: "overlap-label" }, "Domain: "), h("strong", {}, domainName(id)),
-              edit && h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + domainName(id), onclick: () => edit(id) }, "Edit")),
-            h("div", { class: "overlap-name" }, h("span", { class: "overlap-label" }, "Terms: "),
+            h("div", {}, h("span", { class: "overlap-label" }, "Domain: "), h("strong", {}, domainName(id)),
+              edit && ["\u00a0", h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + domainName(id), onclick: () => edit(id) }, "Edit")]),
+            h("div", { class: "overlap-term-list" }, h("span", { class: "overlap-label" }, "Terms: "),
               terms.length ? terms.map(term => h("code", { class: "term" }, term)) : h("span", { class: "muted" }, "None of its own")));
         }),
         group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),

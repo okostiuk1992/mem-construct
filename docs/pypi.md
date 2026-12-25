@@ -17,21 +17,21 @@ To recover the deleted data, stop MemConstruct and restore the backup with the p
 
 ## What runs automatically
 
-MemConstruct runs these steps by default. **Settings** in `memc ui` turns each of the first three off for one project or all projects.
+MemConstruct runs the first four steps by default. **Settings** in `memc ui` turns each of the first three off for one project or all projects.
 
 - After an agent stops, MemConstruct runs the pytest, unittest, Jest or Vitest command that the agent named for a new fact or pitfall. A passing test approves the memory.
 - After an agent push, MemConstruct can send task evidence and transcript excerpts to Codex or Claude. The reply becomes the task summary and can propose a memory. **Undo** restores the previous summary.
 - An agent can add the name of a new module to the domain catalog and propose aliases.
 - While `memc ui` or the menu bar app runs, the judge checks the domains of each memory that a catalog change affects. It gets the claim, the evidence and the example of the memory, and the catalog.
-- While `memc ui` or the menu bar app runs, the judge suggests a domain for each committed module without one. It gets the path and the first 200 lines of the file, and the catalog.
+- While `memc ui` or the menu bar app runs, the judge suggests a domain for each committed module without one. It gets the path and the first 200 lines of the file, and the catalog. This check is on by default only in 0.7.0. In 0.7.1 and later, the UI asks one time before the first check.
 
-The two checks wait until the catalog file has been unchanged for 5 minutes. They only suggest.
-Turn each one off in **Project settings** of the project. They have no switch for all projects and no `MEMORY_*` variable. A check can start when the UI first reads a project. To send no data from these two checks, turn them off in a file before you start the UI, as the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070) show.
+The last two steps are the two checks. They wait until the catalog file has been unchanged for 5 minutes. They only suggest.
+Turn each one off in **Project settings** of the project. They have no switch for all projects and no `MEMORY_*` variable. A check that is on can start when the UI first reads a project. To send no data from these two checks, turn them off in a file before you start the UI, as the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070) show.
 
 Rules, revisions, imports and conflicts always wait for your decision.
 A passing test does not prove that the test checks the claim, so turn automatic approval off if you do not trust the tests in the repository.
 
-**If you upgrade from 0.6.1 or an earlier version**, read the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070) before you start the UI. The two checks are now on by default.
+**If you upgrade from 0.6.1 or an earlier version**, read the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070) before you start the UI. The check of memories is on by default. In 0.7.0, the check of modules is also on by default.
 **If you upgrade from 0.5.0 or an earlier version**, also read the [notes for 0.6.0](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060). Three defaults changed.
 
 ## Review memories

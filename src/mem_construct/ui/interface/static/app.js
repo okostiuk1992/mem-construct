@@ -6470,10 +6470,23 @@ async function followModuleCheck(digest, shown, paint, fillIn) {
 // The progress and Stop of the background check, or why no check runs.
 function moduleCheckStatus(run, stop, settled) {
   if (run?.running) { return checkProgress(run, "module", "modules", "stop-module-check", stop).filter(Boolean); }
+  if (!run?.error && state.preferences && !state.preferences.autoModuleCheck) { return moduleCheckQuestion(settled); }
   const on = automaticModuleCheck();
   const note = run?.error ? `The background check stopped. ${run.error}` : on && run?.wait ? checkWaitText(run) : "";
   return [h("span", { class: "row-meta muted", role: "status" }, settled, note, ` The automatic check is ${on ? "on" : "off"}. `,
     h("a", { href: `#/${state.digest}/settings/automation` }, "Change it in Project settings"))];
+}
+
+// The background check sends source code, so the project answers one time before the first check.
+function moduleCheckQuestion(settled) {
+  const answer = value => h("button", { type: "button", "data-action": `module-check-${value}`, onclick: () => {
+    rememberView({ autoModuleCheck: value });
+    // The server starts a check only after it has the answer.
+    preferenceWrites.then(() => render());
+  } }, value === "on" ? "Turn on" : "Keep off");
+  return [h("span", { class: "row-meta muted", role: "status" }, settled,
+    ` Let ${state.judge} suggest a domain for each file without one in the background? It receives the path and the first 200 lines of each committed file, and the domain catalog.`),
+    answer("on"), answer("off")];
 }
 
 // Drop the choices that the selector cannot show. Then fill in what an agent or the judge suggested.

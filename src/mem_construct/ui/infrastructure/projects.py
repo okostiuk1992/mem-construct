@@ -54,8 +54,9 @@ VIEW_OPTIONS = {
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }
-# The value of a preference that the file does not hold. The two domain checks only suggest.
-VIEW_DEFAULTS: ViewPreferences = {"autoDomainCheck": "on", "autoModuleCheck": "on"}
+# The value of a preference that the file does not hold. The module check sends source code,
+# so it has no default: the UI asks one time, and the check waits for the answer.
+VIEW_DEFAULTS: ViewPreferences = {"autoDomainCheck": "on"}
 
 
 def checked_preferences(data: object) -> ViewPreferences:

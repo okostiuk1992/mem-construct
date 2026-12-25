@@ -1863,8 +1863,8 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.request("GET", path).json(), saved)
 
     def test_view_preferences_are_scoped_to_the_project(self) -> None:
-        # A project without a saved choice has the two domain checks on.
-        defaults = {"autoDomainCheck": "on", "autoModuleCheck": "on"}
+        # A project without a saved choice checks its memories. The module check waits for an answer.
+        defaults = {"autoDomainCheck": "on"}
         self.assertEqual(self.api("GET", "preferences").json(), defaults)
         memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}
         reply = self.api("POST", "preferences", memory).json()

@@ -649,7 +649,15 @@ const open=()=>context.h("div",{},context.modulesTab(modules,catalog,"project"))
 const suggest=page=>nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest domains");
 const stop=page=>nodes(page).find(n=>n.attrs?.id==="stop-module-check");
 const values=page=>nodes(page).filter(n=>n.tag==="select").map(n=>n.value);
-// Without the setting, the page asks for no check.
+// Before an answer, the page asks the question and no check. An answer is the saved setting.
+const asks=open();
+await settle();
+assert.match(text(asks),/Let Codex suggest a domain[^]*the path and the first 200 lines of each committed file, and the domain catalog/);
+assert.deepEqual(context.calls,[]);
+vm.runInContext('globalThis.answers=[];rememberView=changes=>{answers.push(changes);Object.assign(state.preferences,changes);};preferenceWrites=Promise.resolve();render=()=>{}',context);
+nodes(asks).find(n=>n.attrs?.["data-action"]==="module-check-off").attrs.onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(context.answers)),[{autoModuleCheck:"off"}]);
+// With the setting off, the page asks for no check.
 const off=open();
 await settle();
 assert.match(text(off),/The automatic check is off\./);

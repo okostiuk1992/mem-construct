@@ -142,7 +142,7 @@ Without MCP, ask the user to open **Health center** in `memc ui`. It does not li
 In 0.6.0 and later, ask the user to review the modules that agents placed, under **Domains** > **Modules** > **Added by agents**. **Undo** removes a module name from the catalog.
 **Memories** marks each automatically approved memory as **Auto-approved**. **Undo approval** returns it to review.
 In 0.7.0 and later, **Project settings** > **Automation** has five background choices for each project.
-**Domain check after a catalog change** and **Domain check of new modules** are on by default.
+**Domain check after a catalog change** is on by default. **Domain check of new modules** is on by default only in 0.7.0. In 0.7.1 and later, it is off until the user selects **Turn on** in **Domains** > **Modules**.
 **Save the suggested domains**, **Tidy-up plan in the background** and **Apply the safe tidy-up changes** are off by default.
 If the user asks why domains or the catalog changed, ask the user to check these choices, and run `git diff -- .memory/domains.json`.
 A saved domain suggestion shows **Undo** and **Keep** on **Active** of **Memories**. **Tidy up** lists the saved plan changes under **Applied by itself**.

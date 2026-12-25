@@ -6,15 +6,16 @@ The [usage guide](usage.md) tells you how to use the system after you install it
 ## Upgrade to 0.7.0
 
 The upgrade keeps all data. Two background checks of the UI server are now on by default. Each one sends project data to the judge without a question.
+In 0.7.1 and later, the module check is not on by default. **Domains** > **Modules** asks one time, and the check waits for the answer.
 In **Domains**, the **Tidy up** tab replaces the **Recommendations** tab.
 
-| Choice in **Project settings** | 0.6.1 | 0.7.0 |
-|---|---|---|
-| **Domain check after a catalog change** | Off. One run checked at most 10 memories. | On. One run checks each affected memory. |
-| **Domain check of new modules** | Not available | On |
-| **Save the suggested domains** | Not available | Off |
-| **Tidy-up plan in the background** | Not available | Off |
-| **Apply the safe tidy-up changes** | Not available | Off |
+| Choice in **Project settings** | 0.6.1 | 0.7.0 | 0.7.1 |
+|---|---|---|---|
+| **Domain check after a catalog change** | Off. One run checked at most 10 memories. | On. One run checks each affected memory. | On |
+| **Domain check of new modules** | Not available | On | Off until you answer the question |
+| **Save the suggested domains** | Not available | Off | Off |
+| **Tidy-up plan in the background** | Not available | Off | Off |
+| **Apply the safe tidy-up changes** | Not available | Off | Off |
 
 These choices apply to one project. They have no switch for all projects and no `MEMORY_*` variable.
 
@@ -27,6 +28,7 @@ The judge is your Codex or Claude command, and its provider receives each reques
   A memory without a vector, or with an unknown earlier catalog, also counts as affected. In a store without vectors, the check sends each active memory whose domains come from an earlier catalog. The base package has no embedding worker, so its stores have no vectors.
 - **Domain check of new modules** sends the path and the first 200 lines of each committed module without a domain, and the domain catalog. These are the modules that the project has now, not only modules that you add later.
   It starts when such a module has no suggestion. It does not start when more than 50 modules have no domain.
+  In 0.7.1 and later, it also does not start before you select **Turn on** in **Domains** > **Modules** or turn the choice on in **Project settings**. A project that turned the choice on or off in 0.7.0 keeps its choice.
 
 Each check waits until the catalog file has been unchanged for 5 minutes. A project without a catalog file gets no check.
 If the file is already unchanged for 5 minutes, a check starts when the UI server first reads the project after the upgrade. An open page or the menu bar app causes this read.
@@ -44,7 +46,7 @@ With the three other choices off, the checks only suggest. MemConstruct then cha
    ```
 
    Do not start 0.6.1 with this file. It rejects `autoModuleCheck`.
-   A project that you add later starts with both checks on. Turn them off in its file before the UI server reads the project. A running menu bar app reads it without an open page.
+   In 0.7.0, a project that you add later starts with both checks on. In 0.7.1 and later, it starts with only the domain check of memories on. Turn them off in its file before the UI server reads the project. A running menu bar app reads it without an open page.
    You can also turn the checks off in **Project settings** > **Automation** after the upgrade. A check that already runs has then sent data. Select **Stop** on **Memories** to end a domain check of memories after the current memory. The module check ends after the current file when you turn its setting off.
 4. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
 5. Start the agents again. Open a new session, because the descriptions of the MCP tools changed.
@@ -246,12 +248,12 @@ These choices are on by default after you connect an agent:
 
 To change them, run `memc ui` and select **Settings**.
 
-These two checks are on by default while `memc ui` or the menu bar app runs. Each one waits until the catalog file has been unchanged for 5 minutes, and sends data to the judge without a confirmation.
+These two checks run while `memc ui` or the menu bar app runs. Each one waits until the catalog file has been unchanged for 5 minutes. The first is on by default and sends data to the judge without a confirmation. The second is on by default only in 0.7.0. In 0.7.1 and later, it starts after you select **Turn on** in **Domains** > **Modules**.
 
 - After a catalog change, the judge checks the domains of each affected memory. It gets the claim, the evidence and the example of the memory, and the catalog.
 - The judge suggests a domain for each committed module without one. It gets the path and the first 200 lines of the file, and the catalog.
 
-Change these two in **Project settings**. They apply to one project, and they have no `MEMORY_*` variable. A check can start when the UI first reads the project. To send no data from these two checks, turn them off in `ui-preferences.json` before you start the UI, as [Upgrade to 0.7.0](#upgrade-to-070) shows. See [what leaves this computer](usage.md#what-leaves-this-computer).
+Change these two in **Project settings**. They apply to one project, and they have no `MEMORY_*` variable. A check that is on can start when the UI first reads the project. To send no data from these two checks, turn them off in `ui-preferences.json` before you start the UI, as [Upgrade to 0.7.0](#upgrade-to-070) shows. See [what leaves this computer](usage.md#what-leaves-this-computer).
 
 ### Apolo role refresh
 

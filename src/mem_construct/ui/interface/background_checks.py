@@ -264,8 +264,8 @@ def judge_memories(open_store: OpenStore, proceed: Proceed) -> str | None:
 
 
 def allows_module_check(store: Store) -> bool:
-    """Whether the project lets the judge read its modules in the background."""
-    return view_preferences(store.folder, None)["autoModuleCheck"] == "on"
+    """Whether the user let the judge read the modules of the project in the background."""
+    return view_preferences(store.folder, None).get("autoModuleCheck") == "on"
 
 
 def module_check_wait(store: Store) -> float | None:

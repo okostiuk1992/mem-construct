@@ -418,7 +418,7 @@ The UI server does this work, so it needs `memc ui` or the menu bar app. The fil
 | **Save the suggested domains** | Off | A suggestion of the domain check replaces the domains of the memory. You can undo each change. This choice needs the domain check. |
 | **Tidy-up plan in the background** | Off | The judge prepares the plan of **Tidy up** when the project has no plan, after a catalog change, and after 20 new tasks. |
 | **Apply the safe tidy-up changes** | Off | MemConstruct saves the safe changes of a background plan. It adds new terms to the catalog file, and it keeps overlaps without an effect in the local store. This choice needs the plan in the background. |
-| **Domain check of new modules** | On | The judge suggests a domain for each committed module without one. |
+| **Domain check of new modules** | Off until you answer | The judge suggests a domain for each committed module without one. **Domains** > **Modules** asks one time whether to turn it on. In 0.7.0, it was on by default. |
 
 [What leaves this computer](#what-leaves-this-computer) lists the data that each choice sends.
 
@@ -448,7 +448,7 @@ MemConstruct sends these requests to the judge:
 | **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
 | **Domain check after a catalog change** | The same data for each affected memory after a catalog change. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Suggest domains** | The path and the first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
-| **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
+| **Domain check of new modules** | The same data for each committed file without a domain. | **Domains** > **Modules** asks one time. After **Turn on**, nothing asks you again. Turn it off in **Project settings** to stop it. In 0.7.0, it was on by default. |
 | **Prepare a plan** in **Tidy up** | The catalog and counts, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
 | **Tidy-up plan in the background** | The same data as **Prepare a plan**. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest a fix** in **Alias overlaps** | The catalog fields and the aliases of the two domains, their shared terms, and the number of recent tasks. | The button sends it at once. |
@@ -716,8 +716,8 @@ flowchart LR
    The button is off when each module has a chosen domain or a draft of a new domain. **Review new domain** then opens the first draft.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
    MemConstruct keeps each suggestion until you save a domain, so the rows stay filled in after a reload.
-   The judge also starts automatically. To stop that, open **Project settings** and turn off **Domain check of new modules**. The setting applies to the project.
-   The UI server asks the judge about each committed file without a suggestion. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
+   The page also asks one time whether the judge can start automatically. Select **Turn on** or **Keep off**. To change the answer, open **Project settings** and use **Domain check of new modules**. The setting applies to the project.
+   When the setting is on, the UI server asks the judge about each committed file without a suggestion. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
    The check starts after the catalog file has been unchanged for 5 minutes. If the file is already unchanged for 5 minutes, the check starts when the UI server first reads the project.
    It never changes the catalog, so you still select **Save** or **Save all**.
    **Modules** shows how many files the judge checked. Select **Stop** to end the run after the current file.

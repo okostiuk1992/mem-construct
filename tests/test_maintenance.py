@@ -544,6 +544,16 @@ class MaintenanceTests(ServerFixture):
                 calls.assert_called_once()
                 self.assertEqual(len(self.maintenance()["suggestions"]), number)
 
+    def test_the_module_check_waits_for_the_answer_of_the_user(self) -> None:
+        self.quiet_catalog()
+        with patch(JUDGE) as judge:
+            self.finish_module_check()
+            judge.assert_not_called()
+            self.allow_module_check()
+            judge.return_value = json.dumps(RATE_ANSWER)
+            self.finish_module_check()
+        judge.assert_called_once()
+
     def test_another_server_can_turn_the_module_check_off(self) -> None:
         self.add_modules("rates.py")
         self.allow_module_check()

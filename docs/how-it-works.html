@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>How MemConstruct works</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <meta name="description" content="How MemConstruct stores, verifies and recalls project memory for Codex, Claude Code and Antigravity: the lookup, the verification gate and the recall configuration.">
 <link rel="canonical" href="https://okostiuk1992.github.io/mem-construct/how-it-works.html">
 <meta property="og:type" content="article">
@@ -136,7 +137,7 @@
         <path class="d-line" d="M675 480 V442" marker-end="url(#ah)"/>
       </svg>
     </div>
-    <p class="caption" style="font-size:0.85rem;color:var(--muted)">Green boxes run on each task. The orange path shows the verification gate. Automatic drafts send task evidence and transcript excerpts to the judge provider. While the web UI or the menu bar app runs, its domain checks send the claim, evidence and example of affected memories, the path and the first 200 lines of each committed module without a domain, and the domain catalog to that provider, unless you turn the checks off in Project settings.</p>
+    <p class="caption" style="font-size:0.85rem;color:var(--muted)">Green boxes run on each task. The orange path shows the verification gate. Automatic drafts send task evidence and transcript excerpts to the judge provider. While the web UI or the menu bar app runs, its domain check sends the claim, evidence and example of affected memories and the domain catalog to that provider, unless you turn the check off in Project settings. After you turn on the module check, it also sends the path and the first 200 lines of each committed module without a domain.</p>
   </section>
 
   <section aria-labelledby="task">

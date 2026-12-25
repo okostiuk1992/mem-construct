@@ -139,6 +139,10 @@ const review=nodes(settled).find(n=>n.tag==="button"&&text(n).trim()==="Review n
 assert.equal(review.hidden,false);
 review.attrs.onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(context.opened)),[["project","b.py",draft]]);
+// With several drafts, the button names their count.
+vm.runInContext("moduleChoices.clear()",context);
+const two=open({"a.py":{domain:null,new_domain:draft,reason:"Rates."},"b.py":{domain:null,new_domain:{id:"fees",name:"Fees"},reason:"Fees."}});
+assert.ok(button(two,"Review new domains (2)"));
 // A choice that the user removes makes the module wait again.
 const select=nodes(settled).find(n=>n.tag==="select");
 select.value="";

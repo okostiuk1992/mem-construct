@@ -6223,7 +6223,8 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
     suggestAll.disabled = asking || checking || !waiting;
     const drafts = modules.filter(draftOf).length;
     reviewNext.hidden = !drafts;
-    reviewNext.replaceChildren(...tabContent(drafts > 1 ? "Review new domains" : "Review new domain", drafts > 1 ? drafts : undefined));
+    // A count tag is not readable on a highlighted button, so the count is part of the name.
+    reviewNext.textContent = drafts > 1 ? `Review new domains (${drafts})` : "Review new domain";
     // The highlight is on the next step: ask, then review the new domains, then save.
     const next = waiting ? suggestAll : drafts ? reviewNext : saveAll;
     for (const button of [suggestAll, reviewNext, saveAll]) { button.classList.toggle("primary", button === next); }

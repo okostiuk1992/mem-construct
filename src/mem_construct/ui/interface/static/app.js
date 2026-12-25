@@ -2603,8 +2603,7 @@ async function recordsView(linkedRecord) {
     state.openRecord = { id: linkedRecord, tab: tab === "verification" ? 1 : 0 };
   }
   const health = linkedHealth();
-  // Another process can change the catalog, and the filter lists its domains.
-  const catalog = await loadCatalog(true);
+  const catalog = await loadCatalog();
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
   const sort = h("select", {}, memorySorts.map(([value, name]) => h("option", { value }, name)));
@@ -2645,9 +2644,14 @@ async function recordsView(linkedRecord) {
     paint();
   });
   const select = (label, key, options) => {
-    const node = h("select", {}, h("option", { value: "" }, key === "domain" ? "All domains" : "All kinds"),
-      options.map(([value, text]) => h("option", { value }, text)));
-    node.value = state.filters[key];
+    const node = h("select", {});
+    const fill = (choices) => {
+      node.replaceChildren(h("option", { value: "" }, key === "domain" ? "All domains" : "All kinds"),
+        ...choices.map(([value, text]) => h("option", { value }, text)));
+      node.value = state.filters[key];
+    };
+    fill(options);
+    if (key === "domain") { fillDomainFilter = fill; }
     node.addEventListener("change", () => {
       state.filters[key] = node.value;
       rememberView({ [key]: node.value });
@@ -2668,10 +2672,15 @@ async function recordsView(linkedRecord) {
       loadTable();
     }, 250);
   });
-  const domainOptions = [...catalog.domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
-  if (state.filters.domain && !domainOptions.some(([id]) => id === state.filters.domain)) {
-    domainOptions.push([state.filters.domain, `${state.filters.domain} (removed)`]);
-  }
+  let fillDomainFilter;
+  const domainChoices = (domains) => {
+    const options = [...domains.map((d) => d.id), "project", "unknown"].map((id) => [id, domainName(id)]);
+    if (state.filters.domain && !options.some(([id]) => id === state.filters.domain)) {
+      options.push([state.filters.domain, `${state.filters.domain} (removed)`]);
+    }
+    return options;
+  };
+  const domainOptions = domainChoices(catalog.domains);
   section.append(health ? h("div", { class: "actions" }, tag(health[1]),
     h("a", { href: `#/${state.digest}/records` }, "Clear health filter")) : tabs.node, reasons,
     h("search", { class: "filters", "aria-label": "Filter memories" },
@@ -2826,6 +2835,10 @@ async function recordsView(linkedRecord) {
     return changed || !job || job.finished ? loadTable() : null;
   };
   await loadTable();
+  // A flagged memory shows that the catalog changed, so the filter lists the domains of the new one.
+  if (records?.some(record => record.scopes_catalog_changed)) {
+    fillDomainFilter(domainChoices((await loadCatalog(true)).domains));
+  }
   if (linkedRecord && records && !records.some(record => record.id === linkedRecord)) {
     section.append(empty("This memory is no longer available."));
   }

@@ -156,7 +156,8 @@ class UIServer(ThreadingHTTPServer):
                 # Keep the counts under the store lock. A promotion then cannot clear
                 # the cache before older counts fill it.
                 self.project_work_counts[digest] = (changed, now, counts)
-            self.start_catalog_check(digest)
+                wait = store.catalog_check_wait()
+            self.start_due_catalog_check(digest, wait)
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -180,12 +181,19 @@ class UIServer(ThreadingHTTPServer):
         """
         with self.catalog_lock:
             running = digest in self.catalog_runs
-            ended = self.catalog_ends.get(digest)
-            error = self.catalog_errors.get(digest)
         if running:
             return CatalogRun(wait=0, running=True, error=None)
         with self.open_store(digest, vectors=False) as store:
             wait = store.catalog_check_wait()
+        return self.start_due_catalog_check(digest, wait)
+
+    def start_due_catalog_check(self, digest: str, wait: float | None) -> CatalogRun:
+        """Start the check when the store reports no wait and no check ended recently."""
+        with self.catalog_lock:
+            if digest in self.catalog_runs:
+                return CatalogRun(wait=0, running=True, error=None)
+            ended = self.catalog_ends.get(digest)
+            error = self.catalog_errors.get(digest)
         pause = CATALOG_ERROR_RETRY_SECONDS if error else CATALOG_RETRY_SECONDS
         recent = ended is not None and time.monotonic() - ended < pause
         if wait is None or wait > 0 or recent:

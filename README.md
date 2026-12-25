@@ -72,7 +72,7 @@ Confirm each finding against project rules. The checker reports possible issues 
 
 MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a fixed lookup rule. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
-MemConstruct 0.6.0 turns on [automatic approval, module placement and domain suggestions](docs/install.md#upgrade-to-060) by default. For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
+MemConstruct 0.6.0 turns on [automatic approval, module placement and domain suggestions](docs/install.md#upgrade-to-060) by default. MemConstruct 0.7.0 turns on [two background domain checks of the UI server](docs/install.md#upgrade-to-070), which send memory text and the start of each committed module without a domain to the judge. For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
 [How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. Two pages keep the history of the recall configuration: [the freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) and [its change of 2026-11-24](https://okostiuk1992.github.io/mem-construct/frozen-diff.html).
 
 ## Install
@@ -139,7 +139,7 @@ Check the catalog after each change:
 mem-construct catalog-check --prompt "Fix the refund rounding."
 ```
 
-The report names each name or alias that also labels another domain. It compares an ID as a whole: an alias that shares only some words with an ID does not overlap that ID. The name and the aliases of that domain can still overlap. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
+The report names each name or alias that also labels another domain. It also names each overlap that you kept on the **Alias overlaps** tab of the UI, so leave those entries. It compares an ID as a whole: an alias that shares only some words with an ID does not overlap that ID. The name and the aliases of that domain can still overlap. A child alias can contain the words of its parent. The rules then keep the parent only when the prompt names it with other words. A child alias that is part of a parent name takes the prompts of the parent, so the report names it. The report gives the domains of each `--prompt`. It also labels the first prompt of the recent tasks in the store, 50 by default, and lists the prompts that matched no domain. Those prompts show the words that your aliases miss.
 
 Consider `"background": true` for technical layers or data model terms that often match unrelated tasks.
 A background domain matches automatically only when no foreground domain matches.
@@ -200,6 +200,7 @@ Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review
 The skill asks for explicit approval before each catalog, alias, or memory change.
 Separately, agents add the names of their new modules to the catalog file by default. Set [`MEMORY_PLACE_MODULES`](docs/usage.md#settings) to `off` to stop these additions.
 Run [`memc domain-health`](docs/usage.md#review-domains-in-the-cli) to inspect all domains and preview priority changes locally.
+In the UI, open **Domains** and select [**Tidy up**](docs/usage.md#review-domains-in-the-ui). One plan gathers the catalog changes that the judge suggests. You select the changes and apply them.
 
 For a manual review, use the following steps when you change modules or receive a reminder.
 
@@ -267,6 +268,7 @@ When Codex, Claude Code, or Antigravity pushes, the push hook immediately starts
 The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary without changing task domains.
 The draft then becomes the task summary, unless the task changed meanwhile. You can undo it on the task. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
 Use **Settings** in `memc ui` to change such a choice for all projects.
+While the UI server runs, the judge also checks the domains of memories after a catalog change, and suggests a domain for each committed module without one. Both checks are on by default, and **Project settings** turns them off for one project. See [what leaves this computer](docs/usage.md#what-leaves-this-computer).
 See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code
@@ -346,6 +348,7 @@ An agent proposes a check with the `check` argument of the MCP tool `submit`, as
 
 Use `--line PATH TEXT` to name a source line that the claim depends on. The review flags the memory when a commit removes the line.
 Use `--replaces ID REASON` to name a memory that the claim replaces. The approval of the new memory retires it. The MCP argument is `replaces`.
+`submit` refuses a claim whose text says that it replaces a memory, such as “This replaces memory 46”, when `--replaces` does not list that memory. List the memory with a reason, and remove the ID from the text.
 Use `--applies-when` and `--exceptions` to include conditions and exceptions in the claim.
 Use `--rationale` for a reason that the evidence supports.
 The MCP tool `submit` accepts `applies_when`, `exceptions`, and `rationale`.
@@ -401,7 +404,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 |---|---|
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
 | Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Open **Needs attention** to decide on active memories with a problem, and to [review source changes by commit](docs/usage.md#review-changes-by-commit). Select an active memory to inspect its proof, add a local note or propose a revision. |
-| [Domains](docs/usage.md#maintain-the-catalog) | Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity and alias overlaps. Preview priority changes before you apply them. |
+| [Domains](docs/usage.md#maintain-the-catalog) | Prepare one plan of catalog changes in **Tidy up**, and apply the changes that you select. Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity. Keep or fix alias overlaps. |
 | Team sharing | Preview team memories from Git or a JSONL file. Choose the memories to export. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | Recall explorer | Try a prompt on a temporary copy of the store, and see which memories it would deliver. |
@@ -410,7 +413,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 | Activity | The events of the store, with filters. |
 | Project settings | The automation of one project, its agent setup and its diagnostics. |
 
-Use **All projects** to return to the workspace. Use **Settings** to change the [defaults for all projects](docs/usage.md#settings). See the [usage guide](docs/usage.md) for navigation and review shortcuts.
+Open the project list in the header and select **All projects** to return to the workspace. Use **Settings** to change the [defaults for all projects](docs/usage.md#settings). See the [usage guide](docs/usage.md) for navigation and review shortcuts.
 
 ### Agent Sessions
 
@@ -419,7 +422,7 @@ Connect it to review a chat and its memories. See [Review a chat with Agent Sess
 
 ### Menu bar app
 
-On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: **To review**, **Needs attention** and **Aliases**. The **Needs attention** count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Modules**, without a count next to the icon. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
+On macOS, `make tray` builds `MemConstruct.app` in `/Applications` and starts it now and at each login. The app needs the Xcode Command Line Tools. It runs `memc ui --no-browser --stop-with-stdin` in the background and shows an icon in the menu bar. The server stops when the app stops, also after a crash. If you set `MEMC` for `install.sh`, that `memc` must support `ui --stop-with-stdin`. Next to the icon, a colored count shows each kind of work that waits: **To review**, **Needs attention** and **Aliases**. The **Needs attention** count can lag a commit or a catalog edit by up to a minute. The menu lists the projects with work. It also lists projects with updates to make in the domain catalog under **Modules**, and projects with changes of a tidy-up plan under **Tidy-up changes**. The icon shows no count for these two. Select a project to open its page. Run `macos/install.sh remove` to remove the app and its login item. The app writes errors to `~/Library/Logs/MemConstruct.log`.
 
 Each store records its repository in the file `project.json` when a task starts and when `install` runs. The record names the main worktree, so all worktrees write the same record. A store from an earlier version shows its digest until its next task. The UI cannot open that store, because its repository is unknown. The UI applies the repository settings of each store while it reads or changes that store.
 
@@ -443,6 +446,21 @@ Create `.memory/domains.json` in the target repository, or point `MEMORY_CATALOG
   ]
 }
 ```
+
+A catalog can also have two optional top-level arrays beside `version` and `domains`:
+
+```json
+{
+  "shared_modules": ["utils"],
+  "kept_overlaps": [
+    {"domain": "jobs", "alias": "sync_nextiva", "also_labels": "telephony"}
+  ]
+}
+```
+
+`shared_modules` lists the modules that hold the rules of many domains, so `catalog-check` does not ask for their domain.
+`kept_overlaps` lists the alias overlaps that the team decided to keep. Each entry has the `domain`, its `alias`, and the other domain that the alias `also_labels`. **Share in the catalog file** on the **Alias overlaps** tab of the UI writes these entries.
+MemConstruct refuses a catalog in which one of these arrays has another form.
 
 Use an explicit label such as `@domain(refunds)` in a prompt to override inferred scope. A record can carry multiple IDs. Use `project` for an explicitly project-wide claim or `unknown` for uncertain scope. Domain matches boost ranking. Other records remain eligible through full-text search.
 

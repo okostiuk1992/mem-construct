@@ -3,19 +3,79 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Upgrade to 0.7.0
+
+The upgrade keeps all data. Two background checks of the UI server are now on by default. Each one sends project data to the judge without a question.
+In **Domains**, the **Tidy up** tab replaces the **Recommendations** tab.
+
+| Choice in **Project settings** | 0.6.1 | 0.7.0 |
+|---|---|---|
+| **Domain check after a catalog change** | Off. One run checked at most 10 memories. | On. One run checks each affected memory. |
+| **Domain check of new modules** | Not available | On |
+| **Save the suggested domains** | Not available | Off |
+| **Tidy-up plan in the background** | Not available | Off |
+| **Apply the safe tidy-up changes** | Not available | Off |
+
+These choices apply to one project. They have no switch for all projects and no `MEMORY_*` variable.
+
+**Read this before you start the UI or the menu bar app with 0.7.0.**
+Only the UI server runs the two checks. `memc ui` and the menu bar app start this server. The hooks, the MCP server and the CLI commands do not run them.
+The judge is your Codex or Claude command, and its provider receives each request.
+
+- **Domain check after a catalog change** sends the claim, the evidence and the example of each affected memory, and the domain catalog.
+  It starts when an active memory has domains from an earlier catalog. A change affects a memory when one of its domains changed, or when a new or changed domain is near the memory.
+  A memory without a vector, or with an unknown earlier catalog, also counts as affected. In a store without vectors, the check sends each active memory whose domains come from an earlier catalog. The base package has no embedding worker, so its stores have no vectors.
+- **Domain check of new modules** sends the path and the first 200 lines of each committed module without a domain, and the domain catalog. These are the modules that the project has now, not only modules that you add later.
+  It starts when such a module has no suggestion. It does not start when more than 50 modules have no domain.
+
+Each check waits until the catalog file has been unchanged for 5 minutes. A project without a catalog file gets no check.
+If the file is already unchanged for 5 minutes, a check starts when the UI server first reads the project after the upgrade. An open page or the menu bar app causes this read.
+With the three other choices off, the checks only suggest. MemConstruct then changes no domain of a memory and no catalog file.
+
+1. Stop all agents, the UI and the menu bar app.
+2. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check that `memc --version` shows 0.7.0.
+   If you installed an exact version, uv keeps it. Then run `uv tool install --upgrade mem-construct`.
+   If you use the embedding worker, run `uv tool install --upgrade "mem-construct[embeddings]"` with the `--python` option of your first installation.
+3. To send no data from the two checks, turn them off before you start the UI again. The file `REPOSITORY-ID/ui-preferences.json` in the state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default) holds the choices of one project.
+   Add these two keys to the JSON object of the file in each store. If a store has no such file, create it with these contents:
+
+   ```json
+   {"autoDomainCheck": "off", "autoModuleCheck": "off"}
+   ```
+
+   Do not start 0.6.1 with this file. It rejects `autoModuleCheck`.
+   A project that you add later starts with both checks on. Turn them off in its file before the UI server reads the project. A running menu bar app reads it without an open page.
+   You can also turn the checks off in **Project settings** > **Automation** after the upgrade. A check that already runs has then sent data. Select **Stop** on **Memories** to end a domain check of memories after the current memory. The module check ends after the current file when you turn its setting off.
+4. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
+5. Start the agents again. Open a new session, because the descriptions of the MCP tools changed.
+6. Start the UI again. If you use the menu bar app from a source checkout, run `make tray` to build it again. Its menu then lists **Tidy-up changes**.
+
+**The store.** The first access with 0.7.0 adds five tables. It keeps all data and deletes nothing. A 0.6.1 process can still read and write the store.
+
+**Without a working judge.** A check stops after three judge failures in a row. **Overview** then shows “The background domain check stopped” or “The background module check stopped” with the reason. This note does not count as work that waits. The check starts again after one hour, or after the next catalog change.
+
+**Removed from the UI.** The **Recommendations** tab, **Analyze with** and **Preview changes** are not in the UI. Use [**Tidy up**](usage.md#review-domains-in-the-ui): select **Prepare a plan with Codex** or **Prepare a plan with Claude**, select the changes, and apply them. `memc domain-health --analyze` and the priority preview of `memc domain-health` do not change.
+
+**The catalog file.** **Share in the catalog file** on the **Alias overlaps** tab writes a top-level `kept_overlaps` array to the catalog file. Version 0.6.1 ignores this array. MemConstruct writes it only when you select the button.
+
+**New refusal.** `submit` refuses a claim whose text says that it replaces a memory, for example “This replaces memory 46”, when `replaces` does not list that memory. List the memory in `replaces` (`--replaces ID REASON` in the CLI) with a reason, and remove the ID from the text.
+
+**To return to 0.6.1**, stop all agents, the UI and the menu bar app. Then remove the keys `autoDomainApply`, `autoModuleCheck`, `autoTidyPlan` and `autoTidyApply` from `REPOSITORY-ID/ui-preferences.json` in each store.
+Version 0.6.1 rejects a file that contains one of them, and its UI cannot read the view preferences of that project. The file has such a key only after you changed the choice or added the key. Keep `autoDomainCheck`. Version 0.6.1 reads it. Then install 0.6.1, run `memc skills update` in each worktree, and start the agents and the UI again.
+
+From 0.6.0, follow the same steps. Then read the note about Codex in [Upgrade to 0.6.1](#upgrade-to-061).
+From 0.4.0 or 0.5.0, follow the steps for [0.6.0](#upgrade-to-060) first. They install the latest version, so also read this section before you start the UI.
+From an earlier version, first [back up the state directory](#upgrade-to-040). Then follow the steps for 0.6.0.
+
 ## Upgrade to 0.6.1
 
-From 0.6.0, upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. The store and the settings do not change.
-Check that `memc --version` shows 0.6.1. If you installed an exact version, uv keeps it. Then run `uv tool install --upgrade mem-construct`. If you use the embedding worker, run `uv tool install --upgrade "mem-construct[embeddings]"` with the `--python` option of your first installation.
-Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`. Then restart the agents and the UI.
-If you use Codex in linked worktrees, run `memc doctor` once. It now shows a warning when a linked worktree has the Codex hooks and the main checkout does not.
-
-From 0.4.0 or 0.5.0, follow the steps for 0.6.0. They install the latest version.
-From an earlier version, first [back up the state directory](#upgrade-to-040). Then follow the steps for 0.6.0.
+Version 0.6.1 changed no store and no setting. The [steps for 0.7.0](#upgrade-to-070) install the latest version.
+If you use Codex in linked worktrees, run `memc doctor` once after the upgrade. From 0.6.1, it shows a warning when a linked worktree has the Codex hooks and the main checkout does not.
 
 ## Upgrade to 0.6.0
 
 The upgrade keeps memories, proofs, tasks and summaries. Three defaults change, and more steps run without a question.
+These steps install the latest version. Read [Upgrade to 0.7.0](#upgrade-to-070) before you start the UI.
 
 | Behavior | Setting | 0.5.0 | 0.6.0 |
 |---|---|---|---|
@@ -42,7 +102,7 @@ Turn the setting off if you do not trust the tests that an agent can write or ch
    Push summaries have no setting that asks for your approval first. To stop the drafts, also export `MEMORY_SUMMARY_ON_PUSH=off`.
    For Codex, also turn off **Add new modules to the catalog** in **Settings** of `memc ui` after the upgrade and before you start an agent.
    Codex does not pass `MEMORY_PLACE_MODULES` to the MCP server. For the other agents, **Settings** can replace the variables.
-4. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check the result with `memc --version`. If uv keeps an exact version, run the [install command for 0.6.1](#upgrade-to-061). The store migrates at the first access.
+4. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check the result with `memc --version`. If uv keeps an exact version, run the [install command for 0.7.0](#upgrade-to-070). The store migrates at the first access.
 5. Run `memc aliases list`. An alias that you accepted in 0.5.0 and that is no longer in the catalog file waits for a new decision.
 6. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
 7. For Antigravity, run `memc init --agent antigravity` in each worktree that uses it. It adds the push hook and leaves your Git hooks as they are.
@@ -155,7 +215,7 @@ Use these tools on an initialized project. They leave the catalog, memories, and
 | Tool | Purpose |
 | --- | --- |
 | `memory_health()` | Review record counts and retrieval statistics. |
-| `analyze_domains()` | Find broad domains, overlapping aliases, missing modules, and saved scope issues. |
+| `analyze_domains()` | Find broad and crowded domains, overlapping aliases, missing modules, and saved scope issues. The overlaps include the overlaps that you kept. |
 | `simulate_domains(domain, prompt, background=True)` | Compare automatic matches on one sanitized prompt with the proposed priority. |
 | `review_stale()` | Identify active records with failed checks, removed source lines, missing files, or outdated catalog references. |
 | `preview_import(jsonl)` | Check supplied JSONL text for conflicts without opening a file. |
@@ -184,7 +244,14 @@ These choices are on by default after you connect an agent:
 - A passing standard test command can approve a new fact or pitfall after the agent stops. The command runs without a question and with your permissions.
 - The agent adds the names of its new modules to the domain catalog file. MemConstruct makes no commit.
 
-To change them, run `memc ui` and select **Settings**. See [what leaves this computer](usage.md#what-leaves-this-computer).
+To change them, run `memc ui` and select **Settings**.
+
+These two checks are on by default while `memc ui` or the menu bar app runs. Each one waits until the catalog file has been unchanged for 5 minutes, and sends data to the judge without a confirmation.
+
+- After a catalog change, the judge checks the domains of each affected memory. It gets the claim, the evidence and the example of the memory, and the catalog.
+- The judge suggests a domain for each committed module without one. It gets the path and the first 200 lines of the file, and the catalog.
+
+Change these two in **Project settings**. They apply to one project, and they have no `MEMORY_*` variable. A check can start when the UI first reads the project. To send no data from these two checks, turn them off in `ui-preferences.json` before you start the UI, as [Upgrade to 0.7.0](#upgrade-to-070) shows. See [what leaves this computer](usage.md#what-leaves-this-computer).
 
 ### Apolo role refresh
 
@@ -218,7 +285,7 @@ Keep the worker running while you use vector search. Start the worker before you
 
 ### Update or remove the PyPI package
 
-Read the [upgrade notes](#upgrade-to-060) before you update an existing installation.
+Read the [upgrade notes](#upgrade-to-070) before you update an existing installation.
 
 Use `uv tool upgrade mem-construct` or `pipx upgrade mem-construct` with the tool that installed the CLI.
 After upgrading, refresh installed skills in each worktree. Run `memc skills update` for Codex or Antigravity.
@@ -347,7 +414,8 @@ memc catalog-check --prompt "Fix the refund rounding."
 
 Fix each entry in `overlaps`, `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`.
 Keep an overlap between a file name and a shorter alias of another domain, such as `sync_nextiva` and `nextiva`.
-Mark each domain in `broad_domains` as background.
+`overlaps` also lists each overlap that you kept on the **Alias overlaps** tab of the UI. Leave these entries.
+Mark each domain in `broad_domains` as background. Divide each domain in `crowded_domains` by feature, or mark it background.
 A committed `.memory/domains.json` is the best place for the catalog, because the team reviews it. Keep a private catalog outside the repository.
 
 ### 5. Install into the repository
@@ -437,6 +505,6 @@ For separate submissions, follow the [Agensi creator guide](https://www.agensi.i
 | `mem-construct-learn.zip` | Submit a candidate for review. | The local CLI or the project's MCP server with a current task ID. |
 | `mem-construct-architecture.zip` | Review a project, changed files, or a pull request. | Read access to the project. The optional [checker](../README.md#review-project-architecture) requires Python 3.11 or later. |
 | `mem-construct-onboard.zip` | Clone or reuse a team project, install the CLI, and review shared memories. | A local shell, Git, a team repository, and a [JSONL export](usage.md#share-selected-memories-with-a-teammate). For a new CLI installation, see [Quick install](#quick-install). |
-| `mem-construct-maintain.zip` | Review domain coverage, recall quality, and stale memories. | Git and the local CLI. [Priority previews](usage.md#review-domains-in-the-cli) run locally. Model recommendations require a configured judge. |
+| `mem-construct-maintain.zip` | Review domain coverage, recall quality, and stale memories. | Git and the local CLI. [Priority previews](usage.md#review-domains-in-the-cli) run locally. Model recommendations require a configured judge. In the UI, [**Tidy up**](usage.md#review-domains-in-the-ui) does the same work. |
 
 Installing a skill does not install MemConstruct or enable automatic hooks.

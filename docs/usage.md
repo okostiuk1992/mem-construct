@@ -58,6 +58,9 @@ Only active records go into recall. By default, an allowed test command can [app
 | Kind | Use it for | Needs before recall |
 |---|---|---|
 | `fact` | A fact about the code or the project. | A check, your proof, or a judge recommendation that you accept. |
+| `procedure` | The steps of a task in the project. | A check, your proof, or a judge recommendation that you accept. |
+| `decision` | A decision and its reason. | A check, your proof, or a judge recommendation that you accept. |
+| `fix` | The fix of a problem. | A check, your proof, or a judge recommendation that you accept. |
 | `rule` | A business rule. | A check, your proof, or a judge recommendation that you accept. A rule also needs an example that you accept. |
 | `pitfall` | A verified cause of a failure. | A check, your proof, or a judge recommendation that you accept. |
 
@@ -116,11 +119,11 @@ Inside a repository with a store, `memc ui` opens **Overview** for that reposito
 **Overview** shows the work that waits for you and the recent tasks. **To review** counts the new memories. **Needs attention** counts contradicted memories, and active memories with a check review, a domain suggestion, a failed domain check, a removed domain or a source review. A memory with two reasons counts once. A project with such work shows **Waiting for you**.
 A project with updates to make in the domain catalog shows **Modules to review** when nothing else waits. **Waiting for you** and the **Modules** card link to the [**Modules** tab](#maintain-the-catalog) of **Domains**. The card shows only when such work exists.
 Select a count to filter the projects and pending items. Select it again to clear the filter.
-Use the project selector to open the same overview for one repository.
+Use the project list in the header to open the same overview for one repository.
 Within a project, each count opens the corresponding list.
 Under **Waiting for you**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
-Select **All projects** in the header to return to the workspace.
+Open the project list and select **All projects** to return to the workspace.
 The project list in the header shows the projects by their last change, each with its folder and its last change. A project that you hid shows only for a search. Beside each other project, it shows how many items wait for you.
 Type in **Find a project** to search all projects by name or folder. Press **Enter** to open the first match, or use the arrow keys to move between the rows.
 In **Settings**, set **Open at startup** to **Last project** to reopen your previous project.
@@ -142,10 +145,13 @@ Use **Project settings** to choose the memory sort order and task view for this 
 - To return to the chat that submitted a memory, select **Open in Claude** or **Open in Codex** beside its source task.
   On macOS, this opens the chat in its desktop app. If the app cannot show the chat, Terminal resumes it in its original folder.
   If neither opens, MemConstruct copies the command. Run it in a terminal.
-- On **Domains**, the **Proposals** tab lists alias proposals. Select proposals to accept or reject them.
+- On **Domains**, the **Tidy up** tab holds one plan of the catalog changes that the judge suggests. See [Review domains in the UI](#review-domains-in-the-ui).
+- The **Proposals** tab lists alias proposals. Select proposals to accept or reject them.
 - The **To promote** tab lists accepted aliases that are not in the shared catalog. Promote them to the catalog file, then commit the file.
 - The **Modules** tab lists modules without a domain and catalog entries of removed modules.
-- The **Domains** badge in the sidebar counts these three tabs. The **Aliases** card on **Overview** counts the first two. A line above the tabs links to the domain decisions in **Needs attention**.
+- The **All domains** and **Alias overlaps** tabs show the domain activity and the pairs of domains that share a term.
+- **Domains** opens the tab that you last chose on this page. Otherwise, it opens the first of **Proposals**, **To promote** and **Modules** that has work. Without such work, it opens **All domains**.
+- The **Domains** badge in the sidebar counts the **Proposals**, **To promote** and **Modules** tabs. The **Aliases** card on **Overview** counts **Proposals** and **To promote**. A line above the tabs links to the domain decisions in **Needs attention**.
 - On **Metrics**, select a count to see the corresponding events in **Activity**.
   Both pages show all time or the last 7, 30, or 90 days. Date filters exclude events without dates.
   On **Activity**, select **More filters** to filter by day, task, memory or domain, or to group the events by session.
@@ -252,19 +258,19 @@ Alias edits from before this version can still flag records when Git does not tr
 A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
-A catalog change alone does not reach **Needs attention**. On **Active**, select **Revalidate** to let the judge check the changed memories.
+A catalog change alone does not reach **Needs attention**. By default, the judge checks the affected memories in the background.
 After a catalog change, the UI server finds the memories that the change can affect.
 It waits until the catalog file has been unchanged for 5 minutes.
 A change affects a memory when one of its domains changed or was removed.
 It also affects a memory when a new or changed domain is as near to the memory as a recall match.
-The other memories lose the **Catalog changed** flag, so **Revalidate** counts only the affected memories.
-A memory whose earlier catalog or vector is unknown stays flagged. Without the embedding worker, no flag changes.
-The judge checks these memories by itself. To stop that, open **Project settings** and turn off **Domain check after a catalog change**. The banner beside **Revalidate** links there. The setting applies to the project. With the setting off, select **Revalidate** to start the check.
+The other memories lose the **Catalog changed** flag, so the check reads only the affected memories.
+A memory whose earlier catalog or vector is unknown stays flagged. A memory without a vector also counts as affected. In a store without vectors, each memory with domains from an earlier catalog stays flagged, and the judge checks it.
+The judge checks these memories automatically. To stop that, open **Project settings** and turn off **Domain check after a catalog change**. The banner on **Active** links there. The setting applies to the project. With the setting off, select **Revalidate** on **Active** to start the check.
 The UI server runs the check in the background, once for each catalog version. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
 The judge reads each affected memory, the nearest first. The Memories page shows how many memories the judge checked. Select **Stop** to end the run after the current memory.
 The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change.
-With this setting, **Revalidate** becomes **Check now**, which starts the check of the page without the wait. It becomes **Revalidate** again after the background check stops early.
-With this setting, a memory shows **Catalog changed** only after you turn the setting off. A memory whose domains differ shows **Domain suggestions**.
+With the setting on, the button is **Check now**. It starts the check of the page without the wait. The button is **Revalidate** again after the background check stops early.
+With the setting on, a memory shows **Catalog changed** only after you turn the setting off. A memory whose domains differ shows **Domain suggestions**.
 A memory with a suggestion shows **Domain suggestions** in place of **Catalog changed**.
 Select **Apply all** to save each suggestion that names a domain. For an active memory, MemConstruct keeps the earlier domains, so the **Active** tab lists the memory with **Undo** and **Keep**.
 
@@ -272,7 +278,7 @@ To save the suggested domains without a decision, also turn on **Save the sugges
 The memory then shows the earlier and the new domains with the reason of the judge. Select **Undo** to restore the earlier domains.
 Select **Keep** to accept the new domains, which removes this line.
 While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together after you confirm.
-The Overview names these memories and a background check that stopped early. They are notes, and they do not count as items that wait for you.
+The Overview names these memories, and a background domain check or module check that stopped early. They are notes, and they do not count as items that wait for you.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
 
 A difference appears as **Domain suggestions**. Without that second setting, the judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.
@@ -330,7 +336,7 @@ For a candidate, **Check with agent** copies a task that contains the suggested 
 Read the command before you copy it. Make sure that it tests the claim. Then run it in a terminal in the project. It runs with your permissions.
 When `memc check` passes, a candidate becomes active. An active record keeps its proof, and the store saves the command.
 `memc recheck` records the result without changing the verification state.
-After you copy a task from the review card and run its check, select **Reload memory** to see the result. The page does not update by itself while it holds your text.
+After you copy a task from the review card and run its check, select **Reload memory** to see the result. The page does not update automatically while it holds your text.
 
 A store from an earlier version shows its digest in place of the repository name. The next task in that repository, or `memc install`, records the name and the path. The server listens on `127.0.0.1` only. Its address contains a token for the session, so keep the address private. The [README](../README.md#web-ui) gives the details.
 
@@ -403,6 +409,19 @@ The installation profiles save some of these settings in each project. Select **
 A later `memc install --profile` turns on the submission reminder and the task summaries of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.
 The defaults are in `settings.json` in the state folder. Hooks read them at each run. An MCP server reads them when its session starts. It reads **Add new modules to the catalog** at each call.
 
+These five choices are only in the **Automation** section of **Project settings**. They apply to one project, and they have no `MEMORY_*` variable.
+The UI server does this work, so it needs `memc ui` or the menu bar app. The file `ui-preferences.json` of the project holds the choices.
+
+| Choice | Default | Effect |
+|---|---|---|
+| **Domain check after a catalog change** | On | The judge checks the domains of each memory that a catalog change affects. |
+| **Save the suggested domains** | Off | A suggestion of the domain check replaces the domains of the memory. You can undo each change. This choice needs the domain check. |
+| **Tidy-up plan in the background** | Off | The judge prepares the plan of **Tidy up** when the project has no plan, after a catalog change, and after 20 new tasks. |
+| **Apply the safe tidy-up changes** | Off | MemConstruct saves the safe changes of a background plan. It adds new terms to the catalog file, and it keeps overlaps without an effect in the local store. This choice needs the plan in the background. |
+| **Domain check of new modules** | On | The judge suggests a domain for each committed module without one. |
+
+[What leaves this computer](#what-leaves-this-computer) lists the data that each choice sends.
+
 ### Other settings
 
 Set these variables in the `settings.json` of a project or in the environment of the agent. The settings pages do not show them.
@@ -428,7 +447,7 @@ MemConstruct sends these requests to the judge:
 | **Ask … why it failed** | The claim, evidence, example, proof, command and output. The judge can read committed files. | The button sends it at once. |
 | **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
 | **Domain check after a catalog change** | The same data for each affected memory after a catalog change. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
-| **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
+| **Suggest domains** | The path and the first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Prepare a plan** in **Tidy up** | The catalog and counts, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
 | **Tidy-up plan in the background** | The same data as **Prepare a plan**. | Off by default. After you turn it on, nothing asks you. |
@@ -607,19 +626,20 @@ Saving also removes background domains from memories that keep a foreground doma
 ### Review domains in the UI
 
 Open **Domains** in the project sidebar, or select **Review domain health** on **Metrics**.
-**Tidy up** gathers the suggested changes of the catalog in one plan. Select **Prepare a plan** to ask the judge about the domains and the pairs of overlapping domains that changed a recent task. The plan also takes the suggestions that the modules already have. Each plan reads the last 200 tasks, so a domain that you use seldom does not look unused.
-The plan lists **Safe changes** (new terms, and kept overlaps that changed no recent task), changes that **need a look** (a removed term, an overlap that the judge keeps, the place of a module, a merge, a removal, or the priority of a domain) and **Advice** that it cannot apply. The judge reads at most 5 pairs of overlapping domains for one plan, and the plan says how many other pairs wait. The safe changes are selected. Select **Apply** to save the selected changes one after another. A change that the catalog refuses stays in the plan. After the saved changes, the plan drops each other change that the new catalog cannot take.
+**Tidy up** gathers the suggested changes of the catalog in one plan. Select **Prepare a plan with Codex** or **Prepare a plan with Claude** to ask the judge about the domains and the pairs of overlapping domains that changed a recent task. The button names your judge. When the tab has a plan, the button is **Prepare a new plan**. The plan also takes the suggestions that the modules already have. **Tidy up** and **Alias overlaps** always read the last 200 tasks, so a domain that you use seldom does not look unused.
+The plan lists **Safe changes** (new terms, and kept overlaps that changed no recent task), the changes under **Needs a look** (a removed term, an overlap that the judge keeps, the place of a module, a merge, a removal, or the priority of a domain) and **Advice** that it cannot apply. The judge reads at most 5 pairs of overlapping domains for one plan, and the plan says how many other pairs wait. The safe changes are selected. Select **Apply N selected changes** to save the selected changes one after another. The button shows their number. A change that the catalog refuses stays in the plan. After the saved changes, the plan drops each other change that the new catalog cannot take.
 The store keeps the latest plan. A plan for an earlier catalog cannot be applied, so prepare a new one.
-To let MemConstruct prepare the plan by itself, open **Project settings** and turn on **Tidy-up plan in the background**. The UI server then prepares a new plan when the project has no plan, after a change of the catalog, and after 20 new tasks. It waits until the catalog file has been unchanged for 5 minutes. It only prepares the plan: you still select and apply the changes. The Overview and the menu of the menu bar app say when a plan has changes that wait. The icon shows no count for them. If the judge does not answer a part of the plan, MemConstruct tries again after 1 hour or after a change of the catalog, and **Tidy up** shows the reason. One plan runs at a time: while MemConstruct prepares a plan, **Prepare a plan** is off. While the menu bar app runs, it needs no open page.
-To let it also save the safe changes of such a plan, turn on **Apply the safe tidy-up changes**. MemConstruct then saves the changes that take nothing away: it adds terms, and keeps overlaps without an effect in the last 200 tasks. A kept overlap leaves the plans and the list of **Alias overlaps**, also when it changes a later task. This includes an overlap of a term that you added a short time ago. To get it back, select **List again** in the **Kept** list of **Alias overlaps**. It never removes a term, places a module, merges or removes a domain, or changes a priority. **Tidy up** lists what it saved under **Applied by itself**. These are the changes that the plan lists as **Safe changes**, which the page also selects at the start.
+To let MemConstruct prepare the plan automatically, open **Project settings** and turn on **Tidy-up plan in the background**. The UI server then prepares a new plan when the project has no plan, after a change of the catalog, and after 20 new tasks. It waits until the catalog file has been unchanged for 5 minutes. It only prepares the plan: you still select and apply the changes. The Overview and the menu of the menu bar app say when a plan has changes that wait. The icon shows no count for them. If the judge does not answer a part of the plan, MemConstruct tries again after 1 hour or after a change of the catalog, and **Tidy up** shows the reason. One plan runs at a time. While MemConstruct prepares a plan, the button that prepares a plan is off. While the menu bar app runs, it needs no open page.
+To let it also save the safe changes of such a plan, turn on **Apply the safe tidy-up changes**. MemConstruct then saves the changes that take nothing away: it adds terms, and keeps overlaps without an effect on the recent tasks. A kept overlap leaves the plans and the list of **Alias overlaps**, also when it changes a later task. This includes an overlap of a term that you added recently. To get it back, select **List again** in the **Kept** list of **Alias overlaps**. It never removes a term, places a module, merges or removes a domain, or changes a priority. **Tidy up** lists what it saved under **Applied by itself**. These are the changes that the plan lists as **Safe changes**, which the page also selects at the start.
 These changes are edits of the catalog file in the worktree. Commit the file to share them. While the file has uncommitted changes, an agent does not add the name of its new module to the catalog.
 The **All domains** and **Alias overlaps** tabs show the domain health.
-On **All domains**, select 10, 50, or 200 recent tasks for the lookup counts. The task window is independent of the Metrics date filter. **Alias overlaps** and **Tidy up** always read the last 200 tasks.
-Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.
+On **All domains**, select 10, 50, or 200 recent tasks for the lookup counts. The task window is independent of the Metrics date filter.
+**Hidden matches** shows how many more tasks would match a background domain if only that domain had foreground priority.
+Check **All domains** and **Alias overlaps** locally. These views do not call the judge automatically.
 **Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
-The pairs under **Had an effect** changed the domains of a task in the last 200 tasks. The pairs under **No effect** did not, and **Keep all** keeps them in one step.
+The pairs under **Had an effect** changed the domains of a recent task. The pairs under **No effect** did not, and **Keep all** keeps them in one step.
 Select **Edit** beside a domain to change its terms. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
-Each pair names the recent tasks: the tasks among the last 200 whose prompt has such a term and that got both domains. A prompt with a domain tag does not count. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
+Each pair names its recent tasks. These are the tasks whose prompt has such a term and that got both domains. A prompt with a domain tag does not count. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
 Select **Suggest a fix** to ask the judge about one pair. It suggests to keep the overlap, or to remove a shared alias from one domain and add a more specific one. Select **Review change** to open that change in the domain. Nothing changes before you save.
 A kept pair stays in the store of this computer until you select **Share in the catalog file** in **Kept**. The catalog file then holds it in `kept_overlaps`, and your team gets it with the catalog. Commit the file to share it. **List again** on a shared pair removes it from the file.
 A kept term that is only on this computer, such as an alias that you did not promote, stays in the store until the catalog file has the term.
@@ -648,15 +668,14 @@ You can edit the draft before you create the domain.
 The memory editor selects the new domain. Select **Save changes** to assign it to the memory.
 If you cancel the memory edit, the domain stays in the catalog.
 
-The plan of **Tidy up** holds the recommendations of the judge for the domains.
-The judge receives catalog details and aggregate counts for all foreground and background domains.
+For a plan, the judge receives catalog details and aggregate counts for all foreground and background domains, and the shared terms of up to 5 pairs of overlapping domains.
 Prompts and memory claims stay local.
 
 The heat map counts saved assignments. The plan counts the first hook lookup for each sampled task.
 Each domain in a lookup gets credit for a delivery if the lookup returned any memory.
 These counts cannot show which domain caused the delivery or whether the memory helped.
 
-The judge also reads automatic matches on first prompts and active and candidate memory claims.
+The counts include automatic matches on first prompts and on active and candidate memory claims. The judge gets the counts, not the texts.
 A background recommendation requires at least five matching texts and two matches alongside other domains.
 The judge can also recommend restoring a foreground priority, refining aliases, or splitting a domain.
 It can also recommend that you merge a domain into another domain, or remove a domain.
@@ -666,6 +685,10 @@ A domain split stays advice. Create each new domain, then change the domains of 
 On a change of terms, a merge or a removal, select **Review change** to open it in the dialog of the domain. The dialog shows the effect, and you can adjust the change before you save it. The saved change leaves the plan, and the other changes stay.
 
 On a change of the priority, expand **Effect on recent tasks**. It compares current and proposed matches for recent task prompts. The average includes tasks with no matching domain.
+For a change to background priority, a line there shows the confidence that the replay supports fewer overlapping matches. It does not measure recall quality.
+Moderate confidence needs at least 5 matching tasks, fewer matches for the domain, and fewer domains per task on average.
+High confidence also needs at least 10 matching tasks and a reduction of at least half of the matches for that domain.
+If a task loses all domain matches, the confidence is low. Without a matching task, the line shows **Insufficient replay evidence**.
 Expand **Affected tasks** to compare the replay with the domains and memories from the original lookup.
 The replay honors explicit domain tags and excludes memory claims.
 It skips prompts with invalid tags or saved text that reaches the 2,000-character limit.
@@ -693,9 +716,10 @@ flowchart LR
    The button is off when each module has a chosen domain or a draft of a new domain. **Review new domain** then opens the first draft.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
    MemConstruct keeps each suggestion until you save a domain, so the rows stay filled in after a reload.
-   The judge also starts by itself. To stop that, open **Project settings** and turn off **Domain check of new modules**. The setting applies to the project.
+   The judge also starts automatically. To stop that, open **Project settings** and turn off **Domain check of new modules**. The setting applies to the project.
    The UI server asks the judge about each committed file without a suggestion. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
-   The check starts after the catalog file has been unchanged for 5 minutes. It never changes the catalog, so you still select **Save** or **Save all**.
+   The check starts after the catalog file has been unchanged for 5 minutes. If the file is already unchanged for 5 minutes, the check starts when the UI server first reads the project.
+   It never changes the catalog, so you still select **Save** or **Save all**.
    **Modules** shows how many files the judge checked. Select **Stop** to end the run after the current file.
    The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change, and reads the failed files last.
    If you turn the setting off, the run ends after the current file.
@@ -752,6 +776,7 @@ The memory stays active, and agents receive a warning to check the current code 
 A changed source alone does not add the memory to **Needs attention**. The **Health center** lists the changed sources that need no decision.
 The memory appears under **Needs attention** when an agent suggests a fix, or when you save an investigation. The Git reminder counts these decisions.
 `review_stale()` reports removed lines, failed checks, claims that name a missing file, and catalog changes to agents.
+Its `missing_paths` field holds the paths that a claim names and that the worktree lacks. Only a path with a folder and a file extension counts. A shortened path is present when the path of a file ends with it.
 A line that exists only in another branch or in uncommitted work causes no flag.
 A moved file or a reworded line causes a flag, even if the claim is still correct.
 

@@ -43,8 +43,6 @@ const state = {
   liveError: null,
   // The projects signature of the last painted page.
   painted: "",
-  // The project switcher lists all projects after the user selects "More projects".
-  allProjects: false,
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -438,17 +436,12 @@ function currentPage() {
   return ["review", "records"].includes(state.view) ? "memories" : state.view;
 }
 
-// The switcher lists the projects that changed last. "More projects" adds the others,
-// and a search reads all of them.
-const RECENT_PROJECTS = 5;
-
+// The switcher lists the projects by their last change, and scrolls. A hidden project
+// shows only for a search, or while its pages show.
 function switcherProjects(project, query) {
   const available = state.projects.filter(p => p.available);
   if (query) { return available.filter(p => `${projectLabel(p)} ${p.root}`.toLowerCase().includes(query)); }
-  const recent = available.filter(p => !displayFor(p).hidden);
-  const shown = state.allProjects ? available : recent.filter((p, i) => i < RECENT_PROJECTS || p === project);
-  if (project?.available && !shown.includes(project)) { shown.push(project); }
-  return shown;
+  return available.filter(p => !displayFor(p).hidden || p === project);
 }
 
 // The project whose pages show, or null on a page of all projects.
@@ -468,7 +461,6 @@ function paintProjectRows(project) {
   const here = shownProject(project);
   const query = $("#project-search").value.trim().toLowerCase();
   const shown = switcherProjects(project, query);
-  const hiddenCount = query ? 0 : state.projects.filter(p => p.available).length - shown.length;
   const page = globalPage() ? "overview" : currentPage();
   // The count shows where work waits, so the user does not open each project to look.
   // The pages of the shown project already count its work.
@@ -484,11 +476,6 @@ function paintProjectRows(project) {
       h("span", { class: "project-row-name" }, "All projects")),
     ...shown.map(row),
     query && !shown.length && h("p", { class: "muted" }, "No project matches."),
-    hiddenCount > 0 && h("button", { type: "button", id: "more-projects", class: "quiet", onclick: () => {
-      state.allProjects = true;
-      paintProjectRows(currentProject());
-      $("#project-search").focus();
-    } }, `More projects… (${hiddenCount})`),
   ].filter(Boolean));
 }
 

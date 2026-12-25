@@ -98,7 +98,6 @@ code { overflow-wrap: anywhere; }
 .project-row-name { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .project-row[aria-current="page"] .project-row-name::before { content: "✓" / ""; color: var(--ours); }
 .project-row small { overflow-wrap: anywhere; }
-#more-projects { justify-self: start; }
 /* A badge counts one kind of work that waits for the user, in the color of that kind. */
 .count:empty { display: none; }
 .count {

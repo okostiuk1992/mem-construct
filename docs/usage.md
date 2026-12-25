@@ -121,7 +121,7 @@ Within a project, each count opens the corresponding list.
 Under **Waiting for you**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
-The project list in the header shows the projects that changed last, each with its folder and its last change. Beside each other project, it shows how many items wait for you.
+The project list in the header shows the projects by their last change, each with its folder and its last change. A project that you hid shows only for a search. Beside each other project, it shows how many items wait for you.
 Type in **Find a project** to search all projects by name or folder. Press **Enter** to open the first match, or use the arrow keys to move between the rows.
 In **Settings**, set **Open at startup** to **Last project** to reopen your previous project.
 On **Metrics**, select a count under **Memory health** to see the matching active memories.

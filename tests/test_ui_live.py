@@ -284,7 +284,7 @@ assert.ok(!live.classes.has("off"));
 """.replace("DIGEST", DIGEST)
         )
 
-    def test_the_switcher_lists_the_recent_projects_first(self) -> None:
+    def test_the_switcher_lists_the_projects_and_searches_them(self) -> None:
         self.run_frontend(
             r"""
 const list = node("div"), name = node("span"), search = node("input", {value: ""}), links = node("nav");
@@ -293,14 +293,13 @@ context.list = Array.from({length: 7}, (_, i) => project(String(i).repeat(64), 1
 run(`state.projects = list; state.view = "records";`);
 const rows = () => links.children.filter((row) => row.tag === "a");
 const hrefs = () => rows().map((row) => row.attrs.href.split("/")[1]);
-const more = () => links.children.find((row) => row.tag === "button");
 const text = (row) => JSON.stringify(row.children);
 run("paintProjectSwitcher(state.projects[6]); paintProjectRows(state.projects[6])");
-assert.deepEqual(hrefs(), ["overview", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest],
-  "All projects, the five recent projects and the current one");
-assert.match(text(more()), /More projects… \(1\)/);
+assert.deepEqual(hrefs(), ["overview", ...context.list.map((p) => p.digest)],
+  "All projects, then each project by its last change");
+assert.equal(links.children.length, 8, "the list scrolls, so it has no button for more projects");
 assert.equal(name.textContent, context.list[6].name, "the button names the shown project");
-assert.equal(rows()[6].attrs["aria-current"], "page");
+assert.equal(rows()[7].attrs["aria-current"], "page");
 assert.equal(rows()[1].attrs.href, "#/" + context.list[0].digest + "/memories", "a row keeps the page");
 // A row shows the folder and the last change of its project.
 assert.match(text(rows()[1]), /\/r\/0000/);
@@ -309,9 +308,6 @@ links.children = [];
 run("paintProjectSwitcher(state.projects[0])");
 assert.equal(name.textContent, context.list[0].name);
 assert.deepEqual(links.children, [], "no repaint while the user picks a project");
-run("state.allProjects = true; paintProjectRows(state.projects[0])");
-assert.equal(rows().length, 8, "More projects shows all of them");
-assert.equal(more(), undefined);
 // A project with work names how much waits. The shown project has its counts on the page.
 context.list[1].records = {candidate: 2, active: 1}; context.list[1].open_reviews = 1;
 run("paintProjectRows(state.projects[0])");
@@ -320,7 +316,6 @@ assert.doesNotMatch(text(rows()[1]), /waiting/);
 run("paintProjectRows(state.projects[1])");
 assert.doesNotMatch(text(rows()[2]), /waiting/);
 // A search reads all projects, by name or by folder, and offers no other row.
-run("state.allProjects = false");
 search.value = " /R/66 ";
 run("paintProjectRows(state.projects[0])");
 assert.deepEqual(hrefs(), [context.list[6].digest]);
@@ -328,11 +323,14 @@ search.value = "nothing";
 run("paintProjectRows(state.projects[0])");
 assert.match(text(links.children[0]), /No project matches/);
 search.value = "";
-// A hidden project shows only after More projects.
+// A hidden project shows only for a search, or while its pages show.
 run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; paintProjectRows(list[0])");
 assert.deepEqual(hrefs(),["overview",context.list[0].digest]);
-assert.match(text(more()), /\(1\)/);
-run("state.allProjects=true;paintProjectRows(list[0])");
+search.value = "1111";
+run("paintProjectRows(list[0])");
+assert.deepEqual(hrefs(),[context.list[1].digest]);
+search.value = "";
+run("paintProjectRows(list[1])");
 assert.deepEqual(hrefs(),["overview",context.list[0].digest,context.list[1].digest]);
 // On the page of all projects, that row is the current one.
 run(`state.view = "projects"; paintProjectSwitcher(null); paintProjectRows(null)`);

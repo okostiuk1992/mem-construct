@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 from typing import Any
 
 from mem_construct.classification.domain.catalog import (
@@ -22,6 +23,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
     catalog_text,
     is_code_file,
+    judged_catalog_version,
     module_coverage,
     module_name,
     shared_modules,
@@ -29,11 +31,13 @@ from mem_construct.classification.infrastructure.catalog_files import (
     worktree_code_files,
 )
 from mem_construct.memory.application.store_tasks import TaskStore
-from mem_construct.workspace.infrastructure.project import git
+from mem_construct.workspace.infrastructure.project import git, git_paths
 
 
 # With more modules than this, the catalog needs new domains before a user can place each module.
 UNPLACED_MODULES_MAX = 50
+# A claim this old belongs to a judge call that never ended. A call takes at most 10 minutes.
+MODULE_CLAIM_SECONDS = 900
 USER_REMOVED_NAME = "The user removed this module name from the catalog."
 
 
@@ -83,8 +87,15 @@ class ModuleStore(TaskStore):
         if not self._save_catalog(path, previous, data):
             raise ValueError("The catalog changed during the save. Try again.")
         # The save also read the new catalog into the store.
-        left = module_coverage(files, self.nodes, data.get("shared_modules", []))
-        return left["uncovered_modules"]
+        coverage = module_coverage(files, self.nodes, data.get("shared_modules", []))
+        left = coverage["uncovered_modules"]
+        with self.db:
+            # The user decided, so a later removal of the name starts without old answers.
+            self.db.executemany(
+                "DELETE FROM module_reviews WHERE path=?",
+                [(file,) for file in set(files).difference(left)],
+            )
+        return left
 
     def _catalog_with_module(
         self, text: str, path_of_module: str, domain: str | None, files: list[str]
@@ -450,10 +461,106 @@ class ModuleStore(TaskStore):
             ):
                 self._write_suggestion(path, {**saved, "state": "undone"})
 
+    def modules_to_judge(self) -> list[str]:
+        """Return the committed modules that wait for a suggestion of the judge.
+
+        An error waits for a change of the catalog that the judge reads. A module with an
+        earlier error comes last, the oldest error first. A catalog that names almost no
+        module needs new domains first, so it gives none.
+        """
+        gaps = self.module_gaps()
+        modules = gaps["uncovered_modules"]
+        if not modules or needs_more_domains(gaps):
+            return []
+        version = judged_catalog_version(self.nodes)
+        errors = self.db.execute(
+            "SELECT path,judged_version FROM module_reviews WHERE error IS NOT NULL ORDER BY rowid"
+        ).fetchall()
+        settled = {path for path, judged in errors if judged == version}
+        settled |= self.module_suggestions(modules).keys()
+        failed = [path for path, _ in errors]
+        waiting = [path for path in modules if path not in settled]
+        waiting.sort(key=lambda path: failed.index(path) if path in failed else -1)
+        head = self.head()
+        if not waiting or head == "unborn":
+            return []
+        # The judge reads the commit, so a file that is only staged waits for its commit.
+        listing = ("ls-tree", "-r", "--full-tree", "--name-only", head)
+        committed = set(git_paths(self.root, *listing, errors="replace"))
+        return [path for path in waiting if path in committed]
+
+    def module_check_wait(self) -> float | None:
+        """Return the seconds until the judge can read modules, or None when no module waits."""
+        return self.catalog_quiet_wait() if self.modules_to_judge() else None
+
+    def claim_module(self, path_of_module: str) -> bool:
+        """Whether this caller can send the module to the judge. Then release the claim."""
+        now = time.time()
+        with self.db:
+            claimed = self.db.execute(
+                """INSERT INTO module_claims VALUES(?,?) ON CONFLICT(path)
+                DO UPDATE SET claimed=excluded.claimed WHERE claimed<?""",
+                (path_of_module, now, now - MODULE_CLAIM_SECONDS),
+            )
+        return claimed.rowcount == 1
+
+    def release_module(self, path_of_module: str) -> None:
+        with self.db:
+            self.db.execute("DELETE FROM module_claims WHERE path=?", (path_of_module,))
+
+    def keep_module_suggestion(
+        self, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> None:
+        """Keep a suggestion of the judge until the user saves a domain for the module."""
+        if problem := self.module_suggestion_problem(path_of_module, suggestion):
+            raise ValueError(problem)
+        content = json.dumps(suggestion, ensure_ascii=False)
+        version = judged_catalog_version(self.nodes)
+        self._keep_module_review(path_of_module, content, None, version)
+
+    def keep_module_error(self, path_of_module: str, error: str, version: str) -> None:
+        """Keep why the judge gave no suggestion. version is the judged catalog that it read."""
+        self._keep_module_review(path_of_module, None, error, version)
+
+    def _keep_module_review(
+        self, path: str, suggestion: str | None, error: str | None, version: str
+    ) -> None:
+        if path not in self.module_gaps()["uncovered_modules"]:
+            # The user placed the module while the judge read it.
+            return
+        with self.db:
+            self.db.execute(
+                """INSERT OR REPLACE INTO module_reviews(path,suggestion,error,judged_version)
+                VALUES(?,?,?,?)""",
+                (path, suggestion, error, version),
+            )
+
+    def retry_modules(self, modules: list[str]) -> None:
+        """Let the judge read these modules again, because the judge failed and not the modules."""
+        with self.db:
+            self.db.executemany(
+                "UPDATE module_reviews SET judged_version='' WHERE path=? AND error IS NOT NULL",
+                [(path,) for path in modules],
+            )
+
+    def module_errors(self, modules: list[str]) -> dict[str, str]:
+        """Return why the judge gave no suggestion for these modules."""
+        rows = self.db.execute(
+            "SELECT path,error FROM module_reviews WHERE error IS NOT NULL"
+        )
+        return {path: error for path, error in rows if path in modules}
+
     def module_suggestions(self, modules: list[str]) -> dict[str, ModuleSuggestion]:
-        """Return the agent suggestions that the current catalog can take."""
+        """Return the suggestions of agents and the judge that the current catalog can take."""
+        judged = self.db.execute(
+            "SELECT path,suggestion FROM module_reviews WHERE suggestion IS NOT NULL"
+        )
         suggestions = {}
-        for path, saved in self._saved_suggestions().items():
+        # The agent that added a module knows it best, so its suggestion replaces the judge's.
+        for path, saved in (
+            *((path, json.loads(text)) for path, text in judged),
+            *self._saved_suggestions().items(),
+        ):
             suggestion = ModuleSuggestion(
                 domain=saved["domain"],
                 new_domain=saved["new_domain"],

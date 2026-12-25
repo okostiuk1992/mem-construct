@@ -22,7 +22,6 @@ from mem_construct.agents.infrastructure.domain_suggestions import (
     suggest_domains,
     suggest_domain_health,
 )
-from mem_construct.agents.infrastructure.judge import RepositoryAccess
 from mem_construct.agents.infrastructure.repository_evidence import read_commit_file
 from mem_construct.classification.domain.modules import ModuleSuggestion
 from mem_construct.classification.domain.changes import DomainChange, DomainMerge
@@ -33,6 +32,9 @@ from mem_construct.classification.domain.catalog import (
     classify,
     catalog_overlaps,
     is_background,
+)
+from mem_construct.classification.infrastructure.catalog_files import (
+    judged_catalog_version,
 )
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.memory.application.store_catalog import TaskLookup
@@ -585,24 +587,82 @@ def revalidate_catalog_change(
     return None
 
 
-def suggest_module_domain(
-    judge: JudgeAgent,
-    repository: RepositoryAccess,
-    path: str,
-    nodes: dict[str, dict[str, Any]],
-    new_domain_problem: str | None,
-) -> ModuleSuggestion:
-    """Ask the judge to place the start of a committed source file in the catalog."""
-    source = read_commit_file(repository.root, repository.commit, path, 1)
-    instructions = MODULE_INSTRUCTIONS
-    if new_domain_problem:
-        instructions += f" Set new_domain to null. {new_domain_problem}"
-    prompt = (
-        catalog_prompt(instructions, nodes)
-        + "\n\nSource file:\n"
-        + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
-    )
-    return place_module(judge, prompt)
+def judge_module_domain(
+    open_store: OpenStore, path: str, *, keep_error: bool = False
+) -> ModuleSuggestion | None:
+    """Ask the judge to place the start of a committed module, and keep the suggestion.
+
+    Return None when another run reads the module now. With keep_error, a failure also
+    stays in the store, so the background check does not ask again.
+    """
+    with open_store(False) as store:
+        if path not in store.module_gaps()["uncovered_modules"]:
+            raise ValueError("Select a module without a domain. Reload the page.")
+        root, commit = store.root, store.head()
+        nodes, problem = store.nodes, store.new_domain_problem(path)
+        judge = judge_agent_setting()
+        if not store.claim_module(path):
+            return None
+
+    try:
+        source = read_commit_file(root, commit, path, 1)
+        instructions = MODULE_INSTRUCTIONS
+        if problem:
+            instructions += f" Set new_domain to null. {problem}"
+        prompt = (
+            catalog_prompt(instructions, nodes)
+            + "\n\nSource file:\n"
+            + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
+        )
+        suggestion = place_module(judge, prompt)
+        with open_store(False) as store:
+            store.keep_module_suggestion(path, suggestion)
+    except (RuntimeError, ValueError) as exc:
+        if keep_error:
+            # Another server can take the module after the release, so save the error first.
+            with open_store(False) as store:
+                version = judged_catalog_version(nodes)
+                store.keep_module_error(path, str(exc), version)
+        raise
+    finally:
+        with open_store(False) as store:
+            store.release_module(path)
+    return suggestion
+
+
+def judge_waiting_modules(
+    open_store: OpenStore, proceed: Callable[[int, int], bool]
+) -> str | None:
+    """Keep a suggestion or an error for each module that waits, and change no catalog.
+
+    proceed and the result work as in revalidate_catalog_change. A module with an error
+    waits for a catalog change. After an early stop, the last failures do not wait.
+    """
+    with open_store(False) as store:
+        paths = store.modules_to_judge()
+
+    failed: list[str] = []
+    for done, path in enumerate(paths):
+        if not proceed(done, len(paths)):
+            return None
+        with open_store(False) as store:
+            # The user or an agent can place the module while the judge reads another one.
+            if path not in store.modules_to_judge():
+                continue
+        try:
+            if judge_module_domain(open_store, path, keep_error=True):
+                failed = []
+        except ValueError:
+            # The file is unreadable, or the catalog refused the suggestion. The judge can work.
+            continue
+        except RuntimeError as exc:
+            failed.append(path)
+            if len(failed) == CATALOG_JUDGE_FAILURES:
+                with open_store(False) as store:
+                    store.retry_modules(failed)
+                return str(exc)
+    proceed(len(paths), len(paths))
+    return None
 
 
 def record_prompt(record: dict[str, Any], instructions: str) -> str:

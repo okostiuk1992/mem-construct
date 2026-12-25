@@ -4,16 +4,23 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
 from test_judge import FAKE_CODEX
-from test_ui import ServerFixture
+from test_ui import IDLE_CATALOG_RUN, ServerFixture
 
 from mem_construct.classification.domain.catalog import classify
 from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
+from mem_construct.classification.domain.changes import DomainMerge
 from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
-from mem_construct.memory.application.store_modules import UNPLACED_MODULES_MAX
+from mem_construct.memory.application.store_modules import (
+    UNPLACED_MODULES_MAX,
+    ModuleStore,
+)
+from mem_construct.ui.infrastructure.projects import view_preferences
+from mem_construct.ui.interface.background_checks import CHECK_STOPPED
 
 
 def git(root: Path, *args: str) -> str:
@@ -23,6 +30,7 @@ def git(root: Path, *args: str) -> str:
     ).strip()
 
 
+RATE_ANSWER = ModuleSuggestion(domain="r", new_domain=None, reason="It holds the rate.")
 JUDGE = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
 
 
@@ -89,6 +97,324 @@ class MaintenanceTests(ServerFixture):
         self.assertEqual(reply.json(), {"suggestion": answer})
         self.assertIn("RATE = 1", json.loads(log.read_text())["prompt"])
         self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
+
+    def finish_module_check(self) -> dict:
+        reply = self.api("POST", "catalog/modules/auto-check", {}).json()
+        check = self.server.module_checks.checks.get(self.digest)
+        run = check.running if check else None
+        if run is not None:
+            run.join(30)
+        return reply
+
+    def quiet_catalog(self) -> None:
+        catalog = self.root / ".memory/domains.json"
+        os.utime(catalog, (time.time() - 600, time.time() - 600))
+
+    def allow_module_check(self, choice: str = "on") -> None:
+        reply = self.api("POST", "preferences", {"autoModuleCheck": choice})
+        self.assertEqual(reply.status, 200)
+
+    def add_modules(self, *names: str) -> None:
+        for name in names:
+            (self.root / name).write_text("RATE = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "more")
+
+    def test_the_background_check_keeps_suggestions_and_no_catalog_change(self) -> None:
+        catalog = (self.root / ".memory/domains.json").read_text()
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+        self.quiet_catalog()
+        with patch(JUDGE, return_value=json.dumps(answer)) as judge:
+            # Without the setting, no poll sends a file.
+            self.assertEqual(self.finish_module_check(), IDLE_CATALOG_RUN)
+            self.request("GET", "api/projects")
+            judge.assert_not_called()
+            # A staged file waits for its commit.
+            (self.root / "draft.py").write_text("")
+            git(self.root, "add", "draft.py")
+            self.allow_module_check()
+            self.assertTrue(self.finish_module_check()["running"])
+            judge.assert_called_once()
+            # The module has its suggestion, so nothing is left to ask.
+            self.server.module_checks.checks.clear()
+            self.assertEqual(self.finish_module_check(), IDLE_CATALOG_RUN)
+            judge.assert_called_once()
+        found = self.maintenance()
+        self.assertEqual(found["suggestions"], {"ledger.py": answer})
+        self.assertEqual(found["uncovered_modules"], ["draft.py", "ledger.py"])
+        self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
+        # The stop hook still asks the agent that adds a module.
+        rows = self.s.db.execute("SELECT count(*) FROM module_suggestions")
+        self.assertEqual(rows.fetchone()[0], 0)
+
+    def test_a_poll_of_the_project_list_starts_the_module_check(self) -> None:
+        self.allow_module_check()
+        self.quiet_catalog()
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+        with patch(JUDGE, return_value=json.dumps(answer)):
+            self.request("GET", "api/projects")
+            run = self.server.module_checks.checks[self.digest].running
+            if run is not None:
+                run.join(30)
+        self.assertIn("ledger.py", self.maintenance()["suggestions"])
+
+    def test_the_module_check_waits_for_a_quiet_catalog(self) -> None:
+        self.allow_module_check()
+        os.utime(self.root / ".memory/domains.json")
+        with patch(JUDGE) as judge:
+            wait = self.finish_module_check()["wait"]
+        self.assertTrue(290 < wait <= 300, wait)
+        judge.assert_not_called()
+
+    def test_an_error_of_one_module_waits_for_a_catalog_change(self) -> None:
+        self.add_modules("rates.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+        with patch(
+            JUDGE, side_effect=[RuntimeError("Codex timed out."), json.dumps(answer)]
+        ):
+            self.finish_module_check()
+        found = self.maintenance()
+        self.assertEqual(found["errors"], {"ledger.py": "Codex timed out."})
+        self.assertEqual(found["suggestions"], {"rates.py": answer})
+        self.server.module_checks.checks.clear()
+        self.assertEqual(self.finish_module_check(), IDLE_CATALOG_RUN)
+        # An alias changes nothing that the judge reads. A new domain does.
+        self.s.assign_module("rates.py", "r")
+        self.quiet_catalog()
+        self.assertEqual(self.finish_module_check(), IDLE_CATALOG_RUN)
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        self.quiet_catalog()
+        with patch(JUDGE, return_value=json.dumps({**answer, "domain": "returns"})):
+            self.assertTrue(self.finish_module_check()["running"])
+        found = self.maintenance()
+        self.assertEqual(found["errors"], {})
+        self.assertEqual(found["suggestions"]["ledger.py"]["domain"], "returns")
+
+    def test_a_suggestion_that_the_catalog_lost_is_asked_again(self) -> None:
+        catalog = self.root / ".memory/domains.json"
+        before = catalog.read_text()
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        self.allow_module_check()
+        self.quiet_catalog()
+        answer = {"domain": "returns", "new_domain": None, "reason": "It returns."}
+        with patch(JUDGE, return_value=json.dumps(answer)):
+            self.finish_module_check()
+        self.assertIn("ledger.py", self.maintenance()["suggestions"])
+        catalog.write_text(before)
+        self.quiet_catalog()
+        self.assertEqual(self.maintenance()["suggestions"], {})
+        self.server.module_checks.checks.clear()
+        # The judge names the removed domain again. The error ends the questions.
+        with patch(JUDGE, return_value=json.dumps(answer)) as judge:
+            self.finish_module_check()
+            self.server.module_checks.checks.clear()
+            self.finish_module_check()
+        judge.assert_called_once()
+        self.assertIn("ledger.py", self.maintenance()["errors"])
+
+    def test_a_broken_judge_stops_the_module_check(self) -> None:
+        self.add_modules("rates.py", "taxes.py", "tips.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+        with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as judge:
+            self.finish_module_check()
+            self.assertEqual(judge.call_count, 3)
+            self.server.module_checks.checks[self.digest].ended -= 120
+            stopped = {**IDLE_CATALOG_RUN, "error": "Codex timed out."}
+            self.assertEqual(self.finish_module_check(), stopped)
+            self.assertEqual(judge.call_count, 3)
+        project = self.request("GET", "api/projects").json()[0]
+        self.assertEqual(project["module_check_error"], "Codex timed out.")
+        # A new choice of the setting drops the pause and its reason.
+        self.allow_module_check()
+        answer = {"domain": None, "new_domain": None, "reason": "Many use it."}
+        with patch(JUDGE, return_value=json.dumps(answer)) as judge:
+            self.assertTrue(self.finish_module_check()["running"])
+        self.assertEqual(judge.call_count, 4)
+
+    def test_stop_and_the_setting_end_a_module_check(self) -> None:
+        self.add_modules("rates.py", "taxes.py")
+        self.quiet_catalog()
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+        end = {
+            "stop": lambda: self.api("POST", "catalog/modules/auto-check/stop", {}),
+            "off": lambda: self.allow_module_check("off"),
+        }
+        for number, (name, action) in enumerate(end.items(), 1):
+            with self.subTest(name):
+                self.allow_module_check()
+
+                def judge(*args: object, **kwargs: object) -> str:
+                    action()
+                    return json.dumps(answer)
+
+                with patch(JUDGE, side_effect=judge) as calls:
+                    self.finish_module_check()
+                calls.assert_called_once()
+                self.assertEqual(len(self.maintenance()["suggestions"]), number)
+
+    def test_another_server_can_turn_the_module_check_off(self) -> None:
+        self.add_modules("rates.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def judge(*args: object, **kwargs: object) -> str:
+            # A second UI server writes the file without a request to this one.
+            view_preferences(self.s.folder, {"autoModuleCheck": "off"})
+            return json.dumps(RATE_ANSWER)
+
+        with patch(JUDGE, side_effect=judge) as calls:
+            self.finish_module_check()
+        calls.assert_called_once()
+
+    def test_the_setting_off_and_on_starts_no_second_run(self) -> None:
+        self.add_modules("rates.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def judge(*args: object, **kwargs: object) -> str:
+            self.allow_module_check("off")
+            self.allow_module_check()
+            reply = self.api("POST", "catalog/modules/auto-check", {}).json()
+            self.assertTrue(reply["running"])
+            # The button does not send a file that the judge reads now.
+            body = {"module": "ledger.py"}
+            refused = self.api("POST", "catalog/modules/suggest", body)
+            self.assertEqual(refused.status, 400)
+            self.assertIn("reads this file already", refused.json()["error"])
+            return json.dumps(RATE_ANSWER)
+
+        with patch(JUDGE) as calls:
+            calls.side_effect = lambda *args: (
+                judge() if calls.call_count == 1 else json.dumps(RATE_ANSWER)
+            )
+            self.finish_module_check()
+        self.assertEqual(calls.call_count, 2)
+        claims = self.s.db.execute("SELECT count(*) FROM module_claims")
+        self.assertEqual(claims.fetchone()[0], 0)
+
+    def test_a_save_before_stop_keeps_the_pause(self) -> None:
+        self.add_modules("rates.py", "taxes.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def judge(*args: object, **kwargs: object) -> str:
+            # The reply arrives after the user placed this file.
+            body = {"module": "ledger.py", "domain": "r"}
+            saved = self.api("POST", "catalog/modules/assign", body)
+            self.assertEqual(saved.status, 200)
+            self.api("POST", "catalog/modules/auto-check/stop", {})
+            return json.dumps(RATE_ANSWER)
+
+        with patch(JUDGE, side_effect=judge) as calls:
+            self.finish_module_check()
+            stopped = {**IDLE_CATALOG_RUN, "error": CHECK_STOPPED}
+            self.assertEqual(self.finish_module_check(), stopped)
+        calls.assert_called_once()
+        rows = self.s.db.execute("SELECT count(*) FROM module_reviews")
+        self.assertEqual(rows.fetchone()[0], 0)
+        # A later edit ends the pause.
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        waiting = self.finish_module_check()
+        self.assertGreater(waiting["wait"], 0)
+        self.assertIsNone(waiting["error"])
+
+    def test_an_error_is_saved_before_the_claim_ends(self) -> None:
+        self.allow_module_check()
+        self.quiet_catalog()
+        release = ModuleStore.release_module
+        kept = []
+
+        def released(store: ModuleStore, path: str) -> None:
+            kept.append(store.module_errors([path]))
+            release(store, path)
+
+        with (
+            patch(JUDGE, side_effect=RuntimeError("Codex timed out.")),
+            patch.object(ModuleStore, "release_module", released),
+        ):
+            self.finish_module_check()
+        self.assertEqual(kept, [{"ledger.py": "Codex timed out."}])
+
+    def test_an_abandoned_claim_ends(self) -> None:
+        self.assertTrue(self.s.claim_module("ledger.py"))
+        self.assertFalse(self.s.claim_module("ledger.py"))
+        with self.s.db:
+            self.s.db.execute("UPDATE module_claims SET claimed=claimed-1000")
+        self.assertTrue(self.s.claim_module("ledger.py"))
+
+    def test_failed_modules_do_not_block_the_others(self) -> None:
+        self.add_modules("rates.py", "taxes.py", "tips.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def judge(agent: object, prompt: str, *args: object) -> str:
+            if "tips.py" in prompt:
+                return json.dumps(RATE_ANSWER)
+            raise RuntimeError("Codex timed out.")
+
+        with patch(JUDGE, side_effect=judge) as calls:
+            self.finish_module_check()
+            self.assertEqual(calls.call_count, 3)
+            self.server.module_checks.checks.clear()
+            self.finish_module_check()
+        self.assertEqual(list(self.maintenance()["suggestions"]), ["tips.py"])
+
+    def test_an_unreadable_file_does_not_hide_a_broken_judge(self) -> None:
+        self.add_modules("credentials.py", "rates.py", "taxes.py", "tips.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+        with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as judge:
+            self.finish_module_check()
+        self.assertEqual(judge.call_count, 3)
+        self.assertIn("readable file", self.maintenance()["errors"]["credentials.py"])
+
+    def test_an_error_keeps_the_catalog_that_the_judge_read(self) -> None:
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def judge(*args: object, **kwargs: object) -> str:
+            self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+            raise RuntimeError("Codex timed out.")
+
+        with patch(JUDGE, side_effect=judge):
+            self.finish_module_check()
+        with self.server.open_store(self.digest, vectors=False) as store:
+            self.assertEqual(store.modules_to_judge(), ["ledger.py"])
+
+    def test_a_saved_or_merged_domain_updates_the_kept_suggestion(self) -> None:
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        with self.server.open_store(self.digest, vectors=False) as store:
+            store.keep_module_suggestion(
+                "ledger.py", {**RATE_ANSWER, "domain": "returns"}
+            )
+            with store.db:
+                store._move_aliases(DomainMerge(id="returns", into="r"))
+            kept = store.module_suggestions(["ledger.py"])
+            self.assertEqual(kept["ledger.py"]["domain"], "r")
+            store.assign_module("ledger.py", "r")
+            rows = store.db.execute("SELECT count(*) FROM module_reviews")
+            self.assertEqual(rows.fetchone()[0], 0)
+
+    def test_a_module_placed_during_the_run_is_not_sent(self) -> None:
+        self.add_modules("rates.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+
+        def judge(*args: object, **kwargs: object) -> str:
+            body = {"module": "rates.py", "domain": "r"}
+            saved = self.api("POST", "catalog/modules/assign", body)
+            self.assertEqual(saved.status, 200)
+            return json.dumps(answer)
+
+        with patch(JUDGE, side_effect=judge) as calls:
+            self.finish_module_check()
+        calls.assert_called_once()
+        self.assertIsNone(self.server.module_checks.latest_error(self.digest))
+        self.assertEqual(list(self.maintenance()["suggestions"]), ["ledger.py"])
 
     def test_the_project_list_counts_the_module_names_to_update(self) -> None:
         def count() -> int:

@@ -797,7 +797,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.unshared_aliases, p.maintenance, p.automatic_domains, p.catalog_check_error, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.unshared_aliases, p.maintenance, p.automatic_domains, p.catalog_check_error, p.module_check_error, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -1127,6 +1127,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
       note("records?judged=1", `${counted(project.automatic_domains, "memory has", "memories have")} domains from the judge. Undo or keep them.`);
     }
     if (project.catalog_check_error) { note("records", `The background domain check stopped. ${project.catalog_check_error}`); }
+    if (project.module_check_error) { note(MODULES_PATH, `The background module check stopped. ${project.module_check_error}`); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
@@ -4046,10 +4047,28 @@ function catalogRun() {
 
 // Keep what the server says about the background check of the shown project.
 function keepCatalogRun(digest, reply) {
-  state.catalogRun = { digest, running: Boolean(reply.running), error: reply.error || "", wait: reply.wait || 0,
-    done: reply.done || 0, total: reply.total || 0, stopping: Boolean(reply.stopping) };
+  state.catalogRun = { digest, ...checkRun(reply) };
   return state.catalogRun;
 }
+
+// What the server says about a background check of memories or modules.
+function checkRun(reply) {
+  return { running: Boolean(reply.running), error: reply.error || "", wait: reply.wait || 0,
+    done: reply.done || 0, total: reply.total || 0, stopping: Boolean(reply.stopping) };
+}
+
+// The progress of a running background check, and Stop. The nouns name what the judge reads.
+function checkProgress(run, one, many, id, stop) {
+  const progress = run.total ? `checked ${run.done} of ${counted(run.total, one, many)}` : `checks these ${many}`;
+  return [
+    h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} ${progress} in the background.`),
+    run.total ? h("progress", { max: run.total, value: run.done, "aria-label": `Checked ${many}` }) : null,
+    h("button", { type: "button", id, class: "quiet", disabled: run.stopping, onclick: stop },
+      run.stopping ? `Stops after this ${one}` : "Stop"),
+  ];
+}
+
+const checkWaitText = run => `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`;
 
 // The run ends after the memory that the judge reads now.
 async function stopCatalogCheck() {
@@ -4073,17 +4092,11 @@ function catalogRunStatus(run, targets) {
       h("button", { type: "button", class: automatic ? "quiet" : "primary", onclick: () => startRevalidation(targets) },
         automatic ? "Check now" : `Revalidate ${counted(targets.length, "memory", "memories")}`),
       run?.wait > 0 && state.preferences?.autoDomainCheck === "on" ? h("span", { class: "row-meta", role: "status" },
-        `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`) : null,
+        checkWaitText(run)) : null,
       run?.error ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
     ];
   }
-  const progress = run.total ? `checked ${run.done} of ${counted(run.total, "memory", "memories")}` : "checks these memories";
-  return [
-    h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} ${progress} in the background.`),
-    run.total ? h("progress", { max: run.total, value: run.done, "aria-label": "Checked memories" }) : null,
-    h("button", { type: "button", id: "stop-catalog-check", class: "quiet", disabled: run.stopping, onclick: stopCatalogCheck },
-      run.stopping ? "Stops after this memory" : "Stop"),
-  ];
+  return checkProgress(run, "memory", "memories", "stop-catalog-check", stopCatalogCheck);
 }
 
 function domainIssueActions(shown) {
@@ -6140,7 +6153,7 @@ function placedModules(placed, catalog, digest) {
           }) }, "Undo"))))));
 }
 
-function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, digest) {
+function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalog, digest) {
   // The paint function of each shown row. A judge reply can arrive after a repaint.
   // Each page has its own map, so an earlier page does not stay in memory.
   const painters = state.modulePainters = new Map();
@@ -6151,7 +6164,7 @@ function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, diges
     const value = moduleChoices.get(moduleKey(digest, path))?.value;
     return offered.has(value) ? value : "";
   };
-  syncModuleChoices(modules, choiceOf, suggestions, digest);
+  syncModuleChoices(modules, choiceOf, { suggestions, errors }, digest);
 
   const save = paths => saveModules(paths, choiceOf, digest);
   const saveAll = h("button", { type: "button", onclick: event => act(event.currentTarget, () => save(modules.filter(choiceOf))) }, "Save all");
@@ -6172,22 +6185,86 @@ function moduleGroup({ uncovered_modules: modules, suggestions }, catalog, diges
     }
   }) }, "Suggest domains");
   const create = h("button", { type: "button", onclick: () => moduleDomainDialog(digest) }, "New domain");
+  // A live render that does not paint can clear the painters. The shown page then still has the latest rows.
+  const shown = () => state.digest === digest && state.view === "aliases" && (state.modulePainters ?? painters) === painters;
+  const check = moduleCheckPanel(digest, suggestAll, shown, async () => {
+    const found = await projectApi("catalog/modules", undefined, digest);
+    // A newer page can offer other domains, so an old one must not change the choices.
+    if (!shown()) { return; }
+    syncModuleChoices(modules, choiceOf, found, digest);
+    for (const row of rows) { row.paint(); }
+  });
   return h("section", { class: "health-group" },
     h("h2", {}, "Modules without a domain ", tag(String(modules.length))),
     h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. "
       + "An agent can suggest the domain of a module that it adds. For other suggestions, "
-      + state.judge + " receives the first 200 lines of each file."),
+      + state.judge + " receives the first 200 lines of each file. Nothing changes in the catalog before you save."),
     h("div", { class: "actions" }, suggestAll, modules.length > 1 && saveAll, create),
+    check,
     h("div", { class: "module-rows" }, rows.map(row => row.node)));
 }
 
-// Drop the choices that the selector cannot show. Then fill in what the agent that added a module suggested.
-function syncModuleChoices(modules, choiceOf, suggestions, digest) {
+// The state of the background check, and Stop. fillIn shows the suggestions that the check saved.
+function moduleCheckPanel(digest, suggestAll, shown, fillIn) {
+  const panel = h("div", { class: "actions module-check" });
+  let locked = false;
+  const paint = run => {
+    // The background check reads the same files, so the button waits for its end.
+    if (locked || run?.running) { suggestAll.disabled = locked = Boolean(run?.running); }
+    panel.replaceChildren(...moduleCheckStatus(run, stop));
+  };
+  async function stop(event) {
+    event.currentTarget.disabled = true;
+    try { paint(checkRun(await projectApi("catalog/modules/auto-check/stop", { body: {} }, digest))); }
+    catch (error) { say(error.message, true); }
+  }
+  paint(null);
+  if (automaticModuleCheck()) { followModuleCheck(digest, shown, paint, fillIn); }
+  return panel;
+}
+
+const automaticModuleCheck = () => state.preferences?.autoModuleCheck === "on";
+
+// Ask the server about the background check until it ends or the page changes. The question also starts a due check.
+async function followModuleCheck(digest, shown, paint, fillIn) {
+  let done = 0;
+  let asked = false;
+  try {
+    while (shown()) {
+      const run = checkRun(await projectApi("catalog/modules/auto-check", { body: {} }, digest));
+      if (!shown()) { return; }
+      // A finished module leaves a new suggestion. A whole run can also pass between two questions.
+      if (run.running ? run.done !== done : asked) { await fillIn(); }
+      asked = true;
+      done = run.done;
+      paint(run);
+      if (!run.running && !run.wait) { return; }
+      await new Promise(resolve => { setTimeout(resolve, (run.running ? CATALOG_RUN_POLL_SECONDS : Math.ceil(run.wait)) * 1000); });
+    }
+  } catch (error) {
+    if (shown()) { paint({ error: error.message }); }
+  }
+}
+
+// The progress and Stop of the background check, or why no check runs.
+function moduleCheckStatus(run, stop) {
+  if (run?.running) { return checkProgress(run, "module", "modules", "stop-module-check", stop).filter(Boolean); }
+  const on = automaticModuleCheck();
+  const note = run?.error ? `The background check stopped. ${run.error}` : on && run?.wait ? checkWaitText(run) : "";
+  return [h("span", { class: "row-meta muted", role: "status" }, note, ` The automatic check is ${on ? "on" : "off"}. `,
+    h("a", { href: `#/${state.digest}/settings` }, "Change it in Project settings"))];
+}
+
+// Drop the choices that the selector cannot show. Then fill in what an agent or the judge suggested.
+function syncModuleChoices(modules, choiceOf, { suggestions, errors }, digest) {
   for (const path of modules) {
     const key = moduleKey(digest, path);
     if (moduleChoices.get(key)?.value && !choiceOf(path)) { moduleChoices.delete(key); }
-    // A choice on this page has priority.
-    if (suggestions[path] && !moduleChoices.has(key)) { moduleChoices.set(key, suggestedChoice(suggestions[path])); }
+    // A choice of the user has priority. A newer answer replaces an earlier one.
+    const choice = moduleChoices.get(key);
+    if (choice && !choice.automatic) { continue; }
+    if (suggestions[path]) { moduleChoices.set(key, suggestedChoice(suggestions[path])); }
+    else if (errors[path]) { moduleChoices.set(key, failedChoice(errors[path])); }
   }
 }
 
@@ -6207,6 +6284,10 @@ async function saveModules(paths, choiceOf, digest) {
         covered.push(path);
       }
       moduleChoices.delete(moduleKey(digest, path));
+      // The same name can cover a file whose Save the user did not select. Its choice is over too.
+      for (const key of moduleChoices.keys()) {
+        if (key.startsWith(digest + ":") && !left.includes(key.slice(digest.length + 1))) { moduleChoices.delete(key); }
+      }
     }
     say("Saved in the domain catalog. Commit the catalog file to share it."
       + (covered.length ? " An earlier choice with the same module or folder name also covers " + covered.join(", ") + "." : ""));
@@ -6257,14 +6338,17 @@ async function judgedChoice(path, digest) {
     const { suggestion } = await projectApi("catalog/modules/suggest", { body: { module: path } }, digest);
     return suggestedChoice(suggestion);
   } catch (error) {
-    return { value: "", reason: error.message };
+    return failedChoice(error.message);
   }
 }
 
 // A new domain has no value to select until the user creates it.
 function suggestedChoice({ domain, new_domain: draft, reason }) {
-  return draft ? { value: "", draft, reason: `New domain ${draft.name}: ${reason}` } : { value: domain ?? SHARED_MODULE, reason };
+  return draft ? { value: "", draft, reason: `New domain ${draft.name}: ${reason}`, automatic: true }
+    : { value: domain ?? SHARED_MODULE, reason, automatic: true };
 }
+
+const failedChoice = reason => ({ value: "", reason, automatic: true });
 
 // With a path, the dialog starts with the draft of the new domain for that file.
 function moduleDomainDialog(digest, path = null, draft = null) {
@@ -6369,7 +6453,7 @@ async function settingsView() {
     !first && status);
 }
 
-// What the review agent does after a catalog change. The project keeps both choices.
+// What the review agent does in the background. The project keeps these choices.
 function catalogChangeRows() {
   const row = (key, title, text) => settingRow(title, text,
     segments(key, title, [["on", "On"], ["off", "Off"]], state.preferences?.[key] === "on" ? "on" : "off",
@@ -6379,6 +6463,8 @@ function catalogChangeRows() {
       `${state.judge} checks the domains of each affected memory in the background.`),
     row("autoDomainApply", "Save the suggested domains",
       "A suggestion of the domain check replaces the domains of the memory. You can undo each change. This needs the domain check."),
+    row("autoModuleCheck", "Domain check of new modules",
+      `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];
 }
 

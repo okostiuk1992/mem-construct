@@ -144,8 +144,6 @@ NO_DISPROVING_VERDICT = "No open judge verdict disproves the latest check run."
 
 # The columns of a check verdict in the records query, without the verdict_ prefix.
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
-# Edits of the catalog often come in a series. The automatic check waits for the last one.
-CATALOG_QUIET_SECONDS = 300
 # A claim this old belongs to a run that stopped. The UI server keeps one run for each project.
 CATALOG_CLAIM_SECONDS = 900
 
@@ -980,11 +978,9 @@ class RecordStore(SourceLineStore):
         CATALOG_CLAIM_SECONDS with the memories that the judge did not finish.
         A missing worker leaves the version open for a later call.
         """
-        try:
-            changed_at = self.catalog_path().stat().st_mtime
-        except FileNotFoundError:
+        wait = self.catalog_quiet_wait()
+        if wait is None:
             return CatalogCheck(ids=[], cleared=0, wait=0)
-        wait = changed_at + CATALOG_QUIET_SECONDS - time.time()
         if wait > 0:
             return CatalogCheck(ids=[], cleared=0, wait=wait)
         version = judged_catalog_version(self.nodes)
@@ -1034,13 +1030,7 @@ class RecordStore(SourceLineStore):
             and row["reviewed"] not in equivalent
             for row in self.db.execute(OUTDATED_CANDIDATES)
         )
-        if not outdated:
-            return None
-        try:
-            changed_at = self.catalog_path().stat().st_mtime
-        except FileNotFoundError:
-            return None
-        return max(changed_at + CATALOG_QUIET_SECONDS - time.time(), 0.0)
+        return self.catalog_quiet_wait() if outdated else None
 
     def apply_domain_suggestion(self, memory: int) -> bool:
         """Save the domains that the judge suggests, and keep the earlier ones for one Undo.

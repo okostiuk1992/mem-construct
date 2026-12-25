@@ -33,6 +33,7 @@ class ViewPreferences(TypedDict, total=False):
     kind: str
     autoDomainCheck: str
     autoDomainApply: str
+    autoModuleCheck: str
     domain: str
     issue: str
 
@@ -45,6 +46,7 @@ VIEW_OPTIONS = {
     "kind": ("", *KINDS),
     "autoDomainCheck": ("on", "off"),
     "autoDomainApply": ("on", "off"),
+    "autoModuleCheck": ("on", "off"),
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }
@@ -112,6 +114,8 @@ class Project(WorkCounts):
     open_reviews_error: str | None
     # Why the background catalog check of the project stopped early.
     catalog_check_error: str | None
+    # Why the background module check of the project stopped early.
+    module_check_error: str | None
 
 
 def last_change(folder: Path) -> float:
@@ -152,6 +156,7 @@ def describe_project(folder: Path) -> Project:
         maintenance=None,
         automatic_domains=None,
         catalog_check_error=None,
+        module_check_error=None,
     )
 
     try:

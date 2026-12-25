@@ -130,6 +130,12 @@ CREATE TABLE IF NOT EXISTS task_earlier_files(task TEXT PRIMARY KEY
 -- Each module that a stop hook asked an agent about. suggestion is NULL until the agent answers.
 CREATE TABLE IF NOT EXISTS module_suggestions(path TEXT PRIMARY KEY,
  task TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE, suggestion TEXT);
+-- The latest answer of the judge for a module without a domain: a suggestion, or an error.
+-- The stop hook does not read this table, so it still asks the agent that adds the module.
+CREATE TABLE IF NOT EXISTS module_reviews(path TEXT PRIMARY KEY,
+ suggestion TEXT, error TEXT, judged_version TEXT NOT NULL, CHECK((suggestion IS NULL)<>(error IS NULL)));
+-- The modules that a judge reads now, so another UI server does not send them too.
+CREATE TABLE IF NOT EXISTS module_claims(path TEXT PRIMARY KEY, claimed REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS capture_skips(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
  reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500));
 CREATE TABLE IF NOT EXISTS push_candidates(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE);

@@ -1,0 +1,233 @@
+"""Run the judge in the background for the memories or the modules of each project."""
+
+import sqlite3
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TypedDict
+
+from mem_construct.agents.application.suggest_task_domains import (
+    OpenStore,
+    judge_waiting_modules,
+    revalidate_catalog_change,
+)
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_catalog import CATALOG_QUIET_SECONDS
+from mem_construct.ui.infrastructure.projects import view_preferences
+from mem_construct.ui.interface.requests import HTTPProblem
+
+# A background check of a project starts at most once in this time.
+CHECK_RETRY_SECONDS = 60
+# After a check that stopped early, the next one waits this long, so a broken judge is not
+# asked each minute. A later catalog change ends the wait.
+CHECK_ERROR_RETRY_SECONDS = 3600
+# Why a check ended that the user stopped. It then waits as after an early stop.
+CHECK_STOPPED = (
+    "You stopped it. It starts again after "
+    f"{CHECK_ERROR_RETRY_SECONDS // 60} minutes, or after the next catalog change."
+)
+# What a store or its repository can report when the server opens and reads it.
+STORE_ERRORS = (
+    ValueError,
+    sqlite3.Error,
+    OSError,
+    subprocess.CalledProcessError,
+    RuntimeError,
+)
+
+# Gets the finished items and their total before each item. False ends the run.
+Proceed = Callable[[int, int], bool]
+# Runs the judge for one project, and returns why it stopped early, or None.
+JudgeRun = Callable[[OpenStore, Proceed], str | None]
+# Returns the seconds until a check can run, or None when nothing waits for one.
+FindWait = Callable[[Store], float | None]
+
+
+class BackgroundRun(TypedDict):
+    # The seconds until the catalog counts as quiet, or 0.
+    wait: float
+    running: bool
+    # Why the latest background check stopped early, or None.
+    error: str | None
+    # The progress of the judge in a running check. total is 0 before the judge starts.
+    done: int
+    total: int
+    stopping: bool
+
+
+@dataclass
+class BackgroundCheck:
+    """The background check of one project."""
+
+    running: threading.Thread | None = None
+    # The time.monotonic() value at the end of the latest check.
+    ended: float | None = None
+    # Why the latest check stopped early.
+    error: str | None = None
+    # The items that the judge finished in this run, and all items of the run.
+    done: int = 0
+    total: int = 0
+    # The user asked the run to stop. It ends after the item that the judge reads now.
+    stopping: bool = False
+
+    def describe_run(self, wait: float | None = None) -> BackgroundRun:
+        """Describe the check for the page.
+
+        A running check has no wait and no earlier error. An idle check has no progress.
+        """
+        if self.running is None:
+            return BackgroundRun(
+                wait=wait or 0,
+                running=False,
+                error=self.error,
+                done=0,
+                total=0,
+                stopping=False,
+            )
+        return BackgroundRun(
+            wait=0,
+            running=True,
+            error=None,
+            done=self.done,
+            total=self.total,
+            stopping=self.stopping,
+        )
+
+
+class BackgroundChecks:
+    """The background checks of one kind, with at most one running check for each project.
+
+    The page and each poll of the project list ask for a check, so it needs no open page
+    while the menu bar app polls.
+    """
+
+    def __init__(
+        self,
+        store_opener: Callable[[str], OpenStore],
+        find_wait: FindWait,
+        judge: JudgeRun,
+    ) -> None:
+        self.store_opener = store_opener
+        self.find_wait = find_wait
+        self.judge = judge
+        self.checks: dict[str, BackgroundCheck] = {}
+        # Never open a store under this lock. A caller can hold the store lock.
+        self.lock = threading.Lock()
+
+    def latest_error(self, digest: str) -> str | None:
+        with self.lock:
+            check = self.checks.get(digest)
+            return check.describe_run()["error"] if check else None
+
+    def start(self, digest: str) -> BackgroundRun:
+        """Start the check of a project when one is due."""
+        with self.lock:
+            check = self.checks.get(digest)
+            if check is not None and check.running is not None:
+                return check.describe_run()
+        with self.store_opener(digest)(False) as store:
+            wait = self.find_wait(store)
+        return self.start_due(digest, wait)
+
+    def start_due(self, digest: str, wait: float | None) -> BackgroundRun:
+        """Start the check when the store reports no wait and no check ended recently."""
+        with self.lock:
+            check = self.checks.setdefault(digest, BackgroundCheck())
+            if check.running is not None:
+                return check.describe_run()
+            now = time.monotonic()
+            if wait is not None and wait > 0:
+                changed = now - (CATALOG_QUIET_SECONDS - wait)
+                if check.error and check.ended is not None and changed < check.ended:
+                    # The user can save a module and then stop the run. The pause stays.
+                    return check.describe_run()
+                # The catalog changed after the latest check, so its early stop is over.
+                check.ended, check.error = None, None
+                return check.describe_run(wait)
+            pause = CHECK_ERROR_RETRY_SECONDS if check.error else CHECK_RETRY_SECONDS
+            recent = check.ended is not None and now - check.ended < pause
+            if wait is None or recent:
+                return check.describe_run()
+            check.done, check.total, check.stopping = 0, 0, False
+            check.running = threading.Thread(
+                target=self._run, args=(digest, check), daemon=True
+            )
+            check.running.start()
+            return check.describe_run()
+
+    def stop(self, digest: str) -> BackgroundRun:
+        """Ask the running check of a project to stop after its current item."""
+        with self.lock:
+            # Only a project that asked for a check has one, so an unknown ID keeps nothing.
+            check = self.checks.get(digest)
+            if check is None:
+                return BackgroundCheck().describe_run()
+            check.stopping = check.running is not None
+            return check.describe_run()
+
+    def end_pause(self, digest: str) -> None:
+        """Forget the end and the error of the latest check, so the next one can start."""
+        with self.lock:
+            check = self.checks.get(digest)
+            if check is not None and check.running is None:
+                del self.checks[digest]
+
+    def _run(self, digest: str, check: BackgroundCheck) -> None:
+        def proceed(done: int, total: int) -> bool:
+            with self.lock:
+                check.done, check.total = done, total
+                return not check.stopping
+
+        error = None
+        try:
+            error = self.judge(self.store_opener(digest), proceed)
+        except HTTPProblem as exc:
+            error = exc.message
+        except STORE_ERRORS as exc:
+            error = str(exc) or type(exc).__name__
+        finally:
+            with self.lock:
+                # A stop during the last item left nothing to check.
+                if check.stopping and error is None and check.done < check.total:
+                    error = CHECK_STOPPED
+                check.running, check.ended, check.error = None, time.monotonic(), error
+                check.stopping = False
+
+
+def judge_memories(open_store: OpenStore, proceed: Proceed) -> str | None:
+    """Clear the catalog flag of each memory that a change cannot affect.
+
+    If the project allows it, the judge then reads the affected memories.
+    """
+    with open_store(False) as store:
+        preferences = view_preferences(store.folder, None)
+    return revalidate_catalog_change(
+        open_store,
+        preferences.get("autoDomainCheck") == "on",
+        preferences.get("autoDomainApply") == "on",
+        proceed,
+    )
+
+
+def allows_module_check(store: Store) -> bool:
+    """Whether the project lets the judge read its modules in the background."""
+    return view_preferences(store.folder, None).get("autoModuleCheck") == "on"
+
+
+def module_check_wait(store: Store) -> float | None:
+    return store.module_check_wait() if allows_module_check(store) else None
+
+
+def judge_modules(open_store: OpenStore, proceed: Proceed) -> str | None:
+    """Ask the judge about the modules while the project allows it."""
+
+    def allowed(done: int, total: int) -> bool:
+        # Each module sends source code. Another UI server can turn the setting off.
+        with open_store(False) as store:
+            if not allows_module_check(store):
+                return False
+        return proceed(done, total)
+
+    return judge_waiting_modules(open_store, allowed)

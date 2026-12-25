@@ -43,6 +43,8 @@ PROMPT_SUFFIXES = ("\nMatching verified rule: ", "\nVerified example reference: 
 
 
 ALIASES_PER_PROPOSAL = 3
+# Edits of the catalog often come in a series. An automatic check waits for the last one.
+CATALOG_QUIET_SECONDS = 300
 
 
 class TaskLookup(TypedDict):
@@ -235,6 +237,14 @@ class CatalogStore(StoreConnection):
 
     def current_catalog_version(self) -> str:
         return self._file_catalog_version
+
+    def catalog_quiet_wait(self) -> float | None:
+        """Return the seconds until the catalog file counts as quiet, or None without a file."""
+        try:
+            changed_at = self.catalog_path().stat().st_mtime
+        except FileNotFoundError:
+            return None
+        return max(changed_at + CATALOG_QUIET_SECONDS - time.time(), 0.0)
 
     def equivalent_catalog_versions(self) -> set[str]:
         """Return the catalog versions that the judge reads like the current catalog."""

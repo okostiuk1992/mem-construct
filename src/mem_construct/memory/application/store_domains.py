@@ -282,9 +282,10 @@ class DomainStore(RecordStore):
             (change.into, change.id),
         )
         self.db.execute("DELETE FROM alias_proposals WHERE domain=?", (change.id,))
-        self.db.execute(
-            """UPDATE module_suggestions
-            SET suggestion=json_set(suggestion,'$.domain',?)
-            WHERE json_extract(suggestion,'$.domain')=?""",
-            (change.into, change.id),
-        )
+        for table in ("module_suggestions", "module_reviews"):
+            self.db.execute(
+                f"""UPDATE {table}
+                SET suggestion=json_set(suggestion,'$.domain',?)
+                WHERE json_extract(suggestion,'$.domain')=?""",
+                (change.into, change.id),
+            )

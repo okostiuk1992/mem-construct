@@ -123,7 +123,7 @@ assert.equal(rowsInTable.filter(n=>!n.attrs.hidden).length,4);
         )
         harness = r"""
 const fs = require("fs"), vm = require("vm"), assert = require("assert");
-const NO_MAINTENANCE={suggestions:{},placed:[],uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
+const NO_MAINTENANCE={suggestions:{},errors:{},placed:[],uncovered_modules:[],stale_module_aliases:[],stale_shared_modules:[],count:0,needs_more_domains:false};
 const context = vm.createContext({document:{addEventListener(){},body:{append(node){context.dialog=node;}}}, URLSearchParams, setTimeout, clearTimeout, location:{hash:""},
   history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
@@ -224,6 +224,105 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.saved)),[{autoDomainApply:"on
 const banner=context.domainIssueActions([{id:1,status:"active",scopes:"[]",scopes_catalog_changed:true}]);
 assert.match(banner.map(text).join(" "),/The automatic check is on\..*Change it in Project settings/);
 assert.equal(banner.flatMap(nodes).find(n=>n.tag==="a").attrs.href,"#/project/settings");
+""")
+
+    def test_the_modules_tab_follows_the_background_check(self) -> None:
+        self.run_frontend(r"""
+const settle=async()=>{for(let i=0;i<5;i++){await new Promise(resolve=>setImmediate(resolve));}};
+const catalog={domains:[{id:"calls",name:"Calls"}]};
+const modules={...NO_MAINTENANCE,count:2,uncovered_modules:["a.py","b.py"]};
+const idle={wait:0,running:false,error:null,done:0,total:0,stopping:false};
+let run=idle, saved=modules;
+context.timers=[];context.calls=[];
+context.projectApi=async(path)=>{context.calls.push(path);return path==="catalog/modules"?saved:run;};
+vm.runInContext('setTimeout=(fn,ms)=>timers.push([fn,ms]);state.digest="project";state.view="aliases";state.preferences={};moduleChoices.clear()',context);
+const open=()=>context.h("div",{},context.modulesTab(modules,catalog,"project"));
+const suggest=page=>nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest domains");
+const stop=page=>nodes(page).find(n=>n.attrs?.id==="stop-module-check");
+const values=page=>nodes(page).filter(n=>n.tag==="select").map(n=>n.value);
+// Without the setting, the page asks for no check.
+const off=open();
+await settle();
+assert.match(text(off),/The automatic check is off\./);
+assert.deepEqual(context.calls,[]);
+
+// The page shows the wait, the progress, and each new suggestion.
+vm.runInContext('state.preferences={autoModuleCheck:"on"}',context);
+run={...idle,wait:240};
+const page=open();
+await settle();
+assert.match(text(page),/starts in about 4 minutes\./);
+assert.equal(context.timers.at(-1)[1],240000);
+run={...idle,running:true,done:1,total:2};
+saved={...modules,suggestions:{"a.py":{domain:"calls",new_domain:null,reason:"It dials."}}};
+context.timers.pop()[0]();
+await settle();
+assert.match(text(page),/checked 1 of 2 modules in the background\.[^]*It dials\./);
+assert.deepEqual(values(page),["calls",""]);
+assert.equal(suggest(page).disabled,true);
+// Stop asks the server and shows its reply.
+run={...run,stopping:true};
+await stop(page).attrs.onclick({currentTarget:{}});
+assert.ok(context.calls.includes("catalog/modules/auto-check/stop"));
+assert.match(text(stop(page)),/Stops after this module/);
+// The end of the run fills in the last answers. An error is no choice.
+run={...idle,error:"You stopped it."};
+saved={...saved,errors:{"b.py":"Codex timed out."}};
+context.timers.pop()[0]();
+await settle();
+assert.match(text(page),/The background check stopped\. You stopped it\.[^]*Codex timed out\./);
+assert.deepEqual(values(page),["calls",""]);
+assert.equal(suggest(page).disabled,false);
+assert.equal(context.timers.length,0);
+// A later suggestion replaces the error, but not a choice of the user.
+vm.runInContext('moduleChoices.set("project:a.py",{value:"\\0shared",reason:""})',context);
+modules.suggestions={"a.py":saved.suggestions["a.py"],"b.py":{domain:"calls",new_domain:null,reason:"It rings."}};
+assert.deepEqual(values(open()),["\0shared","calls"]);
+// A newer suggestion replaces the earlier one that the user did not choose.
+modules.suggestions={...modules.suggestions,"b.py":{domain:null,new_domain:null,reason:"Many use it."}};
+assert.deepEqual(values(open()),["\0shared","\0shared"]);
+// A whole run can pass between two questions. The page still shows its suggestions.
+await settle();
+vm.runInContext('moduleChoices.clear();timers.length=0',context);
+modules.suggestions={};
+run={...idle,wait:60};
+const waiting=open();
+await settle();
+run=idle;
+context.timers.pop()[0]();
+await settle();
+assert.deepEqual(values(waiting),["calls",""]);
+// A late reply of an earlier page changes no choice of the newer one.
+vm.runInContext('moduleChoices.clear()',context);
+run={...idle,wait:60};
+open();
+await settle();
+const late=context.timers.pop()[0], ask=context.projectApi;
+let reply;
+context.projectApi=path=>path==="catalog/modules"?new Promise(done=>{reply=()=>done(saved);}):ask(path);
+run=idle;
+late();
+await settle();
+context.projectApi=ask;
+catalog.domains.push({id:"new",name:"New"});
+const newer=open();
+const picked=nodes(newer).find(n=>n.tag==="select");
+picked.value="new";
+picked.attrs.onchange();
+reply();
+await settle();
+assert.equal(vm.runInContext('moduleChoices.get("project:a.py").value',context),"new");
+// Another page ends the questions.
+await settle();
+context.calls.length=0;
+run={...idle,running:true,total:2};
+open();
+await settle();
+vm.runInContext('state.view="records"',context);
+context.calls.length=0;
+context.timers.pop()[0]();
+await settle();
+assert.deepEqual(context.calls,[]);
 """)
 
     def test_a_tab_and_a_batch_review_drop_an_old_record_link(self) -> None:
@@ -376,6 +475,12 @@ await button(await context.domainsView(),"Save all").attrs.onclick({currentTarge
 assert.deepEqual(sent().map(([,body])=>body.module),["a/models.py","src/last.py"]);
 assert.match(context.said,/also covers b\/models\.py/);
 assert.equal(vm.runInContext("moduleChoices.size",context),0);
+// Save on one row also ends the choice of the other file with that name.
+vm.runInContext('for (const p of ["a/models.py","b/models.py","src/last.py"]) { moduleChoices.set("project:"+p,{value:"calls",reason:"",automatic:true}); }',context);
+await button(await context.domainsView(),"Save").attrs.onclick({currentTarget:{}});
+assert.equal(vm.runInContext("[...moduleChoices.keys()].join()",context),"project:src/last.py");
+vm.runInContext("moduleChoices.clear()",context);
+sent();
 context.left=null;
 // A choice of a removed domain is dropped, because the selector cannot show it.
 vm.runInContext('moduleChoices.set("project:src/last.py",{value:"gone",reason:""})',context);
@@ -1430,10 +1535,11 @@ vm.runInContext('location.hash="#/"+"a".repeat(64)+"/records?judged=1";state.aut
 assert.equal(vm.runInContext("state.recordTab",context),"active");
 assert.equal(vm.runInContext("state.automaticOnly===state.digest",context),true);
 // The Overview names the work of the judge as notes. They do not count as items that wait.
-vm.runInContext('location.hash="";globalThis.shop={digest:"p",name:"P",root:"/p",records:{active:2},pending_aliases:0,automatic_domains:2,catalog_check_error:"Codex timed out."}',context);
+vm.runInContext('location.hash="";globalThis.shop={digest:"p",name:"P",root:"/p",records:{active:2},pending_aliases:0,automatic_domains:2,catalog_check_error:"Codex timed out.",module_check_error:"Codex failed."}',context);
 const overview=vm.runInContext("overviewPanels([shop],new Map([[shop.digest,{reviews:[],aliases:[],tasks:[],unshared_aliases:0}]]),true,null)",context);
 assert.match(text(overview),/2 memories have domains from the judge\. Undo or keep them\./);
 assert.match(text(overview),/The background domain check stopped\. Codex timed out\./);
+assert.match(text(overview),/The background module check stopped\. Codex failed\./);
 assert.match(text(overview),/Nothing waits for you/);
 assert.equal(nodes(overview).find(n=>n.tag==="a"&&/from the judge/.test(text(n))).attrs.href,"#/p/records?judged=1");
 // Another link to Memories shows all memories again.

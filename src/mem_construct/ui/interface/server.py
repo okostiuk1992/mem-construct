@@ -9,18 +9,14 @@ import hashlib
 import json
 import os
 import secrets
-import sqlite3
-import subprocess
 import threading
 import time
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import TypedDict
 
 from mem_construct.workspace.infrastructure.project import (
     STORE_DIGEST,
@@ -33,14 +29,18 @@ from mem_construct.memory.application.store import (
 )
 
 from mem_construct.memory.application.store_modules import maintenance_count
-from mem_construct.agents.application.suggest_task_domains import (
-    revalidate_catalog_change,
-)
+from mem_construct.agents.application.suggest_task_domains import OpenStore
 from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,
     describe_project,
-    view_preferences,
+)
+from mem_construct.ui.interface.background_checks import (
+    STORE_ERRORS,
+    BackgroundChecks,
+    judge_memories,
+    judge_modules,
+    module_check_wait,
 )
 from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
@@ -61,77 +61,8 @@ from mem_construct.ui.interface.pending import (
 CONFIRMATIONS_MAX = 64
 # The oldest open review count that the project list shows.
 OPEN_REVIEWS_SECONDS = 60
-# A background catalog check of a project starts at most once in this time.
-CATALOG_RETRY_SECONDS = 60
-# After a check that stopped early, the next one waits this long, so a broken judge is not
-# asked each minute. A later catalog change ends the wait.
-CATALOG_ERROR_RETRY_SECONDS = 3600
-# Why a check ended that the user stopped. It then waits as after an early stop.
-CATALOG_STOPPED = (
-    "You stopped it. It starts again after "
-    f"{CATALOG_ERROR_RETRY_SECONDS // 60} minutes, or after the next catalog change."
-)
-# What a store or its repository can report when the server opens and reads it.
-STORE_ERRORS = (
-    ValueError,
-    sqlite3.Error,
-    OSError,
-    subprocess.CalledProcessError,
-    RuntimeError,
-)
 # The stdin watcher reads and drops at most this many bytes at a time.
 STDIN_READ_SIZE = 4096
-
-
-@dataclass
-class CatalogCheck:
-    """The background catalog check of one project."""
-
-    running: threading.Thread | None = None
-    # The time.monotonic() value at the end of the latest check.
-    ended: float | None = None
-    # Why the latest check stopped early.
-    error: str | None = None
-    # The memories that the judge finished in this run, and all memories of the run.
-    done: int = 0
-    total: int = 0
-    # The user asked the run to stop. It ends after the memory that the judge reads now.
-    stopping: bool = False
-
-    def describe_run(self, wait: float | None = None) -> "CatalogRun":
-        """Describe the check for the page.
-
-        A running check has no wait and no earlier error. An idle check has no progress.
-        """
-        if self.running is None:
-            return CatalogRun(
-                wait=wait or 0,
-                running=False,
-                error=self.error,
-                done=0,
-                total=0,
-                stopping=False,
-            )
-        return CatalogRun(
-            wait=0,
-            running=True,
-            error=None,
-            done=self.done,
-            total=self.total,
-            stopping=self.stopping,
-        )
-
-
-class CatalogRun(TypedDict):
-    # The seconds until the catalog counts as quiet, or 0.
-    wait: float
-    running: bool
-    # Why the latest background check stopped early, or None.
-    error: str | None
-    # The progress of the judge in a running check. total is 0 before the judge starts.
-    done: int
-    total: int
-    stopping: bool
 
 
 def count_work(store: Store, project: Project) -> WorkCounts:
@@ -180,8 +111,12 @@ class UIServer(ThreadingHTTPServer):
         self.pending_lock = threading.Lock()
         # The work counts of each project: the store change and the count time they belong to.
         self.project_work_counts: dict[str, tuple[float, float, WorkCounts]] = {}
-        self.catalog_checks: dict[str, CatalogCheck] = {}
-        self.catalog_lock = threading.Lock()
+        self.catalog_checks = BackgroundChecks(
+            self.store_opener, Store.catalog_check_wait, judge_memories
+        )
+        self.module_checks = BackgroundChecks(
+            self.store_opener, module_check_wait, judge_modules
+        )
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -200,11 +135,8 @@ class UIServer(ThreadingHTTPServer):
         A failed count is not kept, so the next poll tries again.
         """
         digest, changed = project["digest"], project["changed"]
-        with self.catalog_lock:
-            check = self.catalog_checks.get(digest)
-            project["catalog_check_error"] = (
-                check.describe_run()["error"] if check else None
-            )
+        project["catalog_check_error"] = self.catalog_checks.latest_error(digest)
+        project["module_check_error"] = self.module_checks.latest_error(digest)
         cached = self.project_work_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:
@@ -216,8 +148,8 @@ class UIServer(ThreadingHTTPServer):
                 # Keep the counts under the store lock. A promotion then cannot clear
                 # the cache before older counts fill it.
                 self.project_work_counts[digest] = (changed, now, counts)
-                wait = store.catalog_check_wait()
-            self.start_due_catalog_check(digest, wait)
+                for checks in (self.catalog_checks, self.module_checks):
+                    checks.start_due(digest, checks.find_wait(store))
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -225,82 +157,6 @@ class UIServer(ThreadingHTTPServer):
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
         project.update(counts)
-
-    def start_catalog_check(self, digest: str) -> CatalogRun:
-        """Start the background catalog check of a project when one is due.
-
-        The check clears the catalog flag of each memory that the change cannot affect.
-        If the project allows it, the judge then reads the affected memories. The page
-        and each poll of the project list ask, so the check needs no open page.
-        """
-        with self.catalog_lock:
-            check = self.catalog_checks.get(digest)
-            if check is not None and check.running is not None:
-                return check.describe_run()
-        with self.open_store(digest, vectors=False) as store:
-            wait = store.catalog_check_wait()
-        return self.start_due_catalog_check(digest, wait)
-
-    def start_due_catalog_check(self, digest: str, wait: float | None) -> CatalogRun:
-        """Start the check when the store reports no wait and no check ended recently."""
-        with self.catalog_lock:
-            check = self.catalog_checks.setdefault(digest, CatalogCheck())
-            if check.running is not None:
-                return check.describe_run()
-            if wait is not None and wait > 0:
-                # The catalog changed after the latest check, so its early stop is over.
-                check.ended, check.error = None, None
-                return check.describe_run(wait)
-            pause = (
-                CATALOG_ERROR_RETRY_SECONDS if check.error else CATALOG_RETRY_SECONDS
-            )
-            recent = check.ended is not None and time.monotonic() - check.ended < pause
-            if wait is None or recent:
-                return check.describe_run()
-            check.done, check.total, check.stopping = 0, 0, False
-            check.running = threading.Thread(
-                target=self._check_catalog, args=(digest, check), daemon=True
-            )
-            check.running.start()
-            return check.describe_run()
-
-    def stop_catalog_check(self, digest: str) -> CatalogRun:
-        """Ask the running check of a project to stop after its current memory."""
-        with self.catalog_lock:
-            # Only a project that asked for a check has one, so an unknown ID keeps nothing.
-            check = self.catalog_checks.get(digest)
-            if check is None:
-                return CatalogCheck().describe_run()
-            check.stopping = check.running is not None
-            return check.describe_run()
-
-    def _check_catalog(self, digest: str, check: CatalogCheck) -> None:
-        def proceed(done: int, total: int) -> bool:
-            with self.catalog_lock:
-                check.done, check.total = done, total
-                return not check.stopping
-
-        error = None
-        try:
-            with self.open_store(digest, vectors=False) as store:
-                preferences = view_preferences(store.folder, None)
-            error = revalidate_catalog_change(
-                lambda vectors: self.open_store(digest, vectors=vectors),
-                preferences.get("autoDomainCheck") == "on",
-                preferences.get("autoDomainApply") == "on",
-                proceed,
-            )
-        except HTTPProblem as exc:
-            error = exc.message
-        except STORE_ERRORS as exc:
-            error = str(exc) or type(exc).__name__
-        finally:
-            with self.catalog_lock:
-                # A stop during the last memory left nothing to check.
-                if check.stopping and error is None and check.done < check.total:
-                    error = CATALOG_STOPPED
-                check.running, check.ended, check.error = None, time.monotonic(), error
-                check.stopping = False
 
     @contextmanager
     def changed_catalog(self, digest: str) -> Iterator[Store]:
@@ -310,6 +166,9 @@ class UIServer(ThreadingHTTPServer):
             # The change writes no store, so the cached counts are old. Clear them under
             # the store lock, so an older count cannot return.
             self.project_work_counts.pop(digest, None)
+
+    def store_opener(self, digest: str) -> OpenStore:
+        return lambda vectors: self.open_store(digest, vectors=vectors)
 
     @contextmanager
     def open_store(self, digest: str, *, vectors: bool) -> Iterator[Store]:

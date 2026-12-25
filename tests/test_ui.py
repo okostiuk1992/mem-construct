@@ -36,6 +36,7 @@ from mem_construct.workspace.infrastructure.project import (
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.ui.infrastructure.projects import describe_project, list_projects
 from mem_construct.ui.interface import server as server_module
+from mem_construct.ui.interface.background_checks import CHECK_STOPPED
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
 
 PASS = [sys.executable, "-c", "print('1 passed')"]
@@ -1888,7 +1889,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
 
     def finish_catalog_check(self) -> dict:
         reply = self.api("POST", "catalog/auto-check", {}).json()
-        check = self.server.catalog_checks.get(self.digest)
+        check = self.server.catalog_checks.checks.get(self.digest)
         run = check.running if check else None
         if run is not None:
             run.join(30)
@@ -1924,7 +1925,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.api("POST", "preferences", preferences)
             self.api("POST", "catalog/domains", {"id": domain, "name": domain.title()})
             self.quiet_catalog()
-            self.server.catalog_checks.clear()
+            self.server.catalog_checks.checks.clear()
             with patch(target, return_value=billing) as judge:
                 self.assertTrue(self.finish_catalog_check()["running"])
             record = self.stored_record(memory)
@@ -1978,7 +1979,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.finish_catalog_check()
         self.assertEqual(judge.call_count, 3)
         # The reason shows, and a broken judge is not asked again at once.
-        self.server.catalog_checks[self.digest].ended -= 120
+        self.server.catalog_checks.checks[self.digest].ended -= 120
         self.assertEqual(
             self.finish_catalog_check(),
             {**IDLE_CATALOG_RUN, "error": "Codex timed out."},
@@ -2030,9 +2031,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
 
         def judge(*args: object, **kwargs: object) -> str:
             # The page reads the progress while the judge works, and then asks for the stop.
-            seen.append(self.server.catalog_checks[self.digest].describe_run())
-            self.server.stop_catalog_check(self.digest)
-            seen.append(self.server.catalog_checks[self.digest].describe_run())
+            seen.append(self.server.catalog_checks.checks[self.digest].describe_run())
+            self.server.catalog_checks.stop(self.digest)
+            seen.append(self.server.catalog_checks.checks[self.digest].describe_run())
             return json.dumps({"suggestions": []})
 
         target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
@@ -2041,8 +2042,8 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         running = {**IDLE_CATALOG_RUN, "running": True, "total": 4}
         self.assertEqual(seen, [running, {**running, "stopping": True}])
         # The other three memories wait, and the check does not start again at once.
-        self.server.catalog_checks[self.digest].ended -= 120
-        stopped = {**IDLE_CATALOG_RUN, "error": server_module.CATALOG_STOPPED}
+        self.server.catalog_checks.checks[self.digest].ended -= 120
+        stopped = {**IDLE_CATALOG_RUN, "error": CHECK_STOPPED}
         self.assertEqual(self.finish_catalog_check(), stopped)
         # A stop without a running check changes nothing, also for an unknown project.
         stop = "catalog/auto-check/stop"
@@ -2050,7 +2051,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         unknown = "0" * 64
         reply = self.request("POST", f"api/projects/{unknown}/{stop}", {})
         self.assertEqual(reply.json(), IDLE_CATALOG_RUN)
-        self.assertNotIn(unknown, self.server.catalog_checks)
+        self.assertNotIn(unknown, self.server.catalog_checks.checks)
 
         # A later catalog change ends the wait of the stopped check.
         self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
@@ -2062,16 +2063,16 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
 
         def last(*args: object, **kwargs: object) -> str:
             # A stop during the last memory leaves nothing to check.
-            run = self.server.catalog_checks[self.digest].describe_run()
+            run = self.server.catalog_checks.checks[self.digest].describe_run()
             calls.append(run["done"])
             if run["done"] == run["total"] - 1:
-                self.server.stop_catalog_check(self.digest)
+                self.server.catalog_checks.stop(self.digest)
             return json.dumps({"suggestions": []})
 
         with patch(target, side_effect=last):
             self.assertTrue(self.finish_catalog_check()["running"])
         self.assertTrue(calls)
-        self.server.catalog_checks[self.digest].ended -= 120
+        self.server.catalog_checks.checks[self.digest].ended -= 120
         self.assertEqual(self.finish_catalog_check(), IDLE_CATALOG_RUN)
 
     def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:

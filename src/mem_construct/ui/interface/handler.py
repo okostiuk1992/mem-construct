@@ -65,11 +65,11 @@ from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
     analyze_domain_skew,
     domain_usage,
+    judge_module_domain,
     preview_domain_change,
     replay_tasks,
     preview_priorities,
     propose_new_domain,
-    suggest_module_domain,
     revalidate_record_domains,
     suggest_task_domains,
 )
@@ -437,6 +437,8 @@ class Handler(BaseHTTPRequestHandler):
             changes = None if get else self.body()
             with self.server.open_store(digest, vectors=False) as store:
                 preferences = view_preferences(store.folder, changes)
+            if changes and "autoModuleCheck" in changes:
+                self.server.module_checks.end_pause(digest)
             return self.send_json(HTTPStatus.OK, preferences)
         if parts == ["approvals"]:
             allowed = None if get else approval_commands_value(self.body())
@@ -447,14 +449,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["catalog", "auto-check"] and method == "POST":
             return self.send_json(
-                HTTPStatus.OK, dict(self.server.start_catalog_check(digest))
+                HTTPStatus.OK, dict(self.server.catalog_checks.start(digest))
             )
         if parts == ["catalog", "auto-check", "stop"] and method == "POST":
             return self.send_json(
-                HTTPStatus.OK, dict(self.server.stop_catalog_check(digest))
+                HTTPStatus.OK, dict(self.server.catalog_checks.stop(digest))
             )
         if parts == ["catalog", "modules"] and get:
             return self.send_json(HTTPStatus.OK, self.module_updates(digest))
+        if parts == ["catalog", "modules", "auto-check"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, dict(self.server.module_checks.start(digest))
+            )
+        if parts == ["catalog", "modules", "auto-check", "stop"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, dict(self.server.module_checks.stop(digest))
+            )
         if parts == ["catalog", "modules", "suggest"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.suggest_module_domain(digest, self.body())
@@ -809,10 +819,12 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             gaps = store.module_gaps()
             suggestions = store.module_suggestions(gaps["uncovered_modules"])
+            errors = store.module_errors(gaps["uncovered_modules"])
             placed = store.placed_modules()
         return {
             **gaps,
             "suggestions": suggestions,
+            "errors": errors,
             "placed": placed,
             "count": maintenance_count(gaps),
             "needs_more_domains": needs_more_domains(gaps),
@@ -820,17 +832,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def suggest_module_domain(self, digest: str, body: dict) -> dict[str, object]:
         path = module_path(body)
-        with self.server.open_store(digest, vectors=False) as store:
-            if path not in store.module_gaps()["uncovered_modules"]:
-                raise ValueError("Select a module without a domain. Reload the page.")
-            repository = RepositoryAccess(store.root, store.head())
-            nodes, problem = store.nodes, store.new_domain_problem(path)
-            judge = judge_agent_setting()
         # The judge runs outside the store lock.
-        suggestion = suggest_module_domain(judge, repository, path, nodes, problem)
-        with self.server.open_store(digest, vectors=False) as store:
-            if problem := store.module_suggestion_problem(path, suggestion):
-                raise ValueError(problem)
+        suggestion = judge_module_domain(self.server.store_opener(digest), path)
+        if suggestion is None:
+            raise ValueError("The judge reads this file already. Try again later.")
         return {"suggestion": suggestion}
 
     def assign_module(self, digest: str, body: dict) -> dict[str, object]:

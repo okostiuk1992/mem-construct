@@ -261,7 +261,7 @@ The other memories lose the **Catalog changed** flag, so **Revalidate** counts o
 A memory whose earlier catalog or vector is unknown stays flagged. Without the embedding worker, no flag changes.
 The judge does not check these memories by default. Select **Revalidate** to start the check.
 To let the judge start by itself, open **Project settings** and turn on **Domain check after a catalog change**. The banner beside **Revalidate** links there. The setting applies to the project.
-The UI server then runs the check in the background, once for each catalog version. It needs no open page. The menu bar app or `memc ui` must run.
+The UI server then runs the check in the background, once for each catalog version. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
 The judge reads each affected memory, the nearest first. The Memories page shows how many memories the judge checked. Select **Stop** to end the run after the current memory.
 The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change.
 With this setting, **Revalidate** becomes **Check now**, which starts the check of the page without the wait. It becomes **Revalidate** again after the background check stops early.
@@ -429,6 +429,7 @@ MemConstruct sends these requests to the judge:
 | **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
 | **Domain check after a catalog change** | The same data for each affected memory after a catalog change. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
+| **Domain check of new modules** | The same data for each committed file without a domain. | Off by default. After you turn it on, nothing asks you. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
 
@@ -686,6 +687,14 @@ flowchart LR
    Propose corrections to aliases or `shared_modules` for review.
    In the UI, open **Domains** > **Modules**. Select **Suggest domains** to ask the judge about each module without a domain.
    The judge receives the first 200 lines of each committed file. Select **Save**, or **Save all** for each chosen domain, to add the module names to the catalog file.
+   MemConstruct keeps each suggestion until you save a domain, so the rows stay filled in after a reload.
+   To let the judge start by itself, open **Project settings** and turn on **Domain check of new modules**. The setting applies to the project.
+   The UI server then asks the judge about each committed file without a suggestion. While the menu bar app runs, it needs no open page. With `memc ui` alone, keep a page open.
+   The check starts after the catalog file has been unchanged for 5 minutes. It never changes the catalog, so you still select **Save** or **Save all**.
+   **Modules** shows how many files the judge checked. Select **Stop** to end the run after the current file.
+   The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change, and reads the failed files last.
+   If you turn the setting off, the run ends after the current file.
+   If the judge gives no suggestion for one file, the row shows the reason. The background check asks again after a change that the judge reads, such as a new domain. Select **Suggest domains** to ask at once.
    If a new domain fits a file better, the judge drafts it. Select **Review new domain** in the row.
    Edit the draft and select **Create domain**. The row then selects the new domain, and **Save** places the file.
    A domain with the same ID or name as the file places it at once.
@@ -714,7 +723,7 @@ flowchart LR
    If you remove the name by hand in the catalog file, an agent can add it again. Use **Undo** instead.
    If you delete the task that added a module, the name stays in the catalog and leaves this list. Remove it in **All domains**.
    If that name is not in a commit, agents add no other module until you commit the catalog.
-   With more than 50 modules without a domain, MemConstruct adds no module, the stop hook asks nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
+   With more than 50 modules without a domain, MemConstruct adds no module, the stop hook and the background check ask nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.

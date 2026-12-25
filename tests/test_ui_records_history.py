@@ -1290,30 +1290,30 @@ globalThis.reply={wait:0,running:true,error:null};
 projectApi=async(path,options,digest)=>{bodies.push(path);return reply;};
 `,context);
 const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
-let reloads=0;
-const run=()=>context.autoCheckDomains(rows,()=>reloads++);
+let reloads=0,repaints=0;
+const run=()=>context.autoCheckDomains(rows,()=>reloads++,()=>repaints++);
 // The server runs the judge. The page shows the run, and reads the records again while it runs.
 await run();
 assert.deepEqual(JSON.parse(JSON.stringify(context.bodies)),["catalog/auto-check"]);
-assert.equal(reloads,1);
+assert.deepEqual([reloads,repaints],[0,1]);
 assert.equal(context.timers[0][1],5000);
 assert.match(context.domainIssueActions(rows).map(text).join(" "),/in the background/);
 context.timers[0][0]();
-assert.equal(reloads,2);
-// The end of the run repaints once, and a reason for an early stop shows.
+assert.equal(reloads,1);
+// The end of the run reads the records once, and a reason for an early stop shows.
 vm.runInContext('reply={wait:0,running:false,error:"Codex timed out."}',context);
 await run();
-assert.equal(reloads,3);
+assert.deepEqual([reloads,repaints],[2,1]);
 await run();
-assert.equal(reloads,3);
+assert.deepEqual([reloads,repaints],[2,1]);
 assert.match(context.domainIssueActions(rows).map(text).join(" "),/Revalidate 2 memories.*The background check stopped\. Codex timed out\./);
 // A catalog that changed recently makes the page ask again once it is quiet.
 vm.runInContext('timers=[];reply={wait:41.5,running:false,error:"Codex timed out."}',context);
 await run();
 // The banner names the wait, so its start repaints once.
-assert.equal(reloads,4);
+assert.deepEqual([reloads,repaints],[2,2]);
 await run();
-assert.equal(reloads,4);
+assert.deepEqual([reloads,repaints],[2,2]);
 assert.equal(context.timers[0][1],42000);
 vm.runInContext("state.renderCount+=1",context);
 context.timers[0][0]();
@@ -1322,7 +1322,11 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.renders)),[[null,true]]);
 vm.runInContext(`state.digest="first";
 projectApi=async(path,options,digest)=>{state.digest="second";return {wait:0,running:true,error:null};};`,context);
 await run();
-assert.equal(reloads,4);
+assert.deepEqual([reloads,repaints],[2,2]);
+// A reply without the fields of a run changes nothing.
+vm.runInContext('state.digest="third";projectApi=async()=>[]',context);
+await run();
+assert.deepEqual([reloads,repaints],[2,2]);
 """)
 
     def test_the_background_check_hides_the_catalog_flag_and_offers_undo(self) -> None:

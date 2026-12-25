@@ -1089,6 +1089,22 @@ class RecordStore(SourceLineStore):
                 "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
             )
 
+    def _check_hint(self, memory: int, evidence: str) -> str | None:
+        """Ask for a check when the evidence names a test file and the memory has none.
+
+        A memory without a check needs a typed proof, and no recheck covers it.
+        """
+        tests = [p for p in named_test_files(evidence) if (self.root / p).is_file()]
+        has_check = self.db.execute(
+            "SELECT 1 FROM proposed_checks WHERE memory=?", (memory,)
+        ).fetchone()
+        if not tests or has_check:
+            return None
+        return (
+            f"The evidence names {', '.join(tests)}. Submit the same text again "
+            "with a check that runs the test that proves the claim."
+        )
+
     def keep_domain_change(self, memory: int) -> None:
         """Keep the domains that an automatic judge check saved, and drop its Undo."""
         with self.db:
@@ -2040,16 +2056,9 @@ class RecordStore(SourceLineStore):
                 ).fetchone()
                 row["proposed_check"] = stored[0] if stored else None
                 _decode_proposed_check(row)
-            tests = [p for p in named_test_files(evidence) if (self.root / p).is_file()]
-            has_check = self.db.execute(
-                "SELECT 1 FROM proposed_checks WHERE memory=?", (row["id"],)
-            ).fetchone()
-            if tests and not has_check and row["status"] == "candidate":
-                # A memory without a check needs a typed proof, and no recheck covers it.
-                row["check_hint"] = (
-                    f"The evidence names {', '.join(tests)}. Submit the same text again "
-                    "with a check that runs the test that proves the claim."
-                )
+            hint = self._check_hint(row["id"], evidence)
+            if hint and row["status"] == "candidate":
+                row["check_hint"] = hint
             # The reply shows the match that the store holds.
             possible = self.read_possible_duplicate(row["id"])
             if possible is not None:

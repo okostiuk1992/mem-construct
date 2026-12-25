@@ -70,7 +70,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     preview_priorities,
     propose_new_domain,
     suggest_module_domain,
-    suggest_record_domains,
+    revalidate_record_domains,
     suggest_task_domains,
 )
 from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
@@ -108,7 +108,6 @@ from mem_construct.memory.application.store_evidence import (
 
 from typing import TYPE_CHECKING
 from mem_construct.ui.infrastructure.choices import change_choice, choices_overview
-from mem_construct.memory.domain.tasks import DomainReview
 from mem_construct.ui.infrastructure.projects import (
     Project,
     evidence_changes,
@@ -226,24 +225,6 @@ def package_build() -> dict[str, str | None]:
     except metadata.PackageNotFoundError:
         version = None
     return {"version": version, "commit": commit}
-
-
-def revalidate_record_domains(
-    server: "UIServer", digest: str, memory: int
-) -> DomainReview:
-    """Ask the judge agent for the domains of a record, and keep the result for review."""
-    with server.open_store(digest, vectors=False) as store:
-        record = find_record(store, memory)
-        nodes = store.nodes
-        version = store.current_catalog_version()
-        judge = judge_agent_setting()
-    suggestions, error = None, None
-    try:
-        suggestions = suggest_record_domains(judge, record, nodes)
-    except RuntimeError as exc:
-        error = str(exc)
-    with server.open_store(digest, vectors=False) as store:
-        return store.save_record_domain_review(memory, version, suggestions, error)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1070,7 +1051,12 @@ class Handler(BaseHTTPRequestHandler):
             }
 
     def revalidate_record_domains(self, digest: str, memory: int) -> dict[str, object]:
-        return {"review": revalidate_record_domains(self.server, digest, memory)}
+        review = revalidate_record_domains(
+            lambda vectors: self.server.open_store(digest, vectors=vectors), memory
+        )
+        if review is None:
+            raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Record {memory} does not exist.")
+        return {"review": review}
 
     def undo_domain_change(self, digest: str, memory: int) -> dict[str, object]:
         with self.server.open_store(digest, vectors=False) as store:

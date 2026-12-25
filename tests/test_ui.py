@@ -1877,7 +1877,8 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
 
     def finish_catalog_check(self) -> dict:
         reply = self.api("POST", "catalog/auto-check", {}).json()
-        run = self.server.catalog_runs.get(self.digest)
+        check = self.server.catalog_checks.get(self.digest)
+        run = check.running if check else None
         if run is not None:
             run.join(30)
         return reply
@@ -1912,7 +1913,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.api("POST", "preferences", preferences)
             self.api("POST", "catalog/domains", {"id": domain, "name": domain.title()})
             self.quiet_catalog()
-            self.server.catalog_ends.clear()
+            self.server.catalog_checks.clear()
             with patch(target, return_value=billing) as judge:
                 self.assertTrue(self.finish_catalog_check()["running"])
             record = self.stored_record(memory)
@@ -1959,7 +1960,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.finish_catalog_check()
         self.assertEqual(judge.call_count, 3)
         # The reason shows, and a broken judge is not asked again at once.
-        self.server.catalog_ends[self.digest] -= 120
+        self.server.catalog_checks[self.digest].ended -= 120
         self.assertEqual(
             self.finish_catalog_check(),
             {"wait": 0, "running": False, "error": "Codex timed out."},

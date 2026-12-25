@@ -2,7 +2,8 @@
 
 import json
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
+from contextlib import AbstractContextManager
 from typing import Any, NotRequired, TypedDict
 
 from mem_construct.agents.application.task_prompt import (
@@ -33,9 +34,13 @@ from mem_construct.classification.domain.catalog import (
     catalog_overlaps,
     is_background,
 )
-from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS
+from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.memory.application.store_catalog import TaskLookup
-from mem_construct.workspace.infrastructure.settings import JudgeAgent
+from mem_construct.memory.domain.tasks import DomainReview
+from mem_construct.workspace.infrastructure.settings import (
+    JudgeAgent,
+    judge_agent_setting,
+)
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
 COMPACT_DESCRIPTION_MAX_CHARS = 120
@@ -47,6 +52,12 @@ HIGH_MATCH_COUNT = 10
 REMOVAL_MIN_TASKS = 50
 # The judge reads the domains that most often match beside a domain.
 PARTNERS_MAX = 3
+# A catalog revalidation stops after this many judge failures in a row.
+CATALOG_JUDGE_FAILURES = 3
+
+# Opens the store of one project, with or without its vectors. The caller holds one store
+# at a time, so a judge call runs between two opens.
+OpenStore = Callable[[bool], AbstractContextManager[Store]]
 
 SKEW_INSTRUCTIONS = """Identify overused domains that should become background domains.
 A background domain matches automatically only when no specific domain matches.
@@ -510,6 +521,59 @@ def suggest_record_domains(
         return []
     prompt = record_prompt(record, catalog_prompt(RECORD_INSTRUCTIONS, nodes))
     return suggest_domains(judge, prompt, nodes)
+
+
+def revalidate_record_domains(
+    open_store: OpenStore, memory: int
+) -> DomainReview | None:
+    """Ask the judge for the domains of a record, and keep the result for review.
+
+    Return None when the record does not exist.
+    """
+    with open_store(False) as store:
+        record = next((r for r in store.records() if r["id"] == memory), None)
+        if record is None:
+            return None
+        nodes = store.nodes
+        version = store.current_catalog_version()
+        judge = judge_agent_setting()
+
+    suggestions, error = None, None
+    try:
+        suggestions = suggest_record_domains(judge, record, nodes)
+    except RuntimeError as exc:
+        error = str(exc)
+
+    with open_store(False) as store:
+        return store.save_record_domain_review(memory, version, suggestions, error)
+
+
+def revalidate_catalog_change(
+    open_store: OpenStore, judge: bool, apply: bool
+) -> str | None:
+    """Settle a catalog change, and return why the judge run stopped early, or None.
+
+    The store clears the flag of each memory that the change cannot affect. With judge,
+    the judge reads each affected memory. With apply, a difference saves the suggested domains.
+    """
+    with open_store(True) as store:
+        ids = store.check_catalog_change(judge)["ids"]
+
+    failures = 0
+    for memory in ids:
+        review = revalidate_record_domains(open_store, memory)
+        if review is None:
+            continue
+        if review["status"] == "failed":
+            failures += 1
+            if failures == CATALOG_JUDGE_FAILURES:
+                return review["error"]
+            continue
+        failures = 0
+        if apply and review["status"] == "differs":
+            with open_store(False) as store:
+                store.apply_domain_suggestion(memory)
+    return None
 
 
 def suggest_module_domain(

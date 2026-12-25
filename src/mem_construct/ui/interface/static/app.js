@@ -2733,7 +2733,7 @@ async function recordsView(linkedRecord) {
     if (!hasMemoryFilter()) { dropSourceChoices(fetched, state.digest); }
     records = health ? fetched.filter(record => record.status === "active" && health[2](record)) : fetched;
     paint();
-    autoCheckDomains(fetched, loadTable);
+    autoCheckDomains(fetched, loadTable, paintRows);
   }
 
   function paint() {
@@ -3939,7 +3939,12 @@ let catalogCheckRunning = null;
 let catalogCheckTimer;
 // The seconds between two questions about a background check that runs.
 const CATALOG_RUN_POLL_SECONDS = 5;
-async function autoCheckDomains(rows, reload) {
+// What the banner shows of a background check.
+function catalogRunShown(run) {
+  return [Boolean(run?.running), run?.error || "", run?.wait > 0].join("|");
+}
+
+async function autoCheckDomains(rows, reload, repaint) {
   const job = revalidationJob();
   const digest = state.digest;
   // A run that the user started reads the same memories.
@@ -3960,9 +3965,9 @@ async function autoCheckDomains(rows, reload) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
     }
-    const changed = Boolean(before?.running) !== running || (before?.error || "") !== error;
-    // The banner names the wait, so it also follows the start and the end of one.
-    if (changed || Boolean(before?.wait) !== wait > 0) { reload(); }
+    // The end of a run changed the store. Any other change only changes the banner,
+    // and a repaint asks the server nothing, so it cannot repeat itself.
+    if (before?.running && !running) { reload(); } else if (catalogRunShown(before) !== catalogRunShown(state.catalogRun)) { repaint(); }
   } catch (error) {
     say("The automatic domain check could not start. " + error.message, true);
   } finally {

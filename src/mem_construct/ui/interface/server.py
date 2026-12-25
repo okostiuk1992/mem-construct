@@ -16,6 +16,7 @@ import time
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -32,13 +33,16 @@ from mem_construct.memory.application.store import (
 )
 
 from mem_construct.memory.application.store_modules import maintenance_count
+from mem_construct.agents.application.suggest_task_domains import (
+    revalidate_catalog_change,
+)
 from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,
     describe_project,
     view_preferences,
 )
-from mem_construct.ui.interface.handler import Handler, revalidate_record_domains
+from mem_construct.ui.interface.handler import Handler
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.pending import (
@@ -62,10 +66,27 @@ CATALOG_RETRY_SECONDS = 60
 # After a check that stopped early, the next one waits this long, so a broken judge is not
 # asked each minute.
 CATALOG_ERROR_RETRY_SECONDS = 3600
-# A background catalog check stops after this many judge failures in a row.
-CATALOG_JUDGE_FAILURES = 3
+# What a store or its repository can report when the server opens and reads it.
+STORE_ERRORS = (
+    ValueError,
+    sqlite3.Error,
+    OSError,
+    subprocess.CalledProcessError,
+    RuntimeError,
+)
 # The stdin watcher reads and drops at most this many bytes at a time.
 STDIN_READ_SIZE = 4096
+
+
+@dataclass
+class CatalogCheck:
+    """The background catalog check of one project."""
+
+    running: threading.Thread | None = None
+    # The time.monotonic() value at the end of the latest check.
+    ended: float | None = None
+    # Why the latest check stopped early.
+    error: str | None = None
 
 
 class CatalogRun(TypedDict):
@@ -121,11 +142,7 @@ class UIServer(ThreadingHTTPServer):
         self.pending_lock = threading.Lock()
         # The work counts of each project: the store change and the count time they belong to.
         self.project_work_counts: dict[str, tuple[float, float, WorkCounts]] = {}
-        # The background catalog check of each project, the end of its latest one,
-        # and why that one stopped early.
-        self.catalog_runs: dict[str, threading.Thread] = {}
-        self.catalog_ends: dict[str, float] = {}
-        self.catalog_errors: dict[str, str] = {}
+        self.catalog_checks: dict[str, CatalogCheck] = {}
         self.catalog_lock = threading.Lock()
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -161,13 +178,7 @@ class UIServer(ThreadingHTTPServer):
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
-        except (
-            ValueError,
-            sqlite3.Error,
-            OSError,
-            subprocess.CalledProcessError,
-            RuntimeError,
-        ) as exc:
+        except STORE_ERRORS as exc:
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
         project.update(counts)
@@ -180,7 +191,8 @@ class UIServer(ThreadingHTTPServer):
         and each poll of the project list ask, so the check needs no open page.
         """
         with self.catalog_lock:
-            running = digest in self.catalog_runs
+            check = self.catalog_checks.get(digest)
+            running = check is not None and check.running is not None
         if running:
             return CatalogRun(wait=0, running=True, error=None)
         with self.open_store(digest, vectors=False) as store:
@@ -190,61 +202,38 @@ class UIServer(ThreadingHTTPServer):
     def start_due_catalog_check(self, digest: str, wait: float | None) -> CatalogRun:
         """Start the check when the store reports no wait and no check ended recently."""
         with self.catalog_lock:
-            if digest in self.catalog_runs:
+            check = self.catalog_checks.setdefault(digest, CatalogCheck())
+            if check.running is not None:
                 return CatalogRun(wait=0, running=True, error=None)
-            ended = self.catalog_ends.get(digest)
-            error = self.catalog_errors.get(digest)
-        pause = CATALOG_ERROR_RETRY_SECONDS if error else CATALOG_RETRY_SECONDS
-        recent = ended is not None and time.monotonic() - ended < pause
-        if wait is None or wait > 0 or recent:
-            return CatalogRun(wait=wait or 0, running=False, error=error)
-        with self.catalog_lock:
-            if digest not in self.catalog_runs:
-                run = threading.Thread(
-                    target=self._check_catalog, args=(digest,), daemon=True
-                )
-                self.catalog_runs[digest] = run
-                run.start()
+            pause = (
+                CATALOG_ERROR_RETRY_SECONDS if check.error else CATALOG_RETRY_SECONDS
+            )
+            recent = check.ended is not None and time.monotonic() - check.ended < pause
+            if wait is None or wait > 0 or recent:
+                return CatalogRun(wait=wait or 0, running=False, error=check.error)
+            check.running = threading.Thread(
+                target=self._check_catalog, args=(digest, check), daemon=True
+            )
+            check.running.start()
         return CatalogRun(wait=0, running=True, error=None)
 
-    def _check_catalog(self, digest: str) -> None:
+    def _check_catalog(self, digest: str, check: CatalogCheck) -> None:
         error = None
         try:
-            with self.open_store(digest, vectors=True) as store:
+            with self.open_store(digest, vectors=False) as store:
                 preferences = view_preferences(store.folder, None)
-                judge = preferences.get("autoDomainCheck") == "on"
-                ids = store.check_catalog_change(judge)["ids"]
-            failures = 0
-            for memory in ids:
-                review = revalidate_record_domains(self, digest, memory)
-                failures = failures + 1 if review["status"] == "failed" else 0
-                if failures == CATALOG_JUDGE_FAILURES:
-                    error = review["error"]
-                    break
-                if (
-                    review["status"] == "differs"
-                    and preferences.get("autoDomainApply") == "on"
-                ):
-                    with self.open_store(digest, vectors=False) as store:
-                        store.apply_domain_suggestion(memory)
+            error = revalidate_catalog_change(
+                lambda vectors: self.open_store(digest, vectors=vectors),
+                preferences.get("autoDomainCheck") == "on",
+                preferences.get("autoDomainApply") == "on",
+            )
         except HTTPProblem as exc:
             error = exc.message
-        except (
-            ValueError,
-            sqlite3.Error,
-            OSError,
-            subprocess.CalledProcessError,
-            RuntimeError,
-        ) as exc:
+        except STORE_ERRORS as exc:
             error = str(exc) or type(exc).__name__
         finally:
             with self.catalog_lock:
-                del self.catalog_runs[digest]
-                self.catalog_ends[digest] = time.monotonic()
-                if error is None:
-                    self.catalog_errors.pop(digest, None)
-                else:
-                    self.catalog_errors[digest] = error
+                check.running, check.ended, check.error = None, time.monotonic(), error
 
     @contextmanager
     def changed_catalog(self, digest: str) -> Iterator[Store]:

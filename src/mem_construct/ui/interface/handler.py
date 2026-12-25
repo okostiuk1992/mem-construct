@@ -713,6 +713,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(
                     HTTPStatus.OK, self.contradict_disproved_check(digest, memory)
                 )
+            if action == ["domains", "apply"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.apply_domain_suggestion(digest, memory)
+                )
             if action == ["domains", "undo"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.undo_domain_change(digest, memory)
@@ -1061,6 +1065,15 @@ class Handler(BaseHTTPRequestHandler):
         if review is None:
             raise HTTPProblem(HTTPStatus.NOT_FOUND, f"Record {memory} does not exist.")
         return {"review": review}
+
+    def apply_domain_suggestion(self, digest: str, memory: int) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            if not store.apply_domain_suggestion(memory):
+                raise HTTPProblem(
+                    HTTPStatus.CONFLICT,
+                    "The suggestion of this memory changed. Reload the page.",
+                )
+            return find_record(store, memory)
 
     def undo_domain_change(self, digest: str, memory: int) -> dict[str, object]:
         with self.server.open_store(digest, vectors=False) as store:

@@ -262,13 +262,16 @@ To let the judge start by itself, open **Project settings** and turn on **Domain
 The UI server then runs the check in the background, once for each catalog version. It needs no open page. The menu bar app or `memc ui` must run.
 The judge reads each affected memory, the nearest first. The Memories page shows how many memories the judge checked. Select **Stop** to end the run after the current memory.
 The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change.
+With this setting, **Revalidate** becomes **Check now**, which starts the check of the page without the wait. It becomes **Revalidate** again after the background check stops early.
 With this setting, a memory shows **Catalog changed** only after you turn the setting off. A memory whose domains differ shows **Domain suggestions**.
-Select **Apply all** to save each suggestion that names a domain.
+A memory with a suggestion shows **Domain suggestions** in place of **Catalog changed**.
+Select **Apply all** to save each suggestion that names a domain. For an active memory, MemConstruct keeps the earlier domains, so the **Active** tab lists the memory with **Undo** and **Keep**.
 
 To save the suggested domains without a decision, also turn on **Save the suggested domains** in **Project settings**.
 The memory then shows the earlier and the new domains with the reason of the judge. Select **Undo** to restore the earlier domains.
 Select **Keep** to accept the new domains, which removes this line.
-While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together.
+While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together after you confirm.
+The Overview names these memories and a background check that stopped early. They are notes, and they do not count as items that wait for you.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
 
 A difference appears as **Domain suggestions**. Without that second setting, the judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.

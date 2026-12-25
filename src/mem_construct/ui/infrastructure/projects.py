@@ -91,6 +91,8 @@ class WorkCounts(TypedDict):
     unshared_aliases: int | None
     # Updates to make in the domain catalog.
     maintenance: int | None
+    # The memories whose domains came from the judge, while Undo can restore them.
+    automatic_domains: int | None
 
 
 class Project(WorkCounts):
@@ -108,6 +110,8 @@ class Project(WorkCounts):
     changed: float
     # Why the UI server could not count the work.
     open_reviews_error: str | None
+    # Why the background catalog check of the project stopped early.
+    catalog_check_error: str | None
 
 
 def last_change(folder: Path) -> float:
@@ -146,6 +150,8 @@ def describe_project(folder: Path) -> Project:
         open_reviews_error=None,
         unshared_aliases=None,
         maintenance=None,
+        automatic_domains=None,
+        catalog_check_error=None,
     )
 
     try:

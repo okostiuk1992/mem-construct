@@ -1361,6 +1361,17 @@ const banner=wait=>{
 };
 vm.runInContext('state.preferences={}',context);
 assert.doesNotMatch(banner(240),/starts in about/);
+assert.match(banner(240),/Revalidate 1 memory/);
+// With the automatic check, the manual start is a side way until that check stops early.
+vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
+assert.match(banner(240),/Check now/);
+assert.doesNotMatch(banner(240),/Revalidate/);
+vm.runInContext('state.catalogRun={digest:state.digest,running:false,error:"Codex timed out.",wait:0}',context);
+assert.match(context.domainIssueActions([record]).map(text).join(" "),/Revalidate 1 memory.*The background check stopped/);
+// A suggestion is the result of the check, so it replaces the catalog flag.
+const suggested={...record,domain_review:{status:"differs",suggestions:[{id:"b",reason:"Billing."}]}};
+vm.runInContext('state.preferences={}',context);
+assert.deepEqual(context.statusTags(suggested,true).map(text).map(s=>s.trim()),["Domain suggestions"]);
 vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
 assert.match(banner(240),/The automatic check starts in about 4 minutes\./);
 assert.doesNotMatch(banner(0),/starts in about/);
@@ -1383,7 +1394,7 @@ assert.deepEqual(context.statusTags(record,false),[]);
 vm.runInContext('globalThis.calls=[];projectApi=async(path)=>{calls.push(path);return {};}',context);
 let reloads=0;
 const result=context.revalidationResult(record,()=>reloads++);
-assert.match(text(result),/The judge changed the domains: s → b\. It is about billing\./);
+assert.match(text(result),/Domains from the judge: s → b\. It is about billing\./);
 await nodes(result).find(n=>n.tag==="button").attrs.onclick({stopPropagation(){}});
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/undo"]);
 assert.equal(reloads,1);
@@ -1395,17 +1406,39 @@ const changed=[record,{...record,id:2}];
 let repaints=0;
 const bar=()=>context.automaticDomainActions(changed,()=>reloads++,()=>repaints++);
 assert.equal(context.automaticDomainActions([],()=>0,()=>0),null);
-assert.match(text(bar()),/The judge changed the domains of 2 memories\..*Show them.*Undo all 2.*Keep all 2/);
+assert.match(text(bar()),/2 memories have domains from the judge\..*Show them.*Undo all 2.*Keep all 2/);
 const press=id=>nodes(bar()).find(n=>n.attrs.id===id).attrs.onclick();
 press("show-automatic-domains");
 assert.equal(repaints,1);
 assert.match(text(bar()),/Show all memories/);
+// A decision for more than one memory asks first.
+const questions=[];
+context.window={confirm:question=>{questions.push(question);return false;}};
 vm.runInContext("calls=[]",context);
+await press("keep-automatic-domains");
+await press("undo-automatic-domains");
+assert.deepEqual(questions,["Keep the new domains of 2 memories? You cannot undo them after this.","Restore the earlier domains of 2 memories?"]);
+assert.equal(context.calls.length,0);
+context.window={confirm:()=>true};
 await press("keep-automatic-domains");
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/automatic/keep","records/2/domains/automatic/keep"]);
 await press("undo-automatic-domains");
 assert.equal(context.calls.length,4);
 assert.equal(reloads,4);
+// The link of the Overview opens the Active tab with only these memories.
+vm.runInContext('location.hash="#/"+"a".repeat(64)+"/records?judged=1";state.automaticOnly=null;restoreView({view:"records"})',context);
+assert.equal(vm.runInContext("state.recordTab",context),"active");
+assert.equal(vm.runInContext("state.automaticOnly===state.digest",context),true);
+// The Overview names the work of the judge as notes. They do not count as items that wait.
+vm.runInContext('location.hash="";globalThis.shop={digest:"p",name:"P",root:"/p",records:{active:2},pending_aliases:0,automatic_domains:2,catalog_check_error:"Codex timed out."}',context);
+const overview=vm.runInContext("overviewPanels([shop],new Map([[shop.digest,{reviews:[],aliases:[],tasks:[],unshared_aliases:0}]]),true,null)",context);
+assert.match(text(overview),/2 memories have domains from the judge\. Undo or keep them\./);
+assert.match(text(overview),/The background domain check stopped\. Codex timed out\./);
+assert.match(text(overview),/Nothing waits for you/);
+assert.equal(nodes(overview).find(n=>n.tag==="a"&&/from the judge/.test(text(n))).attrs.href,"#/p/records?judged=1");
+// Another link to Memories shows all memories again.
+vm.runInContext('restoreView({view:"records"})',context);
+assert.equal(vm.runInContext("state.automaticOnly",context),null);
 """)
 
     def test_the_overview_names_an_active_memory_a_source_review(self) -> None:

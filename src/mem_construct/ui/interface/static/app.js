@@ -555,10 +555,19 @@ function restoreView(route) {
     state.taskFilter = saved.taskFilter === "dismissed" ? "dismissed" : "all";
   }
   if (route.view === "memories" || route.view === "records") {
+    // Only its own link opens the list of the domains from the judge.
+    state.automaticOnly = null;
     if (new URLSearchParams(location.hash.split("?")[1]).has("attention")) {
       state.recordTab = "attention";
       state.attentionReason = "";
       state.filters = { ...NO_FILTERS };
+      return;
+    }
+    if (new URLSearchParams(location.hash.split("?")[1]).has("judged")) {
+      // The link of the Overview lists the memories whose domains the judge changed.
+      state.recordTab = "active";
+      state.filters = { ...NO_FILTERS };
+      state.automaticOnly = state.digest;
       return;
     }
     if (linkedHealth()) {
@@ -742,7 +751,7 @@ const LIVE_SECONDS = 3;
 function liveSignature(projects) {
   const shown = globalPage() ? projects : projects.filter((p) => p.digest === state.digest);
   return JSON.stringify(shown.map((p) => [p.digest, p.name, p.root, p.problem, p.changed, p.available, p.records,
-    p.pending_aliases, p.unshared_aliases, p.maintenance, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
+    p.pending_aliases, p.unshared_aliases, p.maintenance, p.automatic_domains, p.catalog_check_error, p.open_reviews, p.open_reviews_version, !globalPage() && attentionChanges, state.view === "projects" && p.linked_sessions]));
 }
 
 // Remember the controls that the user changed and the sections that the user opened. The filters stay in state.
@@ -1042,6 +1051,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
   const items = [];
   const tasks = [];
   const problems = [];
+  const notes = [];
   for (const project of projects) {
     const data = feeds.get(project.digest);
     if (!data) { continue; }
@@ -1064,6 +1074,13 @@ function overviewPanels(projects, feeds, scoped, filter) {
       add("unshared", "aliases?tab=promote", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
     }
     if (project.maintenance) { add("modules", MODULES_PATH, modulesText(project.maintenance)); }
+    // The judge decided these, so they are notes and not items that wait.
+    const note = (path, text) => notes.push(h("p", { class: "callout" }, h("a", { href: root + path }, text),
+      !scoped && h("small", { title: project.root }, " · " + projectLabel(project))));
+    if (project.automatic_domains) {
+      note("records?judged=1", `${counted(project.automatic_domains, "memory has", "memories have")} domains from the judge. Undo or keep them.`);
+    }
+    if (project.catalog_check_error) { note("records", `The background domain check stopped. ${project.catalog_check_error}`); }
     for (const task of data.tasks) { tasks.push({ ...task, project, route: root + "tasks?task=" + encodeURIComponent(task.id) }); }
   }
   const names = { contradicted: "Contradicted", check: "Check review", domains: "Domain suggestion",
@@ -1096,7 +1113,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
   }
   paint();
   tasks.sort((a,b) => (b.started || "").localeCompare(a.started || ""));
-  return h("div", { class: "overview-panels" }, problems,
+  return h("div", { class: "overview-panels" }, problems, notes,
     filter?.id === "active" ? h("section", {}, h("h2", {}, "Active memories"),
       projects.map(p => h("a", { class: "inbox-row", href: "#/" + p.digest + "/records?health=active" },
         h("span", { class: "overview-text" }, projectLabel(p)), tag(String(p.records.active), "active")))) :
@@ -2916,7 +2933,9 @@ function statusTags(record, attention) {
     record.proposal_ready ? tag("Recommendation ready", "active") : null,
     openCheckReview(record) ? tag("Verdict ready", "active") : null,
     // The background check settles a catalog change, so the flag shows only when it is off.
-    ...(attention || isCurrentRecord(record) ? domainReasons.filter(([id, , matches]) => matches(record) && !(id === "changed" && waitsForCatalogCheck(record)))
+    // A suggestion is the result of the check, so it replaces the flag.
+    ...(attention || isCurrentRecord(record) ? domainReasons.filter(([id, , matches]) => matches(record)
+      && !(id === "changed" && (waitsForCatalogCheck(record) || hasDomainSuggestion(record))))
       .map(([, label]) => tag(label, "candidate")) : []),
   ].filter(Boolean);
 }
@@ -4002,9 +4021,11 @@ async function stopCatalogCheck() {
 // start with the reason why no check runs.
 function catalogRunStatus(run, targets) {
   if (!run?.running) {
+    // The automatic check starts by itself, so the manual start is a side way until that check stops early.
+    const automatic = state.preferences?.autoDomainCheck === "on" && !run?.error;
     return [
-      h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
-        `Revalidate ${counted(targets.length, "memory", "memories")}`),
+      h("button", { type: "button", class: automatic ? "quiet" : "primary", onclick: () => startRevalidation(targets) },
+        automatic ? "Check now" : `Revalidate ${counted(targets.length, "memory", "memories")}`),
       run?.wait > 0 && state.preferences?.autoDomainCheck === "on" ? h("span", { class: "row-meta", role: "status" },
         `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`) : null,
       run?.error ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
@@ -4038,6 +4059,10 @@ function domainIssueActions(shown) {
 // Undo restores the earlier domains. Keep only drops the Undo, so the memory leaves this list.
 async function settleDomainChanges(records, action, reload) {
   const digest = state.digest;
+  const many = counted(records.length, "memory", "memories");
+  const question = action === "undo" ? `Restore the earlier domains of ${many}?`
+    : `Keep the new domains of ${many}? You cannot undo them after this.`;
+  if (records.length > 1 && !window.confirm(question)) { return null; }
   const path = action === "undo" ? "domains/undo" : "domains/automatic/keep";
   let done = 0;
   let problem = "";
@@ -4056,23 +4081,24 @@ async function settleDomainChanges(records, action, reload) {
   return reload();
 }
 
-// The judge saved these domains without a decision, so the Active tab lists them for one look.
+// The judge chose these domains, after an automatic check or Apply all, so the Active tab lists them for one look.
 function automaticDomainActions(changed, reload, repaint) {
   if (!changed.length) { return null; }
   const only = state.automaticOnly === state.digest;
   const count = changed.length;
   return h("div", { class: "actions catalog-change memory-toolbar" },
     h("span", { class: "memory-count", role: "status" },
-      `The judge changed the domains of ${counted(count, "memory", "memories")}.`),
-    h("button", { type: "button", id: "show-automatic-domains", "aria-pressed": String(only), onclick: () => {
-      state.automaticOnly = only ? null : state.digest;
-      state.openRecord = null;
-      repaint();
-    } }, only ? "Show all memories" : count === 1 ? "Show it" : "Show them"),
-    h("button", { type: "button", id: "undo-automatic-domains", onclick: () => settleDomainChanges(changed, "undo", reload) },
-      count === 1 ? "Undo" : `Undo all ${count}`),
-    h("button", { type: "button", id: "keep-automatic-domains", class: "quiet", onclick: () => settleDomainChanges(changed, "keep", reload) },
-      count === 1 ? "Keep" : `Keep all ${count}`));
+      `${counted(count, "memory has", "memories have")} domains from the judge.`),
+    h("div", { class: "actions" },
+      h("button", { type: "button", id: "show-automatic-domains", "aria-pressed": String(only), onclick: () => {
+        state.automaticOnly = only ? null : state.digest;
+        state.openRecord = null;
+        repaint();
+      } }, only ? "Show all memories" : count === 1 ? "Show it" : "Show them"),
+      h("button", { type: "button", id: "undo-automatic-domains", onclick: () => settleDomainChanges(changed, "undo", reload) },
+        count === 1 ? "Undo" : `Undo all ${count}`),
+      h("button", { type: "button", id: "keep-automatic-domains", class: "quiet", onclick: () => settleDomainChanges(changed, "keep", reload) },
+        count === 1 ? "Keep" : `Keep all ${count}`)));
 }
 
 function runResults(job) {
@@ -4092,15 +4118,20 @@ async function applySuggestions(records, reload) {
     const { suggested } = suggestedDomains(record);
     if (!suggested.length) { continue; }
     try {
-      await api(`projects/${digest}/records/${record.id}/scope`, { body: {
-        scopes: suggested, expect: record.status, record_version: record.record_version } });
+      // The store keeps the earlier domains of an active memory, so the Active tab offers Undo.
+      if (record.status === "active") {
+        await projectApi(`records/${record.id}/domains/apply`, { body: {} }, digest);
+      } else {
+        await api(`projects/${digest}/records/${record.id}/scope`, { body: {
+          scopes: suggested, expect: record.status, record_version: record.record_version } });
+      }
       saved++;
     } catch (error) {
       say(`Memory #${record.id}: ${error.message}`, true);
       break;
     }
   }
-  if (saved) { say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}.`); }
+  if (saved) { say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}. The Active tab can undo them.`); }
   return reload();
 }
 
@@ -4256,7 +4287,7 @@ function revalidationResult(item, reload) {
     const names = ids => ids.map(domainName).join(", ");
     const { previous, reasons } = item.automatic_domains;
     // The names of both sides show a domain that the judge kept.
-    const change = `The judge changed the domains: ${names(previous)} → ${names(domains(item))}.`;
+    const change = `Domains from the judge: ${names(previous)} → ${names(domains(item))}.`;
     return h("div", { class: "row-meta muted" }, [change, ...Object.values(reasons)].join(" ") + " ",
       h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: (event) => {
         event.stopPropagation();

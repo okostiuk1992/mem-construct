@@ -146,6 +146,7 @@ def count_work(store: Store, project: Project) -> WorkCounts:
         "maintenance": maintenance_count(store.module_gaps())
         if project["records"]["active"]
         else 0,
+        "automatic_domains": len(store.automatic_domain_changes()),
     }
 
 
@@ -199,6 +200,11 @@ class UIServer(ThreadingHTTPServer):
         A failed count is not kept, so the next poll tries again.
         """
         digest, changed = project["digest"], project["changed"]
+        with self.catalog_lock:
+            check = self.catalog_checks.get(digest)
+            project["catalog_check_error"] = (
+                check.describe_run()["error"] if check else None
+            )
         cached = self.project_work_counts.get(digest)
         now = time.monotonic()
         if cached and cached[0] == changed and now - cached[1] < OPEN_REVIEWS_SECONDS:

@@ -1983,6 +1983,42 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             self.finish_catalog_check(),
             {**IDLE_CATALOG_RUN, "error": "Codex timed out."},
         )
+        # The project list names the reason for the Overview.
+        project = self.request("GET", "api/projects").json()[0]
+        self.assertEqual(project["catalog_check_error"], "Codex timed out.")
+
+    def test_apply_keeps_an_undo_for_a_domain_suggestion(self) -> None:
+        memory = self.candidate()
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
+        )
+        self.s.edit(memory, "verify", "Read it.")
+        apply = f"records/{memory}/domains/apply"
+        # Without a suggestion of the judge, nothing applies.
+        self.assertEqual(self.api("POST", apply, {}).status, 409)
+        self.api("POST", "preferences", {"autoDomainCheck": "on"})
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.quiet_catalog()
+        billing = json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, return_value=billing):
+            self.finish_catalog_check()
+        self.assertEqual(json.loads(self.stored_record(memory)["scopes"]), ["s"])
+
+        # Apply all of the Memories page saves the suggestion with its Undo.
+        applied = self.api("POST", apply, {}).json()
+        self.assertEqual(json.loads(applied["scopes"]), ["b"])
+        self.assertEqual(
+            applied["automatic_domains"],
+            {"previous": ["s"], "reasons": {"b": "Billing."}},
+        )
+        # The project list counts the memory for the Overview.
+        project = self.request("GET", "api/projects").json()[0]
+        self.assertEqual(project["automatic_domains"], 1)
+        self.assertIsNone(project["catalog_check_error"])
+        self.assertEqual(self.api("POST", apply, {}).status, 409)
+        restored = self.api("POST", f"records/{memory}/domains/undo", {}).json()
+        self.assertEqual(json.loads(restored["scopes"]), ["s"])
 
     def test_the_user_stops_a_background_check_after_its_current_memory(self) -> None:
         for number in range(4):

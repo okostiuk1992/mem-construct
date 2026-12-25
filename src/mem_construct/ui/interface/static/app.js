@@ -5349,8 +5349,10 @@ function overlapGroups(overlaps) {
 // domain, the recent tasks, a note, and the actions at the side. groups come from overlapTaskGroups.
 // With edit, each domain has a link to its dialog.
 function overlapRows(label, groups, { actions, note = () => null, edit = null }) {
+  // The headings name the two parts of each line. A screen reader and a narrow screen get the labels in the lines.
+  const head = h("div", { class: "overlap-head", "aria-hidden": "true" }, h("span", {}, "Domain"), h("span", {}, "Terms that also match the other domain"));
   // The actions are last, so the keyboard reaches them in the order that the row shows.
-  return h("ul", { class: "module-rows", "aria-label": label }, groups.map(group => {
+  return [head, h("ul", { class: "module-rows", "aria-label": label }, groups.map(group => {
     const pair = group.domains.map(domainName).join(" and ");
     const count = counted(group.tasks.length, "recent task", "recent tasks");
     return h("li", { class: "overlap-row" },
@@ -5358,15 +5360,17 @@ function overlapRows(label, groups, { actions, note = () => null, edit = null })
         group.domains.map(id => {
           const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
           // The link follows the name, so it has the same place in each row.
-          return h("div", { class: "overlap-domain" }, h("strong", {}, domainName(id)),
-            edit && h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + domainName(id), onclick: () => edit(id) }, "Edit"),
-            terms.length ? h("code", {}, terms.join(", ")) : h("span", { class: "muted" }, "gets the same prompts"));
+          return h("div", { class: "overlap-domain" },
+            h("div", { class: "overlap-name" }, h("span", { class: "overlap-label" }, "Domain: "), h("strong", {}, domainName(id)),
+              edit && h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + domainName(id), onclick: () => edit(id) }, "Edit")),
+            h("div", { class: "overlap-name" }, h("span", { class: "overlap-label" }, "Terms: "),
+              terms.length ? terms.map(term => h("code", { class: "term" }, term)) : h("span", { class: "muted" }, "None of its own")));
         }),
         group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),
           group.tasks.map(link => h("div", {}, link))) : null,
         note(group)),
       h("div", { class: "actions" }, actions(group)));
-  }));
+  }))];
 }
 
 // What the judge suggests for a pair. The user reviews a change of aliases in the dialog of the domain.

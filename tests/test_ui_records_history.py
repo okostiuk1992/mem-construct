@@ -205,9 +205,12 @@ assert.equal(tab.count(),2);
 const [pair,single]=rows(tab.page);
 assert.match(text(pair),/Calls[^]*nextiva[^]*Usage[^]*sync_nextiva/);
 // A domain without a term of its own is named too. Each domain has the link to its dialog after its name.
-assert.match(text(single),/Sign in[^]*record[^]*Calls[^]*gets the same prompts/);
-const domain=nodes(single).find(n=>n.attrs?.class==="overlap-domain");
-assert.deepEqual(domain.children.map(n=>n.tag),["strong","button","code"]);
+assert.match(text(single),/Domain:\s+Sign in[^]*Terms:\s+record[^]*Domain:\s+Calls[^]*Terms:\s+None of its own/);
+// Each term is one piece of text, and the headings above the rows name the two parts of a line.
+assert.deepEqual(nodes(pair).filter(n=>n.attrs?.class==="term").map(n=>text(n).trim()),["nextiva","sync_nextiva"]);
+const head=nodes(tab.page).find(n=>n.attrs?.class==="overlap-head");
+assert.match(text(head),/Domain\s+Terms that also match the other domain/);
+assert.equal(head.attrs["aria-hidden"],"true");
 assert.deepEqual(nodes(single).filter(n=>n.attrs?.class==="domain-edit").map(n=>n.attrs["aria-label"]),["Edit Sign in","Edit Calls"]);
 nodes(pair).find(n=>n.attrs?.["aria-label"]==="Edit Usage").attrs.onclick();
 assert.deepEqual(calls.splice(0),[["edit","usage"]]);

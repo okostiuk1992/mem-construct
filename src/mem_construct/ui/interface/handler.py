@@ -76,7 +76,10 @@ from mem_construct.agents.application.suggest_task_domains import (
     revalidate_record_domains,
     suggest_task_domains,
 )
-from mem_construct.classification.domain.catalog import DOMAIN_FIELD_LIMITS
+from mem_construct.classification.domain.catalog import (
+    DOMAIN_FIELD_LIMITS,
+    OVERLAP_FIELDS,
+)
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
@@ -168,8 +171,9 @@ PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 SUBMITTED_EVIDENCE_PROOF = "Approved after review of the submitted evidence: "
 ALIAS_DECISIONS_MAX = 200
 OVERLAP_DECISIONS_MAX = 200
-OVERLAP_FIELDS = ("domain", "alias", "also_labels")
-OVERLAP_ROUTES = (["catalog", "overlaps", "keep"], ["catalog", "overlaps", "restore"])
+OVERLAP_ROUTES = [
+    ["catalog", "overlaps", name] for name in ("keep", "restore", "share")
+]
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page uses the system fonts, so it loads nothing from another site.
 PAGE_POLICY = (
@@ -901,12 +905,16 @@ class Handler(BaseHTTPRequestHandler):
     def decide_overlaps(
         self, digest: str, decision: str, body: dict
     ) -> dict[str, object]:
-        overlaps = overlap_rows(body)
-        with self.server.open_store(digest, vectors=False) as store:
-            if decision == "keep":
-                store.keep_overlaps(overlaps)
-            else:
-                store.restore_overlaps(overlaps)
+        if decision == "keep":
+            with self.server.open_store(digest, vectors=False) as store:
+                store.keep_overlaps(overlap_rows(body))
+                return {"kept_overlaps": store.kept_overlaps()}
+        # A shared choice is in the catalog file, so these decisions can change the file.
+        with self.server.changed_catalog(digest) as store:
+            if decision == "share":
+                shared = store.share_overlaps()
+                return {"kept_overlaps": store.kept_overlaps(), "shared": shared}
+            store.restore_overlaps(overlap_rows(body))
             return {"kept_overlaps": store.kept_overlaps()}
 
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:

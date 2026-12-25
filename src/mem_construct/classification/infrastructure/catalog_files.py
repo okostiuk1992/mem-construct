@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from mem_construct.classification.domain.catalog import (
+    OVERLAP_FIELDS,
     JUDGED_FIELDS,
     checked_catalog,
     domain_name,
@@ -166,6 +167,22 @@ def format_catalog(root: Path, path: Path, text: str, command: str) -> str:
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         raise ValueError(f"Cannot format {path}: {exc}") from exc
     return output
+
+
+def file_kept_overlaps(path: Path) -> list[dict[str, str]]:
+    """Return the overlaps that the catalog file keeps for the team.
+
+    The file can change after the store read it, so this checks the file again.
+    """
+    text = catalog_text(path)
+    if text is None:
+        return []
+    data = json.loads(text)
+    checked_catalog(data)
+    return [
+        {field: row[field] for field in OVERLAP_FIELDS}
+        for row in data.get("kept_overlaps", [])
+    ]
 
 
 def shared_modules(path: Path) -> list[str]:

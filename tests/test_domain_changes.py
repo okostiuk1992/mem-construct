@@ -358,21 +358,46 @@ class DomainChangeTests(ServerFixture):
         )
         export = {"domain": "x", "alias": "shipping export", "also_labels": "s"}
         archive = {"domain": "y", "alias": "shipping archive", "also_labels": "s"}
+
+        def in_file() -> list[dict] | None:
+            text = self.s.catalog_path().read_text()
+            return json.loads(text).get("kept_overlaps")
+
+        def kept(store: DomainStore) -> list[dict]:
+            return [
+                {k: v for k, v in row.items() if k != "shared"}
+                for row in store.kept_overlaps()
+            ]
+
         with self.reopen() as store:
             store.keep_overlaps([export, archive])
             store.change_domain(DomainMerge("x", "r"), store.current_catalog_version())
         moved = {**export, "domain": "r"}
         with self.reopen() as store:
             # The alias is now a term of Refunds, and the choice of the user stays.
-            self.assertCountEqual(store.kept_overlaps(), [moved, archive])
+            self.assertCountEqual(kept(store), [moved, archive])
             version = store.current_catalog_version()
             store.change_domain(DomainRemoval("y"), version)
         with self.reopen() as store:
-            self.assertEqual(store.kept_overlaps(), [moved])
+            self.assertEqual(kept(store), [moved])
             rows = store.db.execute("SELECT domain,alias,other FROM kept_overlaps")
             self.assertEqual(
                 [tuple(row) for row in rows], [("r", "shipping export", "s")]
             )
+            # A shared choice is in the catalog file. A change of the domains moves it there.
+            store.share_overlaps()
+        self.assertEqual(in_file(), [moved])
+        self.write({"id": "z", "name": "Parcels"})
+        with self.reopen() as store:
+            store.change_domain(DomainMerge("r", "z"), store.current_catalog_version())
+        self.assertEqual(in_file(), [{**moved, "domain": "z"}])
+        with self.reopen() as store:
+            self.assertEqual(
+                store.kept_overlaps(), [{**moved, "domain": "z", "shared": True}]
+            )
+            # The two domains of a pair become one domain: no overlap is left to keep.
+            store.change_domain(DomainMerge("s", "z"), store.current_catalog_version())
+        self.assertIsNone(in_file())
 
     def test_a_failed_commit_restores_the_catalog(self) -> None:
         self.write({"id": "x", "name": "Exports"})

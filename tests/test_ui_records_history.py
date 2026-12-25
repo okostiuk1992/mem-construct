@@ -176,8 +176,9 @@ const local=kept=>({kept_overlaps:kept,usage:{calls:{overlaps:[overlaps[0]]},usa
 const calls=[];
 let shown=true, answer;
 context.projectApi=async(path,options)=>{
-  calls.push([path,options.body.overlaps.map(row=>row.alias)]);
+  calls.push([path,(options.body.overlaps||[]).map(row=>row.alias)]);
   if(path.endsWith("/suggest")){context.asked=options.body;return new Promise(resolve=>{answer=resolve;});}
+  if(path.endsWith("/share")){return {shared:2,kept_overlaps:overlaps.slice(0,2).map(row=>({...row,shared:true}))};}
   return {kept_overlaps:path.endsWith("/keep")?options.body.overlaps:[]};
 };
 const open=kept=>{
@@ -252,9 +253,18 @@ assert.deepEqual(lists(tab.page),["Overlaps that wait for your decision","Kept o
 assert.ok(!button(details,"Suggest a fix"));
 assert.equal(details.attrs.open,false);
 details.attrs.ontoggle({target:{open:true}});
-await button(details,"List again").attrs.onclick({currentTarget:{}});
+// The pair is kept on this computer until the user shares it in the catalog file.
+assert.match(text(details),/Only on this computer/);
+await button(details,"Share in the catalog file").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.splice(0),[["catalog/overlaps/share",[]]]);
+assert.equal(context.said.at(-1),"Saved 2 kept terms in the catalog file. Commit the file to share them.");
+const shared=keptList(tab.page);
+assert.equal(shared.attrs.open,true);
+assert.match(text(shared),/In the catalog file/);
+assert.ok(!button(shared,"Share in the catalog file"));
+await button(shared,"List again").attrs.onclick({currentTarget:{}});
 assert.equal(tab.count(),2);
-assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again.");
+assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again. Commit the catalog file to share the change.");
 // Without an open overlap, the page says so and still shows the kept ones with the task window.
 const allKept=open(overlaps);
 assert.match(text(allKept.page),/Tasks in the last 50 tasks[^]*No overlap waits for your decision\.[^]*Kept\s+2/);

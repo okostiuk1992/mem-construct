@@ -697,11 +697,12 @@ class HandlerTests(ServerFixture):
         reply = self.api("POST", "catalog/overlaps/keep", {"overlaps": [label, other]})
         self.assertEqual(reply.status, 400)
         self.assertEqual(health()["kept_overlaps"], [])
+        local = {**label, "shared": False}
         reply = self.api("POST", "catalog/overlaps/keep", {"overlaps": [label]})
-        self.assertEqual(reply.json(), {"kept_overlaps": [label]})
+        self.assertEqual(reply.json(), {"kept_overlaps": [local]})
         # The catalog still has the overlap. Only the list of work changes.
         self.assertEqual(health()["usage"], usage)
-        self.assertEqual(health()["kept_overlaps"], [label])
+        self.assertEqual(health()["kept_overlaps"], [local])
         # A second request and a row that the catalog does not have change nothing.
         self.assertEqual(
             self.api("POST", "catalog/overlaps/keep", {"overlaps": [label]}).status, 200
@@ -720,7 +721,7 @@ class HandlerTests(ServerFixture):
                 reply = self.api("POST", f"catalog/overlaps/{decision}", body)
                 self.assertEqual(reply.status, 400, body)
         self.assertEqual(self.api("GET", "catalog/overlaps/keep").status, 404)
-        self.assertEqual(health()["kept_overlaps"], [label])
+        self.assertEqual(health()["kept_overlaps"], [local])
         reply = self.api("POST", "catalog/overlaps/restore", {"overlaps": [label]})
         self.assertEqual(reply.json(), {"kept_overlaps": []})
         # Without its alias, a kept overlap is no overlap.
@@ -728,6 +729,73 @@ class HandlerTests(ServerFixture):
         billing["aliases"] = []
         path.write_text(json.dumps(data))
         self.assertEqual(health()["kept_overlaps"], [])
+
+    def test_a_shared_kept_overlap_is_in_the_catalog_file(self) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+        label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
+        name = {"domain": "s", "alias": "Shipping", "also_labels": "b"}
+        self.addCleanup(self.s.close)
+
+        def stored() -> list[tuple]:
+            rows = self.s.db.execute("SELECT domain,alias,other FROM kept_overlaps")
+            return [tuple(row) for row in rows]
+
+        def in_file() -> list[dict] | None:
+            return json.loads(path.read_text()).get("kept_overlaps")
+
+        def keep(*overlaps: dict) -> None:
+            reply = self.api("POST", "catalog/overlaps/keep", {"overlaps": [*overlaps]})
+            self.assertEqual(reply.status, 200)
+
+        def share() -> dict:
+            return self.api("POST", "catalog/overlaps/share", {}).json()
+
+        # Without a kept overlap, the file stays as it is.
+        before = path.read_text()
+        self.assertEqual(share(), {"kept_overlaps": [], "shared": 0})
+        self.assertEqual(path.read_text(), before)
+        keep(label)
+        self.assertEqual(len(stored()), 1)
+        # The file is then the one place of the choice. The catalog version stays.
+        version = self.api("GET", "catalog").json()["version"]
+        shared = {**label, "shared": True}
+        self.assertEqual(share(), {"kept_overlaps": [shared], "shared": 1})
+        self.assertEqual((in_file(), stored()), ([label], []))
+        self.assertEqual(self.api("GET", "catalog").json()["version"], version)
+        # Keep adds no second copy of a shared choice.
+        keep(label)
+        self.assertEqual(stored(), [])
+        # A second pair joins the first one in the file.
+        keep(name)
+        kept = share()["kept_overlaps"]
+        self.assertEqual([row["shared"] for row in kept], [True, True])
+        self.assertEqual(in_file(), [label, name])
+        # List again takes a shared choice out of the file.
+        reply = self.api("POST", "catalog/overlaps/restore", {"overlaps": [label]})
+        self.assertEqual(reply.json(), {"kept_overlaps": [{**name, "shared": True}]})
+        self.assertEqual(in_file(), [name])
+        self.api("POST", "catalog/overlaps/restore", {"overlaps": [name]})
+        self.assertIsNone(in_file())
+        # A copy of a choice that a teammate shared leaves the store. The file gets no second row.
+        keep(label)
+        path.write_text(json.dumps({**data, "kept_overlaps": [label]}))
+        self.assertEqual(share()["shared"], 0)
+        self.assertEqual((in_file(), stored()), ([label], []))
+        # An overlap that the catalog file does not have stays in the store: its alias is only local.
+        path.write_text(json.dumps(data))
+        with self.s.db:
+            self.s.db.execute("INSERT INTO kept_overlaps VALUES('b','local alias','s')")
+        self.assertEqual(share()["shared"], 0)
+        self.assertEqual((in_file(), stored()), (None, [("b", "local alias", "s")]))
+        # A file with a broken list is no valid catalog.
+        for broken in ([{"domain": "b"}], [{**label, "alias": " "}], "b"):
+            path.write_text(json.dumps({**data, "kept_overlaps": broken}))
+            reply = self.api("POST", "catalog/overlaps/share", {})
+            self.assertEqual(reply.status, 400, broken)
 
     def test_an_overlap_names_the_recent_tasks_that_got_both_domains(self) -> None:
         path = self.root / ".memory/domains.json"

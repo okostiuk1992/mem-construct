@@ -4,12 +4,13 @@ import json
 import sqlite3
 import time
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
     ALIAS_MAX_CHARS,
     ALIAS_MAX_WORDS,
+    OVERLAP_FIELDS,
     checked_catalog,
     catalog_overlaps,
     catalog_words,
@@ -24,6 +25,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
     judged_catalog_version,
     catalog_write_lock,
+    file_kept_overlaps,
     format_catalog,
     read_catalog,
 )
@@ -63,7 +65,23 @@ class PromoteAliasesResult(TypedDict):
     catalog: str
 
 
-def overlap_key(overlap: dict[str, str]) -> tuple[str, str, str]:
+CATALOG_CHANGED = "The catalog changed. Reload the page."
+
+
+class KeptOverlap(TypedDict):
+    """An overlap of the catalog that the user decided to keep.
+
+    shared tells that the catalog file holds the choice, for the team. Without it, only
+    this store holds the choice.
+    """
+
+    domain: str
+    alias: str
+    also_labels: str
+    shared: bool
+
+
+def overlap_key(overlap: Mapping[str, object]) -> tuple[object, object, object]:
     """Return the columns of kept_overlaps for an overlap of the catalog."""
     return overlap["domain"], overlap["alias"], overlap["also_labels"]
 
@@ -350,34 +368,110 @@ class CatalogStore(StoreConnection):
         )
         return f"it overlaps domain {other}" if other else None
 
-    def kept_overlaps(self) -> list[dict[str, str]]:
-        """Return the overlaps of the catalog that the user decided to keep."""
-        rows = self.db.execute("SELECT domain,alias,other FROM kept_overlaps")
-        kept = {tuple(row) for row in rows}
+    def kept_overlaps(self) -> list[KeptOverlap]:
+        """Return the overlaps of the catalog that the user or the team decided to keep."""
+        shared = {overlap_key(row) for row in file_kept_overlaps(self.catalog_path())}
+        kept = shared | {overlap_key(row) for row in self._local_kept_overlaps()}
         return [
-            overlap
+            KeptOverlap(
+                domain=overlap["domain"],
+                alias=overlap["alias"],
+                also_labels=overlap["also_labels"],
+                shared=overlap_key(overlap) in shared,
+            )
             for overlap in catalog_overlaps(self.nodes)
             if overlap_key(overlap) in kept
         ]
+
+    def _local_kept_overlaps(self) -> list[dict[str, str]]:
+        rows = self.db.execute("SELECT domain,alias,other FROM kept_overlaps")
+        return [dict(zip(OVERLAP_FIELDS, row)) for row in rows]
 
     def keep_overlaps(self, overlaps: list[dict[str, str]]) -> None:
         """Keep these overlaps of the catalog, so the Domains page lists them apart."""
         current = {overlap_key(overlap) for overlap in catalog_overlaps(self.nodes)}
         if any(overlap_key(overlap) not in current for overlap in overlaps):
-            raise ValueError("The catalog changed. Reload the page.")
+            raise ValueError(CATALOG_CHANGED)
+        # The catalog file is the one place of a shared choice.
+        shared = {overlap_key(row) for row in file_kept_overlaps(self.catalog_path())}
+        new = [overlap for overlap in overlaps if overlap_key(overlap) not in shared]
         with self.db:
             self.db.executemany(
                 "INSERT OR IGNORE INTO kept_overlaps VALUES(:domain,:alias,:also_labels)",
-                overlaps,
+                new,
             )
 
+    def share_overlaps(self) -> int:
+        """Move the kept overlaps of this store into the catalog file, and return their number.
+
+        The file is then the one place of the choice, and the team gets it with the catalog.
+        An overlap of an alias that is only in this store stays here, because the file
+        does not have the alias.
+        """
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        if previous is None:
+            raise ValueError(f"The catalog {path} does not exist.")
+        data = json.loads(previous)
+        in_file = {
+            overlap_key(overlap) for overlap in catalog_overlaps(checked_catalog(data))
+        }
+        listed = data.get("kept_overlaps", [])
+        shared = {overlap_key(row) for row in listed}
+        local = [
+            row for row in self._local_kept_overlaps() if overlap_key(row) in in_file
+        ]
+        new = [row for row in local if overlap_key(row) not in shared]
+        if not new:
+            # A row that the file already holds is a second copy of the choice.
+            with self.db:
+                self._forget_kept_overlaps(local)
+            return 0
+        data["kept_overlaps"] = [*listed, *new]
+
+        def move_data() -> None:
+            # Another server can list an overlap again while the formatter runs.
+            if self._forget_kept_overlaps(local) != len(local):
+                raise ValueError(CATALOG_CHANGED)
+
+        if not self._save_catalog(path, previous, data, move_data=move_data):
+            raise ValueError(CATALOG_CHANGED)
+        return len(new)
+
     def restore_overlaps(self, overlaps: list[dict[str, str]]) -> None:
-        """List these overlaps again as work for the user."""
-        with self.db:
-            self.db.executemany(
-                "DELETE FROM kept_overlaps WHERE domain=:domain AND alias=:alias AND other=:also_labels",
-                overlaps,
-            )
+        """List these overlaps again as work for the user. A shared choice leaves the file."""
+        keys = {overlap_key(overlap) for overlap in overlaps}
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        data = json.loads(previous) if previous is not None else {}
+        if previous is not None:
+            checked_catalog(data)
+        listed = data.get("kept_overlaps", [])
+        left = [row for row in listed if overlap_key(row) not in keys]
+        if len(left) == len(listed):
+            # Another server can share the overlap now. The file then needs this change too.
+            with catalog_write_lock(self.folder), self.db:
+                if catalog_text(path) != previous:
+                    raise ValueError(CATALOG_CHANGED)
+                self._forget_kept_overlaps(overlaps)
+            return
+        data["kept_overlaps"] = left
+        if not left:
+            del data["kept_overlaps"]
+
+        def move_data() -> None:
+            self._forget_kept_overlaps(overlaps)
+
+        if not self._save_catalog(path, previous, data, move_data=move_data):
+            raise ValueError(CATALOG_CHANGED)
+
+    def _forget_kept_overlaps(self, overlaps: list[dict[str, str]]) -> int:
+        """Delete these overlaps from the store, and return the number of deleted rows."""
+        deleted = self.db.executemany(
+            "DELETE FROM kept_overlaps WHERE domain=:domain AND alias=:alias AND other=:also_labels",
+            overlaps,
+        )
+        return deleted.rowcount
 
     def recent_prompts(self, limit: int) -> list[str]:
         """Return the first prompt of each recent task, newest first."""

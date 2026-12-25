@@ -378,6 +378,7 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .overlap-row { display: grid; gap: 6px; padding: 12px 14px; }
 .overlap-row + .overlap-row { border-top: 1px solid var(--rule); }
 .overlap-row > * { margin: 0; }
+.overlap-row > .tag { justify-self: start; }
 .overlap-row > .actions { order: 1; margin-block-start: 4px; }
 .overlap-row code { overflow-wrap: anywhere; }
 .module-row p { grid-column: 1 / -1; margin: 0; }

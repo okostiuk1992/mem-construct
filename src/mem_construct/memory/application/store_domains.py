@@ -18,6 +18,7 @@ from mem_construct.classification.domain.changes import (
     DomainRemoval,
     alias_key,
     changed_catalog,
+    changed_kept_overlaps,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
@@ -26,10 +27,10 @@ from mem_construct.classification.infrastructure.catalog_files import (
     shared_modules,
     tracked_code_files,
 )
+from mem_construct.memory.application.store_catalog import CATALOG_CHANGED
 from mem_construct.memory.application.store_records import RecordStore, _record_snapshot
 from mem_construct.memory.domain.records import VERIFIABLE_STATUSES
 
-CATALOG_CHANGED = "The catalog changed. Reload the page."
 # The lists of domain IDs in the label of a task.
 LABEL_SCOPES = ("scopes", "requested_scopes", "provisional_scopes", "changed_scopes")
 
@@ -99,6 +100,10 @@ class DomainStore(RecordStore):
             change = DomainEdit(change.id, change.name, change.description, in_file)
         changed = changed_catalog(nodes, change)
         data["domains"] = list(changed.values())
+        if "kept_overlaps" in data and not isinstance(change, DomainEdit):
+            data["kept_overlaps"] = changed_kept_overlaps(data["kept_overlaps"], change)
+            if not data["kept_overlaps"]:
+                del data["kept_overlaps"]
 
         def move_data() -> None:
             if isinstance(change, DomainEdit):

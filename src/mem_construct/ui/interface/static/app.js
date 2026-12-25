@@ -5423,7 +5423,9 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
     kept = reply.kept_overlaps;
     if (!stillShown()) { return; }
     repaint();
-    say(decision === "keep" ? `Kept the overlap of ${pairName(group)}.` : `Listed the overlap of ${pairName(group)} again.`);
+    // A shared choice was in the catalog file, so the file changed.
+    const file = group.overlaps.some(overlap => overlap.shared) ? " Commit the catalog file to share the change." : "";
+    say(decision === "keep" ? `Kept the overlap of ${pairName(group)}.` : `Listed the overlap of ${pairName(group)} again.${file}`);
   }
   const decisionButton = (decision, label, group) => h("button", { type: "button", "aria-label": `${label}: ${pairName(group)}`,
     onclick: event => act(event.currentTarget, () => decide(decision, group)) }, label);
@@ -5441,13 +5443,28 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
           onclick: event => act(event.currentTarget, () => suggest(group)) }, "Suggest a fix"),
         decisionButton("keep", "Keep", group)] }));
   }
+  // The catalog file gets the kept pairs of this computer, so the team gets them with the catalog.
+  async function share() {
+    const reply = await projectApi("catalog/overlaps/share", { body: {} }, digest);
+    kept = reply.kept_overlaps;
+    if (!stillShown()) { return; }
+    repaint();
+    // A term that is only on this computer is not in the catalog file, so its pair stays here.
+    say(reply.shared ? `Saved ${counted(reply.shared, "kept term", "kept terms")} in the catalog file. Commit the file to share ${reply.shared === 1 ? "it" : "them"}.`
+      : "Nothing to share yet. A kept term that is only on this computer must be promoted to the catalog first.");
+  }
   // The list stays open after a decision, because the tab keeps what the user opened.
   function keptList() {
+    const local = kept.some(overlap => !overlap.shared);
     return h("details", { class: "section-disclosure", open: keptOpen, ontoggle: event => { keptOpen = event.target.open; } },
       h("summary", {}, "Kept ", tag(String(overlapGroups(kept).length))),
       h("div", { class: "disclosure-body" },
-        h("p", { class: "muted" }, "You decided to keep these overlaps. List again returns one to the list above."),
-        overlapRows("Kept overlaps", kept, { taskLinks, actions: group => [decisionButton("restore", "List again", group)] })));
+        h("p", { class: "muted" }, "You or your team decided to keep these overlaps. List again returns one to the list above. "
+          + "A pair is kept on this computer until you share it. The catalog file then holds it for the team."),
+        local && h("div", { class: "actions" }, h("button", { type: "button", onclick: event => act(event.currentTarget, share) }, "Share in the catalog file")),
+        overlapRows("Kept overlaps", kept, { taskLinks,
+          note: group => tag(group.overlaps.every(overlap => overlap.shared) ? "In the catalog file" : "Only on this computer"),
+          actions: group => [decisionButton("restore", "List again", group)] })));
   }
   return {
     count: () => overlapGroups(waiting()).length,

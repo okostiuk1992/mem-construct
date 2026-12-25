@@ -13,6 +13,8 @@ MODULE_CLASSIFIER = "rules-modules"
 JUDGED_LABELS = ("id", "name", "parent", "background")
 JUDGED_FIELDS = (*JUDGED_LABELS, "description")
 DOMAIN_FIELD_LIMITS = {"id": 100, "name": 140, "description": 600}
+# The fields of an overlap: a term, its domain, and the other domain that the term labels.
+OVERLAP_FIELDS = ("domain", "alias", "also_labels")
 # An alias that an agent proposes is a short phrase that a task uses for a domain.
 ALIAS_MAX_WORDS, ALIAS_MAX_CHARS = 3, 40
 # An issue key of Jira and similar trackers, for example APS-504. Each project has its own
@@ -48,6 +50,13 @@ def terms(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.casefold())
 
 
+def valid_overlap(row: object) -> bool:
+    return isinstance(row, dict) and all(
+        isinstance(row.get(field), str) and row[field].strip()
+        for field in OVERLAP_FIELDS
+    )
+
+
 def valid_domain_node(node: object) -> bool:
     """Check the field types that the classifier reads, before it reads them."""
     if not isinstance(node, dict):
@@ -73,6 +82,11 @@ def checked_catalog(data: object) -> dict[str, dict[str, Any]]:
     shared = data.get("shared_modules", [])
     if not isinstance(shared, list) or not all(isinstance(m, str) for m in shared):
         raise ValueError("shared_modules must be a list of module names.")
+    kept = data.get("kept_overlaps", [])
+    if not isinstance(kept, list) or not all(valid_overlap(row) for row in kept):
+        raise ValueError(
+            "kept_overlaps must be a list of overlaps with a domain, an alias and also_labels."
+        )
 
     domains = data.get("domains")
     if not isinstance(domains, list) or not all(valid_domain_node(n) for n in domains):

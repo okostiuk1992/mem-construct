@@ -35,6 +35,28 @@ def alias_key(alias: str) -> str:
     return " ".join(terms(alias))
 
 
+def changed_kept_overlaps(
+    kept: list[dict[str, str]], change: DomainMerge | DomainRemoval
+) -> list[dict[str, str]]:
+    """Return the kept overlaps of a catalog after a domain merges or goes.
+
+    An overlap of a merged domain belongs to the domain that stays. An overlap between
+    the two merged domains is no overlap, and a removed domain has none.
+    """
+    moved: list[dict[str, str]] = []
+    for row in kept:
+        overlap = dict(row)
+        if isinstance(change, DomainMerge):
+            for field in ("domain", "also_labels"):
+                if overlap[field] == change.id:
+                    overlap[field] = change.into
+        gone = change.id in (overlap["domain"], overlap["also_labels"])
+        if gone or overlap["domain"] == overlap["also_labels"] or overlap in moved:
+            continue
+        moved.append(overlap)
+    return moved
+
+
 def changed_catalog(
     nodes: dict[str, dict[str, Any]], change: DomainChange
 ) -> dict[str, dict[str, Any]]:

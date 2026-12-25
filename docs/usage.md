@@ -430,8 +430,7 @@ MemConstruct sends these requests to the judge:
 | **Domain check after a catalog change** | The same data for each affected memory after a catalog change. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
-| **Analyze with …** | The catalog and counts. | The button sends it at once. |
-| **Prepare a plan** in **Tidy up** | The data of **Analyze with …**, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
+| **Prepare a plan** in **Tidy up** | The catalog and counts, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
 | **Tidy-up plan in the background** | The same data as **Prepare a plan**. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest a fix** in **Alias overlaps** | The catalog fields and the aliases of the two domains, their shared terms, and the number of recent tasks. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
@@ -614,13 +613,13 @@ The store keeps the latest plan. A plan for an earlier catalog cannot be applied
 To let MemConstruct prepare the plan by itself, open **Project settings** and turn on **Tidy-up plan in the background**. The UI server then prepares a new plan when the project has no plan, after a change of the catalog, and after 20 new tasks. It waits until the catalog file has been unchanged for 5 minutes. It only prepares the plan: you still select and apply the changes. The Overview and the menu of the menu bar app say when a plan has changes that wait. The icon shows no count for them. If the judge does not answer a part of the plan, MemConstruct tries again after 1 hour or after a change of the catalog, and **Tidy up** shows the reason. One plan runs at a time: while MemConstruct prepares a plan, **Prepare a plan** is off. While the menu bar app runs, it needs no open page.
 To let it also save the safe changes of such a plan, turn on **Apply the safe tidy-up changes**. MemConstruct then saves the changes that take nothing away: it adds terms, and keeps overlaps without an effect in the last 200 tasks. A kept overlap leaves the plans and the list of **Alias overlaps**, also when it changes a later task. This includes an overlap of a term that you added a short time ago. To get it back, select **List again** in the **Kept** list of **Alias overlaps**. It never removes a term, places a module, merges or removes a domain, or changes a priority. **Tidy up** lists what it saved under **Applied by itself**. These are the changes that the plan lists as **Safe changes**, which the page also selects at the start.
 These changes are edits of the catalog file in the worktree. Commit the file to share them. While the file has uncommitted changes, an agent does not add the name of its new module to the catalog.
-The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
-Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
+The **All domains** and **Alias overlaps** tabs show the domain health.
+On **All domains**, select 10, 50, or 200 recent tasks for the lookup counts. The task window is independent of the Metrics date filter. **Alias overlaps** and **Tidy up** always read the last 200 tasks.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.
 **Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
-The pairs under **Had an effect** changed the domains of a recent task. The pairs under **No effect** did not, and **Keep all** keeps them in one step. The button shows when the task window has each task of the project, or 200 tasks: a smaller window cannot tell that a pair has no effect.
+The pairs under **Had an effect** changed the domains of a task in the last 200 tasks. The pairs under **No effect** did not, and **Keep all** keeps them in one step.
 Select **Edit** beside a domain to change its terms. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
-Each pair names the recent tasks: the tasks in the task window whose prompt has such a term and that got both domains. A prompt with a domain tag does not count. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
+Each pair names the recent tasks: the tasks among the last 200 whose prompt has such a term and that got both domains. A prompt with a domain tag does not count. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
 Select **Suggest a fix** to ask the judge about one pair. It suggests to keep the overlap, or to remove a shared alias from one domain and add a more specific one. Select **Review change** to open that change in the domain. Nothing changes before you save.
 A kept pair stays in the store of this computer until you select **Share in the catalog file** in **Kept**. The catalog file then holds it in `kept_overlaps`, and your team gets it with the catalog. Commit the file to share it. **List again** on a shared pair removes it from the file.
 A kept term that is only on this computer, such as an alias that you did not promote, stays in the store until the catalog file has the term.
@@ -649,43 +648,31 @@ You can edit the draft before you create the domain.
 The memory editor selects the new domain. Select **Save changes** to assign it to the memory.
 If you cancel the memory edit, the domain stays in the catalog.
 
-Select **Analyze with Codex** or **Analyze with Claude** for recommendations.
+The plan of **Tidy up** holds the recommendations of the judge for the domains.
 The judge receives catalog details and aggregate counts for all foreground and background domains.
 Prompts and memory claims stay local.
 
-The browser tab keeps the latest review for each project. Return to the same task window to see it again.
-If the catalog or sample changes, run the analysis again before you change priorities.
-Hidden matches show how many additional tasks would match a background domain if you restored it alone.
-
-The heat map counts saved assignments. The review counts the first hook lookup for each sampled task.
+The heat map counts saved assignments. The plan counts the first hook lookup for each sampled task.
 Each domain in a lookup gets credit for a delivery if the lookup returned any memory.
 These counts cannot show which domain caused the delivery or whether the memory helped.
 
-The review also checks automatic matches on first prompts and active and candidate memory claims.
+The judge also reads automatic matches on first prompts and active and candidate memory claims.
 A background recommendation requires at least five matching texts and two matches alongside other domains.
-The judge can also recommend restoring a foreground priority, refining aliases, splitting a domain, or keeping the current settings.
+The judge can also recommend restoring a foreground priority, refining aliases, or splitting a domain.
 It can also recommend that you merge a domain into another domain, or remove a domain.
 MemConstruct shows a removal only with at least 50 recent tasks, and only when no memory, lookup, match or source file uses the domain.
-Select **Review change** to open the edit dialog with the suggested aliases or the suggested domain.
 A domain split stays advice. Create each new domain, then change the domains of the memories.
 
-The preview compares current and proposed matches for recent task prompts. The average includes tasks with no matching domain.
+On a change of terms, a merge or a removal, select **Review change** to open it in the dialog of the domain. The dialog shows the effect, and you can adjust the change before you save it. The saved change leaves the plan, and the other changes stay.
+
+On a change of the priority, expand **Effect on recent tasks**. It compares current and proposed matches for recent task prompts. The average includes tasks with no matching domain.
 Expand **Affected tasks** to compare the replay with the domains and memories from the original lookup.
 The replay honors explicit domain tags and excludes memory claims.
 It skips prompts with invalid tags or saved text that reaches the 2,000-character limit.
 The table reports the number of skipped prompts.
 
-For background recommendations, confidence estimates how strongly the replay supports fewer overlapping matches. It does not measure recall quality.
-Moderate confidence requires at least five matching tasks, fewer matches for the domain, and fewer domains per task on average.
-High confidence also requires at least ten matching tasks and a reduction of at least half the matches for that domain.
-If any task loses all matches, confidence is low. Without matching tasks, the replay provides insufficient evidence.
-
-Review each reason. Select **Keep current** to dismiss one suggestion for this review.
-Select the checkbox beside each priority change you want to test.
-Select **Preview changes**. Check the combined impact before you select **Apply selected changes**.
-Confirm the changes to save them together.
 A background domain matches automatically only when no foreground domain matches.
-Saving also removes background domains from memories that keep a foreground domain.
+Saving a change of the priority also removes background domains from memories that keep a foreground domain.
 
 ```mermaid
 flowchart LR

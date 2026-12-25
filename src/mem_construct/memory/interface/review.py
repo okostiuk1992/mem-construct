@@ -30,6 +30,9 @@ from mem_construct.memory.interface.team import team_file
 # The number of recent tasks whose first prompts show how the catalog labels tasks.
 RECENT_TASKS = 50
 DOMAIN_HEALTH_WINDOWS = (10, RECENT_TASKS, 200)
+# The recent tasks that show whether a domain is in use and whether an overlap has an
+# effect. A smaller window makes a domain look unused and an overlap look harmless.
+CATALOG_EVIDENCE_TASKS = max(DOMAIN_HEALTH_WINDOWS)
 
 ACTIONS = {
     "c": "run the proposed check",

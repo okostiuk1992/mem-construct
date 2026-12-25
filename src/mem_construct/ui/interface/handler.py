@@ -24,6 +24,7 @@ from mem_construct.workspace.infrastructure.project import git
 from mem_construct.ui.interface.sharing import sharing_request
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
 from mem_construct.memory.interface.review import (
+    CATALOG_EVIDENCE_TASKS,
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
@@ -82,6 +83,8 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.agents.application.tidy_catalog import (
     apply_tidy_items,
+    check_reviewed_item,
+    drop_reviewed_item,
     stored_tidy_plan,
     unanswered_part,
 )
@@ -937,12 +940,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def suggest_overlap(self, digest: str, body: dict) -> dict[str, object]:
         overlaps = overlap_rows(body)
-        recent = self.analysis_window(body)
         # The page names the judge with the suggestion, so another judge needs a reload.
         judge = self.domain_judge(body)
         with self.server.open_store(digest, vectors=False) as store:
             nodes = store.nodes
-            lookups = store.recent_task_lookups(recent)
+            lookups = store.recent_task_lookups(CATALOG_EVIDENCE_TASKS)
         # The judge runs outside the store lock.
         return {"suggestion": suggest_overlap(judge, nodes, overlaps, lookups)}
 
@@ -1010,12 +1012,19 @@ class Handler(BaseHTTPRequestHandler):
             version = store.current_catalog_version()
             judge = judge_agent_setting()
             kept = store.kept_overlaps()
+            evidence = store.recent_task_lookups(CATALOG_EVIDENCE_TASKS)
         lookups = sample["lookups"]
         replay = replay_tasks(nodes, lookups)
         usage = domain_usage(nodes, lookups, sample["active"], replay)
+        # The lookup counts follow the window of the user. An overlap has an effect
+        # or none in the whole evidence window, which can hold the same tasks.
+        if len(evidence) > len(lookups):
+            replay = replay_tasks(nodes, evidence)
+        overlaps = overlap_tasks(usage_overlaps(usage), replay)
         return {
             "kept_overlaps": kept,
-            "overlap_tasks": overlap_tasks(usage_overlaps(usage), replay),
+            "overlap_tasks": overlaps,
+            "overlap_window": CATALOG_EVIDENCE_TASKS,
             "agent": judge.name,
             "version": version,
             "sample": sample_fingerprint(sample),
@@ -1086,6 +1095,20 @@ class Handler(BaseHTTPRequestHandler):
             lookups = sample["lookups"] if sample else store.recent_task_lookups(recent)
         return {"impact": preview_priorities(nodes, changes, lookups)}
 
+    @staticmethod
+    def reviewed_tidy_item(body: dict) -> tuple[str, str] | None:
+        """Return the token of a tidy-up plan and its change that the user saves in the
+        dialog of a domain, or None for a change that is not of a plan."""
+        named = body.get("tidy")
+        if named is None:
+            return None
+        if not isinstance(named, dict):
+            raise ValueError("Select a change of the plan.")
+        token, item = text_value(named, "token", 64), text_value(named, "item", 16)
+        if not token or not item:
+            raise ValueError("Select a change of the plan.")
+        return token, item
+
     def change_domain(self, digest: str, body: dict) -> dict[str, object]:
         """Preview or save an edit, a merge or a removal of one domain."""
         change = domain_change_value(body)
@@ -1094,9 +1117,15 @@ class Handler(BaseHTTPRequestHandler):
         operation = choice_value(body, "operation", ("preview", "apply"))
         if not version or not operation:
             raise ValueError("Supply the operation and the catalog version.")
+        reviewed = self.reviewed_tidy_item(body) if operation == "apply" else None
         with self.server.open_store(digest, vectors=False) as store:
             if operation == "apply":
+                # The catalog and the plan change under one store lock.
+                if reviewed:
+                    check_reviewed_item(store, *reviewed, change.id)
                 store.change_domain(change, version)
+                if reviewed:
+                    drop_reviewed_item(store, *reviewed)
                 self.server.project_work_counts.pop(digest, None)
                 return {"version": store.current_catalog_version()}
             plan = store.plan_domain_change(change, version)

@@ -990,16 +990,83 @@ class HandlerTests(ServerFixture):
         merge = items["merge"]["id"]
         self.assertEqual(apply([merge]).status, 400)
         self.assertIn("x", {d["id"] for d in json.loads(path.read_text())["domains"]})
-        # A merge needs the choice of the user. Then the plan drops the changes of the domain that is gone.
+
+        # The user reviews a change in the dialog of its domain. The dialog saves it and names
+        # the change of the plan, so the catalog and the plan change in one request.
         with self.summary_domains(health[1:]):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         kinds = {item["kind"]: item["id"] for item in plan["items"]}
-        self.assertEqual(apply([kinds["merge"]]).json()["applied"], 1)
+
+        def review(tidy: object, domain: str = "x") -> Response:
+            version = self.api("POST", "catalog/domains/health", {}).json()["version"]
+            body = {
+                "operation": "apply",
+                "action": "merge",
+                "id": domain,
+                "into": "b",
+                "version": version,
+                "tidy": tidy,
+            }
+            return self.api("POST", "catalog/domains/change", body)
+
+        named = {"token": plan["token"], "item": kinds["merge"]}
+        for refused in (
+            review("t1"),
+            review({"token": plan["token"]}),
+            review({**named, "token": "old"}),
+            # Advice has no dialog, and the merge of the plan is of another domain.
+            review({**named, "item": kinds["split"]}),
+            review(named, domain="y"),
+        ):
+            self.assertEqual(refused.status, 400, refused.body)
+        domains = {d["id"] for d in json.loads(path.read_text())["domains"]}
+        self.assertLessEqual({"x", "y"}, domains)
+        self.assertEqual(review(named).status, 200)
         self.assertNotIn(
             "x", {d["id"] for d in json.loads(path.read_text())["domains"]}
         )
+        # The reviewed change left the plan, and the plan is the plan of the new catalog.
         self.assertEqual([item["kind"] for item in saved()["items"]], ["split"])
+        self.assertNotEqual(saved()["token"], plan["token"])
         self.assertEqual(apply([kinds["merge"]]).status, 400)
+        self.server.project_work_counts.clear()
+        row = self.request("GET", "api/projects").json()[0]
+        self.assertEqual(row["tidy_changes"], 0)
+
+    def test_the_tidy_plan_shows_and_saves_a_change_of_the_priority(self) -> None:
+        self.addCleanup(self.s.close)
+        # More tasks than the middle window: the plan and the overlap list read all of them.
+        for number in range(60):
+            task = f"k{number}"
+            prompt = "Shipping label" if number % 2 else "Shipping and billing refund"
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, task, task, None)
+            self.s.recall(task, prompt, task)
+        blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+        wide = {**blank, "id": "s", "action": "background", "reason": "Too wide."}
+        with self.summary_domains([wide]):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        (item,) = plan["items"]
+        self.assertEqual((item["kind"], item["risk"]), ("background", "review"))
+        # The change shows its effect on the recent tasks before the user saves it.
+        impact = item["impact"]
+        self.assertEqual(
+            (plan["tasks"], impact["tasks"], impact["changed"]), (60, 60, 30)
+        )
+        self.assertEqual(impact["examples"][0]["proposed"], ["b", "r"])
+        body = {"token": plan["token"], "items": [item["id"]]}
+        self.assertEqual(
+            self.api("POST", "catalog/tidy/apply", body).json()["applied"], 1
+        )
+        shipping = next(
+            d
+            for d in json.loads(self.s.catalog_path().read_text())["domains"]
+            if d["id"] == "s"
+        )
+        self.assertTrue(shipping["background"])
+        # The lookup counts follow the window of the user. The overlaps read all the tasks.
+        health = self.api("POST", "catalog/domains/health", {"recent": 10}).json()
+        self.assertEqual((health["tasks"], health["overlap_window"]), (10, 200))
 
     def test_the_tidy_plan_reads_the_pairs_with_the_most_tasks(self) -> None:
         self.addCleanup(self.s.close)

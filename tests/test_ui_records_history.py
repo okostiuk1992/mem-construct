@@ -16,81 +16,6 @@ assert.equal(matches.length,1);
 assert.match(text(matches[0]),/Possible conflict with #5/);
 """)
 
-    def test_domain_health_distinguishes_older_reports_from_insufficient_evidence(
-        self,
-    ) -> None:
-        self.run_frontend(r"""
-const item = {id: "app", name: "App", action: "background", impact: {tasks: 0}};
-const card = () => context.domainRecommendation(item, {labeled: 5}, new Map(), "project", null, null);
-assert.doesNotMatch(text(card()), /Insufficient replay evidence/);
-item.overlap_confidence = {level: null, reason: "No task in the replay matched this domain."};
-assert.match(text(card()), /Insufficient replay evidence/);
-item.overlap_confidence = {level: "High", reason: "The replay removed this domain from 10 of 10 matching tasks."};
-assert.match(text(card()), /High confidence in fewer overlapping matches/);
-assert.match(text(card()), /10 of 10/);
-""")
-
-    def test_domain_health_reuses_reports_and_requires_a_preview(self) -> None:
-        self.run_frontend(r"""
-vm.runInContext(`
-state.view = "aliases";
-globalThis.calls = [];
-globalThis.window = {confirm: () => true};
-const impact = {tasks: 0, current: {matching_tasks: 0}, background: {matching_tasks: 0}};
-const local = {agent: "Claude", version: "v1", sample: "s1", tasks: 0, usage: {app: {active: 1, overlaps: []}}, kept_overlaps: [], overlap_tasks: []};
-projectApi = async (path, options) => {
-  calls.push(path);
-  if (path === "catalog") { return {version: "v1", domains: [{id: "app", name: "App"}]}; }
-  if (path === "tasks") { return []; }
-  if (path === "aliases" || path === "aliases/local") { return []; }
-  if (path === "catalog/modules") { return {count: 0}; }
-  if (path === "dashboard") { return {}; }
-  if (path.endsWith("/health")) { return local; }
-  if (path === "catalog/tidy") { return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}}; }
-  if (path.endsWith("/priorities")) {
-    if (options.body.operation === "preview") { return {impact}; }
-    return new Promise((resolve, reject) => { globalThis.fail = reject; });
-  }
-  globalThis.expectedAgent = options.body.agent;
-  return {...local, labeled: 5, suggestions: [{action: "background", id: "app", name: "App", matched: 4, shared: 3, impact}]};
-};
-`, context);
-let page = await context.domainsView();
-const button = label => nodes(page).find(n => n.tag === "button" && text(n).trim().startsWith(label));
-const check = () => nodes(page).find(n => n.attrs["aria-label"] === "Select App");
-assert.ok(!context.calls.some(path=>path.endsWith("/analyze")));
-button("Alias overlaps").attrs.onclick();
-page = await context.domainsView();
-assert.equal(button("Alias overlaps").attrs["aria-pressed"], "true");
-// The analysis is on the Recommendations tab only.
-assert.ok(!button("Analyze with Claude"));
-button("Recommendations").attrs.onclick();
-await button("Analyze with Claude").onclick();
-assert.equal(context.expectedAgent, "Claude");
-page = await context.domainsView();
-assert.equal(context.calls.filter(path=>path.endsWith("/analyze")).length, 1);
-check().checked = true;
-check().attrs.onchange();
-await button("Preview changes").onclick();
-assert.equal(context.calls.filter(path=>path.endsWith("/priorities")).length, 1);
-const apply = button("Apply selected changes");
-const back = button("← Back");
-const saving = apply.onclick();
-assert.ok(apply.disabled && back.disabled);
-context.fail(new Error("The catalog changed."));
-await saving;
-assert.ok(!apply.disabled && !back.disabled);
-back.attrs.onclick();
-assert.ok(check().checked);
-vm.runInContext('local.sample = "s2"', context);
-page = await context.domainsView();
-assert.match(text(page), /out of date/);
-assert.ok(!check());
-vm.runInContext('state.digest = "other"', context);
-page = await context.domainsView();
-assert.doesNotMatch(text(page), /Last review by/);
-""")
-
     def test_inline_details_link_related_memories(self) -> None:
         self.run_frontend(r"""
 const page=vm.runInContext(`
@@ -172,7 +97,7 @@ vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",n
 const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"},
  {domain:"auth",alias:"record",also_labels:"calls"}];
 const task=(id,title=id)=>({id,title});
-const local=(kept,tasks=[[task("t 1","Sync the calls"),task("t2")],[task("t2")],[]])=>({tasks:2,kept_overlaps:kept,
+const local=(kept,tasks=[[task("t 1","Sync the calls"),task("t2")],[task("t2")],[]])=>({tasks:2,overlap_window:200,kept_overlaps:kept,
  usage:{auth:{overlaps:[overlaps[2]]},calls:{overlaps:[overlaps[0]]},usage:{overlaps:[overlaps[1]]}},
  overlap_tasks:overlaps.map((row,i)=>({...row,tasks:tasks[i]}))});
 const calls=[];
@@ -183,8 +108,8 @@ context.projectApi=async(path,options)=>{
   if(path.endsWith("/share")){return {shared:2,kept_overlaps:overlaps.slice(0,2).map(row=>({...row,shared:true}))};}
   return {kept_overlaps:path.endsWith("/keep")?options.body.overlaps:[]};
 };
-const open=(data,recent=50)=>{
-  const tab=context.overlapsTab(data,{digest:"p",recent,judge:"Codex",windowControl:()=>context.h("div",{},"Tasks in the last 50 tasks"),
+const open=data=>{
+  const tab=context.overlapsTab(data,{digest:"p",judge:"Codex",
    editDomain:id=>calls.push(["edit",id]),reviewChange:suggestion=>calls.push(["review",suggestion.id]),
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
@@ -220,17 +145,16 @@ assert.match(text(pair),/2 recent tasks/);
 assert.deepEqual(nodes(pair).filter(n=>n.tag==="a").map(n=>[n.attrs.href,text(n).trim()]),[["#/p/tasks?task=t%201","Sync the calls"],["#/p/tasks?task=t2","t2"]]);
 assert.ok(nodes(pair).some(n=>n.attrs["aria-label"]==="2 recent tasks of Calls and Usage"));
 assert.doesNotMatch(text(single),/recent task/);
-assert.match(text(tab.page),/Tasks in the last 50 tasks/);
 // The pairs with a recent task are a group of their own, before the pairs without one.
 assert.deepEqual(lists(tab.page),["Overlaps with an effect","Overlaps without an effect"]);
-assert.match(text(tab.page),/Had an effect\s+1[^]*No effect in the last 50 tasks\s+1/);
+assert.match(text(tab.page),/Had an effect\s+1[^]*No effect in the last 200 tasks\s+1/);
 // The rows are items of a list, and the buttons follow the details, as the row shows them.
 assert.equal(nodes(tab.page).find(n=>n.attrs?.class==="module-rows").tag,"ul");
 assert.equal(pair.children.at(-1).attrs.class,"actions");
 assert.ok(!keptList(tab.page));
 // Without an overlap, the page says so.
 vm.runInContext("emptyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
-assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",recent:50,judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
+assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
 """
         )
 
@@ -245,7 +169,7 @@ const ask=button(pair,"Suggest a fix");
 assert.equal(ask.attrs["aria-label"],"Suggest a fix: Calls and Usage");
 const asking=ask.attrs.onclick({currentTarget:{}});
 assert.match(text(pair),/Codex is reading the two domains/);
-assert.deepEqual(JSON.parse(JSON.stringify(context.asked)),{overlaps:overlaps.slice(0,2),recent:50,agent:"Codex"});
+assert.deepEqual(JSON.parse(JSON.stringify(context.asked)),{overlaps:overlaps.slice(0,2),agent:"Codex"});
 // A repaint during the run keeps the button of that pair off.
 tab.page=context.h("div",{},tab.nodes());
 [pair,single]=rows(tab.page);
@@ -318,7 +242,7 @@ assert.equal(partly.page,kept);
 assert.match(context.said.at(-1),/Nothing to share yet\./);
 // Without an open overlap, the page says so and still shows the kept ones with the task window.
 const allKept=open(local(overlaps));
-assert.match(text(allKept.page),/Tasks in the last 50 tasks[^]*No overlap waits for your decision\.[^]*Kept\s+2/);
+assert.match(text(allKept.page),/No overlap waits for your decision\.[^]*Kept\s+2/);
 assert.equal(allKept.count(),0);
 """
         )
@@ -330,24 +254,19 @@ assert.equal(allKept.count(),0);
 const keepAll=page=>nodes(page).find(n=>n.tag==="button"&&/^Keep all/.test(text(n).trim()));
 // One pair without an effect needs no button for all of them.
 assert.ok(!keepAll(open(local([])).page));
-// Several pairs without an effect get one button, when the task window shows each task of the project.
+// Several pairs without an effect get one button. The tab reads the whole evidence window, so it has no choice of tasks.
 const quiet=local([],[[],[],[]]);
-const all=open(quiet,10);
-assert.match(text(all.page),/No effect in the last 10 tasks\s+2/);
+const all=open(quiet);
+assert.match(text(all.page),/No effect in the last 200 tasks\s+2/);
+assert.ok(!nodes(all.page).some(n=>n.tag==="select"));
 assert.doesNotMatch(text(all.page),/Had an effect/);
 await keepAll(all.page).attrs.onclick({currentTarget:{}});
 const [[path,aliases]]=calls.splice(0);
 assert.deepEqual([path,aliases.sort()],["catalog/overlaps/keep",["nextiva","record","sync_nextiva"]]);
 assert.equal(all.count(),0);
 assert.equal(context.said.at(-1),"Kept 2 overlaps without an effect.");
-// A small window of a project with more tasks cannot tell that a pair has no effect.
-const many={...quiet,tasks:50};
-const small=open(many,50);
-assert.ok(!keepAll(small.page));
-assert.match(text(small.page),/Select 200 tasks to keep all 2 in one step\./);
-assert.ok(keepAll(open({...quiet,tasks:200},200).page));
 // The server takes a limited number of overlaps in one request, so many overlaps go in several requests.
-vm.runInContext("manyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
+vm.runInContext("manyLocal={tasks:0,overlap_window:200,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
 const rowsOf=n=>Array.from({length:n},(_,i)=>({domain:"d"+i,alias:"a"+i,also_labels:"calls"}));
 context.manyLocal.usage={calls:{overlaps:rowsOf(450)}};
 context.manyLocal.overlap_tasks=rowsOf(450).map(row=>({...row,tasks:[]}));
@@ -384,8 +303,10 @@ context.projectApi=async(path,options)=>{
   if(path.endsWith("/prepare")){return new Promise(resolve=>{answer=resolve;});}
   return {applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 };
+const reviewed=[];
 const open=(saved,version="v1",run=idle)=>{
   const tab=context.tidyTab({plan:saved,run},{digest:"p",judge:"Codex",catalogVersion:version,
+   tasks:new Map([["k1",{id:"k1",title:"Fix the meter"}]]),reviewChange:(item,token)=>reviewed.push([item.id,token]),
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
@@ -433,6 +354,20 @@ assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,fa
 assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-reason-t4");
 assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-reason-t4"&&/Reason of t4/.test(text(n))));
 assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
+// A change of terms, a merge or a removal opens in the dialog of its domain. The other kinds have no dialog.
+const reviews=nodes(tab.page).filter(n=>n.tag==="button"&&text(n).trim()==="Review change");
+assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Usage: add meter",
+  "Review the change: Calls: remove nextiva, and add phone call","Review the change: Merge Old calls into Calls. 3 memories move"]);
+reviews[2].attrs.onclick();
+assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
+// A change of the priority shows its effect on the recent tasks, with the tasks that change.
+const impact={tasks:9,skipped:0,current:{matching_tasks:4,average_domains:1.5,unmatched_tasks:0},background:{matching_tasks:2,average_domains:1,unmatched_tasks:0},changed:2,lost:0,
+  examples:[{task:"k1",current:["usage","calls"],proposed:["calls"],historical:["usage"],delivered:[]}]};
+const quiet=open({...plan,items:[item("t7","background","review",{domain:"usage",impact}),item("t8","foreground","review",{domain:"calls"})]});
+const effects=nodes(quiet.page).filter(n=>n.tag==="details"&&/Effect on recent tasks/.test(text(n)));
+assert.equal(effects.length,1);
+assert.match(text(effects[0]),/2 tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
+assert.ok(!nodes(quiet.page).some(n=>n.tag==="button"&&text(n).trim()==="Review change"));
 // The user selects the merge and leaves one safe change out.
 const [keep,,,merge]=boxes(tab.page);
 merge.checked=true;merge.attrs.onchange();
@@ -527,7 +462,7 @@ projectApi=async(path,options)=>{
   if(path==="catalog/overlaps/keep"){return {kept_overlaps:options.body.overlaps};}
   return ({aliases:[],"aliases/local":[],"catalog/modules":{count:0},dashboard:{reviews:[],aliases:[],tasks:[]},
    "catalog/tidy":{plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}},
-   "catalog/domains/health":{agent:"Codex",tasks:2,kept_overlaps:[],
+   "catalog/domains/health":{agent:"Codex",tasks:2,overlap_window:200,kept_overlaps:[],
     usage:{calls:{active:0,overlaps:[overlaps[0]]},usage:{active:0,overlaps:[overlaps[1]]}},
     overlap_tasks:[{...overlaps[0],tasks:[{id:"t1",title:"Sync the calls"}]},{...overlaps[1],tasks:[]}]},
   })[path];
@@ -541,14 +476,14 @@ tab().attrs.onclick();
 assert.match(text(page),/calls[^]*nextiva[^]*1 recent task[^]*Sync the calls/);
 // The page needs no list of all tasks for the titles.
 assert.ok(!context.requests.includes("tasks"));
+// The tab reads the whole evidence window, so it has no choice of tasks.
 const taskWindow=()=>nodes(page).filter(n=>n.attrs["aria-label"]==="Recent tasks").length;
-assert.equal(taskWindow(),1);
+assert.equal(taskWindow(),0);
 // A decision paints only this tab again, and the count of the tab follows.
 vm.runInContext("act=(_,work)=>work();",context);
 await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Keep").attrs.onclick({currentTarget:{}});
 assert.match(text(tab()),/Alias overlaps\s+0/);
 assert.match(text(page),/No overlap waits for your decision\.[^]*Kept\s+1/);
-assert.equal(taskWindow(),1);
 """)
 
     def run_frontend(self, assertions: str) -> None:
@@ -2017,7 +1952,7 @@ projectApi=async(path)=>({
 `,context);
 const page=await context.domainsView();
 const tabs=nodes(page).find(n=>n.attrs.class==="page-tabs");
-assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*Recommendations[^]*All domains\s*0[^]*Alias overlaps\s*0/);
+assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*All domains\s*0[^]*Alias overlaps\s*0/);
 // The memory decisions are on the Memories page.
 assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
 assert.match(text(page),/2 domain decisions in Needs attention/);
@@ -2043,16 +1978,11 @@ assert.match(text(page),/New domain/);
 // All domains sets its lookup columns with the task window.
 assert.deepEqual([note(/An alias connects/).hidden,taskWindow()],[true,true]);
 assert.match(text(page),/Lookups in the last[^]*10 tasks[^]*0 tasks, all of this project/);
-// Only the Recommendations tab offers the analysis.
-const analyzeShown=()=>nodes(page).some(n=>n.tag==="button"&&/Analyze with/.test(text(n)));
-assert.ok(!analyzeShown());
-tab("Recommendations").attrs.onclick();
-assert.ok(analyzeShown()&&taskWindow());
+// The plan of Tidy up holds the suggestions of the judge, so the page has no tab for an analysis.
+assert.ok(!nodes(page).some(n=>n.tag==="button"&&/Analyze with|Recommendations/.test(text(n))));
 tab("Alias overlaps").attrs.onclick();
-// Without an overlap, Alias overlaps has no recent tasks to count, so the task window is not there.
+// Alias overlaps reads the whole evidence window, so it has no task window.
 assert.ok(!taskWindow());
-tab("Recommendations").attrs.onclick();
-assert.match(text(page),/Analysis sends only catalog details[^]*No analysis for this task window yet/);
 tab("All domains").attrs.onclick();
 // A repaint keeps the chosen tab of the history entry, and the link stays for the inbox.
 assert.equal(context.history.state.aliasesTab,"All domains");
@@ -2065,23 +1995,23 @@ vm.runInContext('domainViews.set("p","All domains")',context);
 context.history.state=null;
 assert.match(text(await context.domainsView()),/New domain/);
 vm.runInContext("domainViews.clear()",context);
-// A running analysis locks only the Recommendations tab.
-vm.runInContext('history.state=null;domainRuns.add("p")',context);
-const busyPage=await context.domainsView();
-assert.equal(Boolean(nodes(busyPage).find(n=>n.attrs.class==="domain-content").inert),false);
-vm.runInContext('domainRuns.clear()',context);
-const views=[["Proposals",1],["To promote",0],["Recommendations",undefined],["All domains",3]];
-const first=(query,remembered,current)=>context.firstDomainsTab(views,new URLSearchParams(query),
-  new URLSearchParams(query).get("alias"),remembered,current);
-assert.equal(first("",undefined,false),"Proposals");
-assert.equal(first("tab=health","Proposals",true),"Recommendations");
-assert.equal(first("tab=health","Alias overlaps",false),"Alias overlaps");
-assert.equal(first("alias=4","All domains",false),"Proposals");
-assert.equal(first("tab=promote","All domains",false),"To promote");
-// A run that ends after the user opened another entry changes only the next visit.
-vm.runInContext('history.state=null;location.hash="#/p/aliases?alias=2";choosePageTab("aliases",domainViews,"p","Recommendations","#/p/aliases")',context);
+const views=[["Tidy up",undefined],["Proposals",1],["To promote",0],["All domains",3],["Alias overlaps",0]];
+const first=(query,remembered)=>context.firstDomainsTab(views,new URLSearchParams(query),
+  new URLSearchParams(query).get("alias"),remembered);
+assert.equal(first("",undefined),"Proposals");
+assert.equal(first("tab=health","Proposals"),"All domains");
+assert.equal(first("tab=health","Alias overlaps"),"Alias overlaps");
+assert.equal(first("alias=4","All domains"),"Proposals");
+assert.equal(first("tab=promote","All domains"),"To promote");
+assert.equal(first("tab=tidy","All domains"),"Tidy up");
+// A tab of an earlier version of the page is gone. The page then chooses as on a first visit.
+assert.equal(first("","Recommendations"),"Proposals");
+vm.runInContext('history.state={entry:"e",aliasesTab:"Recommendations"};domainViews.set("p","Recommendations")',context);
+assert.match(text(await context.domainsView()),/Domains/);
+// A choice that ends after the user opened another entry changes only the next visit.
+vm.runInContext('history.state=null;location.hash="#/p/aliases?alias=2";choosePageTab("aliases",domainViews,"p","All domains","#/p/aliases")',context);
 assert.equal(context.history.state,null);
-assert.equal(vm.runInContext('domainViews.get("p")',context),"Recommendations");
+assert.equal(vm.runInContext('domainViews.get("p")',context),"All domains");
 // A failure that the store keeps no copy of stays in the run for its row and a retry.
 vm.runInContext('api=async()=>({review:{status:"failed",suggestions:[],error:"Down."}})',context);
 await context.startRevalidation([{id:5,record_version:"v5"}]);

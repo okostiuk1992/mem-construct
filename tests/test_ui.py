@@ -691,6 +691,21 @@ class HandlerTests(ServerFixture):
         overlaps = [overlap for row in usage.values() for overlap in row["overlaps"]]
         label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
         self.assertIn(label, overlaps)
+        # No task has the term in its prompt, so the overlap had no effect yet.
+        self.assertIn({**label, "tasks": []}, health()["overlap_tasks"])
+        # A task counts when its prompt has the term and gets both domains.
+        self.addCleanup(self.s.close)
+        for task, prompt in (
+            ("label", "Print the shipping label"),
+            ("bill", "Billing"),
+            # Both domains without the term: another term gave them.
+            ("both", "Billing and shipping"),
+        ):
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, "session", "turn", None)
+            self.s.recall(task, prompt, "turn")
+        self.assertIn({**label, "tasks": ["label"]}, health()["overlap_tasks"])
+        usage = health()["usage"]
         self.assertEqual(health()["kept_overlaps"], [])
         other = {**label, "alias": "parcel"}
         # One row that the catalog does not have refuses the whole request.

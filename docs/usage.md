@@ -610,6 +610,7 @@ Select 10, 50, or 200 recent tasks. The task window is independent of the Metric
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
 **Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
 Select **Edit** to change the terms of a domain. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
+**Recent tasks** lists the tasks in the task window whose prompt has such a term and that got both domains. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
 The choice stays in the store of this computer. `memc catalog-check` still reports each overlap.
 
 To add a domain, select **+ New domain** under **All domains**.

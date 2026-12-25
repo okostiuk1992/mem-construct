@@ -66,6 +66,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     analyze_domain_skew,
     domain_usage,
     judge_module_domain,
+    overlap_tasks,
     preview_domain_change,
     replay_tasks,
     preview_priorities,
@@ -941,15 +942,16 @@ class Handler(BaseHTTPRequestHandler):
             judge = judge_agent_setting()
             kept = store.kept_overlaps()
         lookups = sample["lookups"]
+        replay = replay_tasks(nodes, lookups)
+        usage = domain_usage(nodes, lookups, sample["active"], replay)
         return {
             "kept_overlaps": kept,
+            "overlap_tasks": overlap_tasks(usage, replay),
             "agent": judge.name,
             "version": version,
             "sample": sample_fingerprint(sample),
             "tasks": len(lookups),
-            "usage": domain_usage(
-                nodes, lookups, sample["active"], replay_tasks(nodes, lookups)
-            ),
+            "usage": usage,
         }
 
     @staticmethod

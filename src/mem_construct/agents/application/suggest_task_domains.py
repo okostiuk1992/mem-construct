@@ -32,6 +32,7 @@ from mem_construct.classification.domain.catalog import (
     classify,
     catalog_overlaps,
     is_background,
+    terms,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     judged_catalog_version,
@@ -332,6 +333,47 @@ def domain_usage(
     for overlap in catalog_overlaps(nodes):
         usage[overlap["domain"]]["overlaps"].append(overlap)
     return usage
+
+
+class OverlapTasks(TypedDict):
+    domain: str
+    alias: str
+    also_labels: str
+    tasks: list[str]
+
+
+def overlap_tasks(
+    usage: dict[str, DomainUsage], replay: list[tuple[TaskLookup, set[str]]]
+) -> list[OverlapTasks]:
+    """Return the recent tasks that each overlap in usage gave both of its domains.
+
+    A task counts when its prompt has each word of the term, also in a file name, and
+    the current catalog gives it both domains. An overlap without such a task had no
+    effect in these tasks.
+    """
+    overlaps = [overlap for row in usage.values() for overlap in row["overlaps"]]
+    if not overlaps:
+        return []
+    prompts = [
+        (lookup["task"], frozenset(terms(lookup["prompt"])), domains)
+        for lookup, domains in replay
+    ]
+    found = []
+    for overlap in overlaps:
+        words = frozenset(terms(overlap["alias"]))
+        both = {overlap["domain"], overlap["also_labels"]}
+        tasks = [
+            task for task, said, domains in prompts if words <= said and both <= domains
+        ]
+        found.append(
+            OverlapTasks(
+                domain=overlap["domain"],
+                alias=overlap["alias"],
+                also_labels=overlap["also_labels"],
+                tasks=tasks,
+            )
+        )
+    return found
 
 
 def review_domain_health(

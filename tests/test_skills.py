@@ -335,6 +335,9 @@ class SkillTests(ProjectFixture):
         self.assertIn("memc aliases promote", maintain)
         self.assertIn("memc catalog-check --fix-scopes", maintain)
         self.assertIn("memc recheck --stale --dry-run", maintain)
+        self.assertIn("crowded_domains", maintain)
+        self.assertIn("kept_overlaps", maintain)
+        self.assertIn("Tidy up", maintain)
 
         learn = (SKILLS / "mem-construct-learn" / "SKILL.md").read_text()
         self.assertIn("repository-relative paths", learn)
@@ -343,6 +346,9 @@ class SkillTests(ProjectFixture):
         onboard = (SKILLS / "mem-construct-onboard" / "SKILL.md").read_text()
         self.assertIn("sync pull --dry-run", onboard)
         self.assertIn(".memory/team.jsonl", onboard)
+        self.assertIn("Domain check of new modules", onboard)
 
         setup = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
         self.assertIn("memc skills update", setup)
+        self.assertNotIn("**Recommendations** in", setup)
+        self.assertIn("Domain check of new modules", setup)

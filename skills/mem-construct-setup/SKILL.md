@@ -112,6 +112,13 @@ Do not save this setting with an older CLI. It rejects the settings file and sto
 In 0.6.0 and later, an agent can add its new module to an existing domain in the catalog file without a question.
 New domains and shared modules wait for the user. MemConstruct makes no commit.
 To turn this off, use **Add new modules to the catalog** in **Settings** of `memc ui`. In Codex, a shell variable does not stop it.
+In 0.7.0 and later, the UI server runs two background checks by default. They run while `memc ui` has an open page or the menu bar app runs.
+After a catalog change, the judge provider receives the claim, evidence and example of each affected memory, and the catalog.
+For each committed file without a domain, it receives the path and the first 200 lines of the file, and the catalog. Each suggestion waits for the user.
+To stop them, turn off **Domain check after a catalog change** and **Domain check of new modules** in **Project settings** > **Automation**.
+An upgrade from an earlier version turns them on. A check can start when the UI first reads the project.
+Before you start `memc ui` for the user in 0.7.0 or later, tell the user about these checks. To send no data, the user turns them off in `ui-preferences.json` first. See [Upgrade to 0.7.0](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070).
+**Save the suggested domains**, **Tidy-up plan in the background** and **Apply the safe tidy-up changes** are off by default. Do not turn them on without approval. The first one changes the domains of memories. The last one edits the catalog file.
 
 For an authorized refresh, run `memc init --agent codex` or `memc init --agent claude` in the affected worktree.
 Use the command for the requested agent only. Run `memc doctor` again and check that its update entry disappeared.
@@ -148,8 +155,10 @@ memc catalog-check --prompt "$task_prompt"
 Compare the expected domains with `prompts[].scopes` and review `broad_domains`.
 A frequent domain can be useful. A background domain matches automatically only when no foreground domain matches.
 
-If available, show the user **Domains** > **Recommendations** in `memc ui`. Before 0.6.0, this page is **Domain Health**.
-Obtain permission before sending catalog details and aggregate counts to the configured judge.
+If available, show the user **Domains** > **Tidy up** in `memc ui`. In 0.6.0 and 0.6.1, this tab is **Recommendations**. Before 0.6.0, the page is **Domain Health**.
+Obtain permission before the user selects **Prepare a plan with Codex** or **Prepare a plan with Claude**.
+It sends catalog details, aggregate counts and the shared terms of up to 5 pairs of domains to the configured judge.
+For a priority change, expand **Effect on recent tasks**.
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.
 Suggest `mem-construct-maintain` for a full review if available.

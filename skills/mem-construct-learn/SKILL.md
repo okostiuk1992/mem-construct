@@ -18,6 +18,7 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
 - State the condition in `applies_when` and any verified exceptions in `exceptions`. Include `rationale` only when evidence explains the reason.
 - Start `text` with one short sentence that states the rule. The review shows this sentence as the title.
   Put details in later sentences. Put file names and code names in backticks.
+  Name a file path in the claim only if the claim depends on that file. A later review flags the memory when the file is missing.
 - Keep the claim concise. Include only details that change how the agent applies it.
 - Choose `fact` for project behavior or `pitfall` for a demonstrated failure cause.
 - For a business rule, choose `rule`. Include one concrete input and expected result in `example`.
@@ -26,6 +27,8 @@ Migration permanently deletes task verdict data. Follow the [upgrade instruction
   Choose a line that must change when the claim becomes wrong. Give each `path` from the repository root.
 - If the claim corrects or replaces earlier memories or drafts, list each ID and the reason in `replaces`.
   Do not write these IDs in the claim. The earlier memories stay unchanged until the approval of the new one. Only the user retires active memories.
+  In 0.7.0 and later, MemConstruct refuses a claim whose text says that it replaces a memory that `replaces` does not list.
+  Remove the ID from the text and list the memory in `replaces`.
 - If a test proves the claim, propose its exact command. Use individual arguments without shell operators.
   Use repository-relative paths and `PATH` executables instead of absolute, worktree, or version-manager paths such as `.nvm/`.
 

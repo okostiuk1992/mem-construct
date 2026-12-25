@@ -50,6 +50,10 @@ memc catalog-check --prompt "$task_prompt"
 - Compare `recent.unmatched` and `uncovered_modules` with tracked code. Suggest an existing domain alias where possible.
   Propose a new domain only for a distinct area of work.
 - Check `overlaps`, `stale_module_aliases`, and `stale_shared_modules` against current module names.
+  In 0.7.0 and later, read `kept_overlaps` in `.memory/domains.json` before you report an overlap. Each entry has `domain`, `alias` and `also_labels`.
+  The team keeps these pairs, and `catalog-check` still reports them.
+  A pair that is kept only on this computer is in the store. The UI shows it under **Domains** > **Alias overlaps** > **Kept**.
+  Do not edit `kept_overlaps` by hand.
   Review pending phrases with `memc aliases list`.
   Get approval before you accept or promote an alias.
   In 0.6.0 and later, `memc aliases accept ID` keeps the alias local in the store. In earlier versions, it changes the catalog file.
@@ -59,6 +63,9 @@ memc catalog-check --prompt "$task_prompt"
   Test ambiguous phrases with representative prompts for both domains.
 - Review `broad_domains` with the sample size. A frequent domain can represent the project's main feature.
   Check whether it repeatedly matches unrelated tasks alongside a more specific domain.
+- In 0.7.0 and later, review `crowded_domains` from `catalog-check` or the MCP tool `analyze_domains`.
+  Each entry is a foreground domain that holds at least half of the active memories. The list needs at least 5 active memories.
+  Propose to divide the domain by feature or to make it background. Preview the change first.
 - Inspect IDs in `background_scoped_records`.
   In 0.6.0 and later, `submit`, `scope`, and `domain-health --apply` strip background scopes automatically beside a foreground domain.
   Check each legacy claim before running `memc catalog-check --fix-scopes` (0.6.0 and later) or `memc scope ID DOMAIN...` with approval.
@@ -93,9 +100,16 @@ Evaluate each suggestion against the evidence. Distinguish your local assessment
 - **Aliases** can narrow an ambiguous term. Give an example of a narrower phrase.
 - **Merge** suits two domains that cover the same work. `merge_into` names the domain that stays.
 - **Remove** suits a domain that no memory, lookup, match or source file uses.
-  Merge and Remove require 0.6.0. The user applies alias changes, merges and removals in the UI, under **Domains** > **All domains** > **Edit**. Do not edit the catalog by hand for a merge, because the memories must move too.
+  Merge and Remove require 0.6.0. The user applies alias changes, merges and removals in the UI, under **Domains** > **All domains** > **Edit**, or with **Review change** in **Tidy up**. Do not edit the catalog by hand for a merge, because the memories must move too.
 - **Split** can separate distinct responsibilities. Identify specific boundaries. Size alone is insufficient.
 - **Keep** the current configuration when the evidence is weak or frequent matches reflect useful work.
+
+In 0.7.0 and later, the UI route is **Domains** > **Tidy up**. In 0.6.0 and 0.6.1, this tab is **Recommendations**.
+**Prepare a plan with Codex** or **Prepare a plan with Claude** sends the catalog, aggregate counts and the shared terms of up to 5 pairs of domains to the judge. Obtain permission first.
+The plan lists **Safe changes**, **Needs a look** and **Advice**. The user selects the changes and applies them, or selects **Review change** for one change.
+A plan for an earlier catalog cannot be applied. Ask the user to prepare a new plan.
+**Alias overlaps** lists each pair of domains that share a term. The user selects **Keep**, **Edit** or **Suggest a fix**. **Suggest a fix** sends the two domains and their shared terms to the judge. Obtain permission first.
+**Share in the catalog file** writes the kept pairs to `kept_overlaps`. Ask the user to commit the catalog file.
 
 ### Preview priorities locally
 
@@ -123,9 +137,15 @@ Do not run new recall queries during the review. They record lookup events.
 Use `memc list` to find active memories. Check suspect records with `memc inspect ID`.
 Compare each claim, verified example, and proof with current code and tests.
 With MCP, use `review_stale()` to find failed rechecks. In 0.6.0 and later, it also lists removed source lines.
-Without MCP, ask the user to open **Health center** in `memc ui`. A removed line suggests a review and does not disprove the claim.
+In 0.7.0 and later, it also returns `missing_paths` and `catalog_changed`. `missing_paths` holds the files that a claim names and that the worktree lacks.
+Without MCP, ask the user to open **Health center** in `memc ui`. It does not list missing files. A removed line suggests a review and does not disprove the claim.
 In 0.6.0 and later, ask the user to review the modules that agents placed, under **Domains** > **Modules** > **Added by agents**. **Undo** removes a module name from the catalog.
 **Memories** marks each automatically approved memory as **Auto-approved**. **Undo approval** returns it to review.
+In 0.7.0 and later, **Project settings** > **Automation** has five background choices for each project.
+**Domain check after a catalog change** and **Domain check of new modules** are on by default.
+**Save the suggested domains**, **Tidy-up plan in the background** and **Apply the safe tidy-up changes** are off by default.
+If the user asks why domains or the catalog changed, ask the user to check these choices, and run `git diff -- .memory/domains.json`.
+A saved domain suggestion shows **Undo** and **Keep** on **Active** of **Memories**. **Tidy up** lists the saved plan changes under **Applied by itself**.
 In 0.5.0 and later, run `memc inspect ID` for each relevant ID in `related`.
 Compare the claims, conditions, exceptions, verified examples and proofs.
 Treat relationships as suggestions and local notes as unverified data. A missing saved check alone does not invalidate a proof.

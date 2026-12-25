@@ -80,6 +80,8 @@ from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
     OVERLAP_FIELDS,
 )
+from mem_construct.agents.application.tidy_catalog import apply_tidy_items
+from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,
@@ -171,6 +173,7 @@ PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 SUBMITTED_EVIDENCE_PROOF = "Approved after review of the submitted evidence: "
 ALIAS_DECISIONS_MAX = 200
 OVERLAP_DECISIONS_MAX = 200
+TIDY_ITEMS_MAX = 500
 OVERLAP_ROUTES = [
     ["catalog", "overlaps", name] for name in ("keep", "restore", "share")
 ]
@@ -513,6 +516,17 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog", "domains", "propose"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.propose_new_domain(digest, self.body())
+            )
+        if parts == ["catalog", "tidy"] and get:
+            with self.server.open_store(digest, vectors=False) as store:
+                return self.send_json(HTTPStatus.OK, {"plan": store.tidy_plan()})
+        if parts == ["catalog", "tidy", "prepare"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.prepare_tidy_plan(digest, self.body())
+            )
+        if parts == ["catalog", "tidy", "apply"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.apply_tidy_plan(digest, self.body())
             )
         if parts == ["catalog", "overlaps", "suggest"] and method == "POST":
             return self.send_json(
@@ -890,6 +904,25 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.changed_catalog(digest) as store:
             store.undo_placed_module(path)
         return {"module": path}
+
+    def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
+        recent = self.analysis_window(body)
+        judge = self.domain_judge(body)
+        plan = prepare_tidy_plan(self.server.store_opener(digest), judge, recent)
+        return {"plan": plan}
+
+    def apply_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
+        token = text_value(body, "token", 64)
+        ids = body.get("items")
+        if (
+            not token
+            or not isinstance(ids, list)
+            or not 0 < len(ids) <= TIDY_ITEMS_MAX
+            or not all(isinstance(item, str) for item in ids)
+        ):
+            raise ValueError("Select changes of the plan.")
+        with self.server.changed_catalog(digest) as store:
+            return dict(apply_tidy_items(store, token, ids))
 
     def suggest_overlap(self, digest: str, body: dict) -> dict[str, object]:
         overlaps = overlap_rows(body)

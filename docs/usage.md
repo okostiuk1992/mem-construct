@@ -431,6 +431,7 @@ MemConstruct sends these requests to the judge:
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
+| **Prepare a plan** in **Tidy up** | The data of **Analyze with …**, and the data of **Suggest a fix** for up to 5 pairs of domains. | The button sends it at once. |
 | **Suggest a fix** in **Alias overlaps** | The catalog fields and the aliases of the two domains, their shared terms, and the number of recent tasks. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
 
@@ -606,6 +607,9 @@ Saving also removes background domains from memories that keep a foreground doma
 ### Review domains in the UI
 
 Open **Domains** in the project sidebar, or select **Review domain health** on **Metrics**.
+**Tidy up** gathers the suggested changes of the catalog in one plan. Select **Prepare a plan** to ask the judge about the domains and the pairs of overlapping domains that changed a recent task. The plan also takes the suggestions that the modules already have.
+The plan lists **Safe changes** (terms, kept overlaps and places of modules), changes that **need a look** (a merge, a removal, or the priority of a domain) and **Advice** that it cannot apply. The safe changes are selected. Select **Apply** to save the selected changes one after another. A change that the catalog refuses stays in the plan. After the saved changes, the plan drops each other change that the new catalog cannot take.
+The store keeps the latest plan. A plan for an earlier catalog cannot be applied, so prepare a new one.
 The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.

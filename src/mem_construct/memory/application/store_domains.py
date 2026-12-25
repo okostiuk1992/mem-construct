@@ -1,6 +1,7 @@
 """Edit, merge and remove a catalog domain together with the stored data that names it."""
 
 import json
+from collections.abc import Mapping
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
@@ -124,6 +125,18 @@ class DomainStore(RecordStore):
 
         if not self._save_catalog(path, previous, data, move_data=move_data):
             raise ValueError(CATALOG_CHANGED)
+
+    def tidy_plan(self) -> dict[str, Any] | None:
+        """Return the latest plan of suggested changes of the catalog, or None."""
+        row = self.db.execute("SELECT plan FROM tidy_plans").fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_tidy_plan(self, plan: Mapping[str, Any]) -> None:
+        """Keep a plan of suggested changes of the catalog in place of the earlier one."""
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO tidy_plans VALUES(1,?)", (json.dumps(plan),)
+            )
 
     def domain_files(self) -> dict[str, int]:
         """Count the tracked code files that each domain names."""

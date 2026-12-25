@@ -5532,6 +5532,120 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
   };
 }
 
+// The projects whose tidy-up plan the judge prepares now. A repaint of the page keeps the run.
+const tidyRuns = new Set();
+// The groups of a tidy-up plan by the risk of a change: its heading and what the group means.
+const TIDY_GROUPS = [
+  ["safe", "Safe changes", "These change terms and places of modules. They move no memory."],
+  ["review", "Needs a look", "These move the memories of a domain or change which domains a task gets. Read each one."],
+  ["advice", "Advice", "The plan cannot apply these. Change the domains yourself."],
+];
+// What each kind of change does, in the words of its row.
+const TIDY_TEXTS = {
+  aliases: item => `${domainName(item.domain)}: ` + [item.drop_aliases.length && `remove ${item.drop_aliases.join(", ")}`,
+    item.add_aliases.length && `add ${item.add_aliases.join(", ")}`].filter(Boolean).join(", and "),
+  merge: item => `Merge ${domainName(item.domain)} into ${domainName(item.merge_into)}`
+    + (item.memories ? `. ${counted(item.memories, "memory moves", "memories move")}` : ""),
+  remove: item => `Remove ${domainName(item.domain)}`,
+  background: item => `Make ${domainName(item.domain)} a background domain`,
+  foreground: item => `Make ${domainName(item.domain)} a foreground domain`,
+  keep_overlap: item => `Keep the overlap of ${overlapGroups(item.overlaps)[0].domains.map(domainName).join(" and ")}: `
+    + [...new Set(item.overlaps.map(overlap => overlap.alias))].join(", "),
+  place_module: item => `Place ${item.module} in ${domainName(item.domain)}`,
+  split: item => `Split ${domainName(item.domain)}`,
+};
+
+// The Tidy up tab of one project: one plan of the changes that the judge suggests for the catalog.
+// The user selects changes and applies them together. reload loads the page again after a change of the catalog.
+function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, repaint, reload, stillShown }) {
+  let plan = saved;
+  const safe = () => plan ? plan.items.filter(item => item.risk === "safe").map(item => item.id) : [];
+  // The safe changes are selected at the start. The user selects each other change.
+  let chosen = new Set(safe());
+  const applicable = () => plan ? plan.items.filter(item => item.risk !== "advice") : [];
+  // A plan for an earlier catalog can name a domain or a term that is gone.
+  const stale = () => Boolean(plan) && plan.catalog_version !== catalogVersion;
+  // A request that applies changes runs. The plan then takes no other action.
+  let applying = false;
+  const applyButton = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, apply) });
+  function paintApply() {
+    applyButton.textContent = `Apply ${counted(chosen.size, "selected change", "selected changes")}`;
+    applyButton.disabled = !chosen.size || stale() || applying || tidyRuns.has(digest);
+  }
+  // The judge gets the catalog and counts, as the analysis does. It changes nothing.
+  async function prepare() {
+    tidyRuns.add(digest);
+    repaint();
+    try {
+      plan = (await projectApi("catalog/tidy/prepare", { body: { recent, agent: judge } }, digest)).plan;
+      chosen = new Set(safe());
+    } finally {
+      tidyRuns.delete(digest);
+      // Another repaint of the page made a new tab. It reads the plan from the server.
+      if (stillShown()) { repaint(); } else { await reload(); }
+    }
+    const problems = plan.problems.length ? ` ${judge} did not answer each part.` : "";
+    say(`The plan has ${counted(applicable().length, "change", "changes")}.${problems}`, Boolean(problems));
+  }
+  // The server applies the changes one after another. A refused change stays in the plan.
+  async function apply() {
+    applying = true;
+    repaint();
+    let reply;
+    try {
+      reply = await projectApi("catalog/tidy/apply", { body: { token: plan.token, items: [...chosen] } }, digest);
+    } finally {
+      applying = false;
+      if (stillShown()) { repaint(); }
+    }
+    await reload();
+    const failed = reply.failed.length ? ` ${counted(reply.failed.length, "change", "changes")} failed: ${reply.failed[0].error}` : "";
+    say(`Applied ${counted(reply.applied, "change", "changes")}.${failed}`, Boolean(failed));
+  }
+  function row(item) {
+    const text = TIDY_TEXTS[item.kind](item);
+    if (item.risk === "advice") { return h("li", { class: "tidy-row" }, h("span", {}, text), h("p", { class: "muted" }, item.reason)); }
+    // A screen reader reads the reason with the box.
+    const reason = "tidy-reason-" + item.id;
+    const box = h("input", { type: "checkbox", checked: chosen.has(item.id), disabled: stale() || applying, "aria-describedby": reason, onchange: () => {
+      if (box.checked) { chosen.add(item.id); } else { chosen.delete(item.id); }
+      paintApply();
+    } });
+    return h("li", { class: "tidy-row" }, h("label", { class: "check-option" }, box, h("span", {}, text)), h("p", { class: "muted", id: reason }, item.reason));
+  }
+  function planNodes() {
+    const groups = TIDY_GROUPS.map(([risk, heading, text]) => [heading, text, plan.items.filter(item => item.risk === risk)])
+      .filter(([, , items]) => items.length);
+    return [
+      h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
+      stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
+      plan.problems.map(problem => h("p", { class: "callout" }, problem)),
+      groups.flatMap(([heading, text, items]) => [h("h3", {}, heading + " ", tag(String(items.length))), h("p", { class: "muted" }, text),
+        h("ul", { class: "module-rows", "aria-label": heading }, items.map(row))]),
+      applicable().length ? h("div", { class: "actions" }, applyButton) : null,
+      // A part without an answer can hold a change, so the plan is not complete then.
+      !groups.length && h("p", {}, plan.problems.length ? "The plan is not complete. Prepare a new plan."
+        : "The plan has no change. The catalog needs no tidy-up for these tasks."),
+    ];
+  }
+  return {
+    count: () => plan ? applicable().length : undefined,
+    nodes() {
+      const running = tidyRuns.has(digest);
+      paintApply();
+      return [h("section", { class: "card tidy-groups" },
+        h("div", { class: "card-head" }, h("h2", {}, "Tidy up the catalog")),
+        h("p", { class: "muted" }, "One plan gathers the changes that " + judge + " suggests for the domains, their overlaps and the modules. "
+          + judge + " gets the catalog and counts, without a prompt or a memory. Nothing changes before you apply a change."),
+        h("div", { class: "actions" }, windowControl(),
+          h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying, onclick: event => act(event.currentTarget, prepare) },
+            plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`),
+          running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`)),
+        plan && !running ? planNodes() : null)];
+    },
+  };
+}
+
 function affectedTasks(examples, tasks, digest) {
   if (!examples?.length) { return null; }
   const names = ids => ids.map(domainName).join(", ") || "No domain";
@@ -5615,7 +5729,7 @@ async function domainsView() {
   const report = saved?.recent === recent ? saved : null;
   // An earlier load of this page can end after a later one. It must not take the page hooks.
   const run = state.renderCount;
-  const [catalog, local, rows, proposals, localAliases, modules, feed] = await Promise.all([
+  const [catalog, local, rows, proposals, localAliases, modules, feed, tidyPlan] = await Promise.all([
     loadCatalog(true), projectApi("catalog/domains/health", { body: { recent } }, digest),
     report?.suggestions.some(item => item.impact) ? projectApi("tasks") : [],
     projectApi("aliases"),
@@ -5623,6 +5737,7 @@ async function domainsView() {
     projectApi("catalog/modules"),
     // The memory decisions are extra. The page works without them.
     projectApi("dashboard").catch(error => ({ error: error.message })),
+    projectApi("catalog/tidy"),
   ]);
   if (state.digest !== digest || state.renderCount !== run) { return h("section"); }
   if (local.version !== catalog.version) { throw new Error("The catalog changed. Reload the page."); }
@@ -5843,6 +5958,7 @@ async function domainsView() {
   let moduleNodes;
   // The counts are read for each paint, because a dismissed recommendation leaves the report.
   const domainsTabs = () => [
+    ["Tidy up", tidy.count(), () => tidy.nodes()],
     ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
     ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest)],
@@ -5851,6 +5967,23 @@ async function domainsView() {
       domain => changeDomain(domain, "All domains"))]],
     ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
   ];
+  const tidy = tidyTab(tidyPlan.plan, { digest, recent, judge, catalogVersion: catalog.version,
+    windowControl: () => windowControl("Read the last"),
+    stillShown: () => isCurrent() && section.isConnected,
+    repaint: () => {
+      if (controls.hidden) { return; }
+      if (shown !== "Tidy up") { return paintTabs(domainsTabs(), shown); }
+      show("Tidy up");
+      // The pressed tab gets the focus of a button that the repaint removes.
+      tabs.querySelector(PRESSED_TAB)?.focus();
+    },
+    // A change of the catalog changes each tab, so the page loads again and opens this tab.
+    reload: async () => {
+      if (!isCurrent()) { return; }
+      choosePageTab("aliases", domainViews, digest, "Tidy up", entry);
+      await render(false);
+    },
+  });
   const overlaps = overlapsTab(local, { digest, recent, judge,
     windowControl: () => h("div", { class: "actions" }, windowControl("Tasks in the last")),
     editDomain: id => changeDomain(catalog.domains.find(domain => domain.id === id), "Alias overlaps"),

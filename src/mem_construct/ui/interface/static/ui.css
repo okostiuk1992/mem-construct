@@ -395,9 +395,13 @@ code.term { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(
 /* The headings name the parts on a wide screen. These labels do it for a screen reader. */
 .overlap-label { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
 /* The groups of pairs in Alias overlaps, each with a heading. */
-.overlap-groups { display: grid; gap: 12px; }
-.overlap-groups > h3 { font-weight: 700; }
-.overlap-groups > .module-rows + h3 { margin-block-start: 12px; }
+.overlap-groups, .tidy-groups { display: grid; gap: 12px; }
+:is(.overlap-groups, .tidy-groups) > h3 { font-weight: 700; }
+:is(.overlap-groups, .tidy-groups) > .module-rows + h3 { margin-block-start: 12px; }
+/* A change of a tidy-up plan: what it does, then the reason of the judge. */
+.tidy-row { display: grid; gap: 4px; padding: 10px 14px; }
+.tidy-row + .tidy-row { border-top: 1px solid var(--rule); }
+.tidy-row > p { margin: 0; }
 @media (max-width: 720px) {
   .overlap-row, .overlap-domain { grid-template-columns: minmax(0, 1fr); }
   /* The lines stack, so each part shows its label and the headings go. */

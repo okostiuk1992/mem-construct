@@ -34,6 +34,7 @@ from mem_construct.workspace.infrastructure.project import (
     store_folder,
 )
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
+from mem_construct.agents.application.tidy_catalog import module_items
 from mem_construct.ui.infrastructure.projects import (
     VIEW_DEFAULTS,
     describe_project,
@@ -900,6 +901,117 @@ class HandlerTests(ServerFixture):
             reply = suggest(fix, overlaps)
             self.assertEqual(reply.status, 400)
             self.assertIsNone(self.sent)
+
+    def test_the_tidy_plan_gathers_the_changes_and_applies_the_selected_ones(
+        self,
+    ) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        data["domains"].append({"id": "x", "name": "Exports", "aliases": ["export"]})
+        path.write_text(json.dumps(data))
+
+        def suggestion(domain: str, action: str, **fields: object) -> dict:
+            blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+            return {"id": domain, "action": action, **blank, **fields}
+
+        health = [
+            suggestion(
+                "s", "aliases", add_aliases=["parcel post"], reason="Tasks say it."
+            ),
+            suggestion("x", "merge", merge_into="b", reason="Exports are bills."),
+            suggestion("r", "split", reason="Two kinds of refunds."),
+        ]
+        self.assertEqual(self.api("GET", "catalog/tidy").json(), {"plan": None})
+        with self.summary_domains(health) as judge:
+            reply = self.api("POST", "catalog/tidy/prepare", {"recent": 50})
+        self.assertEqual(reply.status, 200, reply.body)
+        plan = reply.json()["plan"]
+        # No recent task got both domains of the pair, so the judge reads only the catalog once.
+        judge.assert_called_once()
+        self.assertEqual(
+            (plan["judge"], plan["recent"], plan["problems"]), ("Codex", 50, [])
+        )
+        items = {item["kind"]: item for item in plan["items"]}
+        self.assertEqual(
+            {kind: item["risk"] for kind, item in items.items()},
+            {
+                "aliases": "safe",
+                "merge": "review",
+                "split": "advice",
+                "keep_overlap": "safe",
+            },
+        )
+        self.assertEqual(items["aliases"]["add_aliases"], ["parcel post"])
+        self.assertEqual(
+            (items["merge"]["merge_into"], items["merge"]["memories"]), ("b", 0)
+        )
+        self.assertEqual(len(items["keep_overlap"]["overlaps"]), 2)
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["plan"], plan)
+
+        def saved() -> dict:
+            return self.api("GET", "catalog/tidy").json()["plan"]
+
+        def apply(ids: object, token: str | None = None) -> Response:
+            body = {"token": token or saved()["token"], "items": ids}
+            return self.api("POST", "catalog/tidy/apply", body)
+
+        # The request names changes of this plan that the plan can apply.
+        for ids in ([], ["nope"], [items["split"]["id"]], [1], "t1"):
+            self.assertEqual(apply(ids).status, 400, ids)
+        self.assertEqual(apply([items["aliases"]["id"]], "old").status, 400)
+        self.assertEqual(json.loads(path.read_text()), data)
+        # The safe changes go together. The other changes stay in the plan with a new token.
+        token = plan["token"]
+        safe = [item["id"] for item in plan["items"] if item["risk"] == "safe"]
+        result = apply(safe).json()
+        self.assertEqual((result["applied"], result["failed"]), (2, []))
+        left = [item["kind"] for item in result["plan"]["items"]]
+        self.assertEqual(left, ["merge", "split"])
+        self.assertEqual(apply([items["merge"]["id"]], token).status, 400)
+        catalog = {d["id"]: d for d in json.loads(path.read_text())["domains"]}
+        self.assertEqual(catalog["s"]["aliases"], ["parcel post"])
+        found = self.api("POST", "catalog/domains/health", {}).json()
+        self.assertEqual(len(found["kept_overlaps"]), 2)
+        # A plan for an earlier catalog applies nothing.
+        changed = json.loads(path.read_text())
+        changed["domains"].append({"id": "y", "name": "Yards"})
+        path.write_text(json.dumps(changed))
+        merge = items["merge"]["id"]
+        self.assertEqual(apply([merge]).status, 400)
+        self.assertIn("x", {d["id"] for d in json.loads(path.read_text())["domains"]})
+        # A merge needs the choice of the user. Then the plan drops the changes of the domain that is gone.
+        with self.summary_domains(health[1:]):
+            plan = self.api("POST", "catalog/tidy/prepare", {"recent": 50}).json()[
+                "plan"
+            ]
+        kinds = {item["kind"]: item["id"] for item in plan["items"]}
+        self.assertEqual(apply([kinds["merge"]]).json()["applied"], 1)
+        self.assertNotIn(
+            "x", {d["id"] for d in json.loads(path.read_text())["domains"]}
+        )
+        self.assertEqual([item["kind"] for item in saved()["items"]], ["split"])
+        self.assertEqual(apply([kinds["merge"]]).status, 400)
+
+    def test_the_tidy_plan_keeps_the_other_parts_when_the_judge_fails(self) -> None:
+        self.addCleanup(self.s.close)
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, return_value="no JSON"):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(plan["items"], [])
+        self.assertEqual(len(plan["problems"]), 1)
+        # A module with a suggestion for a domain of the catalog is a change of the plan.
+        suggestions = {
+            "ledger.py": {"domain": "b", "new_domain": None, "reason": "Bills."},
+            "new.py": {"domain": None, "new_domain": None, "reason": "Shared."},
+        }
+        (item,) = module_items({"b": {}}, suggestions)
+        self.assertEqual(
+            (item["kind"], item["module"], item["risk"]),
+            ("place_module", "ledger.py", "safe"),
+        )
 
     def test_domain_health_rejects_lookup_during_format(self) -> None:
         self.addCleanup(self.s.close)

@@ -1,0 +1,386 @@
+"""Gather the suggested changes of the domain catalog in one plan, and apply the selected ones."""
+
+import secrets
+from collections.abc import Mapping
+from typing import Any, NotRequired, TypedDict, cast
+
+from mem_construct.agents.application.suggest_task_domains import (
+    analyze_domain_skew,
+    overlap_tasks,
+    replay_tasks,
+    suggest_overlap,
+)
+from mem_construct.classification.domain.catalog import (
+    catalog_overlaps,
+    is_background,
+)
+from mem_construct.classification.domain.changes import (
+    DomainChange,
+    DomainEdit,
+    DomainMerge,
+    DomainRemoval,
+)
+from mem_construct.classification.domain.modules import ModuleSuggestion
+from mem_construct.memory.application.store import Store
+from mem_construct.memory.application.store_catalog import (
+    CATALOG_CHANGED,
+    TaskLookup,
+)
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
+
+# The user can apply a safe change without a look at each memory. It moves no memory.
+SAFE, REVIEW, ADVICE = "safe", "review", "advice"
+# The risk of each kind of change. A split has no step that the plan can apply.
+ITEM_RISKS = {
+    "aliases": SAFE,
+    "keep_overlap": SAFE,
+    "place_module": SAFE,
+    "merge": REVIEW,
+    "remove": REVIEW,
+    "background": REVIEW,
+    "foreground": REVIEW,
+    "split": ADVICE,
+}
+# The pairs of overlapping domains that one plan asks the judge about, the pairs with
+# the most recent tasks first. Each pair is one request.
+OVERLAP_PAIRS_MAX = 5
+NO_EFFECT = "No recent task got both domains for these terms."
+
+
+class TidyItem(TypedDict):
+    """One suggested change of the catalog. kind names the fields that it has."""
+
+    id: str
+    kind: str
+    risk: str
+    reason: str
+    # The domain that changes. A kept overlap names its two domains in overlaps.
+    domain: NotRequired[str]
+    add_aliases: NotRequired[list[str]]
+    drop_aliases: NotRequired[list[str]]
+    merge_into: NotRequired[str]
+    overlaps: NotRequired[list[dict[str, str]]]
+    module: NotRequired[str]
+    # The active and waiting memories of a domain that merges.
+    memories: NotRequired[int]
+
+
+class TidyPlan(TypedDict):
+    # Each save of the plan sets a new token. A request to apply names it.
+    token: NotRequired[str]
+    # The UTC time of the plan.
+    created: str
+    judge: str
+    recent: int
+    catalog_version: str
+    # The recent tasks that the plan read.
+    tasks: int
+    items: list[TidyItem]
+    # The parts that the judge could not answer.
+    problems: list[str]
+
+
+def overlap_pairs(
+    overlaps: list[dict[str, str]],
+) -> list[list[dict[str, str]]]:
+    """Group the overlaps by their pair of domains. The catalog lists a pair from each side."""
+    pairs: dict[frozenset[str], list[dict[str, str]]] = {}
+    for overlap in overlaps:
+        pair = frozenset((overlap["domain"], overlap["also_labels"]))
+        pairs.setdefault(pair, []).append(overlap)
+    return list(pairs.values())
+
+
+def health_items(
+    judge: JudgeAgent,
+    nodes: dict[str, dict[str, Any]],
+    labels: list[list[str]],
+    lookups: list[TaskLookup],
+    active: list[list[str]],
+    files: Mapping[str, int],
+    used: set[str],
+) -> list[TidyItem]:
+    """Return the changes that the judge suggests for single domains."""
+    report = analyze_domain_skew(
+        judge, nodes, labels, lookups, active, files=files, used=used
+    )
+    items = []
+    for suggestion in report["suggestions"]:
+        kind = suggestion["action"]
+        if kind not in ITEM_RISKS:
+            continue
+        item = TidyItem(
+            id="",
+            kind=kind,
+            risk=ITEM_RISKS[kind],
+            reason=suggestion["reason"],
+            domain=suggestion["id"],
+        )
+        if kind == "aliases":
+            item["add_aliases"] = suggestion.get("add_aliases", [])
+            item["drop_aliases"] = suggestion.get("drop_aliases", [])
+            if not item["add_aliases"] and not item["drop_aliases"]:
+                continue
+        if kind == "merge":
+            into = suggestion.get("merge_into")
+            if not into:
+                continue
+            item["merge_into"] = into
+        items.append(item)
+    return items
+
+
+def overlap_items(
+    judge: JudgeAgent,
+    nodes: dict[str, dict[str, Any]],
+    lookups: list[TaskLookup],
+    overlaps: list[dict[str, str]],
+    whole_window: bool,
+    problems: list[str],
+) -> list[TidyItem]:
+    """Return a change for each pair of overlapping domains that waits for the user.
+
+    The judge reads the pairs that changed the domains of a recent task. A pair without
+    such a task is kept, when the tasks show the whole use of the project.
+    """
+    replay = replay_tasks(nodes, lookups)
+    counted = []
+    for rows in overlap_pairs(overlaps):
+        found = overlap_tasks(rows, replay)
+        tasks = {task["id"] for item in found for task in item["tasks"]}
+        counted.append((len(tasks), rows))
+    counted.sort(key=lambda pair: pair[0], reverse=True)
+
+    items = []
+    asked = 0
+    for count, rows in counted:
+        if not count:
+            if whole_window:
+                items.append(
+                    TidyItem(
+                        id="",
+                        kind="keep_overlap",
+                        risk=SAFE,
+                        reason=NO_EFFECT,
+                        overlaps=rows,
+                    )
+                )
+            continue
+        if asked == OVERLAP_PAIRS_MAX:
+            continue
+        asked += 1
+        try:
+            suggestion = suggest_overlap(judge, nodes, rows, lookups)
+        except RuntimeError as exc:
+            problems.append(str(exc))
+            continue
+        domain = suggestion["id"]
+        # suggest_overlap gives a domain with each change of aliases.
+        if domain is None:
+            items.append(
+                TidyItem(
+                    id="",
+                    kind="keep_overlap",
+                    risk=SAFE,
+                    reason=suggestion["reason"],
+                    overlaps=rows,
+                )
+            )
+            continue
+        items.append(
+            TidyItem(
+                id="",
+                kind="aliases",
+                risk=SAFE,
+                reason=suggestion["reason"],
+                domain=domain,
+                add_aliases=suggestion["add_aliases"],
+                drop_aliases=suggestion["drop_aliases"],
+            )
+        )
+    return items
+
+
+def module_items(
+    nodes: dict[str, dict[str, Any]], suggestions: Mapping[str, ModuleSuggestion]
+) -> list[TidyItem]:
+    """Return a change for each module that has a suggestion for a domain of the catalog."""
+    return [
+        TidyItem(
+            id="",
+            kind="place_module",
+            risk=SAFE,
+            reason=suggestion["reason"],
+            domain=suggestion["domain"],
+            module=path,
+        )
+        for path, suggestion in suggestions.items()
+        if suggestion["domain"] in nodes
+    ]
+
+
+def draft_tidy_items(
+    judge: JudgeAgent,
+    nodes: dict[str, dict[str, Any]],
+    labels: list[list[str]],
+    lookups: list[TaskLookup],
+    active: list[list[str]],
+    *,
+    files: Mapping[str, int],
+    used: set[str],
+    overlaps: list[dict[str, str]],
+    whole_window: bool,
+    modules: Mapping[str, ModuleSuggestion],
+) -> tuple[list[TidyItem], list[str]]:
+    """Ask the judge for the changes of the catalog, and return them with the failed parts.
+
+    The judge gets the catalog and counts, as the analysis and the overlap suggestion do.
+    A part that fails leaves the other parts in the plan.
+    """
+    problems: list[str] = []
+    items: list[TidyItem] = []
+    try:
+        items += health_items(judge, nodes, labels, lookups, active, files, used)
+    except RuntimeError as exc:
+        problems.append(str(exc))
+    items += overlap_items(judge, nodes, lookups, overlaps, whole_window, problems)
+    items += module_items(nodes, modules)
+    for number, item in enumerate(items, 1):
+        item["id"] = f"t{number}"
+    return items, problems
+
+
+def domain_change(store: Store, item: TidyItem) -> DomainChange:
+    """Return the change of one domain that an item names, for the catalog as it is now."""
+    domain = item["domain"]
+    if item["kind"] == "merge":
+        return DomainMerge(domain, item["merge_into"])
+    if item["kind"] == "remove":
+        return DomainRemoval(domain)
+    node = store.nodes.get(domain)
+    if node is None:
+        raise ValueError("The catalog no longer has this domain.")
+    current = node.get("aliases", [])
+    dropped = set(item["drop_aliases"])
+    kept = [alias for alias in current if alias not in dropped]
+    added = [alias for alias in item["add_aliases"] if alias not in kept]
+    return DomainEdit(
+        domain,
+        node["name"],
+        node.get("description", ""),
+        (*kept, *added),
+        tuple(current),
+    )
+
+
+def refused(store: Store, item: TidyItem, version: str) -> str | None:
+    """Return why the catalog as it is now cannot take a change of the plan, or None."""
+    kind = item["kind"]
+    if kind == "keep_overlap":
+        current = catalog_overlaps(store.nodes)
+        if any(overlap not in current for overlap in item["overlaps"]):
+            return "The catalog no longer has this overlap."
+        return None
+    domain = item["domain"]
+    if domain not in store.nodes:
+        return "The catalog no longer has this domain."
+    if kind in ("background", "foreground"):
+        if is_background(store.nodes, domain) == (kind == "background"):
+            return "The domain has this priority already."
+        return None
+    if kind not in ("aliases", "merge", "remove"):
+        return None
+    try:
+        effect = store.plan_domain_change(domain_change(store, item), version)
+    except ValueError as exc:
+        return str(exc)
+    if kind == "merge":
+        memories = effect["memories"]
+        item["memories"] = memories["active"] + memories["waiting"]
+    return None
+
+
+def checked_tidy_items(
+    store: Store, items: list[TidyItem], problems: list[str]
+) -> list[TidyItem]:
+    """Drop each change that the catalog cannot take, and count the memories of a merge."""
+    version = store.current_catalog_version()
+    checked = []
+    for item in items:
+        problem = refused(store, item, version)
+        if problem:
+            name = item.get("domain", "An overlap")
+            problems.append(f"{name}: {problem}")
+            continue
+        checked.append(item)
+    return checked
+
+
+def save_tidy_plan(store: Store, plan: TidyPlan) -> None:
+    """Keep the plan with a new token. A page with an earlier state of the plan then applies nothing."""
+    plan["token"] = secrets.token_urlsafe(8)
+    store.save_tidy_plan(plan)
+
+
+def apply_tidy_item(store: Store, item: TidyItem) -> None:
+    """Save one change of the plan through the command of its kind. The store checks it."""
+    kind = item["kind"]
+    version = store.current_catalog_version()
+    if kind in ("aliases", "merge", "remove"):
+        store.change_domain(domain_change(store, item), version)
+    elif kind in ("background", "foreground"):
+        store.set_domain_priorities({item["domain"]: kind == "background"}, version)
+    elif kind == "keep_overlap":
+        store.keep_overlaps(item["overlaps"])
+    elif kind == "place_module":
+        store.assign_module(item["module"], item["domain"])
+    else:
+        raise ValueError("The plan cannot apply this change.")
+
+
+class FailedItem(TypedDict):
+    id: str
+    error: str
+
+
+class TidyResult(TypedDict):
+    plan: TidyPlan
+    applied: int
+    failed: list[FailedItem]
+
+
+def apply_tidy_items(store: Store, token: str, ids: list[str]) -> TidyResult:
+    """Save the selected changes of the plan, one after another, and keep the rest in the plan.
+
+    The plan must be for the catalog as it is now. A change that the store refuses stays
+    in the plan with its reason, and the changes before it stay saved. The other
+    changes are then checked against the new catalog.
+    """
+    plan = cast(TidyPlan | None, store.tidy_plan())
+    if plan is None or plan["token"] != token:
+        raise ValueError("The plan changed. Reload the page.")
+    if plan["catalog_version"] != store.current_catalog_version():
+        raise ValueError(CATALOG_CHANGED)
+    chosen = [
+        item for item in plan["items"] if item["id"] in ids and item["risk"] != ADVICE
+    ]
+    if not chosen or len(chosen) != len(set(ids)):
+        raise ValueError("Select changes of the plan.")
+    applied: set[str] = set()
+    failed: list[FailedItem] = []
+    try:
+        for item in chosen:
+            try:
+                apply_tidy_item(store, item)
+            except ValueError as exc:
+                failed.append(FailedItem(id=item["id"], error=str(exc)))
+                continue
+            applied.add(item["id"])
+    finally:
+        # An error of another kind ends the request. The saved changes still leave the plan.
+        if applied:
+            left = [item for item in plan["items"] if item["id"] not in applied]
+            plan["items"] = checked_tidy_items(store, left, plan["problems"])
+            plan["catalog_version"] = store.current_catalog_version()
+            save_tidy_plan(store, plan)
+    return TidyResult(plan=plan, applied=len(applied), failed=failed)

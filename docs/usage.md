@@ -251,16 +251,24 @@ A store from before this version starts each record at the current catalog.
 For memories, the judge suggests background domains only when no specific domain fits.
 You can select a background domain in the memory editor.
 A catalog change alone does not reach **Needs attention**. On **Active**, select **Revalidate** to let the judge check the changed memories.
-After a catalog change, the Memories page finds the memories that the change can affect.
+After a catalog change, the UI server finds the memories that the change can affect.
 It waits until the catalog file has been unchanged for 5 minutes.
 A change affects a memory when one of its domains changed or was removed.
 It also affects a memory when a new or changed domain is as near to the memory as a recall match.
 The other memories lose the **Catalog changed** flag, so **Revalidate** counts only the affected memories.
 A memory whose earlier catalog or vector is unknown stays flagged. Without the embedding worker, no flag changes.
 The judge does not check these memories by default. Select **Revalidate** to start the check.
-To let the judge start by itself, select **Check the nearest memories automatically** beside **Revalidate**. The setting applies to the project.
-The judge then checks the 10 nearest affected memories, once for each catalog version. If the page closes before the judge finishes, the next visit after 15 minutes checks the memories that are left.
-A difference appears as **Domain suggestions**. The judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.
+To let the judge start by itself, select **Check the affected memories automatically** beside **Revalidate**. The setting applies to the project.
+The UI server then runs the check in the background, once for each catalog version. It needs no open page. The menu bar app or `memc ui` must run.
+The judge reads each affected memory, the nearest first. The run stops after three judge failures in a row, and starts again after one hour at the earliest.
+With this setting, a memory shows **Catalog changed** only after you turn the setting off. A memory whose domains differ shows **Domain suggestions**.
+Select **Apply all** to save each suggestion that names a domain.
+
+To save the suggested domains without a decision, also select **Save the domains that the judge suggests**.
+The memory then shows **Domains changed by the judge** and its earlier domains. Select **Undo** to restore them.
+**Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
+
+A difference appears as **Domain suggestions**. Without that second setting, the judge never changes the domains of a memory. The Overview lists each suggestion for the current catalog as a domain suggestion.
 Open **Needs attention**. Select **Removed domain** or **Domain suggestions** to filter the list. The reason row appears when at least two reasons have memories.
 Select **All reasons** to clear the reason. The other filters stay active. Changing the domains of a record clears its issue.
 Select **Revalidate** to check all shown active memories with domain issues.
@@ -411,7 +419,7 @@ MemConstruct sends these requests to the judge:
 | **Get a second opinion**, **Verify against code**, **Update summary** | The request that the dialog shows. In a source review, the judge can also read committed files. | You see the exact request. |
 | **Ask … why it failed** | The claim, evidence, example, proof, command and output. The judge can read committed files. | The button sends it at once. |
 | **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
-| **Check the nearest memories automatically** | The same data for up to 10 memories after a catalog change. | Off by default. After you turn it on, nothing asks you. |
+| **Check the affected memories automatically** | The same data for each affected memory after a catalog change. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |

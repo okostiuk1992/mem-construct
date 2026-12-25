@@ -231,6 +231,10 @@ CREATE TABLE IF NOT EXISTS check_failures(
 CREATE TABLE IF NOT EXISTS catalog_nodes(catalog_version TEXT PRIMARY KEY, nodes TEXT NOT NULL);
 -- The judged catalog versions whose change is settled. judged is 0 without a judge run,
 -- or the time of the latest claim of the automatic judge run.
+-- The domains that an automatic judge check replaced, for one Undo. applied holds the new ones.
+CREATE TABLE IF NOT EXISTS automatic_domain_changes(
+ memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+ previous TEXT NOT NULL, applied TEXT NOT NULL, changed REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS catalog_checks(
  judged_version TEXT PRIMARY KEY, judged INTEGER NOT NULL);
 -- The memories that the automatic judge run of a catalog version picked.

@@ -1279,44 +1279,70 @@ assert.match(text(panel),/Domain suggestion/);
 assert.ok(nodes(panel).some(n=>n.attrs.href==="#/p/records?record=3&from=inbox"));
 """)
 
-    def test_a_catalog_change_starts_the_judge_on_the_picked_memories(self) -> None:
+    def test_a_catalog_change_asks_the_server_for_the_background_check(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
-globalThis.started=[];globalThis.bodies=[];
-startRevalidation=async(rows)=>{started.push(rows.map(row=>row.id));};
-globalThis.reply={ids:[2,1],cleared:0,wait:0};
-projectApi=async(path,options)=>{bodies.push(options.body);return reply;};
+globalThis.bodies=[];globalThis.timers=[];globalThis.renders=[];
+setTimeout=(fn,ms)=>timers.push([fn,ms]);render=(...args)=>renders.push(args);
+globalThis.reply={wait:0,running:true,error:null};
+projectApi=async(path,options,digest)=>{bodies.push(path);return reply;};
 `,context);
 const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
 let reloads=0;
 const run=()=>context.autoCheckDomains(rows,()=>reloads++);
-// The server reads the project preference and picks the memories for the judge.
+// The server runs the judge. The page shows the run, and reads the records again while it runs.
 await run();
-// The judge gets the memories in the order of the claim, the nearest first.
-assert.deepEqual(JSON.parse(JSON.stringify(context.started)),[[2,1]]);
-// Cleared flags make the page read the records again.
-vm.runInContext('reply={ids:[],cleared:1,wait:0}',context);
-await run();
+assert.deepEqual(JSON.parse(JSON.stringify(context.bodies)),["catalog/auto-check"]);
 assert.equal(reloads,1);
-assert.equal(context.started.length,1);
+assert.equal(context.timers[0][1],5000);
+assert.match(context.domainIssueActions(rows).map(text).join(" "),/in the background/);
+context.timers[0][0]();
+assert.equal(reloads,2);
+// The end of the run repaints once, and a reason for an early stop shows.
+vm.runInContext('reply={wait:0,running:false,error:"Codex timed out."}',context);
+await run();
+assert.equal(reloads,3);
+await run();
+assert.equal(reloads,3);
+assert.match(context.domainIssueActions(rows).map(text).join(" "),/Revalidate 2 memories.*The background check stopped\. Codex timed out\./);
 // A catalog that changed recently makes the page ask again once it is quiet.
-vm.runInContext('globalThis.timers=[];globalThis.renders=[];setTimeout=(fn,ms)=>timers.push([fn,ms]);render=(...args)=>renders.push(args);reply={ids:[],cleared:0,wait:41.5}',context);
+vm.runInContext('timers=[];reply={wait:41.5,running:false,error:"Codex timed out."}',context);
 await run();
 assert.equal(context.timers[0][1],42000);
-// The timer repaints the shown page of the project, whichever render it is now.
 vm.runInContext("state.renderCount+=1",context);
 context.timers[0][0]();
 assert.deepEqual(JSON.parse(JSON.stringify(context.renders)),[[null,true]]);
-// A filtered list could hide a picked memory, so the check waits.
-vm.runInContext('state.filters.q="refund"',context);
+// A reply that arrives after the user opened another project changes nothing there.
+vm.runInContext(`state.digest="first";
+projectApi=async(path,options,digest)=>{state.digest="second";return {wait:0,running:true,error:null};};`,context);
 await run();
-assert.equal(context.bodies.length,3);
-// A reply that arrives after the user opened another project starts nothing there.
-vm.runInContext(`state.filters.q="";state.digest="first";
-projectApi=async(path,options,digest)=>{bodies.push(digest);state.digest="second";return {ids:[2],cleared:1,wait:0};};`,context);
-await run();
-assert.equal(context.bodies.at(-1),"first");
-assert.equal(context.started.length,1);
+assert.equal(reloads,3);
+""")
+
+    def test_the_background_check_hides_the_catalog_flag_and_offers_undo(self) -> None:
+        self.run_frontend(r"""
+const record={id:1,status:"active",scopes:'["b"]',scopes_catalog_changed:true,text:"Claim."};
+const tags=()=>context.statusTags(record,false).map(text).join("|");
+vm.runInContext('state.recordTab="active";state.preferences={}',context);
+assert.match(tags(),/Catalog changed/);
+// The background check reads the memory, so the user has nothing to decide yet.
+vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
+assert.doesNotMatch(tags(),/Catalog changed/);
+// The second preference needs the first one.
+const apply=()=>nodes(context.autoApplyToggle()).find(n=>n.tag==="input").attrs;
+assert.equal(apply().disabled,false);
+assert.equal(apply().checked,false);
+vm.runInContext('state.preferences={autoDomainApply:"on"}',context);
+assert.equal(apply().disabled,true);
+// A memory with automatic domains shows the earlier ones and Undo.
+record.scopes_catalog_changed=false;record.automatic_domains=["s"];
+assert.match(tags(),/Domains changed by the judge/);
+vm.runInContext('globalThis.calls=[];projectApi=async(path)=>{calls.push(path);return {};}',context);
+let reloads=0;
+const result=context.revalidationResult(record,()=>reloads++);
+assert.match(text(result),/Earlier domains:/);
+await nodes(result).find(n=>n.tag==="button").attrs.onclick({stopPropagation(){}});
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/undo"]);
 assert.equal(reloads,1);
 """)
 

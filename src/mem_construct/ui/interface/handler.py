@@ -108,6 +108,7 @@ from mem_construct.memory.application.store_evidence import (
 
 from typing import TYPE_CHECKING
 from mem_construct.ui.infrastructure.choices import change_choice, choices_overview
+from mem_construct.memory.domain.tasks import DomainReview
 from mem_construct.ui.infrastructure.projects import (
     Project,
     evidence_changes,
@@ -225,6 +226,24 @@ def package_build() -> dict[str, str | None]:
     except metadata.PackageNotFoundError:
         version = None
     return {"version": version, "commit": commit}
+
+
+def revalidate_record_domains(
+    server: "UIServer", digest: str, memory: int
+) -> DomainReview:
+    """Ask the judge agent for the domains of a record, and keep the result for review."""
+    with server.open_store(digest, vectors=False) as store:
+        record = find_record(store, memory)
+        nodes = store.nodes
+        version = store.current_catalog_version()
+        judge = judge_agent_setting()
+    suggestions, error = None, None
+    try:
+        suggestions = suggest_record_domains(judge, record, nodes)
+    except RuntimeError as exc:
+        error = str(exc)
+    with server.open_store(digest, vectors=False) as store:
+        return store.save_record_domain_review(memory, version, suggestions, error)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -446,7 +465,9 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog"] and get:
             return self.send_json(HTTPStatus.OK, self.catalog(digest))
         if parts == ["catalog", "auto-check"] and method == "POST":
-            return self.send_json(HTTPStatus.OK, self.check_catalog_change(digest))
+            return self.send_json(
+                HTTPStatus.OK, dict(self.server.start_catalog_check(digest))
+            )
         if parts == ["catalog", "modules"] and get:
             return self.send_json(HTTPStatus.OK, self.module_updates(digest))
         if parts == ["catalog", "modules", "suggest"] and method == "POST":
@@ -706,6 +727,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == ["check", "contradict"] and not get:
                 return self.send_json(
                     HTTPStatus.OK, self.contradict_disproved_check(digest, memory)
+                )
+            if action == ["domains", "undo"] and not get:
+                return self.send_json(
+                    HTTPStatus.OK, self.undo_domain_change(digest, memory)
                 )
             if action == ["domains", "keep"] and not get:
                 return self.send_json(
@@ -1041,29 +1066,12 @@ class Handler(BaseHTTPRequestHandler):
             }
 
     def revalidate_record_domains(self, digest: str, memory: int) -> dict[str, object]:
-        """Ask the judge agent for the domains of a record, and keep the result for review."""
-        with self.server.open_store(digest, vectors=False) as store:
-            record = find_record(store, memory)
-            nodes = store.nodes
-            version = store.current_catalog_version()
-            judge = judge_agent_setting()
-        suggestions, error = None, None
-        try:
-            suggestions = suggest_record_domains(judge, record, nodes)
-        except RuntimeError as exc:
-            error = str(exc)
-        with self.server.open_store(digest, vectors=False) as store:
-            return {
-                "review": store.save_record_domain_review(
-                    memory, version, suggestions, error
-                )
-            }
+        return {"review": revalidate_record_domains(self.server, digest, memory)}
 
-    def check_catalog_change(self, digest: str) -> dict[str, object]:
-        """Settle a catalog change. The project preference decides on the judge run."""
-        with self.server.open_store(digest, vectors=True) as store:
-            judge = view_preferences(store.folder, None).get("autoDomainCheck") == "on"
-            return dict(store.check_catalog_change(judge))
+    def undo_domain_change(self, digest: str, memory: int) -> dict[str, object]:
+        with self.server.open_store(digest, vectors=False) as store:
+            store.undo_domain_change(memory)
+            return find_record(store, memory)
 
     def sort_check_failure(self, digest: str, memory: int) -> dict[str, object]:
         """Ask the judge why the saved check failed, and keep its verdict on that run."""

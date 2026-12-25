@@ -838,3 +838,21 @@ class SourceLineTests(ProjectFixture):
             text, replaces=[{"memory": old, "reason": "The manifest changed."}]
         )
         self.assertNotEqual(part, named)
+
+    def test_submit_asks_for_a_check_when_the_evidence_names_a_test(self) -> None:
+        self.write("def test_x() -> None: ...\n", path="tests/test_load.py")
+        self.commit("Add a test")
+        seen = "tests/test_load.py covers it. See also extension/manifest.json."
+        first = self.s.submit("old", "The script waits.", seen, ["r"])
+        self.assertIn("tests/test_load.py", first["check_hint"])
+        self.assertNotIn("manifest", first["check_hint"])
+
+        check = [sys.executable, "-m", "pytest", "tests/test_load.py"]
+        again = self.s.submit("old", "The script waits.", seen, ["r"], check=check)
+        self.assertEqual(again["id"], first["id"])
+        self.assertNotIn("check_hint", again)
+        self.assertNotIn(
+            "check_hint", self.s.submit("old", "The script waits.", seen, ["r"])
+        )
+        absent = self.s.submit("old", "It loads.", "tests/test_gone.py passes.", ["r"])
+        self.assertNotIn("check_hint", absent)

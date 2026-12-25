@@ -2790,7 +2790,7 @@ async function recordsView(linkedRecord) {
     const batches = attention && ["", "source"].includes(state.attentionReason)
       ? sourceGroups(visible, state.digest, catalog.source_batch_max) : null;
     table.replaceChildren(...[
-      memoryToolbar(visible, revalidate, attention, () => reviewSuggestions()), batches,
+      memoryToolbar(visible, revalidate, attention, () => reviewSuggestions(), () => applySuggestions(visible, loadTable)), batches,
       recordTable(visible, loadTable, paintRows, revalidate, selectable)].filter(Boolean));
   }
 
@@ -2872,6 +2872,11 @@ function domainCheck(record) {
     onclick: () => startRevalidation([record]) }, `Check domains with ${state.judge}`), h("span", { class: "muted" }, reason));
 }
 
+// The background check reads this memory, so the user has nothing to decide yet.
+function waitsForCatalogCheck(record) {
+  return state.preferences?.autoDomainCheck === "on" && !record.domain_review && !record.missing_domains?.length;
+}
+
 function needsDomainCheck(record) {
   return recordDomainIssue(record) && !record.domain_review;
 }
@@ -2891,8 +2896,10 @@ function statusTags(record, attention) {
     record.earlier_investigation ? tag("Investigation outdated", "candidate") : null,
     record.proposal_ready ? tag("Recommendation ready", "active") : null,
     openCheckReview(record) ? tag("Verdict ready", "active") : null,
-    ...(attention || isCurrentRecord(record) ? domainReasons.filter(([, , matches]) => matches(record))
+    // The background check settles a catalog change, so the flag shows only when it is off.
+    ...(attention || isCurrentRecord(record) ? domainReasons.filter(([id, , matches]) => matches(record) && !(id === "changed" && waitsForCatalogCheck(record)))
       .map(([, label]) => tag(label, "candidate")) : []),
+    record.automatic_domains ? tag("Domains changed by the judge") : null,
   ].filter(Boolean);
 }
 
@@ -3907,32 +3914,34 @@ function selectionExport(selected) {
 }
 
 // After a catalog change, the server clears the flag of each memory that the change cannot affect.
-// If the project allows it, the judge then checks the affected memories nearest to the changed domains.
-// The project whose automatic catalog check runs now.
+// If the project allows it, the judge then checks the affected memories, also without this page.
+// The project whose automatic catalog check the page asks about now.
 let catalogCheckRunning = null;
 let catalogCheckTimer;
+// The seconds between two questions about a background check that runs.
+const CATALOG_RUN_POLL_SECONDS = 5;
 async function autoCheckDomains(rows, reload) {
   const job = revalidationJob();
-  // A filtered list could hide a picked memory. The server picks once for each catalog version.
   const digest = state.digest;
-  if (catalogCheckRunning === digest || hasMemoryFilter() || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
+  // A run that the user started reads the same memories.
+  if (catalogCheckRunning === digest || (job && !job.finished) || !rows.some(needsDomainCheck)) { return; }
   catalogCheckRunning = digest;
   clearTimeout(catalogCheckTimer);
   try {
-    const { ids, cleared, wait } = await projectApi("catalog/auto-check", { body: {} }, digest);
+    const reply = await projectApi("catalog/auto-check", { body: {} }, digest);
+    const wait = reply.wait, running = Boolean(reply.running), error = reply.error || "";
     // The reply belongs to another project now.
     if (state.digest !== digest) { return; }
-    // The judge gets the nearest memories first, in the order of the claim.
-    const shown = new Map(rows.map(row => [row.id, row]));
-    const targets = ids.map(id => shown.get(id)).filter(Boolean);
-    if (wait > 0) {
+    const before = catalogRun();
+    state.catalogRun = { digest, running, error };
+    if (running) {
+      // Each finished memory changes the store, so the list shows the progress.
+      catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { reload(); } }, CATALOG_RUN_POLL_SECONDS * 1000);
+    } else if (wait > 0) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
-    } else if (targets.length) {
-      await startRevalidation(targets);
-    } else if (cleared) {
-      reload();
     }
+    if (Boolean(before?.running) !== running || (before?.error || "") !== error) { reload(); }
   } catch (error) {
     say("The automatic domain check could not start. " + error.message, true);
   } finally {
@@ -3940,10 +3949,21 @@ async function autoCheckDomains(rows, reload) {
   }
 }
 
+function catalogRun() {
+  return state.catalogRun?.digest === state.digest ? state.catalogRun : null;
+}
+
 function autoCheckToggle() {
   const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainCheck === "on",
     onchange: () => rememberView({ autoDomainCheck: box.checked ? "on" : "off" }) });
-  return h("label", { class: "row-meta" }, box, " Check the nearest memories automatically after a catalog change");
+  return h("label", { class: "row-meta" }, box, " Check the affected memories automatically after a catalog change");
+}
+
+function autoApplyToggle() {
+  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainApply === "on",
+    disabled: state.preferences?.autoDomainCheck !== "on",
+    onchange: () => rememberView({ autoDomainApply: box.checked ? "on" : "off" }) });
+  return h("label", { class: "row-meta" }, box, " Save the domains that the judge suggests. You can undo each change.");
 }
 
 function domainIssueActions(shown) {
@@ -3951,15 +3971,19 @@ function domainIssueActions(shown) {
   if (!targets.length) { return []; }
   const missing = targets.filter(record => recordDomainIssue(record) === "missing").length;
   const changed = targets.length - missing;
+  const run = catalogRun();
   return [
     h("span", { class: "memory-count", role: "status" }, [
       changed && `The domain catalog changed after you saved ${counted(changed, "memory", "memories")}.`,
       missing && `Lookups for new domains cannot recall ${counted(missing, "memory", "memories")} with a removed domain.`,
     ].filter(Boolean).join(" ")),
-    h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
-      `Revalidate ${counted(targets.length, "memory", "memories")}`),
+    run?.running ? h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} checks these memories in the background.`)
+      : h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
+        `Revalidate ${counted(targets.length, "memory", "memories")}`),
+    run?.error && !run.running ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
     autoCheckToggle(),
-  ];
+    autoApplyToggle(),
+  ].filter(Boolean);
 }
 
 function runResults(job) {
@@ -3971,13 +3995,35 @@ function canReviewDomains(record) {
   return isCurrentRecord(record) && hasDomainSuggestion(record) && !revalidationJob()?.steps.has(record.id);
 }
 
-function reviewButton(shown, review, primary) {
-  const count = shown.filter(canReviewDomains).length;
-  return count ? [h("button", { type: "button", id: "review-suggestions", class: primary && "primary", onclick: review },
-    `Review ${counted(count, "suggestion", "suggestions")}`)] : [];
+// Save each suggestion that names a domain. A suggestion without one needs its own decision.
+async function applySuggestions(records, reload) {
+  const digest = state.digest;
+  let saved = 0;
+  for (const record of records.filter(canReviewDomains)) {
+    const { suggested } = suggestedDomains(record);
+    if (!suggested.length) { continue; }
+    try {
+      await api(`projects/${digest}/records/${record.id}/scope`, { body: {
+        scopes: suggested, expect: record.status, record_version: record.record_version } });
+      saved++;
+    } catch (error) {
+      say(`Memory #${record.id}: ${error.message}`, true);
+      break;
+    }
+  }
+  if (saved) { say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}.`); }
+  return reload();
 }
 
-function memoryToolbar(visible, selection, attention, review) {
+function reviewButton(shown, review, primary, applyAll) {
+  const count = shown.filter(canReviewDomains).length;
+  if (!count) { return []; }
+  return [h("button", { type: "button", id: "review-suggestions", class: primary && "primary", onclick: review },
+    `Review ${counted(count, "suggestion", "suggestions")}`),
+    count > 1 && applyAll && h("button", { type: "button", id: "apply-suggestions", onclick: applyAll }, `Apply all ${count}`)].filter(Boolean);
+}
+
+function memoryToolbar(visible, selection, attention, review, applyAll) {
   const job = revalidationJob();
   const shown = visible.filter(isCurrentRecord);
   const selected = shown.filter(record => selection.has(record.id));
@@ -3986,7 +4032,7 @@ function memoryToolbar(visible, selection, attention, review) {
     toolbar.append(h("span", { class: "row-meta", role: "status" }, spinner(),
       ` ${job.judge} checked ${job.done} of ${job.total}: ${runResults(job)}`),
       h("progress", { max: job.total, value: job.done, "aria-label": "Checked memories" }),
-      ...reviewButton(shown, review, true),
+      ...reviewButton(shown, review, true, applyAll),
       h("button", { type: "button", id: "stop-revalidation", class: "quiet", onclick: () => { job.stopped = true; } }, "Stop"));
     if (selected.length) { toolbar.append(...selectionExport(selected)); }
     return toolbar;
@@ -4003,7 +4049,7 @@ function memoryToolbar(visible, selection, attention, review) {
   } else if (state.filters.status) {
     toolbar.append(h("span", { class: "memory-count", role: "status" }, counted(visible.length, "memory", "memories")));
   }
-  if (attention || job) { toolbar.append(...reviewButton(shown, review, !toolbar.querySelector(".primary"))); }
+  if (attention || job) { toolbar.append(...reviewButton(shown, review, !toolbar.querySelector(".primary"), applyAll)); }
   const failures = shown.filter(codexFailed);
   if (failures.length) {
     toolbar.append(h("button", { type: "button", onclick: () => startRevalidation(failures, true) },
@@ -4116,6 +4162,20 @@ function revalidationResult(item, reload) {
       } }, "Review changes",
       added.length > 0 && h("span", { class: "domain-add" }, `+${added.length}`),
       removed.length > 0 && h("span", { class: "domain-remove" }, `−${removed.length}`));
+  }
+  if (item.automatic_domains) {
+    const before = item.automatic_domains.filter(id => id !== "unknown").map(domainName).join(", ") || "none";
+    return h("div", { class: "row-meta muted" }, `Earlier domains: ${before} `,
+      h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: async (event) => {
+        event.stopPropagation();
+        try {
+          await projectApi(`records/${item.id}/domains/undo`, { body: {} });
+          say("MemConstruct restored the earlier domains.");
+        } catch (error) {
+          say(error.message, true);
+        }
+        return reload();
+      } }, "Undo"));
   }
   if (!recordDomainIssue(item) && job?.agrees.has(item.id) && job.agrees.get(item.id) === item.record_version) {
     return h("div", { class: "row-meta muted" }, `${job.judge} agrees`);

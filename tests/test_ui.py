@@ -1871,30 +1871,89 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         commit_catalog("Change a description.")
         self.assertTrue(reopened()["scopes_catalog_changed"])
 
-    def test_the_automatic_domain_check_waits_for_a_quiet_catalog(self) -> None:
+    def quiet_catalog(self) -> None:
         catalog = self.root / ".memory/domains.json"
-        catalog.write_text(catalog.read_text())
-        # The reply names the seconds until the catalog counts as quiet.
-        wait = self.api("POST", "catalog/auto-check", {}).json()["wait"]
-        self.assertTrue(290 < wait <= 300, wait)
         os.utime(catalog, (time.time() - 600, time.time() - 600))
-        self.assertEqual(
-            self.api("POST", "catalog/auto-check", {}).json(),
-            {"ids": [], "cleared": 0, "wait": 0},
-        )
 
-    def test_the_judge_checks_a_catalog_change_only_after_the_project_allows_it(
+    def finish_catalog_check(self) -> dict:
+        reply = self.api("POST", "catalog/auto-check", {}).json()
+        run = self.server.catalog_runs.get(self.digest)
+        if run is not None:
+            run.join(30)
+        return reply
+
+    def test_the_automatic_domain_check_waits_for_a_quiet_catalog(self) -> None:
+        idle = {"wait": 0, "running": False, "error": None}
+        # Without a memory that waits, no check starts.
+        self.assertEqual(self.finish_catalog_check(), idle)
+        memory = self.candidate()
+        self.s.edit(memory, "verify", "Read it.")
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        # The reply names the seconds until the catalog counts as quiet.
+        wait = self.finish_catalog_check()["wait"]
+        self.assertTrue(290 < wait <= 300, wait)
+        self.quiet_catalog()
+        self.assertTrue(self.finish_catalog_check()["running"])
+        # A check that ended a moment ago does not start again.
+        self.assertEqual(self.finish_catalog_check(), idle)
+
+    def test_the_background_check_judges_and_applies_only_with_the_preferences(
         self,
     ) -> None:
-        reply = {"ids": [], "cleared": 0, "wait": 0}
-        with patch.object(Store, "check_catalog_change", return_value=reply) as check:
-            self.api("POST", "catalog/auto-check", {})
-            for choice in ("on", "off"):
-                saved = self.api("POST", "preferences", {"autoDomainCheck": choice})
-                self.assertEqual(saved.json()["autoDomainCheck"], choice)
-                self.api("POST", "catalog/auto-check", {})
+        memory = self.candidate()
+        self.api(
+            "POST", f"records/{memory}/scope", {"scopes": ["s"], "expect": "candidate"}
+        )
+        self.s.edit(memory, "verify", "Read it.")
+        billing = json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+
+        def check(domain: str, **preferences: str) -> dict:
+            self.api("POST", "preferences", preferences)
+            self.api("POST", "catalog/domains", {"id": domain, "name": domain.title()})
+            self.quiet_catalog()
+            self.server.catalog_ends.clear()
+            with patch(target, return_value=billing) as judge:
+                self.assertTrue(self.finish_catalog_check()["running"])
+            record = self.stored_record(memory)
+            return {**record, "judged": judge.called}
+
+        # Without the preference, the judge reads nothing.
+        off = check("inventory", autoDomainCheck="off")
+        self.assertFalse(off["judged"])
+        # With it, a difference waits for the user.
+        waits = check("returns", autoDomainCheck="on")
+        self.assertEqual(waits["domain_review"]["status"], "differs")
+        self.assertEqual(json.loads(waits["scopes"]), ["s"])
+        self.assertIsNone(waits["automatic_domains"])
+        # With both, the suggested domains are saved, and Undo restores the earlier ones.
+        applied = check("loyalty", autoDomainApply="on")
+        self.assertEqual(json.loads(applied["scopes"]), ["b"])
+        self.assertEqual(applied["automatic_domains"], ["s"])
+        self.assertIsNone(applied["domain_review"])
+        self.assertFalse(applied["scopes_catalog_changed"])
+        undo = f"records/{memory}/domains/undo"
+        restored = self.api("POST", undo, {}).json()
+        self.assertEqual(json.loads(restored["scopes"]), ["s"])
+        self.assertIsNone(restored["automatic_domains"])
+        self.assertFalse(restored["scopes_catalog_changed"])
+        self.assertEqual(self.api("POST", undo, {}).status, 400)
+
+    def test_a_background_check_stops_after_three_judge_failures(self) -> None:
+        for number in range(4):
+            self.s.edit(self.candidate(f"Rule {number}."), "verify", "Read it.")
+        self.api("POST", "preferences", {"autoDomainCheck": "on"})
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.quiet_catalog()
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, side_effect=RuntimeError("Codex timed out.")) as judge:
+            self.finish_catalog_check()
+        self.assertEqual(judge.call_count, 3)
+        # The reason shows, and a broken judge is not asked again at once.
+        self.server.catalog_ends[self.digest] -= 120
         self.assertEqual(
-            [call.args for call in check.call_args_list], [(False,), (True,), (False,)]
+            self.finish_catalog_check(),
+            {"wait": 0, "running": False, "error": "Codex timed out."},
         )
 
     def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:

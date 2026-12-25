@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import TypedDict
 
 from mem_construct.workspace.infrastructure.project import (
     STORE_DIGEST,
@@ -35,8 +36,9 @@ from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,
     describe_project,
+    view_preferences,
 )
-from mem_construct.ui.interface.handler import Handler
+from mem_construct.ui.interface.handler import Handler, revalidate_record_domains
 from mem_construct.ui.interface.agent_sessions import Companion
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.pending import (
@@ -55,8 +57,23 @@ from mem_construct.ui.interface.pending import (
 CONFIRMATIONS_MAX = 64
 # The oldest open review count that the project list shows.
 OPEN_REVIEWS_SECONDS = 60
+# A background catalog check of a project starts at most once in this time.
+CATALOG_RETRY_SECONDS = 60
+# After a check that stopped early, the next one waits this long, so a broken judge is not
+# asked each minute.
+CATALOG_ERROR_RETRY_SECONDS = 3600
+# A background catalog check stops after this many judge failures in a row.
+CATALOG_JUDGE_FAILURES = 3
 # The stdin watcher reads and drops at most this many bytes at a time.
 STDIN_READ_SIZE = 4096
+
+
+class CatalogRun(TypedDict):
+    # The seconds until the catalog counts as quiet, or 0.
+    wait: float
+    running: bool
+    # Why the latest background check stopped early, or None.
+    error: str | None
 
 
 def count_work(store: Store, project: Project) -> WorkCounts:
@@ -104,6 +121,12 @@ class UIServer(ThreadingHTTPServer):
         self.pending_lock = threading.Lock()
         # The work counts of each project: the store change and the count time they belong to.
         self.project_work_counts: dict[str, tuple[float, float, WorkCounts]] = {}
+        # The background catalog check of each project, the end of its latest one,
+        # and why that one stopped early.
+        self.catalog_runs: dict[str, threading.Thread] = {}
+        self.catalog_ends: dict[str, float] = {}
+        self.catalog_errors: dict[str, str] = {}
+        self.catalog_lock = threading.Lock()
         port = self.server_address[1]
         self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
         self.origins = {f"http://{host}" for host in self.hosts}
@@ -133,6 +156,7 @@ class UIServer(ThreadingHTTPServer):
                 # Keep the counts under the store lock. A promotion then cannot clear
                 # the cache before older counts fill it.
                 self.project_work_counts[digest] = (changed, now, counts)
+            self.start_catalog_check(digest)
         except HTTPProblem as exc:
             project["open_reviews_error"] = exc.message
             return
@@ -146,6 +170,73 @@ class UIServer(ThreadingHTTPServer):
             project["open_reviews_error"] = str(exc) or type(exc).__name__
             return
         project.update(counts)
+
+    def start_catalog_check(self, digest: str) -> CatalogRun:
+        """Start the background catalog check of a project when one is due.
+
+        The check clears the catalog flag of each memory that the change cannot affect.
+        If the project allows it, the judge then reads the affected memories. The page
+        and each poll of the project list ask, so the check needs no open page.
+        """
+        with self.catalog_lock:
+            running = digest in self.catalog_runs
+            ended = self.catalog_ends.get(digest)
+            error = self.catalog_errors.get(digest)
+        if running:
+            return CatalogRun(wait=0, running=True, error=None)
+        with self.open_store(digest, vectors=False) as store:
+            wait = store.catalog_check_wait()
+        pause = CATALOG_ERROR_RETRY_SECONDS if error else CATALOG_RETRY_SECONDS
+        recent = ended is not None and time.monotonic() - ended < pause
+        if wait is None or wait > 0 or recent:
+            return CatalogRun(wait=wait or 0, running=False, error=error)
+        with self.catalog_lock:
+            if digest not in self.catalog_runs:
+                run = threading.Thread(
+                    target=self._check_catalog, args=(digest,), daemon=True
+                )
+                self.catalog_runs[digest] = run
+                run.start()
+        return CatalogRun(wait=0, running=True, error=None)
+
+    def _check_catalog(self, digest: str) -> None:
+        error = None
+        try:
+            with self.open_store(digest, vectors=True) as store:
+                preferences = view_preferences(store.folder, None)
+                judge = preferences.get("autoDomainCheck") == "on"
+                ids = store.check_catalog_change(judge)["ids"]
+            failures = 0
+            for memory in ids:
+                review = revalidate_record_domains(self, digest, memory)
+                failures = failures + 1 if review["status"] == "failed" else 0
+                if failures == CATALOG_JUDGE_FAILURES:
+                    error = review["error"]
+                    break
+                if (
+                    review["status"] == "differs"
+                    and preferences.get("autoDomainApply") == "on"
+                ):
+                    with self.open_store(digest, vectors=False) as store:
+                        store.apply_domain_suggestion(memory)
+        except HTTPProblem as exc:
+            error = exc.message
+        except (
+            ValueError,
+            sqlite3.Error,
+            OSError,
+            subprocess.CalledProcessError,
+            RuntimeError,
+        ) as exc:
+            error = str(exc) or type(exc).__name__
+        finally:
+            with self.catalog_lock:
+                del self.catalog_runs[digest]
+                self.catalog_ends[digest] = time.monotonic()
+                if error is None:
+                    self.catalog_errors.pop(digest, None)
+                else:
+                    self.catalog_errors[digest] = error
 
     @contextmanager
     def changed_catalog(self, digest: str) -> Iterator[Store]:

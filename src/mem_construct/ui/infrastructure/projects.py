@@ -32,6 +32,7 @@ class ViewPreferences(TypedDict, total=False):
     status: str
     kind: str
     autoDomainCheck: str
+    autoDomainApply: str
     domain: str
     issue: str
 
@@ -43,6 +44,7 @@ VIEW_OPTIONS = {
     "status": ("", *STATUSES),
     "kind": ("", *KINDS),
     "autoDomainCheck": ("on", "off"),
+    "autoDomainApply": ("on", "off"),
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }

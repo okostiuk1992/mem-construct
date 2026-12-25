@@ -883,14 +883,14 @@ class CatalogCheckTests(Repositories):
         # Without Git, both memories would count as affected.
         self.assertEqual(store.settle_catalog_change(), ([self.ship], 1, True))
 
-    def test_the_judge_gets_at_most_the_limit(self) -> None:
+    def test_the_judge_gets_each_affected_memory(self) -> None:
         with self.store.db:
             self.store.db.execute("DELETE FROM catalog_nodes")
         store = self.change_catalog({"id": "f", "name": "Freight"})
-        with patch(
-            "mem_construct.memory.application.store_records.CATALOG_CHECK_LIMIT", 1
-        ):
-            self.assertEqual(store.check_catalog_change(True)["ids"], [self.ship])
+        self.assertEqual(store.catalog_check_wait(), 0)
+        self.assertEqual(
+            store.check_catalog_change(True)["ids"], [self.ship, self.bill]
+        )
 
     def test_a_change_of_its_own_domain_affects_a_memory(self) -> None:
         billing = {"id": "b", "name": "Billing", "description": "Payments"}

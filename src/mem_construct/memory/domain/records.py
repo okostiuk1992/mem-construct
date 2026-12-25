@@ -291,6 +291,13 @@ TEST_FOLDER = r"\.|(?:[\w-]+/)*tests?(?:/[\w-]+)*/?"
 # unittest imports each part of a dotted name, also from a path that is no file, and calls a
 # function that the name ends with. So no folder has a dot, and names_tracked_tests checks the
 # module. The standard library has its own "test" package, so a name cannot start with it.
+
+
+def named_test_files(evidence: str) -> list[str]:
+    """Return the test files that the evidence of a claim names."""
+    return [path for path in claim_paths(evidence) if re.fullmatch(TEST_FILE, path)]
+
+
 UNITTEST_FILE = r"(?!test/)(?:[\w-]+/)*(?:test_\w+|\w+_tests?)\.py"
 TEST_CASE = r"(?=\w*(?:Test|Case))[A-Z]\w*(?:\.test\w*)?"
 TEST_MODULE = rf"(?:tests\.(?:\w+\.)*)?(?:test_\w+|\w+_tests?)(?:\.{TEST_CASE})?"

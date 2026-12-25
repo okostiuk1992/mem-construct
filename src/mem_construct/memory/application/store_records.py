@@ -42,6 +42,7 @@ from mem_construct.memory.domain.records import (
     Replacement,
     approval_needs_proof,
     checked_replacements,
+    named_test_files,
     prose_replacements,
     compose_claim,
     is_automatic_approval,
@@ -143,11 +144,9 @@ NO_DISPROVING_VERDICT = "No open judge verdict disproves the latest check run."
 
 # The columns of a check verdict in the records query, without the verdict_ prefix.
 VERDICT_COLUMNS = ("name", "reason", "command", "checked")
-# An automatic domain check judges at most this many memories after a catalog change.
-CATALOG_CHECK_LIMIT = 10
 # Edits of the catalog often come in a series. The automatic check waits for the last one.
 CATALOG_QUIET_SECONDS = 300
-# A judge run of 10 memories ends within this time. A claim this old belongs to a run that stopped.
+# A claim this old belongs to a run that stopped. The UI server keeps one run for each project.
 CATALOG_CLAIM_SECONDS = 900
 
 
@@ -968,7 +967,7 @@ class RecordStore(SourceLineStore):
         """Settle a catalog change once the catalog file stays unchanged.
 
         Each judged catalog version is settled once. With judge, the result also names the
-        nearest affected memories for one automatic judge run of that version. A run that
+        affected memories, the nearest first, for one automatic judge run of that version. A run that
         stops early, for example when the page closes, is claimed again after
         CATALOG_CLAIM_SECONDS with the memories that the judge did not finish.
         A missing worker leaves the version open for a later call.
@@ -996,7 +995,7 @@ class RecordStore(SourceLineStore):
         if not complete:
             return CatalogCheck(ids=[], cleared=cleared, wait=0)
         # Another request can settle the same version meanwhile. Only one claims its judge run.
-        ids = ranked[:CATALOG_CHECK_LIMIT] if judge else []
+        ids = ranked if judge else []
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             row = self.db.execute(
@@ -1018,6 +1017,79 @@ class RecordStore(SourceLineStore):
                 [(version, memory) for memory in ids],
             )
         return CatalogCheck(ids=ids, cleared=cleared, wait=0)
+
+    def catalog_check_wait(self) -> float | None:
+        """Return the seconds until a catalog check can run, or None when no memory waits."""
+        equivalent = self.equivalent_catalog_versions()
+        outdated = any(
+            row["catalog_version"] not in equivalent
+            and row["reviewed"] not in equivalent
+            for row in self.db.execute(OUTDATED_CANDIDATES)
+        )
+        if not outdated:
+            return None
+        try:
+            changed_at = self.catalog_path().stat().st_mtime
+        except FileNotFoundError:
+            return None
+        return max(changed_at + CATALOG_QUIET_SECONDS - time.time(), 0.0)
+
+    def apply_domain_suggestion(self, memory: int) -> bool:
+        """Save the domains that the judge suggests, and keep the earlier ones for one Undo.
+
+        Only a difference of the current catalog applies, and only to an active memory.
+        A suggestion without a catalog domain waits for the user.
+        """
+        row = self.db.execute(
+            """SELECT m.scopes,r.suggestions,r.catalog_version FROM memories m
+            JOIN record_domain_reviews r ON r.memory=m.id
+            WHERE m.id=? AND m.status='active' AND r.status='differs'""",
+            (memory,),
+        ).fetchone()
+        if row is None or row["catalog_version"] not in (
+            self.equivalent_catalog_versions()
+        ):
+            return False
+        suggested = [
+            item["id"]
+            for item in json.loads(row["suggestions"])
+            if item["id"] in self.nodes
+        ]
+        if not suggested:
+            return False
+
+        # The edit refuses a memory that changed after this read.
+        version = self.inspect(memory)["record_version"]
+        saved = self.edit(
+            memory, "scope", scopes=suggested, expect="active", expected_version=version
+        )
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO automatic_domain_changes VALUES(?,?,?,?)",
+                (memory, row["scopes"], saved["scopes"], time.time()),
+            )
+        return True
+
+    def automatic_domain_changes(self) -> dict[int, list[str]]:
+        """Return the earlier domains of each memory that still has its automatic domains."""
+        return {
+            row[0]: json.loads(row[1])
+            for row in self.db.execute(
+                """SELECT c.memory,c.previous FROM automatic_domain_changes c
+                JOIN memories m ON m.id=c.memory AND m.scopes=c.applied"""
+            )
+        }
+
+    def undo_domain_change(self, memory: int) -> None:
+        """Restore the domains that an automatic judge check replaced."""
+        previous = self.automatic_domain_changes().get(memory)
+        if previous is None:
+            raise ValueError("The domains of this memory changed again.")
+        self.edit(memory, "scope", scopes=previous or ["unknown"])
+        with self.db:
+            self.db.execute(
+                "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
+            )
 
     def _reclaim_catalog_check(self, version: str) -> list[int]:
         """Claim again the picked memories that the judge did not finish, once the claim is old.
@@ -1247,6 +1319,7 @@ class RecordStore(SourceLineStore):
         check_reviews = set(self.open_check_reviews())
         equivalent = self.equivalent_catalog_versions()
         source_lines = self.all_source_lines()
+        automatic = self.automatic_domain_changes()
         for row in self.db.execute(
             # One pass on the events counts the deliveries of all records.
             f"""WITH delivered AS (SELECT j.value AS memory, count(*) AS n, max(e.seq) AS last_recall
@@ -1282,6 +1355,8 @@ class RecordStore(SourceLineStore):
             LEFT JOIN lookup_dates ld ON ld.lookup=d.last_recall ORDER BY m.id"""
         ):
             record = dict(row)
+            # The domains that an automatic judge check replaced, while Undo can restore them.
+            record["automatic_domains"] = automatic.get(record["id"])
             _decode_proposed_check(record)
             if record["saved_check"]:
                 record["saved_check"] = json.loads(record["saved_check"])
@@ -1960,6 +2035,16 @@ class RecordStore(SourceLineStore):
                 ).fetchone()
                 row["proposed_check"] = stored[0] if stored else None
                 _decode_proposed_check(row)
+            tests = [p for p in named_test_files(evidence) if (self.root / p).is_file()]
+            has_check = self.db.execute(
+                "SELECT 1 FROM proposed_checks WHERE memory=?", (row["id"],)
+            ).fetchone()
+            if tests and not has_check and row["status"] == "candidate":
+                # A memory without a check needs a typed proof, and no recheck covers it.
+                row["check_hint"] = (
+                    f"The evidence names {', '.join(tests)}. Submit the same text again "
+                    "with a check that runs the test that proves the claim."
+                )
             # The reply shows the match that the store holds.
             possible = self.read_possible_duplicate(row["id"])
             if possible is not None:
@@ -2722,6 +2807,7 @@ class RecordStore(SourceLineStore):
                 "automatic_checks",
                 "record_scope_catalogs",
                 "record_domain_reviews",
+                "automatic_domain_changes",
                 "vectors",
                 "vector_sources",
             ):

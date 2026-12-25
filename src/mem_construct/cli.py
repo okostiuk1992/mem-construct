@@ -354,8 +354,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = add_command(
         "catalog-check",
-        description="Check the catalog in effect: overlapping aliases, and the domains "
-        "of given prompts and of recent task prompts.",
+        description="Check the catalog in effect: overlapping aliases, modules without "
+        "a domain, broad and crowded domains, and the domains of given prompts and of "
+        "recent task prompts.",
     )
     p.add_argument("--prompt", action="append", default=[], help="A prompt to label.")
     p.add_argument(

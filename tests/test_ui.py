@@ -928,12 +928,18 @@ class HandlerTests(ServerFixture):
         idle = {"plan": None, "run": IDLE_CATALOG_RUN}
         self.assertEqual(self.api("GET", "catalog/tidy").json(), idle)
         with self.summary_domains(health) as judge:
-            reply = self.api("POST", "catalog/tidy/prepare", {"recent": 50})
+            reply = self.api("POST", "catalog/tidy/prepare", {})
         self.assertEqual(reply.status, 200, reply.body)
         plan = reply.json()["plan"]
         # No recent task got both domains of the pair, so the judge reads only the catalog once.
         judge.assert_called_once()
-        self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 50))
+        self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 200))
+        # Each plan reads the largest window. A window in the request changes nothing.
+        with self.summary_domains(health):
+            small = self.api("POST", "catalog/tidy/prepare", {"recent": 10}).json()
+        self.assertEqual(small["plan"]["recent"], 200)
+        self.assertEqual(len(small["plan"]["items"]), len(plan["items"]))
+        plan = small["plan"]
         answered = (plan["problems"], plan["unanswered"], plan["unread_pairs"])
         self.assertEqual(answered, ([], [], 0))
         items = {item["kind"]: item for item in plan["items"]}
@@ -986,9 +992,7 @@ class HandlerTests(ServerFixture):
         self.assertIn("x", {d["id"] for d in json.loads(path.read_text())["domains"]})
         # A merge needs the choice of the user. Then the plan drops the changes of the domain that is gone.
         with self.summary_domains(health[1:]):
-            plan = self.api("POST", "catalog/tidy/prepare", {"recent": 50}).json()[
-                "plan"
-            ]
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         kinds = {item["kind"]: item["id"] for item in plan["items"]}
         self.assertEqual(apply([kinds["merge"]]).json()["applied"], 1)
         self.assertNotIn(

@@ -363,7 +363,7 @@ assert.deepEqual(calls.map(([path,aliases])=>aliases.length),[200,200,50]);
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"old",name:"Old calls"}]};act=(_,work)=>work();tidyRuns.clear();say=(message,bad)=>said.push([message,Boolean(bad)]);globalThis.said=[];',context);
 const item=(id,kind,risk,fields)=>({id,kind,risk,reason:"Reason of "+id+".",...fields});
-const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:50,catalog_version:"v1",tasks:9,problems:["Old calls: The catalog no longer has this domain."],unanswered:["The judge did not answer for one pair."],unread_pairs:2,items:[
+const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:200,catalog_version:"v1",tasks:9,problems:["Old calls: The catalog no longer has this domain."],unanswered:["The judge did not answer for one pair."],unread_pairs:2,items:[
  item("t1","aliases","review",{domain:"calls",add_aliases:["phone call"],drop_aliases:["nextiva"]}),
  item("t2","merge","review",{domain:"old",merge_into:"calls",memories:3}),
  item("t3","split","advice",{domain:"usage"}),
@@ -385,7 +385,7 @@ context.projectApi=async(path,options)=>{
   return {applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 };
 const open=(saved,version="v1",run=idle)=>{
-  const tab=context.tidyTab({plan:saved,run},{digest:"p",recent:50,judge:"Codex",catalogVersion:version,windowControl:()=>"Read the last 50 tasks",
+  const tab=context.tidyTab({plan:saved,run},{digest:"p",judge:"Codex",catalogVersion:version,
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
@@ -398,6 +398,8 @@ const first=open(null);
 assert.equal(first.count(),undefined);
 assert.ok(button(first.page,"Prepare a plan with Codex"));
 assert.ok(!button(first.page,"Apply"));
+// Each plan reads the same tasks, so the tab has no choice of a task window.
+assert.ok(!nodes(first.page).some(n=>n.tag==="select"));
 // The tab names the setting of the plan in the background, with the link to it.
 assert.match(text(first.page),/The plan in the background is off\./);
 assert.ok(nodes(first.page).some(n=>n.tag==="a"&&n.attrs.href==="#/p/settings/automation"));
@@ -409,7 +411,7 @@ vm.runInContext('state.preferences={}',context);
 const run=button(first.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
 assert.match(text(first.page),/Codex is reading the catalog/);
 assert.equal(button(first.page,"Prepare a plan with Codex").disabled,true);
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/prepare",{recent:50,agent:"Codex"}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/prepare",{agent:"Codex"}]]);
 answer({plan,run:idle});
 await run;
 // A part without an answer is said with the count.
@@ -418,7 +420,7 @@ assert.deepEqual(context.said.splice(0),[["The plan has 5 changes. Codex did not
 // The plan lists its changes by risk. The safe changes are selected, and advice has no box.
 const tab=first;
 assert.equal(tab.count(),5);
-assert.match(text(tab.page),/Plan of[^]*by Codex, for the last 50 tasks\./);
+assert.match(text(tab.page),/Plan of[^]*by Codex, for the last 200 tasks\./);
 assert.match(text(tab.page),/The judge did not answer for one pair\./);
 // A change that the catalog refused has its own line, and so have the pairs that the judge did not read.
 assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);

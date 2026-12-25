@@ -25,7 +25,6 @@ from mem_construct.memory.application.store_catalog import (
     CATALOG_QUIET_SECONDS,
 )
 from mem_construct.ui.infrastructure.projects import view_preferences
-from mem_construct.memory.interface.review import RECENT_TASKS
 from mem_construct.ui.interface.requests import HTTPProblem
 from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
 from mem_construct.workspace.infrastructure.settings import judge_agent_setting
@@ -319,7 +318,7 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
         # The settings of the repository name the judge while its store is open.
         judge = judge_agent_setting()
     try:
-        plan = prepare_tidy_plan(open_store, judge, RECENT_TASKS)
+        plan = prepare_tidy_plan(open_store, judge)
         with open_store(False) as store:
             # The user can turn a setting off while the judge reads.
             if allows_tidy_apply(store):

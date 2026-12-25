@@ -5560,7 +5560,7 @@ const TIDY_TEXTS = {
 
 // The Tidy up tab of one project: one plan of the changes that the judge suggests for the catalog.
 // The user selects changes and applies them together. reload loads the page again after a change of the catalog.
-function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, repaint, reload, stillShown }) {
+function tidyTab(saved, { digest, judge, catalogVersion, repaint, reload, stillShown }) {
   let { plan, run } = saved;
   // The server prepares a plan now. The tab asks until that run ends, and then shows its plan.
   // The page stays as it is meanwhile, with the boxes that the user selected.
@@ -5598,7 +5598,7 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
     tidyRuns.add(digest);
     repaint();
     try {
-      ({ plan, run } = await projectApi("catalog/tidy/prepare", { body: { recent, agent: judge } }, digest));
+      ({ plan, run } = await projectApi("catalog/tidy/prepare", { body: { agent: judge } }, digest));
       chosen = new Set(safe());
     } finally {
       tidyRuns.delete(digest);
@@ -5671,7 +5671,7 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
           + judge + " gets the catalog and counts, without a prompt or a memory. "
           + (bySelf ? "After a plan in the background, MemConstruct saves the safe changes by itself. Each other change waits for you."
             : "Nothing changes before you apply a change.")),
-        h("div", { class: "actions" }, windowControl(),
+        h("div", { class: "actions" },
           h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying || run.running, onclick: event => act(event.currentTarget, prepare) },
             plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`),
           running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`),
@@ -6005,8 +6005,7 @@ async function domainsView() {
       domain => changeDomain(domain, "All domains"))]],
     ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
   ];
-  const tidy = tidyTab(tidyPlan, { digest, recent, judge, catalogVersion: catalog.version,
-    windowControl: () => windowControl("Read the last"),
+  const tidy = tidyTab(tidyPlan, { digest, judge, catalogVersion: catalog.version,
     stillShown: () => isCurrent() && section.isConnected,
     repaint: () => {
       if (controls.hidden) { return; }
@@ -6925,7 +6924,7 @@ function catalogChangeRows() {
     row("autoTidyPlan", "Tidy-up plan in the background",
       `${state.judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. Nothing changes before you apply a change.`),
     row("autoTidyApply", "Apply the safe tidy-up changes",
-      "After a plan in the background, MemConstruct saves its safe changes: new terms, and kept overlaps without an effect. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
+      "After a plan in the background, MemConstruct saves its safe changes: new terms, and kept overlaps without an effect in the last 200 tasks. A kept overlap is not suggested again; list it again in Alias overlaps. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
     row("autoModuleCheck", "Domain check of new modules",
       `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];

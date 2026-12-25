@@ -144,15 +144,14 @@ def overlap_items(
     nodes: dict[str, dict[str, Any]],
     lookups: list[TaskLookup],
     overlaps: list[dict[str, str]],
-    whole_window: bool,
     unanswered: list[str],
 ) -> tuple[list[TidyItem], int]:
     """Return a change for each pair of overlapping domains that waits for the user,
     and the number of pairs that the judge did not read.
 
     The judge reads the pairs that changed the domains of a recent task, up to
-    OVERLAP_PAIRS_MAX. A pair without such a task is kept, when the tasks show the
-    whole use of the project. Only that keep is safe.
+    OVERLAP_PAIRS_MAX. A pair without such a task in lookups is kept, and only
+    that keep is safe. The caller passes the tasks of the whole window of a plan.
     """
     replay = replay_tasks(nodes, lookups)
     counted = []
@@ -166,16 +165,15 @@ def overlap_items(
     asked, unread = 0, 0
     for count, rows in counted:
         if not count:
-            if whole_window:
-                items.append(
-                    TidyItem(
-                        id="",
-                        kind="keep_overlap",
-                        risk=SAFE,
-                        reason=NO_EFFECT,
-                        overlaps=rows,
-                    )
+            items.append(
+                TidyItem(
+                    id="",
+                    kind="keep_overlap",
+                    risk=SAFE,
+                    reason=NO_EFFECT,
+                    overlaps=rows,
                 )
+            )
             continue
         if asked == OVERLAP_PAIRS_MAX:
             unread += 1
@@ -249,7 +247,6 @@ def draft_tidy_items(
     files: Mapping[str, int],
     used: set[str],
     overlaps: list[dict[str, str]],
-    whole_window: bool,
     modules: Mapping[str, ModuleSuggestion],
 ) -> TidyDraft:
     """Ask the judge for the changes of the catalog.
@@ -263,9 +260,7 @@ def draft_tidy_items(
         items += health_items(judge, nodes, labels, lookups, active, files, used)
     except RuntimeError as exc:
         unanswered.append(str(exc) or type(exc).__name__)
-    pairs, unread = overlap_items(
-        judge, nodes, lookups, overlaps, whole_window, unanswered
-    )
+    pairs, unread = overlap_items(judge, nodes, lookups, overlaps, unanswered)
     items += pairs
     items += module_items(nodes, modules)
     for number, item in enumerate(items, 1):

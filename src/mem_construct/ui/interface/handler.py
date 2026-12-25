@@ -914,10 +914,9 @@ class Handler(BaseHTTPRequestHandler):
         return {"module": path}
 
     def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
-        recent = self.analysis_window(body)
         judge = self.domain_judge(body)
         with self.server.tidy_checks.run_now(digest) as ended_early:
-            plan = prepare_tidy_plan(self.server.store_opener(digest), judge, recent)
+            plan = prepare_tidy_plan(self.server.store_opener(digest), judge)
             unanswered = unanswered_part(plan)
             if unanswered:
                 ended_early(unanswered)

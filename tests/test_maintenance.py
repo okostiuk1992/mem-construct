@@ -190,7 +190,7 @@ class MaintenanceTests(ServerFixture):
             judge.assert_not_called()
             self.quiet_catalog()
             plan = self.poll_tidy_plan()
-            self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 50))
+            self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 200))
             calls = judge.call_count
             # A current plan needs no new one.
             self.server.tidy_checks.end_pause(self.digest)

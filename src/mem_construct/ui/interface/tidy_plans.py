@@ -22,15 +22,18 @@ from mem_construct.memory.interface.review import (
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
-def prepare_tidy_plan(
-    open_store: OpenStore, judge: JudgeAgent, recent: int
-) -> TidyPlan:
+# A plan reads the largest window of recent tasks. A smaller window makes a domain look
+# unused and an overlap look harmless.
+TIDY_TASKS = max(DOMAIN_HEALTH_WINDOWS)
+
+
+def prepare_tidy_plan(open_store: OpenStore, judge: JudgeAgent) -> TidyPlan:
     """Ask the judge for the changes of the catalog, and keep them as the plan of the store.
 
     The judge runs outside the store lock. A catalog that changes meanwhile gets no plan.
     """
     with open_store(False) as store:
-        sample = catalog_sample(store, recent)
+        sample = catalog_sample(store, TIDY_TASKS)
         nodes = store.nodes
         version = store.current_catalog_version()
         files = store.domain_files()
@@ -39,8 +42,6 @@ def prepare_tidy_plan(
         modules = store.module_suggestions(waiting)
 
     lookups = sample["lookups"]
-    # Fewer tasks than the window, or the largest window, show the whole recent use.
-    whole_window = len(lookups) < recent or recent == max(DOMAIN_HEALTH_WINDOWS)
     draft = draft_tidy_items(
         judge,
         nodes,
@@ -54,7 +55,6 @@ def prepare_tidy_plan(
             for overlap in catalog_overlaps(nodes)
             if overlap_key(overlap) not in kept
         ],
-        whole_window=whole_window,
         modules=modules,
     )
 
@@ -65,7 +65,7 @@ def prepare_tidy_plan(
         plan = TidyPlan(
             created=datetime.now(UTC).isoformat(timespec="seconds"),
             judge=judge.name,
-            recent=recent,
+            recent=TIDY_TASKS,
             catalog_version=version,
             tasks=len(lookups),
             latest_task=lookups[0]["task"] if lookups else None,

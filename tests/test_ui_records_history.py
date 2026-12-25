@@ -192,7 +192,6 @@ const rows=page=>nodes(page).filter(n=>n.attrs?.class==="overlap-row");
 const lists=page=>nodes(page).filter(n=>n.attrs?.class==="module-rows").map(n=>n.attrs["aria-label"]);
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
 const keptList=root=>nodes(root).find(n=>n.attrs?.class==="section-disclosure");
-const said=[];
 vm.runInContext("say=message=>said.push(message);globalThis.said=[];",context);
 
 // The two sides of one pair are one row, with the terms of each domain. The pair with the most tasks is first.
@@ -209,6 +208,15 @@ assert.match(text(single),/No recent task/);
 assert.match(text(tab.page),/Tasks in the last 50 tasks/);
 assert.deepEqual(lists(tab.page),["Overlaps that wait for your decision"]);
 assert.ok(!keptList(tab.page));
+// The order of the input does not set the order of the rows.
+vm.runInContext("reversed={kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
+context.reversed.usage={auth:local([]).usage.auth,calls:local([]).usage.calls,usage:local([]).usage.usage};
+context.reversed.overlap_tasks=local([]).overlap_tasks;
+const reversed=context.h("div",{},context.overlapsTab(context.reversed,{digest:"p",recent:50,judge:"Codex",windowControl:()=>null}).nodes());
+assert.match(text(rows(reversed)[0]),/Calls and Usage/);
+// The buttons follow the details of the row, as the row shows them.
+assert.equal(pair.children.at(-1).attrs.class,"actions");
+assert.equal(nodes(tab.page).find(n=>n.attrs?.class==="module-rows").tag,"ul");
 button(pair,"Edit Usage").attrs.onclick();
 assert.deepEqual(calls.splice(0),[["edit","usage"]]);
 
@@ -226,7 +234,9 @@ answer({suggestion:{action:"aliases",id:"calls",add_aliases:["nextiva calls"],dr
 await asking;
 assert.match(text(pair),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. It names the vendor\./);
 assert.doesNotMatch(text(pair),/is reading/);
-assert.deepEqual(context.said,["Codex gave a suggestion for Calls and Usage."]);
+// The run ends on the rows that show: the button of the repainted row is on again.
+assert.equal(button(pair,"Suggest a fix").disabled,false);
+assert.deepEqual(context.said.splice(0),["Codex is reading Calls and Usage…","Codex gave a suggestion for Calls and Usage."]);
 assert.equal(button(pair,"Review change").attrs["aria-label"],"Review the change of Calls");
 button(pair,"Review change").attrs.onclick();
 assert.deepEqual(calls.splice(0),[["catalog/overlaps/suggest",["nextiva","sync_nextiva"]],["review","calls"]]);
@@ -237,8 +247,17 @@ answer({suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:
 await second;
 assert.match(text(single),/Codex suggests to keep this overlap\. Both apply\./);
 assert.ok(!button(single,"Review change"));
-assert.equal(context.said.length,1);
+assert.deepEqual(context.said.splice(0),["Codex is reading Sign in and Calls…"]);
 shown=true;
+// A failed request leaves the earlier answer and turns the button on again.
+const failing=context.projectApi;
+context.projectApi=async()=>{throw new Error("The judge did not answer.");};
+await button(single,"Suggest a fix").attrs.onclick({currentTarget:{}}).catch(error=>error);
+assert.equal(button(single,"Suggest a fix").disabled,false);
+assert.match(text(single),/Codex suggests to keep this overlap/);
+assert.doesNotMatch(text(single),/is reading/);
+context.projectApi=failing;
+context.said.splice(0);
 calls.splice(0);
 
 // Keep moves the pair to its own list, and the tab counts only the pairs that wait.
@@ -265,6 +284,14 @@ assert.ok(!button(shared,"Share in the catalog file"));
 await button(shared,"List again").attrs.onclick({currentTarget:{}});
 assert.equal(tab.count(),2);
 assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again. Commit the catalog file to share the change.");
+// A pair with one shared term is partly in the file. Without a term to share, the list stays as it is.
+const partly=open([{...overlaps[0],shared:true},overlaps[1]]);
+assert.match(text(keptList(partly.page)),/Partly in the catalog file/);
+const kept=partly.page;
+context.projectApi=async()=>({shared:0,kept_overlaps:[{...overlaps[0],shared:true},overlaps[1]]});
+await button(kept,"Share in the catalog file").attrs.onclick({currentTarget:{}});
+assert.equal(partly.page,kept);
+assert.match(context.said.at(-1),/Nothing to share yet\./);
 // Without an open overlap, the page says so and still shows the kept ones with the task window.
 const allKept=open(overlaps);
 assert.match(text(allKept.page),/Tasks in the last 50 tasks[^]*No overlap waits for your decision\.[^]*Kept\s+2/);

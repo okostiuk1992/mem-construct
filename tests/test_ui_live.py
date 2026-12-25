@@ -295,7 +295,7 @@ const rows = () => links.children.filter((row) => row.tag === "a");
 const hrefs = () => rows().map((row) => row.attrs.href.split("/")[1]);
 const more = () => links.children.find((row) => row.tag === "button");
 const text = (row) => JSON.stringify(row.children);
-run("paintProjectSwitcher(state.projects[6])");
+run("paintProjectSwitcher(state.projects[6]); paintProjectRows(state.projects[6])");
 assert.deepEqual(hrefs(), ["overview", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest],
   "All projects, the five recent projects and the current one");
 assert.match(text(more()), /More projects… \(1\)/);
@@ -304,37 +304,38 @@ assert.equal(rows()[6].attrs["aria-current"], "page");
 assert.equal(rows()[1].attrs.href, "#/" + context.list[0].digest + "/memories", "a row keeps the page");
 // A row shows the folder and the last change of its project.
 assert.match(text(rows()[1]), /\/r\/0000/);
+// A page update names the project on the button and builds no row.
 links.children = [];
-list.matchSelectors = [":popover-open"];
 run("paintProjectSwitcher(state.projects[0])");
+assert.equal(name.textContent, context.list[0].name);
 assert.deepEqual(links.children, [], "no repaint while the user picks a project");
-run("state.allProjects = true; paintProjectSwitcher(state.projects[0], true)");
+run("state.allProjects = true; paintProjectRows(state.projects[0])");
 assert.equal(rows().length, 8, "More projects shows all of them");
 assert.equal(more(), undefined);
 // A project with work names how much waits. The shown project has its counts on the page.
 context.list[1].records = {candidate: 2, active: 1}; context.list[1].open_reviews = 1;
-run("paintProjectSwitcher(state.projects[0], true)");
+run("paintProjectRows(state.projects[0])");
 assert.match(text(rows()[2]), /3 waiting/);
 assert.doesNotMatch(text(rows()[1]), /waiting/);
-run("paintProjectSwitcher(state.projects[1], true)");
+run("paintProjectRows(state.projects[1])");
 assert.doesNotMatch(text(rows()[2]), /waiting/);
 // A search reads all projects, by name or by folder, and offers no other row.
 run("state.allProjects = false");
 search.value = " /R/66 ";
-run("paintProjectSwitcher(state.projects[0], true)");
+run("paintProjectRows(state.projects[0])");
 assert.deepEqual(hrefs(), [context.list[6].digest]);
 search.value = "nothing";
-run("paintProjectSwitcher(state.projects[0], true)");
+run("paintProjectRows(state.projects[0])");
 assert.match(text(links.children[0]), /No project matches/);
 search.value = "";
 // A hidden project shows only after More projects.
-run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; paintProjectSwitcher(list[0],true)");
+run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; paintProjectRows(list[0])");
 assert.deepEqual(hrefs(),["overview",context.list[0].digest]);
 assert.match(text(more()), /\(1\)/);
-run("state.allProjects=true;paintProjectSwitcher(list[0],true)");
+run("state.allProjects=true;paintProjectRows(list[0])");
 assert.deepEqual(hrefs(),["overview",context.list[0].digest,context.list[1].digest]);
 // On the page of all projects, that row is the current one.
-run(`state.view = "projects"; paintProjectSwitcher(null, true)`);
+run(`state.view = "projects"; paintProjectSwitcher(null); paintProjectRows(null)`);
 assert.equal(name.textContent, "All projects");
 assert.equal(rows()[0].attrs["aria-current"], "page");
 """

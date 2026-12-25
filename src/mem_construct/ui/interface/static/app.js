@@ -451,12 +451,21 @@ function switcherProjects(project, query) {
   return shown;
 }
 
-function paintProjectSwitcher(project, force = false) {
-  const list = $("#project-list");
-  // A repaint would move the rows while the user picks a project.
-  if (!force && list.matches(":popover-open")) { return; }
-  const here = project?.available && !globalPage() ? project : null;
+// The project whose pages show, or null on a page of all projects.
+function shownProject(project) {
+  return project?.available && !globalPage() ? project : null;
+}
+
+// The button names the shown project. Each page update calls this, so it builds no row.
+function paintProjectSwitcher(project) {
+  const here = shownProject(project);
   $("#project-name").textContent = here ? projectLabel(here) : "All projects";
+}
+
+// The rows are built when the list opens and when the search changes, so a live update
+// never moves them while the user picks a project.
+function paintProjectRows(project) {
+  const here = shownProject(project);
   const query = $("#project-search").value.trim().toLowerCase();
   const shown = switcherProjects(project, query);
   const hiddenCount = query ? 0 : state.projects.filter(p => p.available).length - shown.length;
@@ -464,9 +473,12 @@ function paintProjectSwitcher(project, force = false) {
   // The count shows where work waits, so the user does not open each project to look.
   // The pages of the shown project already count its work.
   const waiting = (p) => p === here ? 0 : projectQueues.reduce((n, queue) => n + queue.count(p), 0) + (p.maintenance || 0);
-  const row = (p) => h("a", { class: "project-row", href: `#/${p.digest}/${page}`, "aria-current": p === here && "page" },
-    h("span", { class: "project-row-name" }, projectLabel(p), waiting(p) ? tag(`${waiting(p)} waiting`, "candidate") : null),
-    h("small", { class: "muted" }, p.root, p.changed ? " · " + changeAge(p.changed) : ""));
+  const row = (p) => {
+    const count = waiting(p);
+    return h("a", { class: "project-row", href: `#/${p.digest}/${page}`, "aria-current": p === here && "page" },
+      h("span", { class: "project-row-name" }, projectLabel(p), count ? tag(`${count} waiting`, "candidate") : null),
+      h("small", { class: "muted" }, p.root, p.changed ? " · " + changeAge(p.changed) : ""));
+  };
   $("#project-links").replaceChildren(...[
     !query && h("a", { class: "project-row", href: "#/overview", "aria-current": !here && "page" },
       h("span", { class: "project-row-name" }, "All projects")),
@@ -474,7 +486,7 @@ function paintProjectSwitcher(project, force = false) {
     query && !shown.length && h("p", { class: "muted" }, "No project matches."),
     hiddenCount > 0 && h("button", { type: "button", id: "more-projects", class: "quiet", onclick: () => {
       state.allProjects = true;
-      paintProjectSwitcher(currentProject(), true);
+      paintProjectRows(currentProject());
       $("#project-search").focus();
     } }, `More projects… (${hiddenCount})`),
   ].filter(Boolean));
@@ -486,17 +498,20 @@ function wireProjectSwitcher() {
   list.addEventListener("toggle", (event) => {
     if (event.newState !== "open") { return; }
     search.value = "";
-    paintProjectSwitcher(currentProject(), true);
-    search.focus();
+    paintProjectRows(currentProject());
+    // On a touch screen, the focus would raise the keyboard over the list.
+    if (window.matchMedia("(pointer: fine)").matches) { search.focus(); }
   });
-  search.addEventListener("input", () => paintProjectSwitcher(currentProject(), true));
+  search.addEventListener("input", () => paintProjectRows(currentProject()));
+  // Enter in the search opens the first match.
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && search.value.trim()) { links.querySelector("a")?.click(); }
+  });
   links.addEventListener("click", (event) => { if (event.target.closest("a")) { list.hidePopover(); } });
   list.addEventListener("keydown", (event) => {
-    const rows = [...links.querySelectorAll("a, button")];
-    // Enter in the search opens the first match.
-    if (event.key === "Enter" && event.target === search && search.value.trim()) { rows[0]?.click(); }
     if (!["ArrowDown", "ArrowUp"].includes(event.key)) { return; }
     event.preventDefault();
+    const rows = [...links.querySelectorAll("a, button")];
     const next = rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
     (next < 0 ? search : rows[Math.min(next, rows.length - 1)] || search).focus();
   });

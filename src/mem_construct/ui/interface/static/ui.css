@@ -385,8 +385,12 @@ ul.module-rows, .domain-health ul.module-rows { list-style: none; margin: 0; pad
 /* The link is in a line of text, so it adds no height to the line. */
 .overlap-terms .domain-edit { padding-block: 0; }
 .overlap-row code { overflow-wrap: anywhere; }
-/* A group of pairs follows another group. */
-.choices > .module-rows + h3 { margin-block-start: 12px; }
+/* The name of a domain, the link to change it, and its terms. */
+.overlap-domain { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+/* The groups of pairs in Alias overlaps, each with a heading. */
+.overlap-groups { display: grid; gap: 12px; }
+.overlap-groups > h3 { font-weight: 700; }
+.overlap-groups > .module-rows + h3 { margin-block-start: 12px; }
 @media (max-width: 720px) {
   .overlap-row { grid-template-columns: minmax(0, 1fr); }
 }

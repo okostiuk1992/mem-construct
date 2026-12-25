@@ -165,14 +165,15 @@ assert.equal(ask.disabled,true);
 assert.match(text(run),/Each file has a suggestion or a domain\./);
 """)
 
-    def test_alias_overlaps_lists_each_pair_of_domains_once(self) -> None:
-        self.run_frontend(r"""
-vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();overlapSuggestions.clear();',context);
+    # Three overlaps in two pairs of domains: Calls and Usage with two tasks, Sign in and Calls with none.
+    OVERLAPS_TAB = r"""
+vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();overlapSuggestions.clear();say=message=>said.push(message);globalThis.said=[];',context);
 const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"},
  {domain:"auth",alias:"record",also_labels:"calls"}];
 const task=(id,title=id)=>({id,title});
-const local=kept=>({kept_overlaps:kept,usage:{calls:{overlaps:[overlaps[0]]},usage:{overlaps:[overlaps[1]]},auth:{overlaps:[overlaps[2]]}},
- overlap_tasks:[{...overlaps[0],tasks:[task("t 1","Sync the calls"),task("t2")]},{...overlaps[1],tasks:[task("t2")]},{...overlaps[2],tasks:[]}]});
+const local=(kept,tasks=[[task("t 1","Sync the calls"),task("t2")],[task("t2")],[]])=>({tasks:2,kept_overlaps:kept,
+ usage:{auth:{overlaps:[overlaps[2]]},calls:{overlaps:[overlaps[0]]},usage:{overlaps:[overlaps[1]]}},
+ overlap_tasks:overlaps.map((row,i)=>({...row,tasks:tasks[i]}))});
 const calls=[];
 let shown=true, answer;
 context.projectApi=async(path,options)=>{
@@ -181,8 +182,8 @@ context.projectApi=async(path,options)=>{
   if(path.endsWith("/share")){return {shared:2,kept_overlaps:overlaps.slice(0,2).map(row=>({...row,shared:true}))};}
   return {kept_overlaps:path.endsWith("/keep")?options.body.overlaps:[]};
 };
-const open=kept=>{
-  const tab=context.overlapsTab(local(kept),{digest:"p",recent:50,judge:"Codex",windowControl:()=>context.h("div",{},"Tasks in the last 50 tasks"),
+const open=(data,recent=50)=>{
+  const tab=context.overlapsTab(data,{digest:"p",recent,judge:"Codex",windowControl:()=>context.h("div",{},"Tasks in the last 50 tasks"),
    editDomain:id=>calls.push(["edit",id]),reviewChange:suggestion=>calls.push(["review",suggestion.id]),
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
@@ -192,16 +193,24 @@ const rows=page=>nodes(page).filter(n=>n.attrs?.class==="overlap-row");
 const lists=page=>nodes(page).filter(n=>n.attrs?.class==="module-rows").map(n=>n.attrs["aria-label"]);
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
 const keptList=root=>nodes(root).find(n=>n.attrs?.class==="section-disclosure");
-vm.runInContext("say=message=>said.push(message);globalThis.said=[];",context);
+"""
 
+    def test_alias_overlaps_lists_each_pair_of_domains_once(self) -> None:
+        self.run_frontend(
+            self.OVERLAPS_TAB
+            + r"""
 // The two sides of one pair are one row, with the terms of each domain. The pair with the most tasks is first.
-const tab=open([]);
+const tab=open(local([]));
 assert.equal(tab.count(),2);
-let [pair,single]=rows(tab.page);
-assert.match(text(pair),/Calls\s+:\s+nextiva[^]*Usage\s+:\s+sync_nextiva/);
-// A domain without a term of its own is named too, with the link to its dialog.
-assert.match(text(single),/Sign in\s+:\s+record[^]*Calls\s+gets the same prompts/);
+const [pair,single]=rows(tab.page);
+assert.match(text(pair),/Calls[^]*nextiva[^]*Usage[^]*sync_nextiva/);
+// A domain without a term of its own is named too. Each domain has the link to its dialog after its name.
+assert.match(text(single),/Sign in[^]*record[^]*Calls[^]*gets the same prompts/);
+const domain=nodes(single).find(n=>n.attrs?.class==="overlap-domain");
+assert.deepEqual(domain.children.map(n=>n.tag),["strong","button","code"]);
 assert.deepEqual(nodes(single).filter(n=>n.attrs?.class==="domain-edit").map(n=>n.attrs["aria-label"]),["Edit Sign in","Edit Calls"]);
+nodes(pair).find(n=>n.attrs?.["aria-label"]==="Edit Usage").attrs.onclick();
+assert.deepEqual(calls.splice(0),[["edit","usage"]]);
 // A task of two terms of one pair counts once. The server names each task.
 assert.match(text(pair),/2 recent tasks/);
 assert.deepEqual(nodes(pair).filter(n=>n.tag==="a").map(n=>[n.attrs.href,text(n).trim()]),[["#/p/tasks?task=t%201","Sync the calls"],["#/p/tasks?task=t2","t2"]]);
@@ -211,21 +220,22 @@ assert.match(text(tab.page),/Tasks in the last 50 tasks/);
 // The pairs with a recent task are a group of their own, before the pairs without one.
 assert.deepEqual(lists(tab.page),["Overlaps with an effect","Overlaps without an effect"]);
 assert.match(text(tab.page),/Had an effect\s+1[^]*No effect in the last 50 tasks\s+1/);
-// One pair without an effect needs no button for all of them.
-assert.ok(!nodes(tab.page).some(n=>n.tag==="button"&&/^Keep all/.test(text(n).trim())));
-assert.ok(!keptList(tab.page));
-// The order of the input does not set the order of the rows.
-vm.runInContext("reversed={kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
-context.reversed.usage={auth:local([]).usage.auth,calls:local([]).usage.calls,usage:local([]).usage.usage};
-context.reversed.overlap_tasks=local([]).overlap_tasks;
-const reversed=context.h("div",{},context.overlapsTab(context.reversed,{digest:"p",recent:50,judge:"Codex",windowControl:()=>null}).nodes());
-assert.match(text(rows(reversed)[0]),/nextiva/);
-// The buttons follow the details of the row, as the row shows them.
-assert.equal(pair.children.at(-1).attrs.class,"actions");
+// The rows are items of a list, and the buttons follow the details, as the row shows them.
 assert.equal(nodes(tab.page).find(n=>n.attrs?.class==="module-rows").tag,"ul");
-nodes(pair).find(n=>n.attrs?.["aria-label"]==="Edit Usage").attrs.onclick();
-assert.deepEqual(calls.splice(0),[["edit","usage"]]);
+assert.equal(pair.children.at(-1).attrs.class,"actions");
+assert.ok(!keptList(tab.page));
+// Without an overlap, the page says so.
+vm.runInContext("emptyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
+assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",recent:50,judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
+"""
+        )
 
+    def test_alias_overlaps_shows_the_suggestion_of_the_judge(self) -> None:
+        self.run_frontend(
+            self.OVERLAPS_TAB
+            + r"""
+const tab=open(local([]));
+let [pair,single]=rows(tab.page);
 // The judge suggests on request. The row shows that it reads, then its answer, without a repaint.
 const ask=button(pair,"Suggest a fix");
 assert.equal(ask.attrs["aria-label"],"Suggest a fix: Calls and Usage");
@@ -254,30 +264,32 @@ await second;
 assert.match(text(single),/Codex suggests to keep this overlap\. Both apply\./);
 assert.ok(!button(single,"Review change"));
 assert.deepEqual(context.said.splice(0),["Codex is reading Sign in and Calls…"]);
-shown=true;
 // A failed request leaves the earlier answer and turns the button on again.
-const failing=context.projectApi;
 context.projectApi=async()=>{throw new Error("The judge did not answer.");};
 await button(single,"Suggest a fix").attrs.onclick({currentTarget:{}}).catch(error=>error);
 assert.equal(button(single,"Suggest a fix").disabled,false);
 assert.match(text(single),/Codex suggests to keep this overlap/);
 assert.doesNotMatch(text(single),/is reading/);
-context.projectApi=failing;
-context.said.splice(0);
-calls.splice(0);
+"""
+        )
 
+    def test_alias_overlaps_keeps_and_shares_a_pair(self) -> None:
+        self.run_frontend(
+            self.OVERLAPS_TAB
+            + r"""
+const tab=open(local([]));
 // Keep moves the pair to its own list, and the tab counts only the pairs that wait.
-await button(pair,"Keep").attrs.onclick({currentTarget:{}});
+await button(rows(tab.page)[0],"Keep").attrs.onclick({currentTarget:{}});
 assert.deepEqual(calls.splice(0),[["catalog/overlaps/keep",["nextiva","sync_nextiva"]]]);
 assert.equal(tab.count(),1);
 assert.equal(context.said.at(-1),"Kept the overlap of Calls and Usage.");
 const details=keptList(tab.page);
-assert.match(text(details),/Kept\s+1[^]*Calls\s+:\s+nextiva[^]*2 recent tasks/);
+assert.match(text(details),/Kept\s+1[^]*Calls[^]*nextiva[^]*2 recent tasks/);
 assert.deepEqual(lists(tab.page),["Overlaps without an effect","Kept overlaps"]);
-// A kept pair has no link to change a domain.
+// A kept pair has no link to change a domain and needs no suggestion.
 assert.ok(!nodes(details).some(n=>n.attrs?.class==="domain-edit"));
-// A kept pair needs no suggestion. The list stays open for the next decision.
 assert.ok(!button(details,"Suggest a fix"));
+// The list stays open for the next decision.
 assert.equal(details.attrs.open,false);
 details.attrs.ontoggle({target:{open:true}});
 // The pair is kept on this computer until the user shares it in the catalog file.
@@ -293,35 +305,53 @@ await button(shared,"List again").attrs.onclick({currentTarget:{}});
 assert.equal(tab.count(),2);
 assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again. Commit the catalog file to share the change.");
 // A pair with one shared term is partly in the file. Without a term to share, the list stays as it is.
-const partly=open([{...overlaps[0],shared:true},overlaps[1]]);
+const partly=open(local([{...overlaps[0],shared:true},overlaps[1]]));
 assert.match(text(keptList(partly.page)),/Partly in the catalog file/);
 const kept=partly.page;
 context.projectApi=async()=>({shared:0,kept_overlaps:[{...overlaps[0],shared:true},overlaps[1]]});
 await button(kept,"Share in the catalog file").attrs.onclick({currentTarget:{}});
 assert.equal(partly.page,kept);
 assert.match(context.said.at(-1),/Nothing to share yet\./);
-// Several pairs without an effect get one button for all of them.
-vm.runInContext('quietLocal={kept_overlaps:[],overlap_tasks:[],usage:{}}',context);
-const quiet=[...overlaps];
-context.quietLocal.usage={calls:{overlaps:[quiet[0]]},usage:{overlaps:[quiet[1]]},auth:{overlaps:[quiet[2]]}};
-context.quietLocal.overlap_tasks=quiet.map(row=>({...row,tasks:[]}));
-context.projectApi=async(path,options)=>{calls.push([path,options.body.overlaps.map(row=>row.alias)]);return {kept_overlaps:options.body.overlaps};};
-const all=context.overlapsTab(context.quietLocal,{digest:"p",recent:10,judge:"Codex",windowControl:()=>null,repaint:()=>{all.page=context.h("div",{},all.nodes());},stillShown:()=>true});
-all.page=context.h("div",{},all.nodes());
-assert.match(text(all.page),/No effect in the last 10 tasks\s+2/);
-assert.doesNotMatch(text(all.page),/Had an effect/);
-calls.splice(0);
-await button(all.page,"Keep all 2").attrs.onclick({currentTarget:{}});
-assert.deepEqual(calls.splice(0),[["catalog/overlaps/keep",["nextiva","sync_nextiva","record"]]]);
-assert.equal(all.count(),0);
-assert.equal(context.said.at(-1),"Kept 2 overlaps without an effect.");
 // Without an open overlap, the page says so and still shows the kept ones with the task window.
-const allKept=open(overlaps);
+const allKept=open(local(overlaps));
 assert.match(text(allKept.page),/Tasks in the last 50 tasks[^]*No overlap waits for your decision\.[^]*Kept\s+2/);
 assert.equal(allKept.count(),0);
-vm.runInContext("emptyLocal={kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
-assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",recent:50,judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
-""")
+"""
+        )
+
+    def test_alias_overlaps_keeps_all_pairs_without_an_effect(self) -> None:
+        self.run_frontend(
+            self.OVERLAPS_TAB
+            + r"""
+const keepAll=page=>nodes(page).find(n=>n.tag==="button"&&/^Keep all/.test(text(n).trim()));
+// One pair without an effect needs no button for all of them.
+assert.ok(!keepAll(open(local([])).page));
+// Several pairs without an effect get one button, when the task window shows each task of the project.
+const quiet=local([],[[],[],[]]);
+const all=open(quiet,10);
+assert.match(text(all.page),/No effect in the last 10 tasks\s+2/);
+assert.doesNotMatch(text(all.page),/Had an effect/);
+await keepAll(all.page).attrs.onclick({currentTarget:{}});
+const [[path,aliases]]=calls.splice(0);
+assert.deepEqual([path,aliases.sort()],["catalog/overlaps/keep",["nextiva","record","sync_nextiva"]]);
+assert.equal(all.count(),0);
+assert.equal(context.said.at(-1),"Kept 2 overlaps without an effect.");
+// A small window of a project with more tasks cannot tell that a pair has no effect.
+const many={...quiet,tasks:50};
+const small=open(many,50);
+assert.ok(!keepAll(small.page));
+assert.match(text(small.page),/Select 200 tasks to keep all 2 in one step\./);
+assert.ok(keepAll(open({...quiet,tasks:200},200).page));
+// The server takes a limited number of overlaps in one request, so many overlaps go in several requests.
+vm.runInContext("manyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
+const rowsOf=n=>Array.from({length:n},(_,i)=>({domain:"d"+i,alias:"a"+i,also_labels:"calls"}));
+context.manyLocal.usage={calls:{overlaps:rowsOf(450)}};
+context.manyLocal.overlap_tasks=rowsOf(450).map(row=>({...row,tasks:[]}));
+calls.splice(0);
+await keepAll(open(context.manyLocal).page).attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.map(([path,aliases])=>aliases.length),[200,200,50]);
+"""
+        )
 
     def test_the_domains_page_opens_alias_overlaps_with_its_tasks(self) -> None:
         self.run_frontend(r"""
@@ -345,7 +375,7 @@ page.isConnected=true;
 const tab=()=>nodes(page).find(n=>n.tag==="button"&&text(n).includes("Alias overlaps"));
 assert.match(text(tab()),/Alias overlaps\s+1/);
 tab().attrs.onclick();
-assert.match(text(page),/calls\s+:\s+nextiva[^]*1 recent task[^]*Sync the calls/);
+assert.match(text(page),/calls[^]*nextiva[^]*1 recent task[^]*Sync the calls/);
 // The page needs no list of all tasks for the titles.
 assert.ok(!context.requests.includes("tasks"));
 const taskWindow=()=>nodes(page).filter(n=>n.attrs["aria-label"]==="Recent tasks").length;

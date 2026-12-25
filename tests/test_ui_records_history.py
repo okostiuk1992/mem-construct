@@ -209,11 +209,21 @@ assert.match(text(panel),/Save my proof/);
 
     def test_the_automatic_domain_check_is_off_until_the_user_selects_it(self) -> None:
         self.run_frontend(r"""
-const box=()=>nodes(context.autoCheckToggle()).find(n=>n.tag==="input").attrs.checked;
-for(const [saved,checked] of [["{}",false],['{autoDomainCheck:"off"}',false],['{autoDomainCheck:"on"}',true]]){
+// Project settings holds both choices of the catalog change.
+const chosen=key=>context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs.name===key&&n.checked).attrs.value;
+for(const [saved,shown] of [["{}","off"],['{autoDomainCheck:"off"}',"off"],['{autoDomainCheck:"on"}',"on"]]){
   vm.runInContext(`state.preferences=${saved}`,context);
-  assert.equal(box(),checked);
+  assert.equal(chosen("autoDomainCheck"),shown);
+  assert.equal(chosen("autoDomainApply"),"off");
 }
+vm.runInContext('globalThis.saved=[];projectApi=async(path,options)=>{saved.push(options.body);return {};}',context);
+context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs.id==="autoDomainApply-on").attrs.onchange({target:{value:"on"}});
+await new Promise(resolve=>setImmediate(resolve));
+assert.deepEqual(JSON.parse(JSON.stringify(context.saved)),[{autoDomainApply:"on"}]);
+// The banner of a catalog change names the choice and links to it.
+const banner=context.domainIssueActions([{id:1,status:"active",scopes:"[]",scopes_catalog_changed:true}]);
+assert.match(banner.map(text).join(" "),/The automatic check is on\..*Change it in Project settings/);
+assert.equal(banner.flatMap(nodes).find(n=>n.tag==="a").attrs.href,"#/project/settings");
 """)
 
     def test_a_tab_and_a_batch_review_drop_an_old_record_link(self) -> None:
@@ -1292,14 +1302,20 @@ projectApi=async(path,options,digest)=>{bodies.push(path);return reply;};
 const rows=[1,2].map(id=>({id,status:"active",scopes:"[]",scopes_catalog_changed:true}));
 let reloads=0,repaints=0;
 const run=()=>context.autoCheckDomains(rows,()=>reloads++,()=>repaints++);
-// The server runs the judge. The page shows the run, and reads the records again while it runs.
+// The server runs the judge. The page shows the run, and asks only for the run while it works.
 await run();
 assert.deepEqual(JSON.parse(JSON.stringify(context.bodies)),["catalog/auto-check"]);
 assert.deepEqual([reloads,repaints],[0,1]);
 assert.equal(context.timers[0][1],5000);
 assert.match(context.domainIssueActions(rows).map(text).join(" "),/in the background/);
 context.timers[0][0]();
-assert.equal(reloads,1);
+await new Promise(resolve=>setImmediate(resolve));
+assert.equal(context.bodies.length,2);
+assert.deepEqual([reloads,repaints],[0,1]);
+// A finished memory changed the store, so the page reads the records.
+vm.runInContext('reply={wait:0,running:true,error:null,done:1,total:2}',context);
+await run();
+assert.deepEqual([reloads,repaints],[1,1]);
 // The end of the run reads the records once, and a reason for an early stop shows.
 vm.runInContext('reply={wait:0,running:false,error:"Codex timed out."}',context);
 await run();
@@ -1338,28 +1354,36 @@ assert.match(tags(),/Catalog changed/);
 // The background check reads the memory, so the user has nothing to decide yet.
 vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
 assert.doesNotMatch(tags(),/Catalog changed/);
-// The second preference needs the first one.
-const apply=()=>nodes(context.autoApplyToggle()).find(n=>n.tag==="input").attrs;
-assert.equal(apply().disabled,false);
-assert.equal(apply().checked,false);
-vm.runInContext('state.preferences={autoDomainApply:"on"}',context);
-assert.equal(apply().disabled,true);
 // While the catalog settles, the banner names the wait of the automatic check.
 const banner=wait=>{
   vm.runInContext(`state.catalogRun={digest:state.digest,running:false,error:"",wait:${wait}}`,context);
   return context.domainIssueActions([record]).map(text).join(" ");
 };
+vm.runInContext('state.preferences={}',context);
 assert.doesNotMatch(banner(240),/starts in about/);
 vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
 assert.match(banner(240),/The automatic check starts in about 4 minutes\./);
 assert.doesNotMatch(banner(0),/starts in about/);
-// A memory with automatic domains shows the earlier ones and Undo.
-record.scopes_catalog_changed=false;record.automatic_domains=["s"];
-assert.match(tags(),/Domains changed by the judge/);
+// A running check shows its progress, and Stop asks the server once.
+vm.runInContext(`state.catalogRun={digest:state.digest,running:true,error:"",wait:0,done:2,total:5,stopping:false};
+globalThis.calls=[];projectApi=async(path)=>{calls.push(path);return {running:true,done:2,total:5,stopping:true};};
+state.repaintDomains=()=>calls.push("repaint");`,context);
+const running=()=>context.domainIssueActions([record]);
+assert.match(running().map(text).join(" "),/Codex checked 2 of 5 memories in the background\./);
+assert.doesNotMatch(running().map(text).join(" "),/Revalidate/);
+const stop=()=>running().flatMap(nodes).find(n=>n.attrs.id==="stop-catalog-check");
+assert.equal(stop().disabled,false);
+await stop().attrs.onclick();
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["catalog/auto-check/stop","repaint"]);
+assert.equal(stop().disabled,true);
+assert.match(text(stop()),/Stops after this memory/);
+// A memory with automatic domains shows the change, the reason of the judge, and Undo.
+record.scopes_catalog_changed=false;record.automatic_domains={previous:["s"],reasons:{b:"It is about billing."}};
+assert.deepEqual(context.statusTags(record,false),[]);
 vm.runInContext('globalThis.calls=[];projectApi=async(path)=>{calls.push(path);return {};}',context);
 let reloads=0;
 const result=context.revalidationResult(record,()=>reloads++);
-assert.match(text(result),/Earlier domains:/);
+assert.match(text(result),/The judge changed the domains: s → b\. It is about billing\./);
 await nodes(result).find(n=>n.tag==="button").attrs.onclick({stopPropagation(){}});
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/undo"]);
 assert.equal(reloads,1);

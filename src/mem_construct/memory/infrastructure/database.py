@@ -232,9 +232,10 @@ CREATE TABLE IF NOT EXISTS catalog_nodes(catalog_version TEXT PRIMARY KEY, nodes
 -- The judged catalog versions whose change is settled. judged is 0 without a judge run,
 -- or the time of the latest claim of the automatic judge run.
 -- The domains that an automatic judge check replaced, for one Undo. applied holds the new ones.
+-- reasons maps each new domain to the reason of the judge.
 CREATE TABLE IF NOT EXISTS automatic_domain_changes(
  memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
- previous TEXT NOT NULL, applied TEXT NOT NULL, changed REAL NOT NULL);
+ previous TEXT NOT NULL, applied TEXT NOT NULL, changed REAL NOT NULL, reasons TEXT);
 CREATE TABLE IF NOT EXISTS catalog_checks(
  judged_version TEXT PRIMARY KEY, judged INTEGER NOT NULL);
 -- The memories that the automatic judge run of a catalog version picked.
@@ -432,6 +433,17 @@ def migrate_summary_drafts(db: sqlite3.Connection) -> None:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN domain_suggestions TEXT")
         if "push_head" not in columns:
             db.execute("ALTER TABLE summary_drafts ADD COLUMN push_head TEXT")
+
+
+def migrate_automatic_domain_reasons(db: sqlite3.Connection) -> None:
+    """Add the reasons of the judge to an automatic domain change. An older change has none."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        columns = {
+            row[1] for row in db.execute("PRAGMA table_info(automatic_domain_changes)")
+        }
+        if "reasons" not in columns:
+            db.execute("ALTER TABLE automatic_domain_changes ADD COLUMN reasons TEXT")
 
 
 def migrate_judge_reasons(db: sqlite3.Connection) -> None:

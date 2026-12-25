@@ -449,6 +449,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, dict(self.server.start_catalog_check(digest))
             )
+        if parts == ["catalog", "auto-check", "stop"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, dict(self.server.stop_catalog_check(digest))
+            )
         if parts == ["catalog", "modules"] and get:
             return self.send_json(HTTPStatus.OK, self.module_updates(digest))
         if parts == ["catalog", "modules", "suggest"] and method == "POST":

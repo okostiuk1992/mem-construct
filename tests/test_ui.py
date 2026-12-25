@@ -199,6 +199,17 @@ class Response:
         return json.loads(self.body)
 
 
+# What the server says about a project without a background catalog check.
+IDLE_CATALOG_RUN = {
+    "wait": 0,
+    "running": False,
+    "error": None,
+    "done": 0,
+    "total": 0,
+    "stopping": False,
+}
+
+
 class ServerFixture(ProjectFixture):
     def setUp(self):
         super().setUp()
@@ -1884,7 +1895,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         return reply
 
     def test_the_automatic_domain_check_waits_for_a_quiet_catalog(self) -> None:
-        idle = {"wait": 0, "running": False, "error": None}
+        idle = {**IDLE_CATALOG_RUN}
         # Without a memory that waits, no check starts.
         self.assertEqual(self.finish_catalog_check(), idle)
         memory = self.candidate()
@@ -1930,7 +1941,10 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         # With both, the suggested domains are saved, and Undo restores the earlier ones.
         applied = check("loyalty", autoDomainApply="on")
         self.assertEqual(json.loads(applied["scopes"]), ["b"])
-        self.assertEqual(applied["automatic_domains"], ["s"])
+        self.assertEqual(
+            applied["automatic_domains"],
+            {"previous": ["s"], "reasons": {"b": "Billing."}},
+        )
         self.assertIsNone(applied["domain_review"])
         self.assertFalse(applied["scopes_catalog_changed"])
         undo = f"records/{memory}/domains/undo"
@@ -1941,7 +1955,11 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.api("POST", undo, {}).status, 400)
         # Keep drops the Undo and leaves the saved domains.
         again = check("vouchers", autoDomainApply="on")
-        self.assertEqual(again["automatic_domains"], ["s"])
+        self.assertEqual(again["automatic_domains"]["previous"], ["s"])
+        # A change of an earlier version has no reasons.
+        self.s.db.execute("UPDATE automatic_domain_changes SET reasons=NULL")
+        self.s.db.commit()
+        self.assertEqual(self.stored_record(memory)["automatic_domains"]["reasons"], {})
         keep = f"records/{memory}/domains/automatic/keep"
         kept = self.api("POST", keep, {}).json()
         self.assertEqual(json.loads(kept["scopes"]), ["b"])
@@ -1963,8 +1981,62 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.server.catalog_checks[self.digest].ended -= 120
         self.assertEqual(
             self.finish_catalog_check(),
-            {"wait": 0, "running": False, "error": "Codex timed out."},
+            {**IDLE_CATALOG_RUN, "error": "Codex timed out."},
         )
+
+    def test_the_user_stops_a_background_check_after_its_current_memory(self) -> None:
+        for number in range(4):
+            self.s.edit(self.candidate(f"Rule {number}."), "verify", "Read it.")
+        self.api("POST", "preferences", {"autoDomainCheck": "on"})
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.quiet_catalog()
+        seen = []
+
+        def judge(*args: object, **kwargs: object) -> str:
+            # The page reads the progress while the judge works, and then asks for the stop.
+            seen.append(self.server.catalog_checks[self.digest].describe_run())
+            self.server.stop_catalog_check(self.digest)
+            seen.append(self.server.catalog_checks[self.digest].describe_run())
+            return json.dumps({"suggestions": []})
+
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, side_effect=judge):
+            self.finish_catalog_check()
+        running = {**IDLE_CATALOG_RUN, "running": True, "total": 4}
+        self.assertEqual(seen, [running, {**running, "stopping": True}])
+        # The other three memories wait, and the check does not start again at once.
+        self.server.catalog_checks[self.digest].ended -= 120
+        stopped = {**IDLE_CATALOG_RUN, "error": server_module.CATALOG_STOPPED}
+        self.assertEqual(self.finish_catalog_check(), stopped)
+        # A stop without a running check changes nothing, also for an unknown project.
+        stop = "catalog/auto-check/stop"
+        self.assertEqual(self.api("POST", stop, {}).json(), stopped)
+        unknown = "0" * 64
+        reply = self.request("POST", f"api/projects/{unknown}/{stop}", {})
+        self.assertEqual(reply.json(), IDLE_CATALOG_RUN)
+        self.assertNotIn(unknown, self.server.catalog_checks)
+
+        # A later catalog change ends the wait of the stopped check.
+        self.api("POST", "catalog/domains", {"id": "returns", "name": "Returns"})
+        waiting = self.finish_catalog_check()
+        self.assertGreater(waiting["wait"], 0)
+        self.assertIsNone(waiting["error"])
+        self.quiet_catalog()
+        calls = []
+
+        def last(*args: object, **kwargs: object) -> str:
+            # A stop during the last memory leaves nothing to check.
+            run = self.server.catalog_checks[self.digest].describe_run()
+            calls.append(run["done"])
+            if run["done"] == run["total"] - 1:
+                self.server.stop_catalog_check(self.digest)
+            return json.dumps({"suggestions": []})
+
+        with patch(target, side_effect=last):
+            self.assertTrue(self.finish_catalog_check()["running"])
+        self.assertTrue(calls)
+        self.server.catalog_checks[self.digest].ended -= 120
+        self.assertEqual(self.finish_catalog_check(), IDLE_CATALOG_RUN)
 
     def test_the_judge_sorts_the_latest_failed_check_run(self) -> None:
         memory = self.record("Ship in one box.", "s")

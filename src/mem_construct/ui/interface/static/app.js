@@ -2918,7 +2918,6 @@ function statusTags(record, attention) {
     // The background check settles a catalog change, so the flag shows only when it is off.
     ...(attention || isCurrentRecord(record) ? domainReasons.filter(([id, , matches]) => matches(record) && !(id === "changed" && waitsForCatalogCheck(record)))
       .map(([, label]) => tag(label, "candidate")) : []),
-    record.automatic_domains ? tag("Domains changed by the judge") : null,
   ].filter(Boolean);
 }
 
@@ -3941,7 +3940,7 @@ let catalogCheckTimer;
 const CATALOG_RUN_POLL_SECONDS = 5;
 // What the banner shows of a background check.
 function catalogRunShown(run) {
-  return [Boolean(run?.running), run?.error || "", run?.wait > 0].join("|");
+  return [Boolean(run?.running), run?.error || "", run?.wait > 0, run?.done || 0, run?.total || 0, Boolean(run?.stopping)].join("|");
 }
 
 async function autoCheckDomains(rows, reload, repaint) {
@@ -3953,21 +3952,22 @@ async function autoCheckDomains(rows, reload, repaint) {
   clearTimeout(catalogCheckTimer);
   try {
     const reply = await projectApi("catalog/auto-check", { body: {} }, digest);
-    const wait = reply.wait || 0, running = Boolean(reply.running), error = reply.error || "";
     // The reply belongs to another project now.
     if (state.digest !== digest) { return; }
     const before = catalogRun();
-    state.catalogRun = { digest, running, error, wait };
+    const { running, wait } = keepCatalogRun(digest, reply);
     if (running) {
-      // Each finished memory changes the store, so the list shows the progress.
-      catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { reload(); } }, CATALOG_RUN_POLL_SECONDS * 1000);
+      // Only the progress changes while the judge reads one memory, so the page asks for the run alone.
+      catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { autoCheckDomains(rows, reload, repaint); } },
+        CATALOG_RUN_POLL_SECONDS * 1000);
     } else if (wait > 0) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
     }
-    // The end of a run changed the store. Any other change only changes the banner,
-    // and a repaint asks the server nothing, so it cannot repeat itself.
-    if (before?.running && !running) { reload(); } else if (catalogRunShown(before) !== catalogRunShown(state.catalogRun)) { repaint(); }
+    // A finished memory and the end of a run changed the store. Any other change only changes
+    // the banner, and a repaint asks the server nothing, so it cannot repeat itself.
+    const stored = before?.running && (!running || before.done !== state.catalogRun.done);
+    if (stored) { reload(); } else if (catalogRunShown(before) !== catalogRunShown(state.catalogRun)) { repaint(); }
   } catch (error) {
     say("The automatic domain check could not start. " + error.message, true);
   } finally {
@@ -3979,17 +3979,44 @@ function catalogRun() {
   return state.catalogRun?.digest === state.digest ? state.catalogRun : null;
 }
 
-function autoCheckToggle() {
-  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainCheck === "on",
-    onchange: () => rememberView({ autoDomainCheck: box.checked ? "on" : "off" }) });
-  return h("label", { class: "row-meta" }, box, " Check the affected memories automatically after a catalog change");
+// Keep what the server says about the background check of the shown project.
+function keepCatalogRun(digest, reply) {
+  state.catalogRun = { digest, running: Boolean(reply.running), error: reply.error || "", wait: reply.wait || 0,
+    done: reply.done || 0, total: reply.total || 0, stopping: Boolean(reply.stopping) };
+  return state.catalogRun;
 }
 
-function autoApplyToggle() {
-  const box = h("input", { type: "checkbox", checked: state.preferences?.autoDomainApply === "on",
-    disabled: state.preferences?.autoDomainCheck !== "on",
-    onchange: () => rememberView({ autoDomainApply: box.checked ? "on" : "off" }) });
-  return h("label", { class: "row-meta" }, box, " Save the domains that the judge suggests. You can undo each change.");
+// The run ends after the memory that the judge reads now.
+async function stopCatalogCheck() {
+  const digest = state.digest;
+  try {
+    const reply = await projectApi("catalog/auto-check/stop", { body: {} }, digest);
+    if (state.digest === digest) { keepCatalogRun(digest, reply); }
+  } catch (error) {
+    say(error.message, true);
+  }
+  state.repaintDomains?.();
+}
+
+// What the banner says about the background check: its progress and Stop, or the manual
+// start with the reason why no check runs.
+function catalogRunStatus(run, targets) {
+  if (!run?.running) {
+    return [
+      h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
+        `Revalidate ${counted(targets.length, "memory", "memories")}`),
+      run?.wait > 0 && state.preferences?.autoDomainCheck === "on" ? h("span", { class: "row-meta", role: "status" },
+        `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`) : null,
+      run?.error ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
+    ];
+  }
+  const progress = run.total ? `checked ${run.done} of ${counted(run.total, "memory", "memories")}` : "checks these memories";
+  return [
+    h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} ${progress} in the background.`),
+    run.total ? h("progress", { max: run.total, value: run.done, "aria-label": "Checked memories" }) : null,
+    h("button", { type: "button", id: "stop-catalog-check", class: "quiet", disabled: run.stopping, onclick: stopCatalogCheck },
+      run.stopping ? "Stops after this memory" : "Stop"),
+  ];
 }
 
 function domainIssueActions(shown) {
@@ -3997,21 +4024,14 @@ function domainIssueActions(shown) {
   if (!targets.length) { return []; }
   const missing = targets.filter(record => recordDomainIssue(record) === "missing").length;
   const changed = targets.length - missing;
-  const run = catalogRun();
   return [
     h("span", { class: "memory-count", role: "status" }, [
       changed && `The domain catalog changed after you saved ${counted(changed, "memory", "memories")}.`,
       missing && `Lookups for new domains cannot recall ${counted(missing, "memory", "memories")} with a removed domain.`,
     ].filter(Boolean).join(" ")),
-    run?.running ? h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} checks these memories in the background.`)
-      : h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
-        `Revalidate ${counted(targets.length, "memory", "memories")}`),
-    run?.wait > 0 && !run.running && state.preferences?.autoDomainCheck === "on"
-      ? h("span", { class: "row-meta", role: "status" },
-        `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`) : null,
-    run?.error && !run.running ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
-    autoCheckToggle(),
-    autoApplyToggle(),
+    ...catalogRunStatus(catalogRun(), targets),
+    h("span", { class: "row-meta" }, `The automatic check is ${state.preferences?.autoDomainCheck === "on" ? "on" : "off"}. `,
+      h("a", { href: `#/${state.digest}/settings` }, "Change it in Project settings")),
   ].filter(Boolean);
 }
 
@@ -4233,8 +4253,11 @@ function revalidationResult(item, reload) {
       removed.length > 0 && h("span", { class: "domain-remove" }, `−${removed.length}`));
   }
   if (item.automatic_domains) {
-    const before = item.automatic_domains.filter(id => id !== "unknown").map(domainName).join(", ") || "none";
-    return h("div", { class: "row-meta muted" }, `Earlier domains: ${before} `,
+    const names = ids => ids.map(domainName).join(", ");
+    const { previous, reasons } = item.automatic_domains;
+    // The names of both sides show a domain that the judge kept.
+    const change = `The judge changed the domains: ${names(previous)} → ${names(domains(item))}.`;
+    return h("div", { class: "row-meta muted" }, [change, ...Object.values(reasons)].join(" ") + " ",
       h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: (event) => {
         event.stopPropagation();
         return settleDomainChanges([item], "undo", reload);
@@ -6256,7 +6279,7 @@ async function settingsView() {
     first && status,
     h("h2", {}, "Automation"),
     h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings" }, "Change the defaults for all projects"), "."),
-    projectChoices(settings, digest),
+    projectChoices(settings, digest, catalogChangeRows),
     h("h2", {}, "View"),
     h("div", { class: "choices" },
       h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
@@ -6267,6 +6290,19 @@ async function settingsView() {
           state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
           input => rememberView({ taskFilter: input.value })))),
     !first && status);
+}
+
+// What the review agent does after a catalog change. The project keeps both choices.
+function catalogChangeRows() {
+  const row = (key, title, text) => settingRow(title, text,
+    segments(key, title, [["on", "On"], ["off", "Off"]], state.preferences?.[key] === "on" ? "on" : "off",
+      input => rememberView({ [key]: input.value })));
+  return [
+    row("autoDomainCheck", "Domain check after a catalog change",
+      `${state.judge} checks the domains of each affected memory in the background.`),
+    row("autoDomainApply", "Save the suggested domains",
+      "A suggestion of the domain check replaces the domains of the memory. You can undo each change. This needs the domain check."),
+  ];
 }
 
 // One connected agent is enough, because most projects use only one.
@@ -6413,7 +6449,8 @@ function choiceRows(choices, row) {
   });
 }
 
-function projectChoices(settings, digest) {
+// more returns the rows of the choices that the project keeps itself. They follow the settings in one list.
+function projectChoices(settings, digest, more = () => []) {
   const box = h("div", { class: "choices" });
   const paint = data => {
     const own = data.projects[digest] || { values: {}, problem: null };
@@ -6421,7 +6458,7 @@ function projectChoices(settings, digest) {
       const value = own.values[choice.key] ?? "";
       return choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(option => [option, choiceName(option)])],
         value, [digest], paint, value && value !== choice.value ? tag("Changed", "pinned") : null);
-    }));
+    }), ...more());
   };
   paint(settings);
   return box;

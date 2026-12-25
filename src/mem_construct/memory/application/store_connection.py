@@ -32,6 +32,7 @@ from mem_construct.memory.infrastructure.database import (
     migrate_review_turns,
     migrate_task_summaries,
     migrate_judge_reasons,
+    migrate_automatic_domain_reasons,
     remove_task_verdicts,
     migrate_review_versions,
     migrate_record_revisions,
@@ -78,7 +79,7 @@ def pack(vector: list[float]) -> bytes:
 
 
 # Increment this generation when the cached migration steps change.
-MIGRATION_GENERATION = 7
+MIGRATION_GENERATION = 8
 
 
 class StoreConnection:
@@ -121,6 +122,7 @@ class StoreConnection:
             migrate_review_turns(self.db)
             migrate_task_summaries(self.db)
             migrate_judge_reasons(self.db)
+            migrate_automatic_domain_reasons(self.db)
             migrate_review_versions(self.db)
             migrate_record_revisions(self.db)
             migrate_memory_activity(self.db)

@@ -276,6 +276,14 @@ class ImportResult(TypedDict):
     skipped: int
 
 
+class AutomaticDomains(TypedDict):
+    """The domains that an automatic judge check replaced, while Undo can restore them."""
+
+    previous: list[str]
+    # The reason of the judge for each new domain. A change of an earlier version has none.
+    reasons: dict[str, str]
+
+
 class ProposedReview(TypedDict):
     review_head: NotRequired[str]
     repository_changed: NotRequired[bool]
@@ -1053,26 +1061,35 @@ class RecordStore(SourceLineStore):
                 self.equivalent_catalog_versions()
             ):
                 return False
-            suggested = [
-                item["id"]
+            reasons = {
+                item["id"]: item["reason"]
                 for item in json.loads(row["suggestions"])
                 if item["id"] in self.nodes
-            ]
-            if not suggested:
+            }
+            if not reasons:
                 return False
-            saved = self._edit_record(memory, "scope", "", scopes=suggested)
+            saved = self._edit_record(memory, "scope", "", scopes=list(reasons))
             self.db.execute(
-                "INSERT OR REPLACE INTO automatic_domain_changes VALUES(?,?,?,?)",
-                (memory, row["scopes"], saved["scopes"], time.time()),
+                """INSERT OR REPLACE INTO automatic_domain_changes
+                (memory,previous,applied,changed,reasons) VALUES(?,?,?,?,?)""",
+                (
+                    memory,
+                    row["scopes"],
+                    saved["scopes"],
+                    time.time(),
+                    json.dumps(reasons),
+                ),
             )
         return True
 
-    def automatic_domain_changes(self) -> dict[int, list[str]]:
-        """Return the earlier domains of each memory that still has its automatic domains."""
+    def automatic_domain_changes(self) -> dict[int, AutomaticDomains]:
+        """Return the change of each memory that still has its automatic domains."""
         return {
-            row[0]: json.loads(row[1])
+            row[0]: AutomaticDomains(
+                previous=json.loads(row[1]), reasons=json.loads(row[2] or "{}")
+            )
             for row in self.db.execute(
-                """SELECT c.memory,c.previous FROM automatic_domain_changes c
+                """SELECT c.memory,c.previous,c.reasons FROM automatic_domain_changes c
                 JOIN memories m ON m.id=c.memory AND m.scopes=c.applied"""
             )
         }
@@ -1081,10 +1098,12 @@ class RecordStore(SourceLineStore):
         """Restore the domains that an automatic judge check replaced."""
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            previous = self.automatic_domain_changes().get(memory)
-            if previous is None:
+            change = self.automatic_domain_changes().get(memory)
+            if change is None:
                 raise ValueError("The domains of this memory changed again.")
-            self._edit_record(memory, "scope", "", scopes=previous or ["unknown"])
+            self._edit_record(
+                memory, "scope", "", scopes=change["previous"] or ["unknown"]
+            )
             self.db.execute(
                 "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
             )

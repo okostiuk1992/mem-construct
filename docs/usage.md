@@ -258,15 +258,16 @@ It also affects a memory when a new or changed domain is as near to the memory a
 The other memories lose the **Catalog changed** flag, so **Revalidate** counts only the affected memories.
 A memory whose earlier catalog or vector is unknown stays flagged. Without the embedding worker, no flag changes.
 The judge does not check these memories by default. Select **Revalidate** to start the check.
-To let the judge start by itself, select **Check the affected memories automatically** beside **Revalidate**. The setting applies to the project.
+To let the judge start by itself, open **Project settings** and turn on **Domain check after a catalog change**. The banner beside **Revalidate** links there. The setting applies to the project.
 The UI server then runs the check in the background, once for each catalog version. It needs no open page. The menu bar app or `memc ui` must run.
-The judge reads each affected memory, the nearest first. The run stops after three judge failures in a row, and starts again after one hour at the earliest.
+The judge reads each affected memory, the nearest first. The Memories page shows how many memories the judge checked. Select **Stop** to end the run after the current memory.
+The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change.
 With this setting, a memory shows **Catalog changed** only after you turn the setting off. A memory whose domains differ shows **Domain suggestions**.
 Select **Apply all** to save each suggestion that names a domain.
 
-To save the suggested domains without a decision, also select **Save the domains that the judge suggests**.
-The memory then shows **Domains changed by the judge** and its earlier domains. Select **Undo** to restore them.
-Select **Keep** to accept the new domains, which removes the tag.
+To save the suggested domains without a decision, also turn on **Save the suggested domains** in **Project settings**.
+The memory then shows the earlier and the new domains with the reason of the judge. Select **Undo** to restore the earlier domains.
+Select **Keep** to accept the new domains, which removes this line.
 While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
 
@@ -421,7 +422,7 @@ MemConstruct sends these requests to the judge:
 | **Get a second opinion**, **Verify against code**, **Update summary** | The request that the dialog shows. In a source review, the judge can also read committed files. | You see the exact request. |
 | **Ask … why it failed** | The claim, evidence, example, proof, command and output. The judge can read committed files. | The button sends it at once. |
 | **Revalidate** | The claim, evidence and example of each memory, and the catalog. | The button sends it at once. |
-| **Check the affected memories automatically** | The same data for each affected memory after a catalog change. | Off by default. After you turn it on, nothing asks you. |
+| **Domain check after a catalog change** | The same data for each affected memory after a catalog change. | Off by default. After you turn it on, nothing asks you. |
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |

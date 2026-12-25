@@ -888,6 +888,13 @@ class CatalogCheckTests(Repositories):
             self.store.db.execute("DELETE FROM catalog_nodes")
         store = self.change_catalog({"id": "f", "name": "Freight"})
         self.assertEqual(store.catalog_check_wait(), 0)
+        # A store of an earlier version has no reasons for an automatic domain change.
+        with store.db:
+            store.db.execute("ALTER TABLE automatic_domain_changes DROP COLUMN reasons")
+        store.close()
+        store = Store(self.root)
+        self.addCleanup(store.close)
+        self.assertEqual(store.automatic_domain_changes(), {})
         self.assertEqual(
             store.check_catalog_change(True)["ids"], [self.ship, self.bill]
         )

@@ -549,18 +549,26 @@ def revalidate_record_domains(
 
 
 def revalidate_catalog_change(
-    open_store: OpenStore, judge: bool, apply: bool
+    open_store: OpenStore,
+    judge: bool,
+    apply: bool,
+    proceed: Callable[[int, int], bool],
 ) -> str | None:
     """Settle a catalog change, and return why the judge run stopped early, or None.
 
     The store clears the flag of each memory that the change cannot affect. With judge,
     the judge reads each affected memory. With apply, a difference saves the suggested domains.
+    Before each memory, proceed gets the number of finished memories and their total.
+    The run ends without a reason when proceed returns False. After the last memory,
+    proceed gets the total as both numbers.
     """
     with open_store(True) as store:
         ids = store.check_catalog_change(judge)["ids"]
 
     failures = 0
-    for memory in ids:
+    for done, memory in enumerate(ids):
+        if not proceed(done, len(ids)):
+            return None
         review = revalidate_record_domains(open_store, memory)
         if review is None:
             continue
@@ -573,6 +581,7 @@ def revalidate_catalog_change(
         if apply and review["status"] == "differs":
             with open_store(False) as store:
                 store.apply_domain_suggestion(memory)
+    proceed(len(ids), len(ids))
     return None
 
 

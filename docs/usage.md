@@ -395,10 +395,10 @@ In Codex, turn off **Add new modules to the catalog** on this page. Codex does n
 Thus `MEMORY_PLACE_MODULES=off` in the shell does not stop the additions in Codex.
 An environment variable wins over a project setting. A project setting wins over the default for all projects.
 When a variable of the server sets a value, the page shows **In use on this server** with that value and the name of the variable. An agent without this variable uses your choice.
-To change one project, open the project and select **Project settings**.
+To change one project, open the project and select **Project settings**. The page shows one section at a time: **Automation**, **View** and **Status**. The address names the section, for example `#/<project>/settings/view`.
 The page marks a value that differs from the default with **Changed**.
-Its **Status** part shows the agent setup, the catalog file and the recall limits. Select **Run diagnostics** there to check the store.
-An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first part when no agent has a current setup, or when the check of an agent failed.
+Its **Status** section shows the agent setup, the catalog file and the recall limits. Select **Run diagnostics** there to check the store.
+An agent with a missing or outdated setup shows its `memc install` command. **Status** is the first section, and the one that opens, when no agent has a current setup, or when the check of an agent failed.
 The **Project values** section lists each project setting. The page shows this section only when a project has one. Select **Use default** to remove one.
 The installation profiles save some of these settings in each project. Select **Use the default everywhere** to remove a setting from all projects.
 A later `memc install --profile` turns on the submission reminder and the task summaries of the project again. The `guarded` profile also turns on the domain suggestions. The `default` profile keeps their value.

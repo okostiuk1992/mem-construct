@@ -630,6 +630,8 @@ function restoreView(route) {
 
 // The sections of Settings. One shows at a time, and the address names it: #/settings/help.
 const SETTINGS_SECTIONS = [["appearance", "Appearance"], ["automation", "Automation"], ["projects", "Project values"], ["help", "Help"]];
+// The sections of Project settings: #/<project>/settings/view. Without a name, the page chooses the section.
+const PROJECT_SETTINGS_SECTIONS = [["automation", "Automation"], ["view", "View"], ["status", "Status"]];
 
 function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?", 2);
@@ -640,7 +642,8 @@ function parseHash() {
     const task = view === "tasks" ? params.get("task") : null;
     const recordId = view === "records" || view === "review" ? params.get("record") : null;
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
-    return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
+    const section = view === "settings" && PROJECT_SETTINGS_SECTIONS.some(([name]) => name === parts[2]) ? parts[2] : null;
+    return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null, section };
   }
   if (parts[0] === "settings") {
     const section = SETTINGS_SECTIONS.some(([name]) => name === parts[1]) ? parts[1] : "appearance";
@@ -1597,7 +1600,7 @@ function automaticApproval({ enabled, commands, suggestions }) {
       h("p", {}, "After an agent stops, MemConstruct can run the check of a new fact or pitfall and approve it when the check passes. It waits while the project has uncommitted code."),
       h("p", {}, "You still decide on business rules, conflicts, possible duplicates, and memories that replace an active one."),
       h("p", {}, "Your list replaces the standard test commands. An empty list allows the standard ones again. ",
-        h("a", { href: `#/${digest}/settings` }, enabled ? "Turn automatic approval off" : "Turn automatic approval on"), " in Project settings."),
+        h("a", { href: `#/${digest}/settings/automation` }, enabled ? "Turn automatic approval off" : "Turn automatic approval on"), " in Project settings."),
       field.label,
       suggestions.length ? h("div", { class: "actions" }, suggestions.map(suggest)) : null,
       h("p", { class: "muted" }, "An allowed command runs without a question, with your permissions. After pytest, unittest, jest or vitest, an agent can add arguments that select tests. Every other command must match exactly. A passing check proves that the command passed, not that the claim is true."),
@@ -4118,7 +4121,7 @@ function domainIssueActions(shown) {
     ].filter(Boolean).join(" ")),
     ...catalogRunStatus(catalogRun(), targets),
     h("span", { class: "row-meta" }, `The automatic check is ${state.preferences?.autoDomainCheck === "on" ? "on" : "off"}. `,
-      h("a", { href: `#/${state.digest}/settings` }, "Change it in Project settings")),
+      h("a", { href: `#/${state.digest}/settings/automation` }, "Change it in Project settings")),
   ].filter(Boolean);
 }
 
@@ -6259,7 +6262,7 @@ function moduleCheckStatus(run, stop) {
   const on = automaticModuleCheck();
   const note = run?.error ? `The background check stopped. ${run.error}` : on && run?.wait ? checkWaitText(run) : "";
   return [h("span", { class: "row-meta muted", role: "status" }, note, ` The automatic check is ${on ? "on" : "off"}. `,
-    h("a", { href: `#/${state.digest}/settings` }, "Change it in Project settings"))];
+    h("a", { href: `#/${state.digest}/settings/automation` }, "Change it in Project settings"))];
 }
 
 // Drop the choices that the selector cannot show. Then fill in what an agent or the judge suggested.
@@ -6440,24 +6443,38 @@ async function settingsView() {
   const local = currentProject();
   const digest = local.digest;
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
-  const status = [h("h2", {}, "Status"), projectStatus(local, info, catalog)];
-  const first = Boolean(setupProblem(info.agents));
+  const panels = {
+    automation: h("section", {}, h("h2", {}, "Automation"),
+      h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings/automation" }, "Change the defaults for all projects"), "."),
+      projectChoices(settings, digest, catalogChangeRows)),
+    view: h("section", {}, h("h2", {}, "View"),
+      h("div", { class: "choices" },
+        h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
+          optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
+        h("p", { class: "muted" }, "The order of the list on Memories.")),
+        settingRow("Task view", "The tab that Tasks opens first.",
+          segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],
+            state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
+            input => rememberView({ taskFilter: input.value }))))),
+    status: h("section", {}, h("h2", {}, "Status"), projectStatus(local, info, catalog)),
+  };
+  // Status is the first section, and the one that opens, when the setup of an agent needs work.
+  const [, , last] = PROJECT_SETTINGS_SECTIONS;
+  const sections = setupProblem(info.agents) ? [last, ...PROJECT_SETTINGS_SECTIONS.slice(0, 2)] : PROJECT_SETTINGS_SECTIONS;
+  const tabs = settingsTabs(sections, name => {
+    // The page stays as it is, so the button keeps the focus. The address changes for the back button.
+    history.pushState(null, "", `#/${digest}/settings/${name}`);
+    show(name);
+  });
+  function show(shown) {
+    for (const [name] of sections) { panels[name].hidden = name !== shown; }
+    tabs.paint(shown);
+  }
+
+  show(parseHash().section || sections[0][0]);
   return h("section", { class: "reading-column" }, h("h1", {}, "Project settings"),
     h("div", { class: "actions muted" }, h("code", {}, local.root), copyButton("path", local.root)),
-    first && status,
-    h("h2", {}, "Automation"),
-    h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings/automation" }, "Change the defaults for all projects"), "."),
-    projectChoices(settings, digest, catalogChangeRows),
-    h("h2", {}, "View"),
-    h("div", { class: "choices" },
-      h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
-        optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
-      h("p", { class: "muted" }, "The order of the list on Memories.")),
-      settingRow("Task view", "The tab that Tasks opens first.",
-        segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],
-          state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
-          input => rememberView({ taskFilter: input.value })))),
-    !first && status);
+    tabs.node, sections.map(([name]) => panels[name]));
 }
 
 // What the review agent does in the background. The project keeps these choices.
@@ -6635,15 +6652,15 @@ function projectChoices(settings, digest, more = () => []) {
 }
 
 // The settings of all projects, and a short guide.
-// The tabs of Settings. Project values has a tab only while a project has its own value.
-function settingsTabs(select) {
-  const buttons = SETTINGS_SECTIONS.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => select(name) }));
+// The tabs of a settings page. A section with a count of 0 has no tab.
+function settingsTabs(sections, select) {
+  const buttons = sections.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => select(name) }));
   return {
     node: h("div", { class: "page-tabs", role: "group", "aria-label": "Settings sections" }, buttons),
-    paint(current, own) {
-      SETTINGS_SECTIONS.forEach(([name, label], i) => {
-        buttons[i].hidden = name === "projects" && !own;
-        buttons[i].replaceChildren(...tabContent(label, name === "projects" && own ? own : undefined));
+    paint(current, counts = {}) {
+      sections.forEach(([name, label], i) => {
+        buttons[i].hidden = counts[name] === 0;
+        buttons[i].replaceChildren(...tabContent(label, counts[name] || undefined));
         buttons[i].setAttribute("aria-pressed", String(name === current));
       });
     },
@@ -6654,7 +6671,7 @@ async function workspaceSettingsView() {
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
   let section = parseHash().section;
-  const tabs = settingsTabs(name => {
+  const tabs = settingsTabs(SETTINGS_SECTIONS, name => {
     // The page stays as it is, so the button keeps the focus. The address changes for the back button.
     history.pushState(null, "", "#/settings/" + name);
     section = name;
@@ -6666,7 +6683,7 @@ async function workspaceSettingsView() {
   const settings = await api("settings");
   const nameOf = (digest, id) => {
     const project = state.projects.find(p => p.digest === digest);
-    return project?.available ? h("a", { id, href: `#/${digest}/settings` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
+    return project?.available ? h("a", { id, href: `#/${digest}/settings/automation` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
   };
   const reset = (id, key, projects, name) => h("button", { type: "button", id, onclick: event =>
     act(event.currentTarget, async () => paint(await saveChoice(key, null, projects))) }, name);
@@ -6710,7 +6727,7 @@ async function workspaceSettingsView() {
   function show() {
     const shown = section === "projects" && !own ? "appearance" : section;
     for (const [name] of SETTINGS_SECTIONS) { panels[name].hidden = name !== shown; }
-    tabs.paint(shown, own);
+    tabs.paint(shown, { projects: own });
   }
 
   paint(settings);

@@ -399,6 +399,18 @@ assert.deepEqual(await headings({claude:"Setup required",codex:"Setup required"}
 assert.deepEqual(await headings({claude:"Configured",codex:"Check failed"}),first);
 assert.deepEqual(await headings({claude:"Configured",codex:"Setup required"}),last);
 assert.match(text(await page({codex:"Check failed"})),/could not check an agent[\s\S]*memc doctor/);
+// One section shows at a time. Status opens when the setup needs work, Automation otherwise.
+const shown=async agents=>(await page(agents)).children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim());
+assert.deepEqual(await shown({codex:"Setup required"}),["Status"]);
+assert.deepEqual(await shown({codex:"Configured"}),["Automation"]);
+// The address names the section. A tab changes it without a new page.
+vm.runInContext('location.hash="#/"+"d".repeat(64)+"/settings/view";history.pushState=(state,title,hash)=>{location.hash=hash;};',context);
+assert.deepEqual(await shown({codex:"Setup required"}),["View"]);
+const open=await page({codex:"Configured"});
+nodes(open).find(n=>n.attrs?.id==="settings-tab-status").attrs.onclick();
+assert.deepEqual(open.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim()),["Status"]);
+assert.equal(vm.runInContext("location.hash",context),"#/d/settings/status");
+vm.runInContext('location.hash=""',context);
 // Tasks opens Current without a saved choice, and also for a value of an earlier version.
 for (const [saved,shown] of [[undefined,"all"],["needs","all"],["dismissed","dismissed"]]) {
   vm.runInContext(`state.preferences={taskFilter:${JSON.stringify(saved)}};`,context);

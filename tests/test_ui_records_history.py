@@ -223,7 +223,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.saved)),[{autoDomainApply:"on
 // The banner of a catalog change names the choice and links to it.
 const banner=context.domainIssueActions([{id:1,status:"active",scopes:"[]",scopes_catalog_changed:true}]);
 assert.match(banner.map(text).join(" "),/The automatic check is on\..*Change it in Project settings/);
-assert.equal(banner.flatMap(nodes).find(n=>n.tag==="a").attrs.href,"#/project/settings");
+assert.equal(banner.flatMap(nodes).find(n=>n.tag==="a").attrs.href,"#/project/settings/automation");
 """)
 
     def test_the_modules_tab_follows_the_background_check(self) -> None:

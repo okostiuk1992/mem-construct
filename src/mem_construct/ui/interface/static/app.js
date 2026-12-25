@@ -6208,31 +6208,38 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
     const path = modules.find(draftOf);
     moduleDomainDialog(digest, path, draftOf(path));
   } });
-  const settled = h("span", { class: "row-meta muted", role: "status" });
+  // The status line of the check shows this note.
+  const settled = h("span", {});
   // A run of this page and a background check both read the files. One runs at a time.
   let asking = false;
   let checking = false;
+  // Each row updates the buttons when it paints. The first paint of all rows needs one update, after the last row.
+  let built = false;
   // Without a file to ask about, Suggest domains does nothing, so it is off and says why.
   function updateActions() {
+    if (!built) { return; }
     const waiting = modules.some(needsSuggestion);
     saveAll.disabled = !modules.some(choiceOf);
     suggestAll.disabled = asking || checking || !waiting;
-    suggestAll.classList.toggle("primary", waiting);
     const drafts = modules.filter(draftOf).length;
     reviewNext.hidden = !drafts;
     reviewNext.replaceChildren(...tabContent(drafts > 1 ? "Review new domains" : "Review new domain", drafts > 1 ? drafts : undefined));
-    reviewNext.classList.toggle("primary", !waiting);
+    // The highlight is on the next step: ask, then review the new domains, then save.
+    const next = waiting ? suggestAll : drafts ? reviewNext : saveAll;
+    for (const button of [suggestAll, reviewNext, saveAll]) { button.classList.toggle("primary", button === next); }
     settled.textContent = waiting ? "" : "Each file has a suggestion or a domain.";
   }
   const rows = modules.map(path => moduleRow(path, { digest, domains: catalog.domains, choiceOf, save, updateActions }));
   for (const row of rows) { painters.set(moduleKey(digest, row.path), row.paint); }
+  built = true;
+  updateActions();
   // A live render that does not paint can clear the painters. The shown page then still has the latest rows.
   const shown = () => state.digest === digest && state.view === "aliases" && (state.modulePainters ?? painters) === painters;
   const setChecking = running => {
     checking = running;
     updateActions();
   };
-  const check = moduleCheckPanel(digest, setChecking, shown, async () => {
+  const check = moduleCheckPanel(digest, { setChecking, shown, settled }, async () => {
     const found = await projectApi("catalog/modules", undefined, digest);
     // A newer page can offer other domains, so an old one must not change the choices.
     if (!shown()) { return; }
@@ -6244,13 +6251,13 @@ function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalo
     h("p", { class: "muted" }, "Choose the domain of each file, so agents recall the right memories for it. "
       + "An agent can suggest the domain of a module that it adds. For other suggestions, "
       + state.judge + " receives the first 200 lines of each file. Nothing changes in the catalog before you save."),
-    h("div", { class: "actions" }, suggestAll, reviewNext, modules.length > 1 && saveAll, create, settled),
+    h("div", { class: "actions" }, suggestAll, reviewNext, modules.length > 1 && saveAll, create),
     check,
     h("div", { class: "module-rows" }, rows.map(row => row.node)));
 }
 
 // The state of the background check, and Stop. fillIn shows the suggestions that the check saved.
-function moduleCheckPanel(digest, setChecking, shown, fillIn) {
+function moduleCheckPanel(digest, { setChecking, shown, settled }, fillIn) {
   const panel = h("div", { class: "actions module-check" });
   let locked = false;
   const paint = run => {
@@ -6259,7 +6266,7 @@ function moduleCheckPanel(digest, setChecking, shown, fillIn) {
       locked = Boolean(run?.running);
       setChecking(locked);
     }
-    panel.replaceChildren(...moduleCheckStatus(run, stop));
+    panel.replaceChildren(...moduleCheckStatus(run, stop, settled));
   };
   async function stop(event) {
     event.currentTarget.disabled = true;
@@ -6295,11 +6302,11 @@ async function followModuleCheck(digest, shown, paint, fillIn) {
 }
 
 // The progress and Stop of the background check, or why no check runs.
-function moduleCheckStatus(run, stop) {
+function moduleCheckStatus(run, stop, settled) {
   if (run?.running) { return checkProgress(run, "module", "modules", "stop-module-check", stop).filter(Boolean); }
   const on = automaticModuleCheck();
   const note = run?.error ? `The background check stopped. ${run.error}` : on && run?.wait ? checkWaitText(run) : "";
-  return [h("span", { class: "row-meta muted", role: "status" }, note, ` The automatic check is ${on ? "on" : "off"}. `,
+  return [h("span", { class: "row-meta muted", role: "status" }, settled, note, ` The automatic check is ${on ? "on" : "off"}. `,
     h("a", { href: `#/${state.digest}/settings/automation` }, "Change it in Project settings"))];
 }
 

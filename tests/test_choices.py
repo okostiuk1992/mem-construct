@@ -317,7 +317,7 @@ const settings={choices:[{key:"MEMORY_AUTO_APPROVE",options:["on","off"],value:"
  projects:{},problem:null,standard_commands:[],state:"/state",version:null,commit:null};
 context.settings=settings;
 vm.runInContext(`document.documentElement={dataset:{}};act=(_,work)=>work();history.pushState=(state,title,hash)=>{location.hash=hash;};
-state.projects=[{digest:"${D}",name:"Demo",available:true}];api=async()=>settings;`,context);
+state.projects=[{digest:"${D}",name:"Demo",available:true}];api=async()=>settings;location.hash="#/settings";`,context);
 const tab=(page,name)=>nodes(page).find(n=>n.attrs?.id==="settings-tab-"+name);
 const shown=page=>page.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim());
 let page=await context.workspaceSettingsView();
@@ -328,7 +328,9 @@ assert.equal(tab(page,"projects").hidden,true);
 tab(page,"help").attrs.onclick();
 assert.deepEqual(shown(page),["Help"]);
 assert.equal(vm.runInContext("location.hash",context),"#/settings/help");
-// The address names the section. A section without content opens the first one.
+// The address names the section. An unknown name opens the first one.
+vm.runInContext('location.hash="#/settings/nope"',context);
+assert.deepEqual(shown(await context.workspaceSettingsView()),["Appearance and startup"]);
 settings.projects={[D]:{values:{MEMORY_AUTO_APPROVE:"off"},problem:null}};
 vm.runInContext('location.hash="#/settings/projects"',context);
 page=await context.workspaceSettingsView();

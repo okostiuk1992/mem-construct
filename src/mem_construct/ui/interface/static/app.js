@@ -628,6 +628,9 @@ function restoreView(route) {
   }
 }
 
+// The sections of Settings. One shows at a time, and the address names it: #/settings/help.
+const SETTINGS_SECTIONS = [["appearance", "Appearance"], ["automation", "Automation"], ["projects", "Project values"], ["help", "Help"]];
+
 function parseHash() {
   const [path, query] = location.hash.replace(/^#\/?/, "").split("?", 2);
   const parts = path.split("/").filter(Boolean);
@@ -639,7 +642,10 @@ function parseHash() {
     const record = /^[1-9][0-9]*$/.test(recordId ?? "") ? Number(recordId) : null;
     return { digest: parts[0], view, task, record: Number.isSafeInteger(record) ? record : null };
   }
-  if (parts[0] === "settings") { return { digest: null, view: "workspace-settings", section: parts[1] || "" }; }
+  if (parts[0] === "settings") {
+    const section = SETTINGS_SECTIONS.some(([name]) => name === parts[1]) ? parts[1] : "appearance";
+    return { digest: null, view: "workspace-settings", section };
+  }
   return { digest: null, view: "projects" };
 }
 
@@ -6629,17 +6635,31 @@ function projectChoices(settings, digest, more = () => []) {
 }
 
 // The settings of all projects, and a short guide.
-// The sections of Settings. One shows at a time, and the address names it: #/settings/help.
-const SETTINGS_SECTIONS = [["appearance", "Appearance"], ["automation", "Automation"], ["projects", "Project values"], ["help", "Help"]];
+// The tabs of Settings. Project values has a tab only while a project has its own value.
+function settingsTabs(select) {
+  const buttons = SETTINGS_SECTIONS.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => select(name) }));
+  return {
+    node: h("div", { class: "page-tabs", role: "group", "aria-label": "Settings sections" }, buttons),
+    paint(current, own) {
+      SETTINGS_SECTIONS.forEach(([name, label], i) => {
+        buttons[i].hidden = name === "projects" && !own;
+        buttons[i].replaceChildren(...tabContent(label, name === "projects" && own ? own : undefined));
+        buttons[i].setAttribute("aria-pressed", String(name === current));
+      });
+    },
+  };
+}
 
 async function workspaceSettingsView() {
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
-  const buttons = new Map(SETTINGS_SECTIONS.map(([name]) => [name, h("button", { type: "button", id: "settings-tab-" + name, onclick: () => {
+  let section = parseHash().section;
+  const tabs = settingsTabs(name => {
     // The page stays as it is, so the button keeps the focus. The address changes for the back button.
     history.pushState(null, "", "#/settings/" + name);
+    section = name;
     show();
-  } })]));
+  });
   // The number of rows and problems in Projects with their own values. Without one, the section has no tab.
   let own = 0;
   const defaultsProblem = h("div", {});
@@ -6688,20 +6708,14 @@ async function workspaceSettingsView() {
     help: h("section", {}, h("h2", {}, "Help"), memoryGuide(settings)),
   };
   function show() {
-    const wanted = parseHash().section;
-    const shown = wanted in panels && (wanted !== "projects" || own) ? wanted : "appearance";
-    for (const [name, label] of SETTINGS_SECTIONS) {
-      panels[name].hidden = name !== shown;
-      buttons.get(name).hidden = name === "projects" && !own;
-      buttons.get(name).replaceChildren(...tabContent(label, name === "projects" ? own : undefined));
-      buttons.get(name).setAttribute("aria-pressed", String(name === shown));
-    }
+    const shown = section === "projects" && !own ? "appearance" : section;
+    for (const [name] of SETTINGS_SECTIONS) { panels[name].hidden = name !== shown; }
+    tabs.paint(shown, own);
   }
 
   paint(settings);
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
-    h("div", { class: "page-tabs", role: "group", "aria-label": "Settings sections" }, [...buttons.values()]),
-    Object.values(panels));
+    tabs.node, Object.values(panels));
 }
 
 function themeRow() {

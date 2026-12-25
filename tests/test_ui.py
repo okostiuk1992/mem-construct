@@ -1015,10 +1015,13 @@ class HandlerTests(ServerFixture):
             self.s.recall(task, prompt, task)
         blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
         wide = {**blank, "id": "s", "action": "background", "reason": "Too wide."}
-        with self.summary_domains([wide]):
+        bills = {**blank, "id": "b", "action": "background", "reason": "Too wide."}
+        with self.summary_domains([wide, bills]):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
-        (item,) = plan["items"]
+        item, other = plan["items"]
         self.assertEqual((item["kind"], item["risk"]), ("background", "review"))
+        # The replay says how strongly it supports the move.
+        self.assertEqual(item["confidence"]["level"], "High")
         # The change shows its effect on the recent tasks before the user saves it.
         impact = item["impact"]
         self.assertEqual(
@@ -1026,15 +1029,49 @@ class HandlerTests(ServerFixture):
         )
         self.assertEqual(impact["examples"][0]["proposed"], ["b", "r"])
         body = {"token": plan["token"], "items": [item["id"]]}
-        self.assertEqual(
-            self.api("POST", "catalog/tidy/apply", body).json()["applied"], 1
-        )
+        left = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual(left["applied"], 1)
+        # The other change shows its effect for the catalog as it is now: Shipping is in the
+        # background, so a task with both domains keeps only Billing before the change.
+        (other,) = left["plan"]["items"]
+        self.assertEqual(other["impact"]["examples"][0]["current"], ["b", "r"])
+        self.assertIn("level", other["confidence"])
         shipping = next(
             d
             for d in json.loads(self.s.catalog_path().read_text())["domains"]
             if d["id"] == "s"
         )
         self.assertTrue(shipping["background"])
+        # Two priorities in one request change before the memories are read, once.
+        with self.summary_domains([{**wide, "action": "foreground"}, bills]):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        both = {"token": plan["token"], "items": [i["id"] for i in plan["items"]]}
+        self.assertEqual(len(both["items"]), 2)
+        narrow = "mem_construct.memory.application.store.Store.narrow_background_scopes"
+        with patch(narrow, return_value=[]) as narrowed:
+            self.assertEqual(
+                self.api("POST", "catalog/tidy/apply", both).json()["applied"], 2
+            )
+        narrowed.assert_called_once()
+        # A request that ends early still reads the memories for the priority that it saved.
+        with self.summary_domains([wide, {**bills, "action": "foreground"}]):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        both["token"], both["items"] = plan["token"], [i["id"] for i in plan["items"]]
+        saved = Store.set_domain_priorities
+
+        def fail_second(store: Store, changes: dict, *args: object) -> None:
+            if "b" in changes:
+                raise OSError("The disk is full.")
+            saved(store, changes, *args)
+
+        priorities = (
+            "mem_construct.memory.application.store.Store.set_domain_priorities"
+        )
+        with patch(narrow, return_value=[]) as narrowed, patch(priorities, fail_second):
+            self.assertEqual(self.api("POST", "catalog/tidy/apply", both).status, 500)
+        narrowed.assert_called_once()
+        left = self.api("GET", "catalog/tidy").json()["plan"]
+        self.assertEqual([i["domain"] for i in left["items"]], ["b"])
         # The lookup counts follow the window of the user. The overlaps read all the tasks.
         health = self.api("POST", "catalog/domains/health", {"recent": 10}).json()
         self.assertEqual((health["tasks"], health["overlap_window"]), (10, 200))

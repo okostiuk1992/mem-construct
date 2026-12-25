@@ -402,9 +402,10 @@ assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
 // A change of the priority shows its effect on the recent tasks, with the tasks that change.
 const impact={tasks:9,skipped:0,current:{matching_tasks:4,average_domains:1.5,unmatched_tasks:0},background:{matching_tasks:2,average_domains:1,unmatched_tasks:0},changed:2,lost:0,
   examples:[{task:"k1",current:["usage","calls"],proposed:["calls"],historical:["usage"],delivered:[]}]};
-const quiet=open({...plan,items:[item("t7","background","review",{domain:"usage",impact}),item("t8","foreground","review",{domain:"calls"})]});
+const quiet=open({...plan,items:[item("t7","background","review",{domain:"usage",impact,confidence:{level:"High",reason:"The replay removed this domain from 2 of 4 matching tasks."}}),item("t8","foreground","review",{domain:"calls"})]});
 const effects=nodes(quiet.page).filter(n=>n.tag==="details"&&/Effect on recent tasks/.test(text(n)));
 assert.equal(effects.length,1);
+assert.match(text(effects[0]),/High confidence in fewer overlapping matches\s*\. The replay removed this domain from 2 of 4/);
 assert.match(text(effects[0]),/2 tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
 assert.ok(!nodes(quiet.page).some(n=>n.tag==="button"&&text(n).trim()==="Review change"));
 // The user selects the merge and leaves one safe change out.
@@ -1787,6 +1788,19 @@ assert.deepEqual(saved,["Saved Exports."]);
 assert.ok(dialog.closed);
 assert.deepEqual(JSON.parse(JSON.stringify(context.sent.at(-1))),["catalog/domains/change",
   {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",shown:["csv","old name"],aliases:["csv"]},"project"]);
+// A dialog that a change of a tidy-up plan opened names that change when it saves, and only then.
+context.sent.length=0;
+context.domainChangeDialog({digest:"project",domain,catalog:{version:"1",domains:[domain,{id:"r",name:"Returns",aliases:[]}]},
+  recent:50,tasks:new Map(),onSaved:()=>{},start:{mode:"edit",add_aliases:["report file"]},tidy:{token:"k1",item:"t2"}});
+const reviewed=context.dialog;
+reviewed.querySelector=()=>nodes(reviewed).find(n=>n.attrs?.class==="dialog-body");
+const press=label=>nodes(reviewed).find(n=>n.tag==="button"&&text(n).trim()===label).onclick();
+await press("Preview");
+await press("Preview");
+await press("Save changes");
+const bodies=JSON.parse(JSON.stringify(context.sent)).filter(([path])=>path==="catalog/domains/change").map(([,body])=>[body.operation,body.tidy]);
+assert.deepEqual(bodies.at(-1),["apply",{token:"k1",item:"t2"}]);
+assert.ok(bodies.slice(0,-1).every(([operation,tidy])=>operation==="preview"&&tidy===undefined));
 """)
 
     def test_a_check_review_reaches_needs_attention_and_the_overview(self) -> None:

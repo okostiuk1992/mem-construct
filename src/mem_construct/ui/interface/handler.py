@@ -1021,7 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
     def domain_judge(body: dict) -> JudgeAgent:
         judge = judge_agent_setting()
         if "agent" in body and body["agent"] != judge.name:
-            raise ValueError("The judge changed. Reload Domains and analyze again.")
+            raise ValueError("The judge changed. Reload the page and try again.")
         return judge
 
     @staticmethod
@@ -1053,9 +1053,10 @@ class Handler(BaseHTTPRequestHandler):
                 if reviewed:
                     check_reviewed_item(store, *reviewed, change.id)
                 store.change_domain(change, version)
+                # The counts are old from here, also when the plan cannot follow.
+                self.server.project_work_counts.pop(digest, None)
                 if reviewed:
                     drop_reviewed_item(store, *reviewed)
-                self.server.project_work_counts.pop(digest, None)
                 return {"version": store.current_catalog_version()}
             plan = store.plan_domain_change(change, version)
             nodes, lookups = store.nodes, store.recent_task_lookups(recent)

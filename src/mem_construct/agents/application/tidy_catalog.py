@@ -6,7 +6,10 @@ from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.agents.application.suggest_task_domains import (
     BackgroundImpact,
-    analyze_domain_skew,
+    OverlapConfidence,
+    overlap_confidence,
+    preview_priorities,
+    review_domain_health,
     overlap_tasks,
     replay_tasks,
     suggest_overlap,
@@ -63,8 +66,10 @@ class TidyItem(TypedDict):
     module: NotRequired[str]
     # The active and waiting memories of a domain that merges.
     memories: NotRequired[int]
-    # How a change of the priority changes the domains of the recent tasks.
+    # How a change of the priority changes the domains of the recent tasks, and how
+    # strongly that supports a move to the background.
     impact: NotRequired[BackgroundImpact]
+    confidence: NotRequired[OverlapConfidence]
 
 
 class TidyPlan(TypedDict):
@@ -115,7 +120,7 @@ def health_items(
     used: set[str],
 ) -> list[TidyItem]:
     """Return the changes that the judge suggests for single domains."""
-    report = analyze_domain_skew(
+    report = review_domain_health(
         judge, nodes, labels, lookups, active, files=files, used=used
     )
     items = []
@@ -139,6 +144,8 @@ def health_items(
         impact = suggestion.get("impact")
         if kind in PRIORITY_KINDS and impact:
             item["impact"] = impact
+        if "overlap_confidence" in suggestion:
+            item["confidence"] = suggestion["overlap_confidence"]
         if kind == "merge":
             into = suggestion.get("merge_into")
             if not into:
@@ -354,11 +361,19 @@ def stored_tidy_plan(store: Store) -> TidyPlan | None:
 
 def keep_plan_current(store: Store, plan: TidyPlan, items: list[TidyItem]) -> None:
     """Make the plan the plan of the catalog as it is now, with the changes that it can take."""
-    for item in items:
-        # The effect on the recent tasks was counted for the earlier catalog.
-        item.pop("impact", None)
     plan["items"] = checked_tidy_items(store, items, plan["problems"])
     plan["catalog_version"] = store.current_catalog_version()
+    # The effect of a priority was counted for the earlier catalog.
+    shown = [item for item in plan["items"] if "impact" in item]
+    if not shown:
+        return
+    lookups = store.recent_task_lookups(plan["recent"])
+    for item in shown:
+        background = item["kind"] == "background"
+        impact = preview_priorities(store.nodes, {item["domain"]: background}, lookups)
+        item["impact"] = impact
+        if background:
+            item["confidence"] = overlap_confidence(impact)
 
 
 def tidy_plan_due(store: Store, new_tasks: int) -> bool:
@@ -446,17 +461,20 @@ def apply_tidy_items(
     applied: set[str] = set()
     failed: list[FailedItem] = []
     try:
-        for item in chosen:
-            try:
-                apply_tidy_item(store, item)
-            except ValueError as exc:
-                failed.append(FailedItem(id=item["id"], error=str(exc)))
-                continue
-            applied.add(item["id"])
-        # A memory that keeps a foreground domain needs no background domain. The
-        # memories are read once, after each priority of the request has changed.
-        if any(i["id"] in applied and i["kind"] in PRIORITY_KINDS for i in chosen):
-            store.narrow_background_scopes()
+        try:
+            for item in chosen:
+                try:
+                    apply_tidy_item(store, item)
+                except ValueError as exc:
+                    failed.append(FailedItem(id=item["id"], error=str(exc)))
+                    continue
+                applied.add(item["id"])
+        finally:
+            # A memory that keeps a foreground domain needs no background domain. The
+            # memories are read once, after each priority of the request has changed,
+            # also when a later change ends the request.
+            if any(i["id"] in applied and i["kind"] in PRIORITY_KINDS for i in chosen):
+                store.narrow_background_scopes()
     finally:
         # An error of another kind ends the request. The saved changes still leave the plan.
         if applied:
@@ -470,7 +488,11 @@ def apply_tidy_items(
 
 def check_reviewed_item(store: Store, token: str, item_id: str, domain: str) -> None:
     """Refuse a change that the user saves in the dialog of a domain as a change of the plan,
-    unless the plan is for the catalog as it is now and holds this change of this domain."""
+    unless the plan is for the catalog as it is now and holds a change of this domain.
+
+    The user can save another change than the plan suggested, such as an edit for a
+    suggested merge. That is the decision of the user on the suggestion, so it leaves
+    the plan too."""
     plan = stored_tidy_plan(store)
     if plan is None or plan["token"] != token:
         raise ValueError("The plan changed. Reload the page.")

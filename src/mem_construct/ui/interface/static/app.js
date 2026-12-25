@@ -5621,7 +5621,11 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     const review = domainActionModes[item.kind] && h("button", { type: "button", disabled: stale() || applying,
       "aria-label": "Review the change: " + text, onclick: () => reviewChange(item, plan.token) }, "Review change");
     // A change of the priority shows how the domains of the recent tasks change.
-    const effect = item.impact && h("details", { class: "section-disclosure" }, h("summary", {}, "Effect on recent tasks"),
+    // The replay of the recent tasks says how strongly it supports a move to the background.
+    const confidence = item.confidence && h("p", { class: "muted" },
+      h("strong", {}, item.confidence.level ? item.confidence.level + " confidence in fewer overlapping matches" : "Insufficient replay evidence"),
+      item.confidence.reason ? ". " + item.confidence.reason : "");
+    const effect = item.impact && h("details", { class: "section-disclosure" }, h("summary", {}, "Effect on recent tasks"), confidence,
       domainImpact(domainName(item.domain), item.impact, item.kind === "background" ? "Background" : "Foreground"),
       affectedTasks(item.impact.examples, tasks, digest));
     return h("li", { class: "tidy-row" }, h("label", { class: "check-option" }, box, h("span", {}, text)),
@@ -5696,7 +5700,7 @@ function affectedTasks(examples, tasks, digest) {
 // The dialog mode for each kind of change that the user can review in the dialog of its domain.
 const domainActionModes = { aliases: "edit", merge: "merge", remove: "remove" };
 
-// The tabs of the Domains page that decide on aliases. The other tabs review the catalog with the judge.
+// The tabs of the Domains page that decide on aliases. The other tabs change or show the catalog.
 const ALIAS_TABS = ["Proposals", "To promote"];
 const DOMAIN_ACTION_TABS = [...ALIAS_TABS, "Modules"];
 const PRESSED_TAB = '[aria-pressed="true"]';

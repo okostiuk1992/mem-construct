@@ -4,7 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
-from typing import Any, NotRequired, TypedDict
+from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from mem_construct.agents.application.task_prompt import (
     RECORD_FIELD_MAX_CHARS,
@@ -264,11 +264,11 @@ class DomainUsage(TypedDict):
     overlaps: list[dict[str, str]]
 
 
-class DomainSkew(TypedDict):
+class DomainHealth(TypedDict):
     labeled: int
     message: str
     suggestions: list[BackgroundSuggestion]
-    usage: NotRequired[dict[str, DomainUsage]]
+    usage: dict[str, DomainUsage]
 
 
 HEALTH_INSTRUCTIONS = """Review all foreground and background domains. Recommend at most one action per domain.
@@ -447,18 +447,54 @@ def suggest_overlap(
     return suggest_overlap_fix(judge, prompt, nodes, overlaps)
 
 
+class SharedMatches(NamedTuple):
+    """How the domains of the catalog matched the texts of a sample."""
+
+    # The texts with a known domain.
+    labeled: int
+    # The texts that each domain matched, and those that it matched with another domain.
+    matched: Counter[str]
+    shared: Counter[str]
+    # For each domain, the domains that matched the same texts.
+    partners: dict[str, Counter[str]]
+
+
+def count_shared_matches(
+    nodes: dict[str, dict[str, Any]], labels: list[list[str]]
+) -> SharedMatches:
+    matched: Counter[str] = Counter()
+    shared: Counter[str] = Counter()
+    partners: dict[str, Counter[str]] = {}
+    labeled = 0
+    for scopes in labels:
+        if scopes == ["unknown"]:
+            continue
+        labeled += 1
+        keys = nodes.keys() & scopes
+        matched.update(keys)
+        if len(keys) > 1:
+            shared.update(keys)
+            for key in keys:
+                partners.setdefault(key, Counter()).update(keys - {key})
+    return SharedMatches(labeled, matched, shared, partners)
+
+
 def review_domain_health(
     judge: JudgeAgent,
     nodes: dict[str, dict[str, Any]],
+    labels: list[list[str]],
     lookups: list[TaskLookup],
     active: list[list[str]],
-    labeled: int,
-    matched: Counter[str],
-    shared: Counter[str],
-    partners: Mapping[str, Counter[str]],
+    *,
     files: Mapping[str, int],
-    used: Collection[str],
-) -> DomainSkew:
+    used: Collection[str] = (),
+) -> DomainHealth:
+    """Ask the judge for one recommendation for each domain that needs one.
+
+    The judge gets only catalog metadata and aggregate counts. used holds the domains
+    of the memories that are active or wait for the user.
+    """
+    labeled, matched, shared, partners = count_shared_matches(nodes, labels)
     replay = replay_tasks(nodes, lookups)
     usage = domain_usage(nodes, lookups, active, replay)
     evidence = {}
@@ -514,56 +550,13 @@ def review_domain_health(
         if action == "background" and impact is not None:
             suggestion["overlap_confidence"] = overlap_confidence(impact)
         suggestions.append(suggestion)
-    return DomainSkew(
+    return DomainHealth(
         labeled=labeled,
         usage=usage,
         suggestions=suggestions,
         message=f"{judge.name} reviewed {len(nodes)} domains across {len(lookups)} recent tasks."
         if nodes
         else "The project has no catalog domains.",
-    )
-
-
-def analyze_domain_skew(
-    judge: JudgeAgent,
-    nodes: dict[str, dict[str, Any]],
-    labels: list[list[str]],
-    lookups: list[TaskLookup],
-    active: list[list[str]],
-    *,
-    files: Mapping[str, int] | None = None,
-    used: Collection[str] = (),
-) -> DomainSkew:
-    """Send only catalog metadata and aggregate counts to the judge.
-
-    used holds the domains of the memories that are active or wait for the user.
-    """
-    matched: Counter[str] = Counter()
-    shared: Counter[str] = Counter()
-    partners: dict[str, Counter[str]] = {}
-    labeled = 0
-    for scopes in labels:
-        if scopes == ["unknown"]:
-            continue
-        labeled += 1
-        keys = nodes.keys() & scopes
-        matched.update(keys)
-        if len(keys) > 1:
-            shared.update(keys)
-            for key in keys:
-                partners.setdefault(key, Counter()).update(keys - {key})
-
-    return review_domain_health(
-        judge,
-        nodes,
-        lookups,
-        active,
-        labeled,
-        matched,
-        shared,
-        partners,
-        files or {},
-        used,
     )
 
 

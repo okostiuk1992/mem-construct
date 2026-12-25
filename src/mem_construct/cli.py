@@ -20,7 +20,7 @@ from pathlib import Path
 
 from mem_construct.agents.application.summarize_task import draft_summary
 from mem_construct.agents.application.suggest_task_domains import (
-    analyze_domain_skew,
+    review_domain_health,
     domain_usage,
     preview_priorities,
     replay_tasks,
@@ -1329,7 +1329,7 @@ def domain_health_result(
         for key, node in store.nodes.items()
     }
     if a.analyze and judge:
-        report = analyze_domain_skew(
+        report = review_domain_health(
             judge,
             store.nodes,
             sample["labels"],

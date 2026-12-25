@@ -319,27 +319,27 @@ context.settings=settings;
 vm.runInContext(`document.documentElement={dataset:{}};act=(_,work)=>work();history.pushState=(state,title,hash)=>{location.hash=hash;};
 state.projects=[{digest:"${D}",name:"Demo",available:true}];api=async()=>settings;location.hash="#/settings";`,context);
 const tab=(page,name)=>nodes(page).find(n=>n.attrs?.id==="settings-tab-"+name);
-const shown=page=>page.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim());
+const shown=page=>page.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>n.attrs["aria-labelledby"].replace("settings-tab-",""));
 let page=await context.workspaceSettingsView();
-assert.deepEqual(shown(page),["Appearance and startup"]);
+assert.deepEqual(shown(page),["appearance"]);
 assert.equal(tab(page,"appearance").attrs["aria-pressed"],"true");
 // No project has its own value, so that section has no tab.
 assert.equal(tab(page,"projects").hidden,true);
 tab(page,"help").attrs.onclick();
-assert.deepEqual(shown(page),["Help"]);
+assert.deepEqual(shown(page),["help"]);
 assert.equal(vm.runInContext("location.hash",context),"#/settings/help");
 // The address names the section. An unknown name opens the first one.
 vm.runInContext('location.hash="#/settings/nope"',context);
-assert.deepEqual(shown(await context.workspaceSettingsView()),["Appearance and startup"]);
+assert.deepEqual(shown(await context.workspaceSettingsView()),["appearance"]);
 settings.projects={[D]:{values:{MEMORY_AUTO_APPROVE:"off"},problem:null}};
 vm.runInContext('location.hash="#/settings/projects"',context);
 page=await context.workspaceSettingsView();
-assert.deepEqual(shown(page),["Projects with their own values"]);
+assert.deepEqual(shown(page),["projects"]);
 assert.match(text(tab(page,"projects")),/Project values\s+1/);
 // The last own value goes: the section and its tab go with it.
 settings.projects={};
 await nodes(page).find(n=>n.attrs?.id===`reset-MEMORY_AUTO_APPROVE-${D}`).attrs.onclick({currentTarget:{}});
-assert.deepEqual(shown(page),["Appearance and startup"]);
+assert.deepEqual(shown(page),["appearance"]);
 assert.equal(tab(page,"projects").hidden,true);
 """)
 
@@ -394,15 +394,15 @@ api=async()=>({choices:[],projects:{},problem:null});
 projectApi=async()=>({agents,budget:2048,threshold:0.35});`,context);
 const page=async agents=>{context.agents=agents;return context.settingsView();};
 // One section shows at a time. Status opens when the setup needs work, Automation otherwise.
-const shown=async agents=>(await page(agents)).children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim());
-assert.deepEqual(await shown({codex:"Setup required"}),["Status"]);
-assert.deepEqual(await shown({codex:"Configured"}),["Automation"]);
+const shown=async agents=>(await page(agents)).children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>n.attrs["aria-labelledby"].replace("settings-tab-",""));
+assert.deepEqual(await shown({codex:"Setup required"}),["status"]);
+assert.deepEqual(await shown({codex:"Configured"}),["automation"]);
 // The address names the section. A tab changes it without a new page.
 vm.runInContext('location.hash="#/"+"d".repeat(64)+"/settings/view";history.pushState=(state,title,hash)=>{location.hash=hash;};',context);
-assert.deepEqual(await shown({codex:"Setup required"}),["View"]);
+assert.deepEqual(await shown({codex:"Setup required"}),["view"]);
 const open=await page({codex:"Configured"});
 nodes(open).find(n=>n.attrs?.id==="settings-tab-status").attrs.onclick();
-assert.deepEqual(open.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>text(n.children[0]).trim()),["Status"]);
+assert.deepEqual(open.children.filter(n=>n.tag==="section"&&!n.hidden).map(n=>n.attrs["aria-labelledby"].replace("settings-tab-","")),["status"]);
 assert.equal(vm.runInContext("location.hash",context),"#/d/settings/status");
 """)
 
@@ -413,7 +413,7 @@ loadCatalog=async()=>({catalog:"/repo/domains.json",domains:[]});
 api=async()=>({choices:[{key:"MEMORY_PLACE_MODULES",options:["on","off"],value:"on",environment:null}],projects:{},problem:null});
 projectApi=async()=>({agents,budget:2048,threshold:0.35});`,context);
 const page=async agents=>{context.agents=agents;return context.settingsView();};
-const headings=async agents=>nodes(await page(agents)).filter(n=>n.tag==="h2").map(n=>text(n).trim());
+const headings=async agents=>nodes(await page(agents)).filter(n=>n.attrs?.id?.startsWith("settings-tab-")).map(n=>text(n).trim());
 const last=["Automation","View","Status"],first=["Status","Automation","View"];
 assert.deepEqual(await headings({claude:"Setup required",codex:"Setup required"}),first);
 assert.deepEqual(await headings({claude:"Configured",codex:"Check failed"}),first);

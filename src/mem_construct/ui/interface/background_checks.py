@@ -205,7 +205,7 @@ def judge_memories(open_store: OpenStore, proceed: Proceed) -> str | None:
         preferences = view_preferences(store.folder, None)
     return revalidate_catalog_change(
         open_store,
-        preferences.get("autoDomainCheck") == "on",
+        preferences["autoDomainCheck"] == "on",
         preferences.get("autoDomainApply") == "on",
         proceed,
     )
@@ -213,7 +213,7 @@ def judge_memories(open_store: OpenStore, proceed: Proceed) -> str | None:
 
 def allows_module_check(store: Store) -> bool:
     """Whether the project lets the judge read its modules in the background."""
-    return view_preferences(store.folder, None).get("autoModuleCheck") == "on"
+    return view_preferences(store.folder, None)["autoModuleCheck"] == "on"
 
 
 def module_check_wait(store: Store) -> float | None:

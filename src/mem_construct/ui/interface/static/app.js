@@ -6444,12 +6444,11 @@ async function settingsView() {
   const local = currentProject();
   const digest = local.digest;
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
-  // A heading that only repeats its tab is hidden from view. It still names the section for a screen reader.
   const panels = {
-    automation: h("section", {}, h("h2", { class: "visually-hidden" }, "Automation"),
+    automation: h("section", {},
       h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings/automation" }, "Change the defaults for all projects"), "."),
       projectChoices(settings, digest, catalogChangeRows)),
-    view: h("section", {}, h("h2", { class: "visually-hidden" }, "View"),
+    view: h("section", {},
       h("div", { class: "choices" },
         h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
           optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
@@ -6458,7 +6457,7 @@ async function settingsView() {
           segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],
             state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
             input => rememberView({ taskFilter: input.value }))))),
-    status: h("section", {}, h("h2", { class: "visually-hidden" }, "Status"), projectStatus(local, info, catalog)),
+    status: h("section", {}, projectStatus(local, info, catalog)),
   };
   // Status is the first section, and the one that opens, when the setup of an agent needs work.
   const isStatus = ([name]) => name === "status";
@@ -6650,10 +6649,13 @@ function projectChoices(settings, digest, more = () => []) {
 // The settings of all projects, and a short guide.
 // The tabs of a settings page, which shows one of its sections at a time. `address` gives the link
 // of a section. A section with a count of 0 has no tab, and the first section shows in its place.
+// Each tab names its section, so a section needs no heading that repeats the tab.
 function settingsSections(sections, panels, address, opened) {
   let current = opened;
   let counts = {};
-  const buttons = sections.map(([name]) => h("button", { type: "button", id: "settings-tab-" + name, onclick: () => {
+  const tabId = name => "settings-tab-" + name;
+  for (const [name] of sections) { panels[name].setAttribute("aria-labelledby", tabId(name)); }
+  const buttons = sections.map(([name]) => h("button", { type: "button", id: tabId(name), onclick: () => {
     // The page stays as it is, so the button keeps the focus. The address changes for the back button.
     history.pushState(null, "", address(name));
     current = name;
@@ -6723,7 +6725,7 @@ async function workspaceSettingsView() {
       h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
       defaultsProblem, choices),
     projects: differences,
-    help: h("section", {}, h("h2", { class: "visually-hidden" }, "Help"), memoryGuide(settings)),
+    help: h("section", {}, memoryGuide(settings)),
   };
   const tabs = settingsSections(SETTINGS_SECTIONS, panels, name => "#/settings/" + name, parseHash().section || "appearance");
 

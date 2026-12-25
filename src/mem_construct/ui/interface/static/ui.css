@@ -372,6 +372,7 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .module-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(160px, 260px) auto; gap: 6px 8px; align-items: center; padding: 10px 14px; }
 .module-row + .module-row { border-top: 1px solid var(--rule); }
 .module-row code { overflow-wrap: anywhere; }
+.module-row > .tag { justify-self: start; }
 .module-row p { grid-column: 1 / -1; margin: 0; }
 .module-row p:empty { display: none; }
 .module-check { margin-block-end: 10px; }

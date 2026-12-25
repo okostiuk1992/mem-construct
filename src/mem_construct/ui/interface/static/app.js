@@ -6153,15 +6153,18 @@ function placedModules(placed, catalog, digest) {
   return h("details", { class: "section-disclosure" },
     h("summary", {}, "Added by agents ", tag(String(placed.length))),
     h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, "Undo removes the name from the catalog file. The module then waits for your choice."),
-      placed.map(({ path, domain, reason }) => h("div", { class: "result" },
-        h("strong", {}, h("code", {}, path), " in " + nameOf(domain)), h("p", { class: "muted" }, reason),
-        h("div", { class: "actions" }, h("button", { type: "button", "aria-label": "Undo the domain of " + path,
+      h("p", { class: "muted" }, "An agent added each of these files to a domain of the catalog file. "
+        + "Undo removes the file from its domain. The file then waits for your choice."),
+      // The rows of Modules without a domain have the same parts: the file, its domain, the action, the reason.
+      h("div", { class: "module-rows" }, placed.map(({ path, domain, reason }) => h("div", { class: "module-row" },
+        h("code", {}, path), tag(nameOf(domain)),
+        h("button", { type: "button", "aria-label": "Undo the domain of " + path,
           onclick: event => act(event.currentTarget, async () => {
             await projectApi("catalog/modules/undo", { body: { module: path } }, digest);
             say("Removed from the domain catalog. Commit the catalog file to share the change.");
             if (state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
-          }) }, "Undo"))))));
+          }) }, "Undo"),
+        h("p", { class: "muted" }, reason))))));
 }
 
 function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalog, digest) {

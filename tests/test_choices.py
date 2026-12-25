@@ -197,7 +197,7 @@ projectApi=async(path,options)=>{calls.push([path,options.body]);return {};};`,c
 const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"}]},"d")});
 assert.equal(tab([]).childNodes.length,1);
 const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."}]).childNodes;
-assert.match(text(section),/src\/ledger\.py[\s\S]*in Rates[\s\S]*It holds rates/);
+assert.match(text(section),/src\/ledger\.py[\s\S]*Rates[\s\S]*It holds rates/);
 await nodes(section).find(n=>n.tag==="button").attrs.onclick({});
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"}]]);
 """)

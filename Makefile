@@ -10,7 +10,7 @@ JOBS ?= $(shell getconf _NPROCESSORS_ONLN)
 CONTAINER_RUN = HARNESS_UID=$$(id -u) HARNESS_GID=$$(id -g) docker compose run --build --rm harness
 
 .DEFAULT_GOAL := test
-.PHONY: setup venv lock lint typecheck pre-commit install-hooks test_unit test build dist docker-test tray
+.PHONY: setup venv lock lint typecheck pre-commit install-hooks test_unit test_browser test build dist docker-test tray
 
 setup: venv
 
@@ -43,7 +43,12 @@ typecheck:
 	$(POETRY) run mypy
 	$(POETRY) run mypy skills/mem-construct-architecture/check_architecture.py
 
-test: lint typecheck test_unit
+# The browser tests need Node.js, Chrome and playwright-core. Without playwright-core, the run names the skip.
+test_browser:
+	@if node -e 'require.resolve("playwright-core")' 2>/dev/null; then $(MAKE) test-landing; \
+	else echo "Skipped the browser tests: Node.js cannot load playwright-core. See test-landing in the Makefile."; fi
+
+test: lint typecheck test_unit test_browser
 
 build: dist
 
@@ -71,7 +76,8 @@ agensi-skills:
 		[archive.write(path, path.relative_to("skills")) for name in ("SKILL.md", "check_architecture.py") \
 		for path in sorted(Path("skills").glob("mem-construct-*/" + name))]; archive.close()'
 
-# This optional check needs Chrome and playwright-core (npm install --no-save --package-lock=false playwright-core@1.58.1).
+# The browser tests of the landing page and the UI. They need Chrome and playwright-core
+# (npm install --no-save --package-lock=false playwright-core@1.58.1). `make test` runs them when it can.
 .PHONY: test-landing
 test-landing:
 	node --test tests/landing.cjs tests/ui-help.cjs

@@ -1,0 +1,22 @@
+name: Browser tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # The runner image has Node.js and Chrome. The tests load the page files and need no Python.
+      - name: Run the browser tests of the landing page and the UI
+        run: |
+          npm install --no-save --package-lock=false playwright-core@1.58.1
+          make test-landing

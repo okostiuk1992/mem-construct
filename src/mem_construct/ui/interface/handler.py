@@ -67,6 +67,8 @@ from mem_construct.agents.application.suggest_task_domains import (
     domain_usage,
     judge_module_domain,
     overlap_tasks,
+    suggest_overlap,
+    usage_overlaps,
     preview_domain_change,
     replay_tasks,
     preview_priorities,
@@ -508,6 +510,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.propose_new_domain(digest, self.body())
             )
+        if parts == ["catalog", "overlaps", "suggest"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.suggest_overlap(digest, self.body())
+            )
         if parts in OVERLAP_ROUTES and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.decide_overlaps(digest, parts[2], self.body())
@@ -881,6 +887,17 @@ class Handler(BaseHTTPRequestHandler):
             store.undo_placed_module(path)
         return {"module": path}
 
+    def suggest_overlap(self, digest: str, body: dict) -> dict[str, object]:
+        overlaps = overlap_rows(body)
+        recent = self.analysis_window(body)
+        # The page names the judge with the suggestion, so another judge needs a reload.
+        judge = self.domain_judge(body)
+        with self.server.open_store(digest, vectors=False) as store:
+            nodes = store.nodes
+            lookups = store.recent_task_lookups(recent)
+        # The judge runs outside the store lock.
+        return {"suggestion": suggest_overlap(judge, nodes, overlaps, lookups)}
+
     def decide_overlaps(
         self, digest: str, decision: str, body: dict
     ) -> dict[str, object]:
@@ -946,7 +963,7 @@ class Handler(BaseHTTPRequestHandler):
         usage = domain_usage(nodes, lookups, sample["active"], replay)
         return {
             "kept_overlaps": kept,
-            "overlap_tasks": overlap_tasks(usage, replay),
+            "overlap_tasks": overlap_tasks(usage_overlaps(usage), replay),
             "agent": judge.name,
             "version": version,
             "sample": sample_fingerprint(sample),

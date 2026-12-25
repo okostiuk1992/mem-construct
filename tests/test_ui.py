@@ -744,6 +744,73 @@ class HandlerTests(ServerFixture):
         path.write_text(json.dumps(data))
         self.assertEqual(health()["kept_overlaps"], [])
 
+    def test_the_judge_suggests_a_fix_for_one_pair_of_overlaps(self) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+        label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
+        name = {"domain": "s", "alias": "Shipping", "also_labels": "b"}
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+
+        def suggest(answer: dict, overlaps: list[dict] | None = None) -> Response:
+            body = {"overlaps": overlaps or [label, name]}
+            with patch(target, return_value=json.dumps(answer)) as judge:
+                reply = self.api("POST", "catalog/overlaps/suggest", body)
+            self.sent = judge.call_args.args[1] if judge.called else None
+            return reply
+
+        fix = {
+            "action": "aliases",
+            "id": "b",
+            # The judge can add only a term that labels no other domain.
+            "add_aliases": ["postage label", "Shipping"],
+            "drop_aliases": ["shipping label", "refund"],
+            "reason": "Billing prints the label.",
+        }
+        reply = suggest(fix)
+        self.assertEqual(
+            reply.json()["suggestion"],
+            {
+                **fix,
+                "add_aliases": ["postage label"],
+                "drop_aliases": ["shipping label"],
+            },
+        )
+        # The judge gets the catalog fields of the pair and the number of tasks, and no prompt.
+        self.assertIn(
+            '"terms":[{"domain":"b","term":"shipping label","is_name":false}', self.sent
+        )
+        self.assertIn('"recent_tasks":0', self.sent)
+        self.assertEqual(json.loads(path.read_text()), data)
+        keep = {**fix, "action": "keep"}
+        self.assertEqual(
+            suggest(keep).json()["suggestion"],
+            {
+                "action": "keep",
+                "id": None,
+                "add_aliases": [],
+                "drop_aliases": [],
+                "reason": fix["reason"],
+            },
+        )
+        # The name of a domain is no alias, and a domain outside the pair is no answer.
+        for bad in (
+            {**fix, "id": "s", "drop_aliases": ["Shipping"]},
+            {**fix, "id": "r"},
+            {**fix, "drop_aliases": []},
+            {**fix, "action": "merge"},
+            {**fix, "reason": " "},
+        ):
+            self.assertEqual(suggest(bad).status, 500, bad)
+        # The request names the current overlaps of one pair.
+        refund = {"domain": "r", "alias": "refund", "also_labels": "s"}
+        for overlaps in ([{**label, "alias": "parcel"}], [label, refund]):
+            reply = suggest(fix, overlaps)
+            self.assertEqual(reply.status, 400)
+            self.assertIsNone(self.sent)
+
     def test_domain_health_rejects_lookup_during_format(self) -> None:
         self.addCleanup(self.s.close)
         path = self.s.catalog_path()

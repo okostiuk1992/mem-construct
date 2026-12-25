@@ -173,7 +173,10 @@ const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"us
 const calls=[];
 let open=false;
 const tasksOf={nextiva:["t1","t2"],sync_nextiva:["t2"],record:[]};
+const suggestions=new Map();
 const actions={edit:id=>calls.push(["edit",id]),decide:async(decision,group)=>calls.push([decision,group.overlaps.map(row=>row.alias)]),
+ asking:group=>group.domains.includes("auth"),suggest:async group=>calls.push(["suggest",group.domains]),suggestionOf:group=>suggestions.get(group.domains.join()),
+ review:suggestion=>calls.push(["review",suggestion.id]),
  keptOpen:()=>open,showKept:value=>{open=value;},windowControl:context.h("div",{},"Tasks in the last 50 tasks"),
  taskLinks:rows=>[...new Set(rows.flatMap(row=>tasksOf[row.alias]))].map(id=>context.h("a",{href:"#"+id},id))};
 const rows=page=>nodes(page).filter(n=>n.tag==="tr"&&n.children[0].tag==="th"&&n.children[0].attrs.scope==="row");
@@ -192,7 +195,23 @@ assert.match(text(single),/Sign in and Calls|Calls and Sign in/);
 assert.doesNotMatch(text(single),/Calls:/);
 button(pair,"Edit Usage").attrs.onclick();
 await button(pair,"Keep").attrs.onclick({currentTarget:{}});
-assert.deepEqual(calls,[["edit","usage"],["keep",["nextiva","sync_nextiva"]]]);
+assert.deepEqual(calls.splice(0),[["edit","usage"],["keep",["nextiva","sync_nextiva"]]]);
+// The judge suggests on request. A change of aliases opens for review, and keep needs no other button.
+await button(pair,"Suggest a fix").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.splice(0),[["suggest",["calls","usage"]]]);
+assert.doesNotMatch(text(page),/Codex suggests/);
+// The button of a pair that the judge reads now is off, also after a repaint.
+assert.deepEqual([button(pair,"Suggest a fix").disabled,button(single,"Suggest a fix").disabled],[false,true]);
+suggestions.set("calls,usage",{judge:"Codex",action:"aliases",id:"calls",add_aliases:["nextiva calls"],drop_aliases:["nextiva"],reason:"It names the vendor."});
+suggestions.set("auth,calls",{judge:"Claude",action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."});
+const suggested=context.h("div",{},context.overlapTable(overlaps,[],actions));
+assert.match(text(rows(suggested)[0]),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. It names the vendor\./);
+assert.equal(button(rows(suggested)[0],"Review change").attrs["aria-label"],"Review the change of Calls");
+button(rows(suggested)[0],"Review change").attrs.onclick();
+assert.deepEqual(calls.splice(0),[["review","calls"]]);
+// Each suggestion names the judge that gave it.
+assert.match(text(rows(suggested)[1]),/Claude suggests to keep this overlap\. Both apply\./);
+assert.ok(!button(rows(suggested)[1],"Review change"));
 const keptList=root=>nodes(root).find(n=>n.attrs?.class==="section-disclosure");
 assert.ok(!keptList(page));
 // A kept pair is listed apart, with the way back.
@@ -208,6 +227,8 @@ details.attrs.ontoggle({target:{open:true}});
 assert.equal(keptList(context.h("div",{},context.overlapTable([],overlaps,actions))).attrs.open,true);
 await button(details,"List again").attrs.onclick({currentTarget:{}});
 assert.deepEqual(calls.at(-1),["restore",["nextiva","sync_nextiva"]]);
+// A kept pair needs no suggestion.
+assert.ok(!button(details,"Suggest a fix"));
 // Without an open overlap, the page says so and still shows the kept ones.
 assert.match(text(context.h("div",{},context.overlapTable([],overlaps,actions))),/No overlap waits for your decision\./);
 assert.match(text(context.h("div",{},context.overlapTable([],[],actions))),/No names or aliases match unrelated domains\./);
@@ -223,6 +244,7 @@ loadCatalog=async()=>({catalog:"domains.json",domains:[{id:"calls",name:"Calls"}
 projectApi=async(path,options)=>{
   requests.push(path);
   if(path==="catalog/overlaps/keep"){kept=options.body.overlaps;return {kept_overlaps:kept};}
+  if(path==="catalog/overlaps/suggest"){globalThis.asked=options.body;return {suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."}};}
   return ({aliases:[],"aliases/local":[],"catalog/modules":{count:0},dashboard:{reviews:[],aliases:[],tasks:[]},
    tasks:[{id:"t 1",query_title:"Sync the calls"}],
    "catalog/domains/health":{agent:"Codex",tasks:2,kept_overlaps:kept,
@@ -242,8 +264,20 @@ assert.deepEqual(links(),[["#/p/tasks?task=t%201","Sync the calls"],["#/p/tasks?
 assert.ok(nodes(page).some(n=>n.attrs["aria-label"]==="2 tasks of calls and usage"));
 const taskWindow=()=>nodes(page).filter(n=>n.attrs["aria-label"]==="Recent tasks").length;
 assert.equal(taskWindow(),1);
-// A kept pair still names its tasks, so the task window stays.
+// The judge gets the rows of the pair and the task window. The tab keeps its answer.
 vm.runInContext("act=(_,work)=>work();",context);
+page.isConnected=true;
+await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest a fix").attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(context.asked)),{overlaps:[{domain:"calls",alias:"nextiva",also_labels:"usage"},
+ {domain:"usage",alias:"sync_nextiva",also_labels:"calls"}],recent:50,agent:"Codex"});
+assert.match(text(page),/Codex suggests to keep this overlap\. Both apply\./);
+// An answer for a page that the user left changes nothing there.
+page.isConnected=false;
+vm.runInContext("overlapSuggestions.clear()",context);
+await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Suggest a fix").attrs.onclick({currentTarget:{}});
+assert.equal(vm.runInContext("overlapSuggestions.size",context),1);
+page.isConnected=true;
+// A kept pair still names its tasks, so the task window stays.
 await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Keep").attrs.onclick({currentTarget:{}});
 assert.match(text(tab()),/Alias overlaps\s+0/);
 assert.match(text(page),/No overlap waits for your decision\.[^]*Kept\s+1/);

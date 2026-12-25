@@ -14,13 +14,16 @@ from mem_construct.agents.application.task_prompt import (
 from mem_construct.agents.infrastructure.domain_suggestions import (
     INSTRUCTIONS,
     MODULE_INSTRUCTIONS,
+    OVERLAP_INSTRUCTIONS,
     RECORD_INSTRUCTIONS,
     DomainSuggestion,
     DomainDraft,
+    OverlapSuggestion,
     draft_domain,
     place_module,
     suggest_domains,
     suggest_domain_health,
+    suggest_overlap_fix,
 )
 from mem_construct.agents.infrastructure.repository_evidence import read_commit_file
 from mem_construct.classification.domain.modules import ModuleSuggestion
@@ -46,6 +49,8 @@ from mem_construct.workspace.infrastructure.settings import (
 )
 
 CATALOG_PROMPT_MAX_CHARS = 40_000
+# The aliases of a domain that the judge reads for an overlap.
+OVERLAP_ALIASES_MAX = 200
 COMPACT_DESCRIPTION_MAX_CHARS = 120
 MODULE_SOURCE_MAX_CHARS = 12_000
 MIN_SHARED_MATCHES = 2
@@ -342,16 +347,19 @@ class OverlapTasks(TypedDict):
     tasks: list[str]
 
 
+def usage_overlaps(usage: dict[str, DomainUsage]) -> list[dict[str, str]]:
+    return [overlap for row in usage.values() for overlap in row["overlaps"]]
+
+
 def overlap_tasks(
-    usage: dict[str, DomainUsage], replay: list[tuple[TaskLookup, set[str]]]
+    overlaps: list[dict[str, str]], replay: list[tuple[TaskLookup, set[str]]]
 ) -> list[OverlapTasks]:
-    """Return the recent tasks that each overlap in usage gave both of its domains.
+    """Return the recent tasks that each overlap gave both of its domains.
 
     A task counts when its prompt has each word of the term, also in a file name, and
     the current catalog gives it both domains. An overlap without such a task had no
     effect in these tasks.
     """
-    overlaps = [overlap for row in usage.values() for overlap in row["overlaps"]]
     if not overlaps:
         return []
     prompts = [
@@ -374,6 +382,62 @@ def overlap_tasks(
             )
         )
     return found
+
+
+def suggest_overlap(
+    judge: JudgeAgent,
+    nodes: dict[str, dict[str, Any]],
+    overlaps: list[dict[str, str]],
+    lookups: list[TaskLookup],
+) -> OverlapSuggestion:
+    """Ask the judge how to settle the overlaps of one pair of domains. Change nothing.
+
+    The judge gets the catalog fields and the aliases of the two domains, the shared
+    terms, and the number of recent tasks. It gets no prompt and no memory.
+    """
+    current = catalog_overlaps(nodes)
+    pairs = {frozenset((row["domain"], row["also_labels"])) for row in overlaps}
+    if len(pairs) != 1 or any(overlap not in current for overlap in overlaps):
+        raise ValueError("The catalog changed. Reload the page.")
+    (pair,) = pairs
+    replay = replay_tasks(nodes, lookups)
+    tasks = {task for item in overlap_tasks(overlaps, replay) for task in item["tasks"]}
+    payload = {
+        "domains": [
+            {
+                **{
+                    key: nodes[domain][key]
+                    for key in JUDGED_LABELS
+                    if key in nodes[domain]
+                },
+                "description": bounded_text(
+                    nodes[domain].get("description", ""),
+                    DOMAIN_FIELD_LIMITS["description"],
+                ),
+                # A catalog file can hold more text than the page accepts.
+                "aliases": [
+                    bounded_text(alias, DOMAIN_FIELD_LIMITS["name"])
+                    for alias in nodes[domain].get("aliases", [])[:OVERLAP_ALIASES_MAX]
+                ],
+            }
+            for domain in sorted(pair)
+        ],
+        "terms": [
+            {
+                "domain": overlap["domain"],
+                "term": overlap["alias"],
+                "is_name": overlap["alias"] == nodes[overlap["domain"]]["name"],
+            }
+            for overlap in overlaps
+        ],
+        "recent_tasks": len(tasks),
+    }
+    prompt = (
+        OVERLAP_INSTRUCTIONS
+        + "\n\nOverlap:\n"
+        + json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    )
+    return suggest_overlap_fix(judge, prompt, nodes, overlaps)
 
 
 def review_domain_health(

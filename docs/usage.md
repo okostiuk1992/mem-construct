@@ -431,6 +431,7 @@ MemConstruct sends these requests to the judge:
 | **Suggest domains** | The first 200 lines of each file without a domain, and the catalog. | The button sends it at once. |
 | **Domain check of new modules** | The same data for each committed file without a domain. | Nothing asks you. On by default. Turn it off in **Project settings** to stop it. |
 | **Analyze with …** | The catalog and counts. | The button sends it at once. |
+| **Suggest a fix** in **Alias overlaps** | The catalog fields and the aliases of the two domains, their shared terms, and the number of recent tasks. | The button sends it at once. |
 | **Propose new domain** | The saved evidence of the memory, and the catalog. | The button sends it at once. |
 
 Your coding agent also receives the recalled memories, and its provider processes them with your prompt.
@@ -607,10 +608,11 @@ Saving also removes background domains from memories that keep a foreground doma
 Open **Domains** in the project sidebar, or select **Review domain health** on **Metrics**.
 The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
-Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
+Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.
 **Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
 Select **Edit** to change the terms of a domain. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
 **Recent tasks** lists the tasks in the task window whose prompt has such a term and that got both domains. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
+Select **Suggest a fix** to ask the judge about one pair. It suggests to keep the overlap, or to remove a shared alias from one domain and add a more specific one. Select **Review change** to open that change in the domain. Nothing changes before you save.
 The choice stays in the store of this computer. `memc catalog-check` still reports each overlap.
 
 To add a domain, select **+ New domain** under **All domains**.

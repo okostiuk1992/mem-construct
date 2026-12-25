@@ -5322,15 +5322,52 @@ function domainHistory(usage, catalog, digest, actions, edit) {
     h("p", { class: "muted" }, "Hidden matches count extra tasks that would match each background domain if only that domain had foreground priority."));
 }
 
-function overlapTable(overlaps) {
-  if (!overlaps.length) { return empty("No names or aliases match unrelated domains."); }
-  return h("section", { class: "card" },
+const sameOverlap = (a, b) => a.domain === b.domain && a.alias === b.alias && a.also_labels === b.also_labels;
+
+// The overlaps of each pair of domains. The catalog lists a pair once from each side.
+function overlapGroups(overlaps) {
+  const groups = new Map();
+  for (const overlap of overlaps) {
+    const domains = [overlap.domain, overlap.also_labels].sort();
+    const key = domains.join("\n");
+    if (!groups.has(key)) { groups.set(key, { domains, overlaps: [] }); }
+    groups.get(key).overlaps.push(overlap);
+  }
+  return [...groups.values()];
+}
+
+// A row for each pair of domains: the terms of each domain that also label the other, and the actions.
+function overlapRows(label, overlaps, actions) {
+  return h("div", { class: "table-wrap" }, h("table", { "aria-label": label },
+    h("thead", {}, h("tr", {}, ["Domains", "Terms that match both", "Actions"].map(label => h("th", { scope: "col" }, label)))),
+    h("tbody", {}, overlapGroups(overlaps).map(group => h("tr", {},
+      h("th", { scope: "row" }, group.domains.map(domainName).join(" and ")),
+      h("td", {}, group.domains.map(id => {
+        const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
+        return terms.length ? h("div", {}, domainName(id) + ": ", h("code", {}, terms.join(", "))) : null;
+      })),
+      h("td", {}, h("div", { class: "actions" }, actions(group))))))));
+}
+
+// keptOpen() tells whether Kept is open, and showKept sets it, so a decision does not close the list.
+function overlapTable(overlaps, kept, { edit, decide, keptOpen, showKept }) {
+  if (!overlaps.length && !kept.length) { return [empty("No names or aliases match unrelated domains.")]; }
+  const decisionButton = (decision, label, group) => h("button", { type: "button",
+    "aria-label": `${label}: ${group.domains.map(domainName).join(" and ")}`,
+    onclick: event => act(event.currentTarget, () => decide(decision, group)) }, label);
+  const open = overlaps.length ? h("section", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
-    h("p", { class: "muted" }, "Each term below can match two unrelated domains. Check whether a more specific term would help."),
-    h("div", { class: "table-wrap" }, h("table", {},
-      h("thead", {}, h("tr", {}, ["Term", "Domain", "Also matches"].map(label => h("th", { scope: "col" }, label)))),
-      h("tbody", {}, overlaps.map(row => h("tr", {}, h("th", { scope: "row" }, row.alias),
-        h("td", {}, domainName(row.domain)), h("td", {}, domainName(row.also_labels))))))));
+    h("p", { class: "muted" }, "Each pair of domains below shares a term, so one prompt can get both domains. "
+      + "Use a more specific term, or keep the overlap when such a prompt needs both."),
+    overlapRows("Overlaps that wait for your decision", overlaps, group => [
+      ...group.domains.map(id => h("button", { type: "button", class: "quiet", onclick: () => edit(id) }, "Edit " + domainName(id))),
+      decisionButton("keep", "Keep", group)])) : empty("No overlap waits for your decision.");
+  const decided = kept.length ? h("details", { class: "section-disclosure", open: keptOpen(), ontoggle: event => showKept(event.target.open) },
+    h("summary", {}, "Kept ", tag(String(overlapGroups(kept).length))),
+    h("div", { class: "disclosure-body" },
+      h("p", { class: "muted" }, "You decided to keep these overlaps. List again returns one to the list above."),
+      overlapRows("Kept overlaps", kept, group => [decisionButton("restore", "List again", group)]))) : null;
+  return [open, decided].filter(Boolean);
 }
 
 function affectedTasks(examples, tasks, digest) {
@@ -5402,6 +5439,7 @@ function domainRecommendation(item, report, tasks, digest, check, keep, review) 
 // The tabs of the Domains page that decide on aliases. The other tabs review the catalog with the judge.
 const ALIAS_TABS = ["Proposals", "To promote"];
 const DOMAIN_ACTION_TABS = [...ALIAS_TABS, "Modules"];
+const PRESSED_TAB = '[aria-pressed="true"]';
 
 // The Domains page: alias decisions and the health of the domain catalog.
 async function domainsView() {
@@ -5429,7 +5467,11 @@ async function domainsView() {
   const judge = local.agent;
   const tasks = new Map(rows.map(task => [task.id, task]));
   const stale = report && (report.version !== local.version || report.sample !== local.sample || report.judge !== judge);
-  const overlaps = Object.values(local.usage).flatMap(row => row.overlaps);
+  // An overlap that the user decided to keep is not work, so the tab counts and lists it apart.
+  let keptOverlaps = local.kept_overlaps;
+  let keptOpen = false;
+  const waitingOverlaps = () => Object.values(local.usage).flatMap(row => row.overlaps)
+    .filter(overlap => !keptOverlaps.some(kept => sameOverlap(kept, overlap)));
   const selected = new Map();
   const running = domainRuns.has(digest);
   const section = h("section", { class: "domain-health" });
@@ -5627,7 +5669,8 @@ async function domainsView() {
       }
       if (!isCurrent()) { return; }
       choosePageTab("aliases", domainViews, digest, tab, entry);
-      await render(tab === "Recommendations" ? "#domain-analyze" : "#new-domain");
+      // + New domain is on All domains only. Another tab gets the focus on its tab button.
+      await render(tab === "Recommendations" ? "#domain-analyze" : tab === "All domains" ? "#new-domain" : `.page-tabs ${PRESSED_TAB}`);
       if (isCurrent()) { say(message); }
     } });
   }
@@ -5648,8 +5691,23 @@ async function domainsView() {
     ["Recommendations", report?.suggestions.length, () => [recommendations()]],
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain),
       domain => changeDomain(domain, "All domains"))]],
-    ["Alias overlaps", overlaps.length, () => [overlapTable(overlaps)]],
+    ["Alias overlaps", overlapGroups(waitingOverlaps()).length, () => overlapTable(waitingOverlaps(), keptOverlaps, {
+      edit: id => changeDomain(catalog.domains.find(domain => domain.id === id), "Alias overlaps"),
+      decide: decideOverlaps,
+      keptOpen: () => keptOpen,
+      showKept: open => { keptOpen = open; },
+    })],
   ];
+  // The catalog stays the same, so only this tab is painted again. The pressed tab gets the focus of the removed button.
+  async function decideOverlaps(decision, group) {
+    const reply = await projectApi(`catalog/overlaps/${decision}`, { body: { overlaps: group.overlaps } }, digest);
+    keptOverlaps = reply.kept_overlaps;
+    if (!isCurrent()) { return; }
+    show("Alias overlaps");
+    tabs.querySelector(PRESSED_TAB)?.focus();
+    const pair = group.domains.map(domainName).join(" and ");
+    say(decision === "keep" ? `Kept the overlap of ${pair}.` : `Listed the overlap of ${pair} again.`);
+  }
   let shown;
   let analysisReady = false;
   shownDomainsPage = { digest, section, tab: () => shown, markReady: () => { analysisReady = true; } };
@@ -5663,7 +5721,7 @@ async function domainsView() {
     tabs.replaceChildren(...tabButtons(views, view, DOMAIN_ACTION_TABS, label => {
       choosePageTab("aliases", domainViews, digest, label, entry);
       show(label);
-      tabs.querySelector('[aria-pressed="true"]')?.focus();
+      tabs.querySelector(PRESSED_TAB)?.focus();
     }));
     shown = view;
     content.replaceChildren(...views.find(([label]) => label === view)[2]());

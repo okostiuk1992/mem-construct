@@ -136,6 +136,9 @@ CREATE TABLE IF NOT EXISTS module_reviews(path TEXT PRIMARY KEY,
  suggestion TEXT, error TEXT, judged_version TEXT NOT NULL, CHECK((suggestion IS NULL)<>(error IS NULL)));
 -- The modules that a judge reads now, so another UI server does not send them too.
 CREATE TABLE IF NOT EXISTS module_claims(path TEXT PRIMARY KEY, claimed REAL NOT NULL);
+-- The overlaps of the catalog that the user decided to keep. other is the domain that alias also labels.
+CREATE TABLE IF NOT EXISTS kept_overlaps(domain TEXT NOT NULL, alias TEXT NOT NULL, other TEXT NOT NULL,
+ PRIMARY KEY(domain, alias, other));
 CREATE TABLE IF NOT EXISTS capture_skips(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
  reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500));
 CREATE TABLE IF NOT EXISTS push_candidates(memory INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE);

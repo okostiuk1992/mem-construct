@@ -37,7 +37,7 @@ state.view = "aliases";
 globalThis.calls = [];
 globalThis.window = {confirm: () => true};
 const impact = {tasks: 0, current: {matching_tasks: 0}, background: {matching_tasks: 0}};
-const local = {agent: "Claude", version: "v1", sample: "s1", tasks: 0, usage: {app: {active: 1, overlaps: []}}};
+const local = {agent: "Claude", version: "v1", sample: "s1", tasks: 0, usage: {app: {active: 1, overlaps: []}}, kept_overlaps: []};
 projectApi = async (path, options) => {
   calls.push(path);
   if (path === "catalog") { return {version: "v1", domains: [{id: "app", name: "App"}]}; }
@@ -163,6 +163,46 @@ answer({suggestion:{domain:"calls",new_domain:null,reason:"It dials too."}});
 await asked;
 assert.equal(ask.disabled,true);
 assert.match(text(run),/Each file has a suggestion or a domain\./);
+""")
+
+    def test_alias_overlaps_lists_each_pair_of_domains_once(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();',context);
+const overlaps=[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"},
+ {domain:"auth",alias:"record",also_labels:"calls"}];
+const calls=[];
+let open=false;
+const actions={edit:id=>calls.push(["edit",id]),decide:async(decision,group)=>calls.push([decision,group.overlaps.map(row=>row.alias)]),
+ keptOpen:()=>open,showKept:value=>{open=value;}};
+const rows=page=>nodes(page).filter(n=>n.tag==="tr"&&n.children[0].tag==="th"&&n.children[0].attrs.scope==="row");
+const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
+// The two sides of one pair are one row, with the terms of each domain.
+const page=context.h("div",{},context.overlapTable(overlaps,[],actions));
+assert.equal(context.overlapGroups(overlaps).length,2);
+const [pair,single]=rows(page);
+assert.match(text(pair),/Calls and Usage[^]*Calls:\s+nextiva[^]*Usage:\s+sync_nextiva/);
+assert.match(text(single),/Sign in and Calls|Calls and Sign in/);
+assert.doesNotMatch(text(single),/Calls:/);
+button(pair,"Edit Usage").attrs.onclick();
+await button(pair,"Keep").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls,[["edit","usage"],["keep",["nextiva","sync_nextiva"]]]);
+assert.ok(!nodes(page).some(n=>n.tag==="details"));
+// A kept pair is listed apart, with the way back.
+const kept=context.h("div",{},context.overlapTable(overlaps.slice(2),overlaps.slice(0,2),actions));
+assert.equal(rows(kept).length,2);
+const details=nodes(kept).find(n=>n.tag==="details");
+assert.match(text(details),/Kept\s+1[^]*Calls and Usage/);
+assert.equal(details.attrs["aria-label"],undefined);
+assert.deepEqual(nodes(kept).filter(n=>n.tag==="table").map(n=>n.attrs["aria-label"]),["Overlaps that wait for your decision","Kept overlaps"]);
+// The list stays open for the next decision, because the page keeps what the user opened.
+assert.equal(details.attrs.open,false);
+details.attrs.ontoggle({target:{open:true}});
+assert.equal(nodes(context.overlapTable([],overlaps,actions)[1]).find(n=>n.tag==="details").attrs.open,true);
+await button(details,"List again").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.at(-1),["restore",["nextiva","sync_nextiva"]]);
+// Without an open overlap, the page says so and still shows the kept ones.
+assert.match(text(context.h("div",{},context.overlapTable([],overlaps,actions))),/No overlap waits for your decision\./);
+assert.match(text(context.h("div",{},context.overlapTable([],[],actions))),/No names or aliases match unrelated domains\./);
 """)
 
     def run_frontend(self, assertions: str) -> None:
@@ -470,7 +510,7 @@ context.projectApi=async (path,options)=>{
   if (options?.body&&path!=="catalog/domains/health") { calls.push([path,options.body]); }
   if (path==="catalog/modules") { return maintenance; }
   if (path==="aliases"||path==="aliases/local") { return []; }
-  if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{}}; }
+  if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{},kept_overlaps:[]}; }
   if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
   if (path==="catalog/modules/suggest") { return {suggestion:{domain:"calls",new_domain:null,reason:"It syncs calls."}}; }
   if (path==="catalog/modules/assign"&&options.body.module===context.refused) { throw new Error("Refused."); }
@@ -1357,7 +1397,7 @@ projectApi=async(path,options,digest)=>{
   if(path==="catalog/modules"){return {count:0};}
   if(path==="dashboard"){return {};}
   if(path==="catalog/domains/health"){
-    return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}}};
+    return {agent:"Codex",version:String(entries.length),tasks:0,usage:{audit:{active:0,overlaps:[]}},kept_overlaps:[]};
   }
   writes.push([path,options.body,digest]);
   if(writes.length===1){throw new Error("Invalid domain ID.");}
@@ -1622,7 +1662,7 @@ projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
   "catalog/modules":{count:0},
-  "catalog/domains/health":{agent:"Codex",tasks:0,usage:{}},
+  "catalog/domains/health":{agent:"Codex",tasks:0,usage:{},kept_overlaps:[]},
   dashboard:{reviews:[],aliases:[],tasks:[],unshared_aliases:2,domain_decisions:2},
 })[path];
 `,context);
@@ -1730,7 +1770,7 @@ projectApi=async(path,options)=>{
   if(path==="aliases"){return [...pending];}
   if(path==="aliases/local"){return [];}
   if(path==="catalog/modules"){return {count:0};}
-  if(path==="catalog/domains/health"){return {agent:"Codex",tasks:0,usage:{}};}
+  if(path==="catalog/domains/health"){return {agent:"Codex",tasks:0,usage:{},kept_overlaps:[]};}
   if(path==="dashboard"){return {reviews:[],aliases:[],tasks:[],unshared_aliases:0};}
   return options.body.ids.map(id=>{
     if(id===3){return {id,error:"The alias names another domain."};}

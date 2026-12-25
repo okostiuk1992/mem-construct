@@ -164,6 +164,9 @@ PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 # The start of the proof that the store keeps when the user approves without own text.
 SUBMITTED_EVIDENCE_PROOF = "Approved after review of the submitted evidence: "
 ALIAS_DECISIONS_MAX = 200
+OVERLAP_DECISIONS_MAX = 200
+OVERLAP_FIELDS = ("domain", "alias", "also_labels")
+OVERLAP_ROUTES = (["catalog", "overlaps", "keep"], ["catalog", "overlaps", "restore"])
 BENCHMARK_REPORT_PATH = "benchmark-report"
 # The page uses the system fonts, so it loads nothing from another site.
 PAGE_POLICY = (
@@ -188,6 +191,25 @@ def judge_preview(
         "shell": shlex.join(command),
         "prompt_chars": len(prompt),
     }
+
+
+def overlap_rows(body: dict) -> list[dict[str, str]]:
+    """Return the overlaps that a decision names: the fields of each row are strings."""
+    rows = body.get("overlaps")
+    if not isinstance(rows, list) or not 0 < len(rows) <= OVERLAP_DECISIONS_MAX:
+        raise ValueError("Select the overlaps.")
+    overlaps = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("Select the overlaps.")
+        fields: dict[str, str] = {}
+        for key in OVERLAP_FIELDS:
+            value = row.get(key)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError("Select the overlaps.")
+            fields[key] = value
+        overlaps.append(fields)
+    return overlaps
 
 
 def module_path(body: dict) -> str:
@@ -484,6 +506,10 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog", "domains", "propose"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.propose_new_domain(digest, self.body())
+            )
+        if parts in OVERLAP_ROUTES and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.decide_overlaps(digest, parts[2], self.body())
             )
         if parts == ["catalog", "domains", "health"] and method == "POST":
             return self.send_json(
@@ -854,6 +880,17 @@ class Handler(BaseHTTPRequestHandler):
             store.undo_placed_module(path)
         return {"module": path}
 
+    def decide_overlaps(
+        self, digest: str, decision: str, body: dict
+    ) -> dict[str, object]:
+        overlaps = overlap_rows(body)
+        with self.server.open_store(digest, vectors=False) as store:
+            if decision == "keep":
+                store.keep_overlaps(overlaps)
+            else:
+                store.restore_overlaps(overlaps)
+            return {"kept_overlaps": store.kept_overlaps()}
+
     def create_domain(self, digest: str, body: dict) -> dict[str, str]:
         domain = text_value(body, "id", DOMAIN_FIELD_LIMITS["id"])
         name = text_value(body, "name", DOMAIN_FIELD_LIMITS["name"])
@@ -902,8 +939,10 @@ class Handler(BaseHTTPRequestHandler):
             nodes = store.nodes
             version = store.current_catalog_version()
             judge = judge_agent_setting()
+            kept = store.kept_overlaps()
         lookups = sample["lookups"]
         return {
+            "kept_overlaps": kept,
             "agent": judge.name,
             "version": version,
             "sample": sample_fingerprint(sample),

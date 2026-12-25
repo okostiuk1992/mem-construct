@@ -608,6 +608,9 @@ Open **Domains** in the project sidebar, or select **Review domain health** on *
 The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the domain health.
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge.
+**Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
+Select **Edit** to change the terms of a domain. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
+The choice stays in the store of this computer. `memc catalog-check` still reports each overlap.
 
 To add a domain, select **+ New domain** under **All domains**.
 Enter the domain ID, name, and optional description.
@@ -701,7 +704,7 @@ flowchart LR
    A domain with the same ID or name as the file places it at once.
    A generic file name, such as `service.py`, cannot name a new domain. Mark that file as shared.
    A file name can hold a shorter alias of another domain. For example, `sync_nextiva.py` can join a domain when another domain has the alias `nextiva`.
-   A prompt with all words of the name, such as “the sync nextiva job”, can then get both domains. **Alias overlaps** lists both aliases, and you can keep them.
+   A prompt with all words of the name, such as “the sync nextiva job”, can then get both domains. **Alias overlaps** lists both aliases as one pair. Select **Keep** to accept it.
    The name needs a distinctive word of its own, so `nextiva_service.py` is refused. A name inside a longer alias of another domain is also refused.
    If the shorter alias is only local, promote it first.
    The stop hook asks an agent once about each module without a domain that its task added. To stop these requests, set `MEMORY_PLACE_MODULES` and `MEMORY_DOMAIN_PROPOSALS` to `off`.

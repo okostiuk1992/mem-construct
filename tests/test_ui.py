@@ -677,6 +677,58 @@ class HandlerTests(ServerFixture):
             self.assertEqual(response.json()["suggestions"], [])
             agent.assert_not_called()
 
+    def test_a_kept_overlap_is_listed_apart_until_its_alias_leaves(self) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+
+        def health() -> dict:
+            return self.api("POST", "catalog/domains/health", {}).json()
+
+        usage = health()["usage"]
+        overlaps = [overlap for row in usage.values() for overlap in row["overlaps"]]
+        label = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
+        self.assertIn(label, overlaps)
+        self.assertEqual(health()["kept_overlaps"], [])
+        other = {**label, "alias": "parcel"}
+        # One row that the catalog does not have refuses the whole request.
+        reply = self.api("POST", "catalog/overlaps/keep", {"overlaps": [label, other]})
+        self.assertEqual(reply.status, 400)
+        self.assertEqual(health()["kept_overlaps"], [])
+        reply = self.api("POST", "catalog/overlaps/keep", {"overlaps": [label]})
+        self.assertEqual(reply.json(), {"kept_overlaps": [label]})
+        # The catalog still has the overlap. Only the list of work changes.
+        self.assertEqual(health()["usage"], usage)
+        self.assertEqual(health()["kept_overlaps"], [label])
+        # A second request and a row that the catalog does not have change nothing.
+        self.assertEqual(
+            self.api("POST", "catalog/overlaps/keep", {"overlaps": [label]}).status, 200
+        )
+        for body in (
+            {"overlaps": []},
+            {"overlaps": [{"domain": "b"}]},
+            {"overlaps": [{**label, "alias": " "}]},
+            {"overlaps": [{**label, "alias": 1}]},
+            {"overlaps": ["b"]},
+            {"overlaps": [label] * 201},
+            {"overlaps": "b"},
+            {},
+        ):
+            for decision in ("keep", "restore"):
+                reply = self.api("POST", f"catalog/overlaps/{decision}", body)
+                self.assertEqual(reply.status, 400, body)
+        self.assertEqual(self.api("GET", "catalog/overlaps/keep").status, 404)
+        self.assertEqual(health()["kept_overlaps"], [label])
+        reply = self.api("POST", "catalog/overlaps/restore", {"overlaps": [label]})
+        self.assertEqual(reply.json(), {"kept_overlaps": []})
+        # Without its alias, a kept overlap is no overlap.
+        self.api("POST", "catalog/overlaps/keep", {"overlaps": [label]})
+        billing["aliases"] = []
+        path.write_text(json.dumps(data))
+        self.assertEqual(health()["kept_overlaps"], [])
+
     def test_domain_health_rejects_lookup_during_format(self) -> None:
         self.addCleanup(self.s.close)
         path = self.s.catalog_path()

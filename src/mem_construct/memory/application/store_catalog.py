@@ -11,6 +11,7 @@ from mem_construct.classification.domain.catalog import (
     ALIAS_MAX_CHARS,
     ALIAS_MAX_WORDS,
     checked_catalog,
+    catalog_overlaps,
     catalog_words,
     label_words,
     GENERIC_ALIAS_WORDS,
@@ -60,6 +61,11 @@ class PromoteAliasesResult(TypedDict):
     promoted: list[dict[str, Any]]
     already_in_catalog: list[int]
     catalog: str
+
+
+def overlap_key(overlap: dict[str, str]) -> tuple[str, str, str]:
+    """Return the columns of kept_overlaps for an overlap of the catalog."""
+    return overlap["domain"], overlap["alias"], overlap["also_labels"]
 
 
 class CatalogStore(StoreConnection):
@@ -343,6 +349,35 @@ class CatalogStore(StoreConnection):
             nodes, catalog_words(nodes), domain, words, module=module
         )
         return f"it overlaps domain {other}" if other else None
+
+    def kept_overlaps(self) -> list[dict[str, str]]:
+        """Return the overlaps of the catalog that the user decided to keep."""
+        rows = self.db.execute("SELECT domain,alias,other FROM kept_overlaps")
+        kept = {tuple(row) for row in rows}
+        return [
+            overlap
+            for overlap in catalog_overlaps(self.nodes)
+            if overlap_key(overlap) in kept
+        ]
+
+    def keep_overlaps(self, overlaps: list[dict[str, str]]) -> None:
+        """Keep these overlaps of the catalog, so the Domains page lists them apart."""
+        current = {overlap_key(overlap) for overlap in catalog_overlaps(self.nodes)}
+        if any(overlap_key(overlap) not in current for overlap in overlaps):
+            raise ValueError("The catalog changed. Reload the page.")
+        with self.db:
+            self.db.executemany(
+                "INSERT OR IGNORE INTO kept_overlaps VALUES(:domain,:alias,:also_labels)",
+                overlaps,
+            )
+
+    def restore_overlaps(self, overlaps: list[dict[str, str]]) -> None:
+        """List these overlaps again as work for the user."""
+        with self.db:
+            self.db.executemany(
+                "DELETE FROM kept_overlaps WHERE domain=:domain AND alias=:alias AND other=:also_labels",
+                overlaps,
+            )
 
     def recent_prompts(self, limit: int) -> list[str]:
         """Return the first prompt of each recent task, newest first."""

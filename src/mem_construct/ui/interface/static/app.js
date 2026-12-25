@@ -5341,24 +5341,25 @@ function overlapGroups(overlaps) {
   return [...groups.values()];
 }
 
-// A row for each pair of domains: the terms of each domain that also label the other, the recent
-// tasks that got both domains for such a term, and the actions. The pair with the most tasks is first.
-function overlapRows(label, overlaps, { taskLinks, actions, note = () => null }) {
-  const groups = overlapGroups(overlaps).map(group => ({ ...group, tasks: taskLinks(group.overlaps) }));
-  groups.sort((a, b) => b.tasks.length - a.tasks.length);
+// A row for each pair of domains: a line for each domain with its terms that also label the other
+// domain, the recent tasks, a note, and the actions at the side. groups come from overlapTaskGroups.
+// With edit, each domain has a link to its dialog.
+function overlapRows(label, groups, { actions, note = () => null, edit = null }) {
   // The actions are last, so the keyboard reaches them in the order that the row shows.
   return h("ul", { class: "module-rows", "aria-label": label }, groups.map(group => {
     const pair = group.domains.map(domainName).join(" and ");
     const count = counted(group.tasks.length, "recent task", "recent tasks");
     return h("li", { class: "overlap-row" },
-      h("strong", {}, pair),
-      group.domains.map(id => {
-        const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
-        return terms.length ? h("div", {}, domainName(id) + ": ", h("code", {}, terms.join(", "))) : null;
-      }),
-      group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),
-        group.tasks.map(link => h("div", {}, link))) : h("div", { class: "muted" }, "No recent task"),
-      note(group),
+      h("div", { class: "overlap-terms" },
+        group.domains.map(id => {
+          const terms = group.overlaps.filter(overlap => overlap.domain === id).map(overlap => overlap.alias);
+          return h("div", {}, h("strong", {}, domainName(id)),
+            terms.length ? [": ", h("code", {}, terms.join(", "))] : h("span", { class: "muted" }, " gets the same prompts"),
+            edit && h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + domainName(id), onclick: () => edit(id) }, "Edit"));
+        }),
+        group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),
+          group.tasks.map(link => h("div", {}, link))) : null,
+        note(group)),
       h("div", { class: "actions" }, actions(group)));
   }));
 }
@@ -5438,19 +5439,41 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
   }
   const decisionButton = (decision, label, group) => h("button", { type: "button", "aria-label": `${label}: ${pairName(group)}`,
     onclick: event => act(event.currentTarget, () => decide(decision, group)) }, label);
+  // The pairs of these overlaps with the links of their recent tasks. The pair with the most tasks is first.
+  function taskGroups(overlaps) {
+    const groups = overlapGroups(overlaps).map(group => ({ ...group, tasks: taskLinks(group.overlaps) }));
+    return groups.sort((a, b) => b.tasks.length - a.tasks.length);
+  }
+  // A pair without a recent task had no effect, so one decision can keep all of them.
+  async function keepAll(groups) {
+    const reply = await projectApi("catalog/overlaps/keep", { body: { overlaps: groups.flatMap(group => group.overlaps) } }, digest);
+    kept = reply.kept_overlaps;
+    if (!stillShown()) { return; }
+    repaint();
+    say(`Kept ${counted(groups.length, "overlap", "overlaps")} without an effect.`);
+  }
 
+  function waitingRows(label, groups) {
+    return overlapRows(label, groups, { edit: editDomain, note: group => suggestionRow(group).note,
+      actions: group => [rows.get(keyOf(group)).ask, decisionButton("keep", "Keep", group)] });
+  }
+  // The pairs that changed the domains of a recent task come first. The other pairs need less thought.
   function waitingList(overlaps) {
     if (!overlaps.length) { return empty("No overlap waits for your decision."); }
-    return h("section", { class: "card" },
+    const groups = taskGroups(overlaps);
+    const active = groups.filter(group => group.tasks.length);
+    const quiet = groups.filter(group => !group.tasks.length);
+    return h("section", { class: "card choices" },
       h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
-      h("p", { class: "muted" }, "Each pair of domains below shares a term, so one prompt can get both domains. "
-        + "Use a more specific term, or keep the overlap when such a prompt needs both. "
-        + "Each pair names its recent tasks: the tasks whose prompt has such a term and that got both domains. Without one, the overlap had no effect."),
-      overlapRows("Overlaps that wait for your decision", overlaps, { taskLinks, note: group => suggestionRow(group).note,
-        actions: group => [
-          ...group.domains.map(id => h("button", { type: "button", class: "quiet", onclick: () => editDomain(id) }, "Edit " + domainName(id))),
-          rows.get(keyOf(group)).ask,
-          decisionButton("keep", "Keep", group)] }));
+      h("p", { class: "muted" }, "Each pair of domains shares a term, so one prompt can get both domains. "
+        + "Use a more specific term, or keep the overlap when such a prompt needs both."),
+      active.length ? [h("h3", {}, "Had an effect ", tag(String(active.length))),
+        h("p", { class: "muted" }, "A recent task had such a term in its prompt and got both domains."),
+        waitingRows("Overlaps with an effect", active)] : null,
+      quiet.length ? [h("h3", {}, `No effect in the last ${recent} tasks `, tag(String(quiet.length))),
+        h("div", { class: "actions" }, h("span", { class: "muted" }, "No recent task got both domains for such a term."),
+          quiet.length > 1 && h("button", { type: "button", onclick: event => act(event.currentTarget, () => keepAll(quiet)) }, `Keep all ${quiet.length}`)),
+        waitingRows("Overlaps without an effect", quiet)] : null);
   }
   // The catalog file gets the kept pairs of this computer, so the team gets them with the catalog.
   async function share() {
@@ -5475,7 +5498,7 @@ function overlapsTab(local, { digest, recent, judge, windowControl, editDomain, 
         h("p", { class: "muted" }, "You or your team decided to keep these overlaps. List again returns one to the list above. "
           + "A pair is kept on this computer until you share it. The catalog file then holds it for the team."),
         hasLocal && h("div", { class: "actions" }, h("button", { type: "button", onclick: event => act(event.currentTarget, share) }, "Share in the catalog file")),
-        overlapRows("Kept overlaps", kept, { taskLinks,
+        overlapRows("Kept overlaps", taskGroups(kept), {
           note: group => tag(place(group)),
           actions: group => [decisionButton("restore", "List again", group)] })));
   }

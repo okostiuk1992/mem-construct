@@ -610,7 +610,8 @@ The **Recommendations**, **All domains**, and **Alias overlaps** tabs show the d
 Select 10, 50, or 200 recent tasks. The task window is independent of the Metrics date filter.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge by themselves.
 **Alias overlaps** lists each pair of domains that share a term, with the terms of each domain. A prompt with such a term can get both domains.
-Select **Edit** to change the terms of a domain. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
+The pairs under **Had an effect** changed the domains of a recent task. The pairs under **No effect** did not, and **Keep all** keeps them in one step.
+Select **Edit** beside a domain to change its terms. Select **Keep** when a prompt with the term needs both domains. The pair then moves to **Kept**, and the tab counts only the pairs that wait. **List again** returns a kept pair.
 Each pair names the recent tasks: the tasks in the task window whose prompt has such a term and that got both domains. A prompt with a domain tag does not count. The pair with the most tasks is first. A pair without a task had no effect in these tasks.
 Select **Suggest a fix** to ask the judge about one pair. It suggests to keep the overlap, or to remove a shared alias from one domain and add a more specific one. Select **Review change** to open that change in the domain. Nothing changes before you save.
 A kept pair stays in the store of this computer until you select **Share in the catalog file** in **Kept**. The catalog file then holds it in `kept_overlaps`, and your team gets it with the catalog. Commit the file to share it. **List again** on a shared pair removes it from the file.

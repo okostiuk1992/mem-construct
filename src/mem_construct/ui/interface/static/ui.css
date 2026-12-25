@@ -373,17 +373,23 @@ tr.detail > td { background: var(--sheet); padding: 16px; }
 .module-row + .module-row { border-top: 1px solid var(--rule); }
 .module-row code { overflow-wrap: anywhere; }
 .module-row > .tag { justify-self: start; }
-/* A pair of domains in Alias overlaps: its name, its details, then the actions on them.
-   The names of two domains and four buttons do not fit one line. */
+/* A pair of domains in Alias overlaps: a line for each domain with its terms, and the decisions at the side. */
 /* The Domains page indents its lists. This list holds rows, not bullets. */
 ul.module-rows, .domain-health ul.module-rows { list-style: none; margin: 0; padding: 0; }
-.overlap-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 12px 14px; }
+.overlap-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: start; padding: 10px 14px; }
 .overlap-row + .overlap-row { border-top: 1px solid var(--rule); }
-.overlap-row > * { margin: 0; }
-.overlap-row > p:empty { display: none; }
-.overlap-row > .tag { justify-self: start; }
-.overlap-row > .actions { margin-block-start: 4px; }
+.overlap-terms { display: grid; gap: 4px; }
+.overlap-terms > * { margin: 0; }
+.overlap-terms > p:empty { display: none; }
+.overlap-terms > .tag { justify-self: start; }
+/* The link is in a line of text, so it adds no height to the line. */
+.overlap-terms .domain-edit { padding-block: 0; }
 .overlap-row code { overflow-wrap: anywhere; }
+/* A group of pairs follows another group. */
+.choices > .module-rows + h3 { margin-block-start: 12px; }
+@media (max-width: 720px) {
+  .overlap-row { grid-template-columns: minmax(0, 1fr); }
+}
 .module-row p { grid-column: 1 / -1; margin: 0; }
 .module-row p:empty { display: none; }
 .module-check { margin-block-end: 10px; }

@@ -34,7 +34,11 @@ from mem_construct.workspace.infrastructure.project import (
     store_folder,
 )
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
-from mem_construct.ui.infrastructure.projects import describe_project, list_projects
+from mem_construct.ui.infrastructure.projects import (
+    VIEW_DEFAULTS,
+    describe_project,
+    list_projects,
+)
 from mem_construct.ui.interface import server as server_module
 from mem_construct.ui.interface.background_checks import CHECK_STOPPED
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
@@ -1269,12 +1273,15 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         path = self.s.folder / "ui-preferences.json"
         legacy = {"savedFilters": [entry]}
         path.write_text(json.dumps({**legacy, "domain": "b"}), encoding="utf-8")
-        self.assertEqual(self.api("GET", "preferences").json(), {"domain": "b"})
+        shown = {**VIEW_DEFAULTS, "domain": "b"}
+        self.assertEqual(self.api("GET", "preferences").json(), shown)
         self.assertEqual(self.api("POST", "preferences", legacy).status, 400)
         changes = {"memorySort": "last_verified"}
         expected = {"domain": "b", **changes}
-        self.assertEqual(self.api("POST", "preferences", changes).json(), expected)
-        self.assertEqual(self.api("GET", "preferences").json(), expected)
+        reply = self.api("POST", "preferences", changes).json()
+        self.assertEqual(reply, {**shown, **changes})
+        self.assertEqual(self.api("GET", "preferences").json(), reply)
+        # The file keeps only the choices of the user, not the defaults.
         self.assertEqual(json.loads(path.read_text()), {**legacy, **expected})
 
         first = self.record("Billing rules.", "b")
@@ -1404,31 +1411,40 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.request("GET", path).json(), saved)
 
     def test_view_preferences_are_scoped_to_the_project(self) -> None:
-        self.assertEqual(self.api("GET", "preferences").json(), {})
+        # A project without a saved choice has the two domain checks on.
+        defaults = {"autoDomainCheck": "on", "autoModuleCheck": "on"}
+        self.assertEqual(self.api("GET", "preferences").json(), defaults)
         memory = {"memoryTab": "archived", "domain": "r", "status": "forgotten"}
-        self.assertEqual(self.api("POST", "preferences", memory).json(), memory)
+        reply = self.api("POST", "preferences", memory).json()
+        self.assertEqual(reply, {**defaults, **memory})
         self.assertEqual(
             self.api("POST", "preferences", {"taskFilter": "all"}).status, 200
         )
         for bad in [{"q": "private text"}, {"domain": []}, {"memoryTab": "wrong"}]:
             self.assertEqual(self.api("POST", "preferences", bad).status, 400)
         self.assertEqual(
-            self.api("GET", "preferences").json(), {**memory, "taskFilter": "all"}
+            self.api("GET", "preferences").json(),
+            {**defaults, **memory, "taskFilter": "all"},
+        )
+        off = {"autoDomainCheck": "off"}
+        self.assertEqual(
+            self.api("POST", "preferences", off).json()["autoDomainCheck"], "off"
         )
         other = self.repo("other")
         with closing(Store(other)) as store:
             store.start("task", "Check the report.")
         path = f"api/projects/{store_folder(other).name}/preferences"
-        self.assertEqual(self.request("GET", path).json(), {})
+        self.assertEqual(self.request("GET", path).json(), defaults)
 
     def test_preferences_accept_the_issue_filter_of_an_earlier_version(self) -> None:
         saved = {"memoryTab": "attention", "issue": "changed"}
         path = store_folder(self.root) / "ui-preferences.json"
         path.write_text(json.dumps(saved), encoding="utf-8")
-        self.assertEqual(self.api("GET", "preferences").json(), saved)
+        shown = {**VIEW_DEFAULTS, **saved}
+        self.assertEqual(self.api("GET", "preferences").json(), shown)
         self.assertEqual(
             self.api("POST", "preferences", {"domain": "r"}).json(),
-            {**saved, "domain": "r"},
+            {**shown, "domain": "r"},
         )
 
     def test_an_unknown_project_is_not_found(self):
@@ -1931,7 +1947,9 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
             record = self.stored_record(memory)
             return {**record, "judged": judge.called}
 
-        # Without the preference, the judge reads nothing.
+        # A project without a saved choice runs the check.
+        self.assertTrue(check("orders")["judged"])
+        # With the preference off, the judge reads nothing.
         off = check("inventory", autoDomainCheck="off")
         self.assertFalse(off["judged"])
         # With it, a difference waits for the user.

@@ -207,7 +207,7 @@ assert.equal(panel.hidden,false);
 assert.match(text(panel),/Save my proof/);
 """)
 
-    def test_the_automatic_domain_check_is_off_until_the_user_selects_it(self) -> None:
+    def test_project_settings_show_the_saved_choice_of_the_domain_check(self) -> None:
         self.run_frontend(r"""
 // Project settings holds both choices of the catalog change.
 const chosen=key=>context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs.name===key&&n.checked).attrs.value;

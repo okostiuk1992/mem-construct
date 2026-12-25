@@ -50,6 +50,8 @@ VIEW_OPTIONS = {
     # Files from earlier versions hold this key. The current UI does not write it.
     "issue": ("", "missing", "changed", "suggestions"),
 }
+# The value of a preference that the file does not hold. The two domain checks only suggest.
+VIEW_DEFAULTS: ViewPreferences = {"autoDomainCheck": "on", "autoModuleCheck": "on"}
 
 
 def checked_preferences(data: object) -> ViewPreferences:
@@ -65,7 +67,10 @@ def checked_preferences(data: object) -> ViewPreferences:
 
 
 def view_preferences(folder: Path, changes: dict | None) -> ViewPreferences:
-    """Read or update the operator's view preferences under the project store lock."""
+    """Read or update the operator's view preferences under the project store lock.
+
+    The result adds the defaults. The file keeps only the choices of the user.
+    """
     path = folder / "ui-preferences.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -79,7 +84,7 @@ def view_preferences(folder: Path, changes: dict | None) -> ViewPreferences:
     if changes is not None:
         saved.update(checked_preferences(changes))
         atomic(path, json.dumps({**legacy, **saved}))
-    return saved
+    return {**VIEW_DEFAULTS, **saved}
 
 
 class WorkCounts(TypedDict):

@@ -125,7 +125,8 @@ class MaintenanceTests(ServerFixture):
         answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
         self.quiet_catalog()
         with patch(JUDGE, return_value=json.dumps(answer)) as judge:
-            # Without the setting, no poll sends a file.
+            # With the setting off, no poll sends a file.
+            self.allow_module_check("off")
             self.assertEqual(self.finish_module_check(), IDLE_CATALOG_RUN)
             self.request("GET", "api/projects")
             judge.assert_not_called()

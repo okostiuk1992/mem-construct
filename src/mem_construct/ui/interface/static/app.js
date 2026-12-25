@@ -2886,7 +2886,7 @@ async function recordsView(linkedRecord) {
     const automatic = state.recordTab === "active" ? visible.filter(record => record.automatic_domains) : [];
     // The last Undo or Keep ends the filter, and so does another tab.
     if (!automatic.length) { state.automaticOnly = null; }
-    if (state.automaticOnly === state.digest) { visible = automatic; }
+    if (state.automaticOnly && state.automaticOnly === state.digest) { visible = automatic; }
     if (sort.value !== "id") {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
     }

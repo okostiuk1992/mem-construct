@@ -11,6 +11,12 @@ async function appPage(t) {
   const assets = 'src/mem_construct/ui/interface/static';
   await page.addStyleTag({ path: assets + '/ui.css' });
   await page.addScriptTag({ path: assets + '/app.js' });
+  // Each test sets the catalog of its page. The server of a test answers other requests,
+  // so a fresh read of the catalog returns the catalog that the test set.
+  await page.evaluate(() => {
+    const read = loadCatalog;
+    loadCatalog = async refresh => state.catalog || read(refresh);
+  });
   return page;
 }
 

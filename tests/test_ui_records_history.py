@@ -1308,6 +1308,10 @@ assert.match(context.domainIssueActions(rows).map(text).join(" "),/Revalidate 2 
 // A catalog that changed recently makes the page ask again once it is quiet.
 vm.runInContext('timers=[];reply={wait:41.5,running:false,error:"Codex timed out."}',context);
 await run();
+// The banner names the wait, so its start repaints once.
+assert.equal(reloads,4);
+await run();
+assert.equal(reloads,4);
 assert.equal(context.timers[0][1],42000);
 vm.runInContext("state.renderCount+=1",context);
 context.timers[0][0]();
@@ -1316,7 +1320,7 @@ assert.deepEqual(JSON.parse(JSON.stringify(context.renders)),[[null,true]]);
 vm.runInContext(`state.digest="first";
 projectApi=async(path,options,digest)=>{state.digest="second";return {wait:0,running:true,error:null};};`,context);
 await run();
-assert.equal(reloads,3);
+assert.equal(reloads,4);
 """)
 
     def test_the_background_check_hides_the_catalog_flag_and_offers_undo(self) -> None:
@@ -1334,6 +1338,15 @@ assert.equal(apply().disabled,false);
 assert.equal(apply().checked,false);
 vm.runInContext('state.preferences={autoDomainApply:"on"}',context);
 assert.equal(apply().disabled,true);
+// While the catalog settles, the banner names the wait of the automatic check.
+const banner=wait=>{
+  vm.runInContext(`state.catalogRun={digest:state.digest,running:false,error:"",wait:${wait}}`,context);
+  return context.domainIssueActions([record]).map(text).join(" ");
+};
+assert.doesNotMatch(banner(240),/starts in about/);
+vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
+assert.match(banner(240),/The automatic check starts in about 4 minutes\./);
+assert.doesNotMatch(banner(0),/starts in about/);
 // A memory with automatic domains shows the earlier ones and Undo.
 record.scopes_catalog_changed=false;record.automatic_domains=["s"];
 assert.match(tags(),/Domains changed by the judge/);

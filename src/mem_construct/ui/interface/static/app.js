@@ -2603,7 +2603,8 @@ async function recordsView(linkedRecord) {
     state.openRecord = { id: linkedRecord, tab: tab === "verification" ? 1 : 0 };
   }
   const health = linkedHealth();
-  const catalog = await loadCatalog();
+  // Another process can change the catalog, and the filter lists its domains.
+  const catalog = await loadCatalog(true);
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
   const sort = h("select", {}, memorySorts.map(([value, name]) => h("option", { value }, name)));
@@ -3929,11 +3930,11 @@ async function autoCheckDomains(rows, reload) {
   clearTimeout(catalogCheckTimer);
   try {
     const reply = await projectApi("catalog/auto-check", { body: {} }, digest);
-    const wait = reply.wait, running = Boolean(reply.running), error = reply.error || "";
+    const wait = reply.wait || 0, running = Boolean(reply.running), error = reply.error || "";
     // The reply belongs to another project now.
     if (state.digest !== digest) { return; }
     const before = catalogRun();
-    state.catalogRun = { digest, running, error };
+    state.catalogRun = { digest, running, error, wait };
     if (running) {
       // Each finished memory changes the store, so the list shows the progress.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { reload(); } }, CATALOG_RUN_POLL_SECONDS * 1000);
@@ -3941,7 +3942,9 @@ async function autoCheckDomains(rows, reload) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
       catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
     }
-    if (Boolean(before?.running) !== running || (before?.error || "") !== error) { reload(); }
+    const changed = Boolean(before?.running) !== running || (before?.error || "") !== error;
+    // The banner names the wait, so it also follows the start and the end of one.
+    if (changed || Boolean(before?.wait) !== wait > 0) { reload(); }
   } catch (error) {
     say("The automatic domain check could not start. " + error.message, true);
   } finally {
@@ -3980,6 +3983,9 @@ function domainIssueActions(shown) {
     run?.running ? h("span", { class: "row-meta", role: "status" }, spinner(), ` ${state.judge} checks these memories in the background.`)
       : h("button", { type: "button", class: "primary", onclick: () => startRevalidation(targets) },
         `Revalidate ${counted(targets.length, "memory", "memories")}`),
+    run?.wait > 0 && !run.running && state.preferences?.autoDomainCheck === "on"
+      ? h("span", { class: "row-meta", role: "status" },
+        `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`) : null,
     run?.error && !run.running ? h("span", { class: "row-meta", role: "status" }, `The background check stopped. ${run.error}`) : null,
     autoCheckToggle(),
     autoApplyToggle(),

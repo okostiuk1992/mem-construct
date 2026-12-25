@@ -6444,11 +6444,12 @@ async function settingsView() {
   const local = currentProject();
   const digest = local.digest;
   const [info, catalog, settings] = await Promise.all([projectApi("diagnostics"), loadCatalog(), api("settings")]);
+  // A heading that only repeats its tab is hidden from view. It still names the section for a screen reader.
   const panels = {
-    automation: h("section", {}, h("h2", {}, "Automation"),
+    automation: h("section", {}, h("h2", { class: "visually-hidden" }, "Automation"),
       h("p", { class: "muted" }, "A choice here applies only to this project. ", h("a", { href: "#/settings/automation" }, "Change the defaults for all projects"), "."),
       projectChoices(settings, digest, catalogChangeRows)),
-    view: h("section", {}, h("h2", {}, "View"),
+    view: h("section", {}, h("h2", { class: "visually-hidden" }, "View"),
       h("div", { class: "choices" },
         h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
           optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
@@ -6457,7 +6458,7 @@ async function settingsView() {
           segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],
             state.preferences?.taskFilter === "dismissed" ? "dismissed" : "all",
             input => rememberView({ taskFilter: input.value }))))),
-    status: h("section", {}, h("h2", {}, "Status"), projectStatus(local, info, catalog)),
+    status: h("section", {}, h("h2", { class: "visually-hidden" }, "Status"), projectStatus(local, info, catalog)),
   };
   // Status is the first section, and the one that opens, when the setup of an agent needs work.
   const isStatus = ([name]) => name === "status";
@@ -6722,7 +6723,7 @@ async function workspaceSettingsView() {
       h("p", { class: "muted" }, "These choices apply to every project on this computer. A project can set its own value."),
       defaultsProblem, choices),
     projects: differences,
-    help: h("section", {}, h("h2", {}, "Help"), memoryGuide(settings)),
+    help: h("section", {}, h("h2", { class: "visually-hidden" }, "Help"), memoryGuide(settings)),
   };
   const tabs = settingsSections(SETTINGS_SECTIONS, panels, name => "#/settings/" + name, parseHash().section || "appearance");
 

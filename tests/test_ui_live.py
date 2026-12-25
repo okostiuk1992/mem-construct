@@ -291,7 +291,7 @@ const select = node("select");
 found["#project-select"] = select;
 context.list = Array.from({length: 7}, (_, i) => project(String(i).repeat(64), 100 - i));
 run(`state.projects = list; state.view = "records";`);
-const labels = () => select.children.map((option) => option.attrs.value);
+const labels = () => select.children.filter((option) => option.tag !== "hr").map((option) => option.attrs.value);
 run("paintProjectSwitcher(state.projects[6])");
 assert.deepEqual(labels(), ["", ...context.list.slice(0, 5).map((p) => p.digest), context.list[6].digest, "more"],
   "the five recent projects, the current one, and More projects");
@@ -300,7 +300,19 @@ doc.activeElement = select;
 run("paintProjectSwitcher(state.projects[0])");
 assert.deepEqual(select.children, [], "no repaint while the user picks a project");
 run("state.allProjects = true; paintProjectSwitcher(state.projects[0], true)");
-assert.equal(select.children.length, 8, "More projects shows all of them");
+assert.equal(labels().length, 8, "More projects shows all of them");
+// A line separates the workspace from the projects, and the projects from More projects.
+run("state.allProjects = false; paintProjectSwitcher(state.projects[0], true)");
+assert.deepEqual(select.children.map((option) => option.tag === "hr" ? "-" : "o").join(""), "o-ooooo-o");
+// A project with work names how much waits.
+context.list[1].records = {candidate: 2, active: 1}; context.list[1].open_reviews = 1;
+run("paintProjectSwitcher(state.projects[0], true)");
+const names = select.children.map((option) => option.children.join(""));
+assert.match(names[3], / · 3 waiting$/);
+assert.doesNotMatch(names[2], /waiting/);
+// The shown project has its counts on the page, so the closed list shows only its name.
+run("paintProjectSwitcher(state.projects[1], true)");
+assert.doesNotMatch(select.children[3].children.join(""), /waiting/);
 run("state.projects=list.slice(0,2); state.workspace.display={[list[1].digest]:{hidden:true}}; state.allProjects=false; paintProjectSwitcher(list[0],true)");
 assert.deepEqual(labels(),["",context.list[0].digest,"more"]);
 run("state.allProjects=true;paintProjectSwitcher(list[0],true)");

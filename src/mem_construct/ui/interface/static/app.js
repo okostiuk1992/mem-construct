@@ -452,9 +452,16 @@ function paintProjectSwitcher(project, force = false) {
   if (project?.available && !shown.includes(project)) shown.push(project);
   const label = (p) => available.some((other) => other !== p && projectLabel(other) === projectLabel(p)) ? p.root : projectLabel(p);
   const hiddenCount = available.length - shown.length;
-  const options = [h("option", { value: "" }, "All projects"), ...shown.map((p) => h("option", { value: p.digest }, label(p)))];
-  if (hiddenCount) { options.push(h("option", { value: MORE_PROJECTS }, `More projects… (${hiddenCount})`)); }
-  select.replaceChildren(...options);
+  // The count shows where work waits, so the user does not open each project to look.
+  // The pages of the shown project already count its work, and the closed list shows its name.
+  const waiting = (p) => p === project && !globalPage() ? 0
+    : projectQueues.reduce((n, queue) => n + queue.count(p), 0) + (p.maintenance || 0);
+  const name = (p) => waiting(p) ? `${label(p)} · ${waiting(p)} waiting` : label(p);
+  // A line separates the workspace, the projects, and the action that lists more of them.
+  const options = [h("option", { value: "" }, "All projects"), shown.length && h("hr", {}),
+    ...shown.map((p) => h("option", { value: p.digest }, name(p)))];
+  if (hiddenCount) { options.push(h("hr", {}), h("option", { value: MORE_PROJECTS }, `More projects… (${hiddenCount})`)); }
+  select.replaceChildren(...options.filter(Boolean));
   select.value = project?.available && !globalPage() ? project.digest : "";
 }
 

@@ -121,6 +121,7 @@ Within a project, each count opens the corresponding list.
 Under **Waiting for you**, use **J** and **K** to move between items. Press **Enter** to open an item.
 Press **Alt+N** to advance to the next item.
 Select **All projects** in the header to return to the workspace.
+The project list in the header shows the projects that changed last. Beside each other project, it shows how many items wait for you.
 In **Settings**, set **Open at startup** to **Last project** to reopen your previous project.
 On **Metrics**, select a count under **Memory health** to see the matching active memories.
 A memory can appear in several counts. A failed recheck adds a **Check failed** count and leaves the verification state unchanged.

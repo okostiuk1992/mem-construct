@@ -251,7 +251,7 @@ tab.page=context.h("div",{},tab.nodes());
 assert.deepEqual([button(pair,"Suggest a fix").disabled,button(single,"Suggest a fix").disabled],[true,false]);
 answer({suggestion:{action:"aliases",id:"calls",add_aliases:["nextiva calls"],drop_aliases:["nextiva"],reason:"It names the vendor."}});
 await asking;
-assert.match(text(pair),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. It names the vendor\./);
+assert.match(text(pair),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. Reason: It names the vendor\./);
 assert.doesNotMatch(text(pair),/is reading/);
 // The run ends on the rows that show: the button of the repainted row is on again.
 assert.equal(button(pair,"Suggest a fix").disabled,false);
@@ -264,7 +264,7 @@ shown=false;
 const second=button(single,"Suggest a fix").attrs.onclick({currentTarget:{}});
 answer({suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."}});
 await second;
-assert.match(text(single),/Codex suggests to keep this overlap\. Both apply\./);
+assert.match(text(single),/Codex suggests to keep this overlap\. Reason: Both apply\./);
 assert.ok(!button(single,"Review change"));
 assert.deepEqual(context.said.splice(0),["Codex is reading Sign in and Calls…"]);
 // A failed request leaves the earlier answer and turns the button on again.

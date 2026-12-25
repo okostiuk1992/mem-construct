@@ -5376,9 +5376,9 @@ function overlapRows(label, groups, { actions, note = () => null, edit = null })
 // What the judge suggests for a pair. The user reviews a change of aliases in the dialog of the domain.
 // The status line of the page announces a new suggestion, so this note is no live region.
 function overlapSuggestionNote(suggestion, review) {
-  if (suggestion.action === "keep") { return [`${suggestion.judge} suggests to keep this overlap. ${suggestion.reason}`]; }
+  if (suggestion.action === "keep") { return [`${suggestion.judge} suggests to keep this overlap. Reason: ${suggestion.reason}`]; }
   const added = suggestion.add_aliases.length ? `, and add ${suggestion.add_aliases.join(", ")}` : "";
-  return [`${suggestion.judge} suggests for ${domainName(suggestion.id)}: remove ${suggestion.drop_aliases.join(", ")}${added}. ${suggestion.reason} `,
+  return [`${suggestion.judge} suggests for ${domainName(suggestion.id)}: remove ${suggestion.drop_aliases.join(", ")}${added}. Reason: ${suggestion.reason} `,
     h("button", { type: "button", "aria-label": "Review the change of " + domainName(suggestion.id), onclick: () => review(suggestion) }, "Review change")];
 }
 

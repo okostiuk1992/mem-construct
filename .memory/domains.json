@@ -17,7 +17,8 @@
         "catalog",
         "domains",
         "aliases",
-        "alias requests"
+        "alias requests",
+        "modules"
       ]
     },
     {
@@ -40,7 +41,53 @@
       "aliases": [
         "hooks",
         "codex",
-        "MCP"
+        "MCP",
+        "antigravity",
+        "claude code"
+      ]
+    },
+    {
+      "id": "task_history",
+      "name": "Task history",
+      "description": "The Tasks page: task summaries, summary drafts, verdicts, and the memories that a task recalled or created.",
+      "aliases": [
+        "tasks page",
+        "task summary",
+        "summary draft",
+        "verdict"
+      ]
+    },
+    {
+      "id": "review_queue",
+      "name": "Review queue",
+      "description": "The review of candidates and the Memories page: rows, the memory editor, approval, and replacements.",
+      "aliases": [
+        "memories page",
+        "candidates",
+        "candidate",
+        "to review"
+      ]
+    },
+    {
+      "id": "source_review",
+      "name": "Source review",
+      "description": "The source lines of a memory, the warning after a commit removes one, and the review of the changed source.",
+      "aliases": [
+        "source line",
+        "source lines",
+        "changed source",
+        "source change"
+      ]
+    },
+    {
+      "id": "checks",
+      "name": "Checks",
+      "description": "Proposed and saved checks of a memory: rechecks, failed checks and their verdicts, and automatic approval.",
+      "aliases": [
+        "recheck",
+        "saved check",
+        "suggested check",
+        "automatic approval"
       ]
     },
     {
@@ -49,7 +96,10 @@
       "aliases": [
         "MemConstructTray",
         "make_icon",
-        "tray"
+        "tray",
+        "frontend",
+        "menu bar",
+        "dialog"
       ]
     },
     {

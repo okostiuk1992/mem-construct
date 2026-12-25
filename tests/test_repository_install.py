@@ -29,6 +29,7 @@ from mem_construct.agents.infrastructure.install import (
 from mem_construct.classification.domain.catalog import (
     background_scoped_records,
     broad_domains,
+    crowded_domains,
     catalog_overlaps,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
@@ -2059,6 +2060,16 @@ class CatalogScopeRuleTests(unittest.TestCase):
         under_half = [["refunds"]] * 2 + [["returns"]] * 3
         self.assertEqual(
             [d["domain"] for d in broad_domains(self.NODES, under_half)], ["returns"]
+        )
+
+    def test_a_crowded_domain_holds_half_of_at_least_five_active_records(self):
+        four = [["refunds"]] * 4
+        self.assertEqual(crowded_domains(self.NODES, four), [])
+        # A background domain is never crowded.
+        six = [*four, ["returns", "app"], ["app"]]
+        self.assertEqual(
+            crowded_domains(self.NODES, six),
+            [{"domain": "refunds", "records": 4, "active": 6}],
         )
 
     def test_a_record_with_a_removed_domain_gets_no_suggestion(self):

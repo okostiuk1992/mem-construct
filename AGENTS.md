@@ -101,6 +101,7 @@ Use cases and boundaries:
 - Run `make pre-commit` after editing the hook configuration.
 - Run `make typecheck` to check the package types.
 - Run `make test` for code changes. Use `make docker-test` for the Linux environment.
+- `make test` does not check Ruff formatting. Run `make pre-commit` or `poetry run ruff format --check src tests` before you commit.
 - Add an architecture check to `tests/test_architecture.py` when a new layer rule can be checked.
 - Exercise changed behavior through its normal entry point. Use raw inputs when testing CLI, hook, or MCP parsing.
 - For changed persistence or state transitions, cover relevant older stores, retries, partial failures, and project isolation.

@@ -281,6 +281,37 @@ def broad_domains(
     ]
 
 
+class CrowdedDomain(TypedDict):
+    domain: str
+    records: int
+    active: int
+
+
+def crowded_domains(
+    nodes: dict[str, dict[str, Any]], active: Iterable[Sequence[str]]
+) -> list[CrowdedDomain]:
+    """Return each foreground domain that holds at least half of the active records.
+
+    A task with such a label searches most of the store, so the label narrows little.
+    Divide the domain by feature, or mark it background.
+    """
+    scoped = [set(scopes) for scopes in active]
+    if len(scoped) < BROAD_DOMAIN_MIN_TEXTS:
+        return []
+
+    counts = Counter(
+        key
+        for scopes in scoped
+        for key in scopes
+        if key in nodes and not is_background(nodes, key)
+    )
+    return [
+        {"domain": key, "records": count, "active": len(scoped)}
+        for key, count in counts.most_common()
+        if count >= BROAD_DOMAIN_SHARE * len(scoped)
+    ]
+
+
 class BackgroundScopedRecord(TypedDict):
     memory: int
     scopes: list[str]

@@ -14,8 +14,10 @@ from typing import TypedDict
 from mem_construct.classification.domain.catalog import (
     BackgroundScopedRecord,
     BroadDomain,
+    CrowdedDomain,
     background_scoped_records,
     broad_domains,
+    crowded_domains,
     classify,
 )
 from mem_construct.memory.application.checks import run_check
@@ -243,6 +245,7 @@ def catalog_labels(store: Store, text: str) -> list[str]:
 
 class CatalogScopeProblems(TypedDict):
     broad_domains: list[BroadDomain]
+    crowded_domains: list[CrowdedDomain]
     background_scoped_records: list[BackgroundScopedRecord]
 
 
@@ -285,10 +288,11 @@ def used_domains(sample: CatalogSample) -> set[str]:
 def catalog_scope_problems(
     store: Store, recent: int = RECENT_TASKS
 ) -> CatalogScopeProblems:
-    """Find broad domains and records that keep a background scope beside another."""
+    """Find broad and crowded domains, and records that keep a background scope beside another."""
     sample = catalog_sample(store, recent)
     return {
         "broad_domains": broad_domains(store.nodes, sample["labels"]),
+        "crowded_domains": crowded_domains(store.nodes, sample["active"]),
         "background_scoped_records": background_scoped_records(
             store.nodes, sample["stored"]
         ),

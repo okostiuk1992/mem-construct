@@ -101,6 +101,7 @@ Use cases and boundaries:
 - Run `make pre-commit` after editing the hook configuration.
 - Run `make typecheck` to check the package types.
 - Run `make test` for code changes. Use `make docker-test` for the Linux environment.
+- `make test` runs the tests in parallel processes with `tests/parallel.py`. Keep each test independent of the other tests and of their order. Run `make test JOBS=1` for one process that names each test.
 - `make test` does not check Ruff formatting. Run `make pre-commit` or `poetry run ruff format --check src tests` before you commit.
 - Add an architecture check to `tests/test_architecture.py` when a new layer rule can be checked.
 - Exercise changed behavior through its normal entry point. Use raw inputs when testing CLI, hook, or MCP parsing.

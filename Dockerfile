@@ -34,4 +34,5 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HOME=/tmp \
     MYPY_CACHE_DIR=/tmp/mypy-cache
 USER 1000:1000
-CMD ["make", "test"]
+# The container runs the tests in one process, as before the parallel run.
+CMD ["make", "test", "JOBS=1"]

@@ -5,6 +5,8 @@ PYTHON_MINOR := $(basename $(PYTHON_VERSION))
 BREW_PYTHON = $(shell brew --prefix python@$(PYTHON_MINOR) 2>/dev/null)/bin/python$(PYTHON_MINOR)
 PYTHON ?= $(if $(wildcard $(BREW_PYTHON)),$(BREW_PYTHON),$(shell PYENV_VERSION=$(PYTHON_VERSION) pyenv which python 2>/dev/null || command -v python3))
 EXTRAS ?=
+# The test processes that run at the same time. JOBS=1 runs the tests in one process and names each test.
+JOBS ?= $(shell getconf _NPROCESSORS_ONLN)
 CONTAINER_RUN = HARNESS_UID=$$(id -u) HARNESS_GID=$$(id -g) docker compose run --build --rm harness
 
 .DEFAULT_GOAL := test
@@ -31,7 +33,11 @@ install-hooks:
 	$(POETRY) run pre-commit install --install-hooks
 
 test_unit:
+ifeq ($(JOBS),1)
 	$(POETRY) run python -m unittest discover -s tests -v
+else
+	$(POETRY) run python tests/parallel.py $(JOBS)
+endif
 
 typecheck:
 	$(POETRY) run mypy

@@ -484,6 +484,7 @@ A store from an earlier version can hold tasks of other modes. Their memory reco
 ## Checks
 
 Run `make test` for lint, type checking, and automated tests. Run `make typecheck` to check the package types.
+`make test` runs the tests in one process for each processor core, and shows the output of a failed part only. Run `make test JOBS=1` to run them in one process with the name of each test.
 Run `make lock` after changes to dependency requirements. Run `make build` to create distribution files.
 Run `make install-hooks` after `make setup` to enable the checks on each commit.
 Run `make pre-commit` to check all tracked files and staged additions. The first run downloads the shared hooks.

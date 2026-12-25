@@ -23,26 +23,20 @@ from mem_construct.classification.domain.changes import (
 from mem_construct.classification.domain.modules import ModuleSuggestion
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import (
-    CATALOG_CHANGED,
+    CatalogChanged,
     TaskLookup,
 )
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 # The user can apply a safe change without a look at each memory. It moves no memory.
 SAFE, REVIEW, ADVICE = "safe", "review", "advice"
-# The risk of each kind of change. A split has no step that the plan can apply.
 # A safe change takes nothing away: the page selects it at the start, and the server
 # can save it by itself. alias_risk and overlap_items give the two safe cases.
-ITEM_RISKS = {
-    "aliases": REVIEW,
-    "keep_overlap": REVIEW,
-    "place_module": REVIEW,
-    "merge": REVIEW,
-    "remove": REVIEW,
-    "background": REVIEW,
-    "foreground": REVIEW,
-    "split": ADVICE,
-}
+# Each other change needs a look, and advice has no step that the plan can apply.
+# The kinds of change that the plan takes from the analysis of the domains.
+HEALTH_KINDS = frozenset(
+    {"aliases", "merge", "remove", "background", "foreground", "split"}
+)
 # The pairs of overlapping domains that one plan asks the judge about, the pairs with
 # the most recent tasks first. Each pair is one request.
 OVERLAP_PAIRS_MAX = 5
@@ -75,18 +69,16 @@ class TidyPlan(TypedDict):
     judge: str
     recent: int
     catalog_version: str
-    # The recent tasks that the plan read, and the newest of them. A plan of an
-    # earlier version names no newest task.
+    # The recent tasks that the plan read, and the newest of them.
     tasks: int
-    latest_task: NotRequired[str | None]
+    latest_task: str | None
     items: list[TidyItem]
     # The changes that the catalog cannot take, each with its reason.
     problems: list[str]
-    # The parts that the judge did not answer. A plan of an earlier version lists
-    # them in problems.
-    unanswered: NotRequired[list[str]]
+    # The parts that the judge did not answer.
+    unanswered: list[str]
     # The pairs of overlapping domains past OVERLAP_PAIRS_MAX that the judge did not read.
-    unread_pairs: NotRequired[int]
+    unread_pairs: int
     # The safe changes that the server saved by itself after it prepared this plan.
     applied: NotRequired[list[TidyItem]]
 
@@ -123,12 +115,12 @@ def health_items(
     items = []
     for suggestion in report["suggestions"]:
         kind = suggestion["action"]
-        if kind not in ITEM_RISKS:
+        if kind not in HEALTH_KINDS:
             continue
         item = TidyItem(
             id="",
             kind=kind,
-            risk=ITEM_RISKS[kind],
+            risk=ADVICE if kind == "split" else REVIEW,
             reason=suggestion["reason"],
             domain=suggestion["id"],
         )
@@ -347,31 +339,39 @@ def checked_tidy_items(
     return checked
 
 
+def stored_tidy_plan(store: Store) -> TidyPlan | None:
+    """Return the plan of the store. A plan in the format of an earlier version counts
+    as no plan, so the user prepares a new one."""
+    plan = store.tidy_plan()
+    if plan is None or not TidyPlan.__required_keys__ <= plan.keys():
+        return None
+    return cast(TidyPlan, plan)
+
+
 def tidy_plan_due(store: Store, new_tasks: int) -> bool:
     """Whether the store needs a new plan: it has none, the catalog changed, the judge
     left a part without an answer, or new tasks came.
 
     new_tasks is the number of tasks after the plan that make it old.
     """
-    plan = cast(TidyPlan | None, store.tidy_plan())
+    plan = stored_tidy_plan(store)
     if plan is None or plan["catalog_version"] != store.current_catalog_version():
         return True
     if unanswered_part(plan):
         return True
     # The newest tasks come first. The plan is old when its newest task is not among them.
     tasks = [lookup["task"] for lookup in store.recent_task_lookups(new_tasks)]
-    return len(tasks) == new_tasks and plan.get("latest_task") not in tasks
+    return len(tasks) == new_tasks and plan["latest_task"] not in tasks
 
 
 def unanswered_part(plan: TidyPlan) -> str | None:
     """Return why the judge left a part of the plan without an answer, or None."""
-    unanswered = plan.get("unanswered")
-    return unanswered[0] if unanswered else None
+    return plan["unanswered"][0] if plan["unanswered"] else None
 
 
 def count_tidy_changes(store: Store) -> int:
     """Count the changes that the user can apply now. A plan for an earlier catalog has none."""
-    plan = cast(TidyPlan | None, store.tidy_plan())
+    plan = stored_tidy_plan(store)
     if plan is None or plan["catalog_version"] != store.current_catalog_version():
         return 0
     return sum(item["risk"] != ADVICE for item in plan["items"])
@@ -420,11 +420,11 @@ def apply_tidy_items(
     changes are then checked against the new catalog. With by_itself, the plan lists
     the saved changes, because no user selected them.
     """
-    plan = cast(TidyPlan | None, store.tidy_plan())
+    plan = stored_tidy_plan(store)
     if plan is None or plan["token"] != token:
         raise ValueError("The plan changed. Reload the page.")
     if plan["catalog_version"] != store.current_catalog_version():
-        raise ValueError(CATALOG_CHANGED)
+        raise CatalogChanged
     chosen = [
         item for item in plan["items"] if item["id"] in ids and item["risk"] != ADVICE
     ]
@@ -458,8 +458,8 @@ def apply_safe_items(store: Store, token: str) -> None:
     token names the plan that the server prepared. Another plan, or a plan that a
     user changed meanwhile, stays as it is.
     """
-    plan = cast(TidyPlan | None, store.tidy_plan())
-    if plan is None or plan.get("token") != token:
+    plan = stored_tidy_plan(store)
+    if plan is None or plan["token"] != token:
         return
     ids = [item["id"] for item in plan["items"] if item["risk"] == SAFE]
     if ids:

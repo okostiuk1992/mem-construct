@@ -21,7 +21,7 @@ from mem_construct.agents.application.tidy_catalog import (
 )
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import (
-    CATALOG_CHANGED,
+    CatalogChanged,
     CATALOG_QUIET_SECONDS,
 )
 from mem_construct.ui.infrastructure.projects import view_preferences
@@ -194,17 +194,21 @@ class BackgroundChecks:
                 raise ValueError(CHECK_RUNS)
             check.done, check.total, check.stopping = 0, 0, False
             check.running = threading.current_thread()
-        errors: list[str] = []
-        ended = False
+        error: str | None = None
+
+        def end_early(reason: str) -> None:
+            nonlocal error
+            error = reason
+
         try:
-            yield errors.append
-            ended = True
-        finally:
+            yield end_early
+        except BaseException:
             with self.lock:
                 check.running, check.stopping = None, False
-                if ended:
-                    check.ended = time.monotonic()
-                    check.error = errors[0] if errors else None
+            raise
+        with self.lock:
+            check.running, check.stopping = None, False
+            check.ended, check.error = time.monotonic(), error
 
     def stop(self, digest: str) -> BackgroundRun:
         """Ask the running check of a project to stop after its current item."""
@@ -282,15 +286,24 @@ def judge_modules(open_store: OpenStore, proceed: Proceed) -> str | None:
     return judge_waiting_modules(open_store, allowed)
 
 
+def allows_tidy_plan(store: Store) -> bool:
+    """Whether the project lets the server prepare the plan of the catalog by itself."""
+    return view_preferences(store.folder, None).get("autoTidyPlan") == "on"
+
+
+def allows_tidy_apply(store: Store) -> bool:
+    """Whether the project lets the server save the safe changes of its own plan."""
+    allowed = view_preferences(store.folder, None).get("autoTidyApply") == "on"
+    return allowed and allows_tidy_plan(store)
+
+
 def tidy_plan_wait(store: Store) -> float | None:
     """Return the seconds until the plan of the catalog is due, or None when no plan waits.
 
     The project must allow the plan. It is due without an earlier plan, after a change
     of the catalog, and after TIDY_NEW_TASKS new tasks. It waits for a quiet catalog.
     """
-    if view_preferences(store.folder, None).get("autoTidyPlan") != "on":
-        return None
-    if not tidy_plan_due(store, TIDY_NEW_TASKS):
+    if not allows_tidy_plan(store) or not tidy_plan_due(store, TIDY_NEW_TASKS):
         return None
     return store.catalog_quiet_wait()
 
@@ -309,13 +322,10 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
         plan = prepare_tidy_plan(open_store, judge, RECENT_TASKS)
         with open_store(False) as store:
             # The user can turn a setting off while the judge reads.
-            allowed = view_preferences(store.folder, None)
-            if allowed.get("autoTidyPlan") == allowed.get("autoTidyApply") == "on":
+            if allows_tidy_apply(store):
                 apply_safe_items(store, plan["token"])
-    except ValueError as exc:
+    except CatalogChanged:
         # A change of the catalog during the run is no failure of the judge. The plan
         # for the new catalog is due after the quiet time, without the pause of an error.
-        if str(exc) != CATALOG_CHANGED:
-            raise
         return None
     return unanswered_part(plan)

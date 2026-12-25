@@ -82,6 +82,7 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.agents.application.tidy_catalog import (
     apply_tidy_items,
+    stored_tidy_plan,
     unanswered_part,
 )
 from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["catalog", "tidy"] and get:
             with self.server.open_store(digest, vectors=False) as store:
-                plan = store.tidy_plan()
+                plan = stored_tidy_plan(store)
             run = self.server.tidy_checks.describe(digest)
             return self.send_json(HTTPStatus.OK, {"plan": plan, "run": run})
         if parts == ["catalog", "tidy", "prepare"] and method == "POST":

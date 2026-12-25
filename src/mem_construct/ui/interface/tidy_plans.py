@@ -11,7 +11,7 @@ from mem_construct.agents.application.tidy_catalog import (
 )
 from mem_construct.classification.domain.catalog import catalog_overlaps
 from mem_construct.memory.application.store_catalog import (
-    CATALOG_CHANGED,
+    CatalogChanged,
     overlap_key,
 )
 from mem_construct.memory.interface.review import (
@@ -60,7 +60,7 @@ def prepare_tidy_plan(
 
     with open_store(False) as store:
         if store.current_catalog_version() != version:
-            raise ValueError(CATALOG_CHANGED)
+            raise CatalogChanged
         problems: list[str] = []
         plan = TidyPlan(
             created=datetime.now(UTC).isoformat(timespec="seconds"),

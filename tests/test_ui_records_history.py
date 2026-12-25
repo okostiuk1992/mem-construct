@@ -457,9 +457,6 @@ assert.ok(button(old.page,"Prepare a new plan"));
 // A plan without a change says so. A plan without an answer is not complete, and advice alone has no Apply.
 assert.match(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change\./);
 assert.match(text(open({...plan,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
-// A plan of an earlier version lists the parts without an answer among its problems.
-const {unanswered,...earlier}=plan;
-assert.match(text(open({...earlier,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
 // The text says what changes by itself, as the two settings of the project allow.
 assert.match(text(open(plan).page),/Nothing changes before you apply a change\./);
 vm.runInContext('state.preferences={autoTidyPlan:"on",autoTidyApply:"on"}',context);

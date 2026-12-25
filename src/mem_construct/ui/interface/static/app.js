@@ -1132,7 +1132,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
       add("unshared", "aliases?tab=promote", counted(data.unshared_aliases, "accepted alias", "accepted aliases") + " not in the shared catalog");
     }
     if (project.maintenance) { add("modules", MODULES_PATH, modulesText(project.maintenance)); }
-    // The judge decided these, so they are notes and not items that wait.
+    // The judge decided or prepared these, so they are notes and not items of a queue.
     const note = (path, text) => notes.push(h("p", { class: "callout" }, h("a", { href: root + path }, text),
       !scoped && h("small", { title: project.root }, " · " + projectLabel(project))));
     if (project.automatic_domains) {
@@ -5562,8 +5562,6 @@ const TIDY_TEXTS = {
 // The user selects changes and applies them together. reload loads the page again after a change of the catalog.
 function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, repaint, reload, stillShown }) {
   let { plan, run } = saved;
-  // A plan of an earlier version lists the parts without an answer among its problems.
-  const unanswered = () => plan.unanswered ?? plan.problems;
   // The server prepares a plan now. The tab asks until that run ends, and then shows its plan.
   // The page stays as it is meanwhile, with the boxes that the user selected.
   async function followRun() {
@@ -5607,7 +5605,7 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
       // Another repaint of the page made a new tab. It reads the plan from the server.
       if (stillShown()) { repaint(); } else { await reload(); }
     }
-    const problems = unanswered().length ? ` ${judge} did not answer each part.` : "";
+    const problems = plan.unanswered.length ? ` ${judge} did not answer each part.` : "";
     say(`The plan has ${counted(applicable().length, "change", "changes")}.${problems}`, Boolean(problems));
   }
   // The server applies the changes one after another. A refused change stays in the plan.
@@ -5642,7 +5640,7 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
     return [
       h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
       stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
-      (plan.unanswered ?? []).map(problem => h("p", { class: "callout" }, problem)),
+      plan.unanswered.map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
       plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
         + `${plan.judge} reads the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
@@ -5655,8 +5653,8 @@ function tidyTab(saved, { digest, recent, judge, catalogVersion, windowControl, 
         h("ul", { class: "module-rows", "aria-label": heading }, items.map(row))]),
       applicable().length ? h("div", { class: "actions" }, applyButton) : null,
       // A part without an answer can hold a change, so the plan is not complete then.
-      !groups.length && unanswered().length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
-      !groups.length && !unanswered().length && !plan.applied?.length
+      !groups.length && plan.unanswered.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
+      !groups.length && !plan.unanswered.length && !plan.applied?.length
         ? h("p", {}, "The plan has no change. The catalog needs no tidy-up for these tasks.") : null,
     ];
   }

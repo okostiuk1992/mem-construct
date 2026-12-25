@@ -68,6 +68,14 @@ class PromoteAliasesResult(TypedDict):
 CATALOG_CHANGED = "The catalog changed. Reload the page."
 
 
+class CatalogChanged(ValueError):
+    """The catalog changed after the caller read it. A caller that waits for the judge
+    catches this, because the change is no failure of its run."""
+
+    def __init__(self) -> None:
+        super().__init__(CATALOG_CHANGED)
+
+
 class KeptOverlap(TypedDict):
     """An overlap of the catalog that the user decided to keep.
 

@@ -193,7 +193,7 @@ class MaintenanceTests(ServerFixture):
             self.assertEqual((plan["judge"], plan["recent"]), ("Codex", 50))
             calls = judge.call_count
             # A current plan needs no new one.
-            self.server.tidy_checks.checks.clear()
+            self.server.tidy_checks.end_pause(self.digest)
             self.assertEqual(self.poll_tidy_plan()["token"], plan["token"])
             self.assertEqual(judge.call_count, calls)
 
@@ -203,7 +203,7 @@ class MaintenanceTests(ServerFixture):
                     self.s.start(task, "Refund")
                     self.s.record_host_turn(task, task, task, None)
                     self.s.recall(task, "Refund", task)
-                self.server.tidy_checks.checks.clear()
+                self.server.tidy_checks.end_pause(self.digest)
                 return self.poll_tidy_plan()
 
             # Nineteen new tasks do not make the plan old. The twentieth does.
@@ -215,10 +215,22 @@ class MaintenanceTests(ServerFixture):
             self.assertEqual(add_tasks(21, 39)["token"], newer["token"])
             newer = add_tasks(40, 40)
             self.assertEqual(newer["latest_task"], "task-40")
-            # A plan of an earlier version names no newest task. A poll reads it without an error.
-            earlier = {k: v for k, v in newer.items() if k != "latest_task"}
-            self.s.save_tidy_plan(earlier)
-            self.server.tidy_checks.checks.clear()
+            # A plan in the format of an earlier version counts as no plan.
+            for field in ("unanswered", "unread_pairs", "latest_task"):
+                earlier = {k: v for k, v in newer.items() if k != field}
+                self.s.save_tidy_plan(earlier)
+                self.assertIsNone(self.api("GET", "catalog/tidy").json()["plan"])
+            # The user cannot apply it, and the project list counts no change for it.
+            body = {"token": newer["token"], "items": ["t1"]}
+            reply = self.api("POST", "catalog/tidy/apply", body)
+            self.assertEqual(
+                (reply.status, reply.json()["error"]),
+                (400, "The plan changed. Reload the page."),
+            )
+            self.server.project_work_counts.clear()
+            row = self.request("GET", "api/projects").json()[0]
+            self.assertEqual(row["tidy_changes"], 0)
+            self.server.tidy_checks.end_pause(self.digest)
             newer = self.poll_tidy_plan()
             self.assertEqual(newer["latest_task"], "task-40")
             # A change of the catalog makes the plan old too.
@@ -227,7 +239,7 @@ class MaintenanceTests(ServerFixture):
             data["domains"].append({"id": "y", "name": "Yards"})
             path.write_text(json.dumps(data))
             self.quiet_catalog()
-            self.server.tidy_checks.checks.clear()
+            self.server.tidy_checks.end_pause(self.digest)
             self.assertNotEqual(self.poll_tidy_plan()["token"], newer["token"])
 
     def test_the_background_applies_only_the_safe_changes_of_its_plan(self) -> None:
@@ -294,7 +306,7 @@ class MaintenanceTests(ServerFixture):
             # With it, the next plan saves the new term. The merge waits for the user,
             # and so does the change that takes a term away.
             self.s.save_tidy_plan({**plan, "catalog_version": "old"})
-            self.server.tidy_checks.checks.clear()
+            self.server.tidy_checks.end_pause(self.digest)
             plan = self.poll_tidy_plan()
         self.assertEqual(aliases("s"), ["parcel post"])
         self.assertEqual(kinds(plan["items"]), ["aliases", "merge"])
@@ -346,7 +358,7 @@ class MaintenanceTests(ServerFixture):
         self.assertFalse(checks.describe(self.digest)["running"])
         # While the background prepares the plan, a request of the user is refused.
         self.s.save_tidy_plan({**reply["plan"], "catalog_version": "old"})
-        checks.checks.clear()
+        checks.end_pause(self.digest)
         refused = []
 
         def answer(*args: object) -> str:

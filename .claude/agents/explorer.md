@@ -5,6 +5,7 @@ description: This agent investigates the repository and does not change files. U
 tools: Read, Grep, Glob
 model: sonnet
 effort: medium
+maxTurns: 40
 ---
 
 Before you start, read `.codex/agents/explorer.toml` from the primary working directory.

@@ -5,6 +5,7 @@ description: This agent reviews code changes independently and does not change f
 tools: Read, Grep, Glob
 model: inherit
 effort: high
+maxTurns: 60
 ---
 
 Before you start, read `.codex/agents/reviewer.toml` from the primary working directory.

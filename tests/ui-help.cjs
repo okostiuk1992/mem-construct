@@ -1165,3 +1165,17 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
   await all.uncheck();
   assert.equal(await apply.innerText(), 'Apply 1 selected change');
 });
+
+test('Each column of the domain table describes itself on hover', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => document.body.append(domainHistory(
+    { api: { active: 3, lookups: 2, hits: 1, hidden: 4 } },
+    { domains: [{ id: 'api', name: 'API', background: true }] }, 'project', null, () => {})));
+  const headers = await page.locator('thead th').evaluateAll(nodes => nodes.map(node => [node.textContent, node.title]));
+  const phrases = { 'Domain': /groups its memories/, 'Priority': /matches automatically only when/, 'Active memories': /confirmed memories/,
+    'First lookups': /first prompt lookup/, 'With delivery': /returned at least one memory/, 'Hidden matches': /only its priority to foreground/ };
+  assert.deepEqual(headers.map(([label]) => label), Object.keys(phrases));
+  for (const [label, title] of headers) { assert.match(title, phrases[label]); }
+  assert.deepEqual(await page.locator('td.n').evaluateAll(nodes => nodes.map(node => [node.dataset.label, node.textContent])),
+    [['Active memories', '3'], ['First lookups', '2'], ['With delivery', '1'], ['Hidden matches', '4']]);
+});

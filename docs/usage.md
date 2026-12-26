@@ -275,8 +275,9 @@ A memory with a suggestion shows **Domain suggestions** in place of **Catalog ch
 Select **Apply all** to save each suggestion that names a domain. For an active memory, MemConstruct keeps the earlier domains, so the **Active** tab lists the memory with **Undo** and **Keep**.
 
 To save the suggested domains without a decision, also turn on **Save the suggested domains** in **Project settings**.
-The memory then shows the earlier and the new domains with the reason of the judge. Select **Undo** to restore the earlier domains.
-Select **Keep** to accept the new domains, which removes this line.
+The memory then marks each domain that the judge added (+) or removed (−). Select **Changed by the judge** to read the reason for each current domain.
+Select **Undo** to restore the earlier domains.
+Select **Keep** to accept the new domains, which removes these marks.
 While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together after you confirm.
 The Overview names these memories, and a background domain check or module check that stopped early. They are notes, and they do not count as items that wait for you.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.

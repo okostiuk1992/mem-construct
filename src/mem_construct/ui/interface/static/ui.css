@@ -354,7 +354,7 @@ tr.open td { background: var(--ours-soft); }
 tr.detail > td { background: var(--sheet); padding: 16px; }
 .detail-content { display: grid; gap: 12px; }
 .row-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-block-start: 4px; }
-.task-quick button, .domain-result { padding: 4px 8px; font-size: var(--text-sm); }
+.task-quick button, .judge-change button, .domain-result { padding: 4px 8px; font-size: var(--text-sm); }
 .row-expand { display: flex; align-items: baseline; padding: 0; border: 0; text-align: start; font-weight: inherit; }
 .row-expand::before {
   content: ""; flex: none; width: 6px; height: 6px; margin-inline: 1px 9px; color: var(--muted);
@@ -620,6 +620,14 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .domain-result span, .domain-changes li > span {
   padding: 1px 5px; font-size: var(--text-xs); font-weight: 600; border-radius: var(--radius-sm); white-space: nowrap;
 }
+.tag:is(.domain-add, .domain-remove) { border-color: transparent; }
+.tag.domain-remove > :last-child { text-decoration: line-through; }
+.judge-change { display: grid; gap: 6px; margin-block-start: 8px; font-size: var(--text-sm); cursor: default; }
+.judge-change summary { width: fit-content; color: var(--muted); }
+.judge-change dl { margin: 6px 0 2px; }
+.judge-change dt { font-weight: 600; }
+.judge-change dd { margin: 0; color: var(--muted); }
+.judge-change dd + dt { margin-block-start: 6px; }
 .domain-dialog[open] { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 .domain-edit { border: 0; background: transparent; padding: 2px 6px; color: var(--ours); font-size: var(--text-sm); }
 .domain-form { display: grid; gap: 8px; margin: 12px 0; }

@@ -322,6 +322,82 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
   }
 });
 
+test('A domain change of the judge stays compact and does not open the memory', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.catalog = { domains: [{ id: 'integration', name: 'Clinic integration' }, { id: 'access', name: 'Clinic internal API access' },
+      { id: 'writes', name: 'Clinic write operations' }, { id: 'patients', name: 'Patients' }], kinds: ['fact'] };
+    state.judge = 'Codex';
+    state.recordTab = 'active';
+    const record = { status: 'active', kind: 'fact', deliveries: 6,
+      text: 'The referral endpoint accepts a source, a clinic and notes without a name, and returns the ID of the new referral.' };
+    const records = [
+      { ...record, id: 35, scopes: '["access","writes","patients"]', automatic_domains: { previous: ['integration', 'patients'], reasons: {
+        access: 'The record specifies internal POST endpoints, the clinic binding and the response validation.',
+        writes: 'The record documents referral creation, patient linking, verification and cleanup.',
+        patients: 'The record links a patient.' } } },
+      { ...record, id: 34, scopes: '["patients"]' }];
+    globalThis.calls = [];
+    projectApi = async path => { if (path.includes('/domains/')) { calls.push(path); } return records; };
+    document.body.append(h('main', {}, await recordsView()), h('div', { id: 'status' }));
+  });
+  const cell = page.locator('tr.selectable td[data-label="Domains"]').first();
+  assert.deepEqual(await cell.locator('.tag').allInnerTexts().then(all => all.map(item => item.replace(/\s+/g, ' '))),
+    ['+ Added: Clinic internal API access', '+ Added: Clinic write operations', 'Patients', '− Removed: Clinic integration']);
+  const why = cell.locator('summary');
+  const reason = cell.getByText('The record links a patient.');
+  for (const width of [1280, 1000, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 760 });
+    assert.ok(await reason.isHidden());
+    const [undo, keep] = await Promise.all(['Undo', 'Keep'].map(name =>
+      cell.getByRole('button', { name: `${name} the domain change of memory 35` }).boundingBox()));
+    assert.equal(undo.y, keep.y);
+    await why.click();
+    assert.ok(await reason.isVisible());
+    assert.equal(await page.locator('tr.detail:visible').count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    await why.press('Enter');
+  }
+  // A repaint keeps the reasons as the user left them.
+  await why.click();
+  await page.getByRole('checkbox', { name: 'Select memory 34' }).click();
+  assert.ok(await reason.isVisible());
+  await why.click();
+  await page.evaluate(() => state.repaintDomains(null));
+  assert.ok(await reason.isHidden());
+  assert.ok(await why.evaluate(node => node === document.activeElement));
+  // Another project can use the same memory ID, and each memory keeps its own state.
+  await why.click();
+  const open = () => page.evaluate(() => {
+    const record = { id: 35, status: 'active', scopes: '["access"]', automatic_domains: { previous: [], reasons: { access: 'Why' } } };
+    const isOpen = item => domainChange(item, () => {})[1].querySelector('details').open;
+    const own = [isOpen(record), isOpen({ ...record, id: 34 })];
+    const digest = state.digest;
+    state.digest = 'other';
+    own.push(isOpen(record));
+    state.digest = digest;
+    return own;
+  });
+  assert.deepEqual(await open(), [true, false, false]);
+  // A check that waits, runs or has a result replaces the whole change in the row.
+  const parts = await page.evaluate(() => {
+    const record = { id: 35, status: 'active', text: 'Claim', scopes: '["access"]',
+      automatic_domains: { previous: ['integration'], reasons: { access: 'Why' } } };
+    const count = (item, step) => {
+      state.revalidation = step ? { digest: state.digest, steps: new Map([[35, step]]), agrees: new Map() } : null;
+      const table = recordTable([item], () => {});
+      state.revalidation = null;
+      return [table.querySelectorAll('.tag.domain-add, .tag.domain-remove').length, table.querySelectorAll('.judge-change').length];
+    };
+    return [count(record), count(record, 'waiting'), count(record, 'running'),
+      count({ ...record, domain_review: { status: 'differs', suggestions: [] } }),
+      count({ ...record, domain_review: { status: 'failed', suggestions: [], error: 'Timeout.' } })];
+  });
+  assert.deepEqual(parts, [[2, 1], [0, 0], [0, 0], [0, 0], [0, 0]]);
+  await cell.getByRole('button', { name: /^Undo/ }).click();
+  assert.deepEqual(await page.evaluate(() => calls), ['records/35/domains/undo']);
+});
+
 test('A long domain check keeps the focus on Stop and leaves the focused row visible', async t => {
   const page = await appPage(t);
   await page.setViewportSize({ width: 320, height: 740 });

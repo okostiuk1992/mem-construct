@@ -1958,13 +1958,26 @@ record.scopes_catalog_changed=false;record.automatic_domains={previous:["s"],rea
 assert.deepEqual(context.statusTags(record,false),[]);
 vm.runInContext('globalThis.calls=[];projectApi=async(path)=>{calls.push(path);return {};}',context);
 let reloads=0;
-const result=context.revalidationResult(record,()=>reloads++);
-assert.match(text(result),/Domains from the judge: s → b\. It is about billing\./);
-await nodes(result).find(n=>n.tag==="button").attrs.onclick({stopPropagation(){}});
+const change=item=>context.h("td",{},context.domainChange(item,()=>reloads++));
+const result=change(record);
+assert.match(text(result),/\+\s+Added:\s+b\s+−\s+Removed:\s+s/);
+assert.match(text(result),/Changed by the judge\s+b\s+It is about billing\./);
+await nodes(result).find(n=>n.attrs.id==="undo-domains-1").attrs.onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),["records/1/domains/undo"]);
 assert.equal(reloads,1);
 // Keep drops only the Undo.
-await nodes(result).find(n=>n.attrs.id==="keep-domains-1").attrs.onclick({stopPropagation(){}});
+await nodes(result).find(n=>n.attrs.id==="keep-domains-1").attrs.onclick();
+// A change of an earlier version has no reason. A later check result replaces the marks.
+assert.equal(nodes(change({...record,automatic_domains:{previous:["s"],reasons:{}}})).some(n=>n.tag==="details"),false);
+assert.equal(nodes(change({...record,scopes:'["constructor"]',automatic_domains:{previous:["s"],reasons:{}}})).some(n=>n.tag==="details"),false);
+assert.equal(context.showsDomainChange(record),true);
+assert.equal(context.showsDomainChange({...record,domain_review:{status:"differs",suggestions:[]}}),false);
+// A check that waits or runs also replaces them, so the row has no marks without Undo.
+for(const step of ["waiting","running"]){
+  vm.runInContext(`state.revalidation={digest:state.digest,steps:new Map([[1,"${step}"]]),agrees:new Map()}`,context);
+  assert.equal(context.showsDomainChange(record),false);
+}
+vm.runInContext("state.revalidation=null",context);
 assert.equal(context.calls[1],"records/1/domains/automatic/keep");
 // The Active tab counts these memories, and offers one decision for all of them.
 const changed=[record,{...record,id:2}];

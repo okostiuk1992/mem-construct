@@ -602,7 +602,7 @@ const context = vm.createContext({document:{addEventListener(){},body:{append(no
   history:{state:null,replaceState(state){this.state=state;}}});
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), context);
 vm.runInContext(`
-h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){}},querySelector(){return null;},
+h = (tag, attrs={}, ...children) => ({tag,attrs,children:children.flat(Infinity).filter(x=>x!=null&&x!==false),value:attrs.value||"",disabled:!!attrs.disabled,checked:!!attrs.checked,listeners:{},classList:{toggle(){},add(name){attrs.class=[attrs.class,name].filter(Boolean).join(" ");}},querySelector(){return null;},
  contains(node){return this===node||this.children.some(child=>child?.contains?.(node));},
  closest(){return null;},append(...nodes){this.children.push(...nodes.flat(Infinity));},replaceChildren(...nodes){this.children=nodes.flat(Infinity);},
  setAttribute(key,value){this.attrs[key]=value;},addEventListener(key,fn){const old=this.listeners[key];this.listeners[key]=(...args)=>{old?.(...args);return fn(...args);};},focus(){},scrollIntoView(){},showModal(){},close(){this.closed=true;},remove(){}});
@@ -717,7 +717,7 @@ const values=page=>nodes(page).filter(n=>n.tag==="select").map(n=>n.value);
 // Before an answer, the page asks the question and no check. An answer is the saved setting.
 const asks=open();
 await settle();
-assert.match(text(asks),/Let Codex suggest a domain[^]*the path and the first 200 lines of each committed file, and the domain catalog/);
+assert.match(text(asks),/Let Codex suggest domains in the background\?[^]*the path and the first 200 lines of each committed file without a domain, and the domain catalog/);
 assert.deepEqual(context.calls,[]);
 vm.runInContext('globalThis.answers=[];rememberView=changes=>{answers.push(changes);Object.assign(state.preferences,changes);};preferenceWrites=Promise.resolve();render=()=>{}',context);
 nodes(asks).find(n=>n.attrs?.["data-action"]==="module-check-off").attrs.onclick();
@@ -1428,7 +1428,7 @@ calls.length=0;
 let stopped=false;
 review(2).attrs.onclick({stopPropagation(){stopped=true;},currentTarget:review(2)});
 assert.ok(stopped);
-assert.match(text(context.dialog),/Memory #2[\s\S]*Older[\s\S]*Add\s+Training\s+Workouts\.[\s\S]*Remove\s+Food/);
+assert.match(text(context.dialog),/Memory #2[\s\S]*Add\s+Training\s+Workouts\.[\s\S]*Remove\s+Food[\s\S]*Memory text\s+Older/);
 await button(context.dialog,"Apply changes").onclick();
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0])),
   ["records/2/scope",{scopes:["training"],expect:"candidate",record_version:"v2"}]);
@@ -1470,11 +1470,17 @@ assert.ok(!apply.disabled&&!dialog.closed);
 context.record.domain_review.suggestions=[];
 const empty=open();
 context.api=async(path,{body})=>assert.deepEqual(Array.from(body.scopes),["unknown"]);
-await nodes(empty).find(n=>n.tag==="button"&&text(n).trim()==="Apply changes").onclick();
+await nodes(empty).find(n=>n.tag==="button"&&text(n).trim()==="Make unclassified").onclick();
 assert.ok(empty.closed);
+// Keep current is the main action. Another worktree can have a domain that this catalog misses.
+const primary=dialog=>text(nodes(dialog).find(n=>n.tag==="button"&&n.attrs.class==="primary")).trim();
+assert.equal(primary(open()),"Keep current");
+context.record.missing_domains=["a","b"];
+assert.equal(primary(open()),"Keep current");
 context.record.scopes='["unknown"]';
 context.record.domain_review.suggestions=[{id:"a",reason:"New."}];
 assert.doesNotMatch(text(open()),/Remove/);
+assert.equal(primary(open()),"Apply changes");
 """)
 
     def test_stopping_revalidation_finishes_only_the_current_memory(self) -> None:

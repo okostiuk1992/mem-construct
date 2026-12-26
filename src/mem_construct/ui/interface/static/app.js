@@ -4407,9 +4407,23 @@ function suggestedDomains(record) {
   };
 }
 
+// What Apply does: it saves the suggested domains, or leaves the memory without a domain when none fits.
+function domainDecision(suggested) {
+  return suggested.length ? {
+    intro: "The judge suggests a change to the domains of this memory.",
+    label: "Apply changes", scopes: suggested, saved: "MemConstruct saved the suggested domains.",
+  } : {
+    intro: "There is no suggested domain for this memory.",
+    effect: "Without a domain, the memory becomes Unclassified. Agents find an active memory without a domain mostly by matching words. "
+      + "To choose another domain, close this dialog and edit the memory.",
+    label: "Make unclassified", scopes: ["unknown"], saved: "The memory is now unclassified.",
+  };
+}
+
 // With a queue, the dialog opens the next suggestion after a decision or a skip.
 function domainSuggestionDialog(record, reload, triggerId, queue = null) {
   const { added, removed, kept, suggested } = suggestedDomains(record);
+  const decision = domainDecision(suggested);
   const digest = state.digest;
   const path = `projects/${digest}/records/${record.id}`;
   const page = state.renderCount;
@@ -4417,21 +4431,27 @@ function domainSuggestionDialog(record, reload, triggerId, queue = null) {
   const cancel = h("button", { type: "button", class: "quiet" }, "Cancel");
   const skip = queue && h("button", { type: "button" }, "Skip");
   const keep = h("button", { type: "button" }, "Keep current");
-  const apply = h("button", { type: "button", class: "primary" }, "Apply changes");
-  const buttons = [cancel, skip, keep, apply].filter(Boolean);
+  const apply = h("button", { type: "button" }, decision.label);
+  // A lookup finds a memory by its domains, so the last domain goes only on an explicit choice.
+  // This holds for a domain that this catalog misses too, because the branch of another worktree can have it.
+  const choices = suggested.length ? [keep, apply] : [apply, keep];
+  choices[1].classList.add("primary");
+  const buttons = [cancel, skip, ...choices].filter(Boolean);
   const change = (label, id, reason) => h("li", {},
     h("span", { class: `domain-${label.toLowerCase()}` }, label),
     h("div", {}, h("strong", {}, domainName(id)), reason && h("p", { class: "muted" }, reason)));
   const dialog = h("dialog", { class: "domain-dialog", "aria-labelledby": "domain-suggestion-title" },
     h("div", { class: "dialog-body" },
       h("h2", { id: "domain-suggestion-title" }, `Memory #${record.id} · Domain changes`),
-      h("p", {}, record.text),
+      h("p", { class: "muted" }, decision.intro + " Its text and the domain catalog stay the same."),
       h("section", {}, h("h3", {}, "Suggested changes"),
         h("ul", { class: "domain-changes" },
           added.map(({ id, reason }) => change("Add", id, reason)),
           removed.map(id => change("Remove", id)),
           kept.map(({ id, reason }) => change("Keep", id, reason))),
-        !suggested.length && h("p", {}, "If you apply these changes, the memory becomes Unclassified."))),
+        decision.effect && h("p", {}, decision.effect)),
+      // A memory can describe a catalog change. The frame shows that its text is not the suggestion.
+      h("section", {}, h("h3", {}, "Memory text"), h("blockquote", { class: "result" }, claimText(record.text)))),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, buttons)));
   const decide = (save, message) => async () => {
     for (const button of buttons) { button.disabled = true; }
@@ -4459,8 +4479,8 @@ function domainSuggestionDialog(record, reload, triggerId, queue = null) {
     }
   };
   apply.onclick = decide(() => api(`${path}/scope`, { body: {
-    scopes: suggested.length ? suggested : ["unknown"], expect: record.status, record_version: record.record_version,
-  } }), "MemConstruct saved the suggested domains.");
+    scopes: decision.scopes, expect: record.status, record_version: record.record_version,
+  } }), decision.saved);
   keep.onclick = decide(() => api(`${path}/domains/keep`, { body: {} }), "MemConstruct kept the current domains.");
   cancel.onclick = () => dialog.close();
   if (skip) {
@@ -6600,9 +6620,12 @@ function moduleCheckQuestion(settled) {
     // The server starts a check only after it has the answer.
     preferenceWrites.then(() => render());
   } }, value === "on" ? "Turn on" : "Keep off");
-  return [h("span", { class: "row-meta muted", role: "status" }, settled,
-    ` Let ${state.judge} suggest a domain for each file without one in the background? It receives the path and the first 200 lines of each committed file, and the domain catalog.`),
-    answer("on"), answer("off")];
+  return [h("div", { class: "module-question", role: "group", "aria-labelledby": "module-question-title" },
+    h("div", {},
+      h("strong", { id: "module-question-title" }, `Let ${state.judge} suggest domains in the background?`),
+      h("p", { class: "muted" }, `${state.judge} receives the path and the first 200 lines of each committed file without a domain, and the domain catalog. You still save each domain.`),
+      h("p", { class: "muted", role: "status" }, settled)),
+    h("div", { class: "actions" }, answer("on"), answer("off")))];
 }
 
 // Drop the choices that the selector cannot show. Then fill in what an agent or the judge suggested.

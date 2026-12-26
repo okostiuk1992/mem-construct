@@ -293,7 +293,7 @@ The judge reads the claim, evidence, and example of one memory at a time.
 During the check, the page shows the progress and the results. In **Needs attention**, a memory leaves the list when the judge agrees with its domains and no other reason applies.
 A memory with open details can stay until the check ends.
 Select **Review suggestions** to review the suggested changes one after another, also while the check runs.
-After **Apply changes** or **Keep current**, the dialog opens the next suggestion. Select **Skip** to decide later.
+After **Apply changes**, **Make unclassified** or **Keep current**, the dialog opens the next suggestion. Select **Skip** to decide later.
 The results stay on the page after the check. Select **Dismiss results** to remove them.
 Select **Stop** to finish the current check and skip the remaining memories.
 The check stops after three failures in a row. The remaining memories keep their issues.
@@ -306,8 +306,10 @@ In **Needs attention**, select **Domain suggestions** to show only memories with
 Each **Review changes** button shows how many domains the judge proposes to add (+) or remove (−).
 Select **Review changes** to see which domains the judge proposes to add, remove, or keep.
 The dialog shows the reasons for the suggested domains.
+The text of the memory is in a frame below the suggestion. The suggestion changes only the domains of this memory, not its text or the domain catalog.
 Select **Apply changes** to use the suggested domains for recall.
-If the judge suggests no domains, this action makes the memory **Unclassified**.
+If the judge suggests no domains, the dialog shows **Make unclassified** in place of **Apply changes**, and **Keep current** is the main action.
+Agents find an active memory without a domain mostly by matching words. To choose another domain, close the dialog and edit the memory.
 Select **Keep current** to retain the existing domains for the current catalog.
 After you apply many suggestions, run `make live-deliveries` in memory-harness to compare recall.
 

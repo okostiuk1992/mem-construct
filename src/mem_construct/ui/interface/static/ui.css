@@ -424,7 +424,14 @@ label.check-option + .tidy-details { padding-inline-start: 21px; }
 }
 .module-row p { grid-column: 1 / -1; margin: 0; }
 .module-row p:empty { display: none; }
-.module-check { margin-block-end: 10px; }
+.module-check { margin-block: 4px 10px; }
+/* The answers stay together, beside the question or below it. */
+.module-question {
+  flex: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px;
+  border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--sheet); padding: 12px 14px;
+}
+.module-question > div:first-child { flex: 1 1 20rem; max-width: 74ch; }
+.module-question strong + p { margin-block-start: 4px; }
 .module-check progress { flex: 0 1 12rem; min-width: 0; accent-color: var(--ours); }
 .module-row p ~ button { justify-self: start; }
 @media (max-width: 720px) {
@@ -627,6 +634,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .domain-changes { list-style: none; margin: 0; padding: 0; }
 .domain-changes li { display: grid; grid-template-columns: 4.5rem 1fr; gap: 12px; align-items: start; padding: 10px 0; border-top: 1px solid var(--rule); }
 .domain-changes li > span { text-align: center; }
+.domain-dialog blockquote { margin: 0; }
 .domain-dialog .quiet { margin-inline-end: auto; }
 @media (max-width: 480px) {
   .domain-dialog .actions { display: grid; grid-template-columns: 1fr 1fr; }

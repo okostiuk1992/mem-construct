@@ -322,6 +322,54 @@ test('Domain changes stay readable and keyboard accessible on narrow screens', a
   }
 });
 
+test('A domain suggestion stays apart from the text of the memory', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => {
+    state.catalog = { domains: [{ id: 'extension', name: 'Chrome extension' }] };
+    window.calls = [];
+    api = async (path, { body }) => { calls.push(body.scopes); };
+    document.body.append(h('div', { id: 'status' }));
+    domainSuggestionDialog({
+      id: 5, status: 'active', scopes: '["extension"]',
+      text: 'Configure `extension` as a background domain. Keep `platform` as a background domain.',
+      domain_review: { status: 'differs', suggestions: [] }
+    }, async () => { calls.push('reload'); }, 'none', { next: () => { calls.push('next'); return true; } });
+  });
+  const dialog = page.getByRole('dialog');
+  assert.match(await dialog.locator('.domain-changes').innerText(), /Remove\s+Chrome extension/);
+  const quote = dialog.locator('blockquote');
+  assert.deepEqual(await quote.locator('code').allTextContents(), ['extension', 'platform']);
+  // The suggestion comes first, so the text of the memory does not read as the suggestion.
+  assert.ok((await dialog.locator('.domain-changes').boundingBox()).y < (await quote.boundingBox()).y);
+  assert.equal(await dialog.locator('button.primary').innerText(), 'Keep current');
+  await page.setViewportSize({ width: 320, height: 740 });
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
+  for (const name of ['Skip', 'Make unclassified', 'Keep current', 'Cancel']) {
+    assert.ok(await dialog.getByRole('button', { name }).evaluate(button => button.scrollWidth <= button.clientWidth));
+  }
+  await dialog.getByRole('button', { name: 'Make unclassified' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  assert.deepEqual(await page.evaluate(() => calls), [['unknown'], 'reload', 'next']);
+});
+
+test('The question about the background module check keeps its answers together', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => {
+    state.judge = 'Claude';
+    state.preferences = {};
+    const modules = { uncovered_modules: ['src/sample/modules/orders_write/domain/operation.py'],
+      suggestions: {}, errors: {}, stale_module_aliases: [], stale_shared_modules: [], placed: [], count: 1 };
+    document.body.append(h('main', {}, modulesTab(modules, { domains: [{ id: 'orders', name: 'Orders' }] }, 'example')));
+  });
+  const question = page.getByRole('group', { name: 'Let Claude suggest domains in the background?' });
+  for (const width of [1280, 1000, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 740 });
+    const [on, off] = await Promise.all(['Turn on', 'Keep off'].map(name => question.getByRole('button', { name }).boundingBox()));
+    assert.equal(on.y, off.y);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+});
+
 test('A long domain check keeps the focus on Stop and leaves the focused row visible', async t => {
   const page = await appPage(t);
   await page.setViewportSize({ width: 320, height: 740 });

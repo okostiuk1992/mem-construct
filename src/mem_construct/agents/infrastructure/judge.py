@@ -26,6 +26,7 @@ MODEL_CHECK_TIMEOUT_SECONDS = 60
 MACOS_COMMAND_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 EVIDENCE_MAX_CHARS = 4000
 REASON_MAX_CHARS = 500
+FAILURE_MAX_CHARS = 500
 # Claude replaces its coding-agent system prompt with this one. The default prompt holds
 # its own memory guidance, which biases a review of memory records.
 CLAUDE_SYSTEM_PROMPT = (
@@ -587,34 +588,36 @@ def failure_detail(stdout: str, stderr: str) -> str:
         reply = json.loads(stdout)
     except json.JSONDecodeError:
         reply = None
-    if isinstance(reply, dict) and isinstance(reply.get("result"), str):
-        return reply["result"].strip()[-500:]
+    result = reply.get("result") if isinstance(reply, dict) else None
+    if isinstance(result, str) and result.strip():
+        return result.strip()[-FAILURE_MAX_CHARS:]
     # Codex can print the same error line twice.
     errors = [line for line in stderr.splitlines() if line.startswith("ERROR: ")]
     if errors:
-        return errors[-1].removeprefix("ERROR: ")[-500:]
-    return (stderr or stdout).strip()[-500:]
+        return errors[-1].removeprefix("ERROR: ")[-FAILURE_MAX_CHARS:]
+    # One stream can hold only a warning, so the detail holds both.
+    return f"{stdout.strip()}\n{stderr.strip()}".strip()[-FAILURE_MAX_CHARS:]
 
 
 def check_model(judge: JudgeAgent) -> None:
-    """Refuse a model that the judge agent cannot run. The request holds no project data."""
+    """Run the judge agent once with its model. The request holds no project data.
+
+    A failed run or a wrong answer raises a RuntimeError with the reason.
+    """
     schema = {
         "type": "object",
         "properties": {"ok": {"type": "boolean"}},
         "required": ["ok"],
         "additionalProperties": False,
     }
-    try:
-        run_agent(
-            judge,
-            "Answer with ok set to true.",
-            schema,
-            timeout=MODEL_CHECK_TIMEOUT_SECONDS,
-        )
-    except RuntimeError as exc:
-        raise ValueError(
-            f"The model {judge.model} was not saved, because its check failed. {exc}"
-        ) from exc
+    answer = run_agent(
+        judge,
+        "Answer with ok set to true.",
+        schema,
+        timeout=MODEL_CHECK_TIMEOUT_SECONDS,
+    )
+    if load_reply(answer) != {"ok": True}:
+        raise RuntimeError(f"{judge.name} did not give the requested answer.")
 
 
 def claude_answer(output: str) -> str:
@@ -625,7 +628,9 @@ def claude_answer(output: str) -> str:
         raise RuntimeError("Claude did not answer with JSON.") from None
     if not isinstance(reply, dict) or reply.get("is_error") is not False:
         detail = reply.get("result") if isinstance(reply, dict) else None
-        raise RuntimeError(f"Claude reported an error: {str(detail)[-500:]}")
+        raise RuntimeError(
+            f"Claude reported an error: {str(detail)[-FAILURE_MAX_CHARS:]}"
+        )
     answer = reply.get("structured_output")
     if not isinstance(answer, dict):
         raise RuntimeError("Claude wrote no structured answer.")

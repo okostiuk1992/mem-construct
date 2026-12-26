@@ -34,6 +34,8 @@ const state = {
   repaintDomains: null,
   // Repaint the counts of the memory tabs after the project counts change.
   repaintMemoryTabs: null,
+  // Paints the settings of the shown page again, with new data or with the last data.
+  repaintChoices: null,
   // The paint function of each shown module row.
   modulePainters: null,
   // Live updates wait while an action runs or while the page holds input or toggles of the user.
@@ -706,6 +708,7 @@ async function render(focus, live = false) {
   }
   state.view = route.view;
   if (!live) {
+    dropModelDrafts();
     view.setAttribute("aria-busy", "true");
     setTimeout(() => {
       if (run === state.renderCount && view.inert && !view.firstChild) {
@@ -860,12 +863,14 @@ function canRepaint() {
 
 // The renderer of a page sets these hooks. A live render that does not paint gives the shown page its hooks back.
 function pageHooks() {
-  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, modulePainters: state.modulePainters };
+  return { repaintMemoryTabs: state.repaintMemoryTabs, repaintDomains: state.repaintDomains, repaintChoices: state.repaintChoices,
+    modulePainters: state.modulePainters };
 }
 
 function restorePageHooks(hooks) {
   state.repaintMemoryTabs = hooks.repaintMemoryTabs;
   state.repaintDomains = hooks.repaintDomains;
+  state.repaintChoices = hooks.repaintChoices;
   state.modulePainters = hooks.modulePainters;
 }
 
@@ -6994,10 +6999,14 @@ const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Cl
 
 // Save one choice. A null value uses the default again. A null project list changes the default.
 // The saves run one after another, so the reply of the last choice paints the page last.
+// The agent can check a model name for up to a minute, so a checked save does not hold the others.
+// Only the read of the saved values waits for its turn then.
 let choiceWrites = Promise.resolve();
-async function saveChoice(key, value, projects) {
+async function saveChoice(key, value, projects, checked = false) {
+  const send = () => api("settings", { body: { key, value, projects } });
+  if (checked) { await send(); }
   const write = choiceWrites.then(async () => {
-    const saved = await api("settings", { body: { key, value, projects } });
+    const saved = await (checked ? api("settings") : send());
     return { saved, problem: await reloadJudge() };
   });
   choiceWrites = write.catch(() => {});
@@ -7022,6 +7031,16 @@ async function reloadJudge() {
 // The model names that the user typed and did not save, by the ID of the field.
 // A save of another setting paints the page again, and the text must stay.
 const modelDrafts = new Map();
+// The model fields with a running save, by ID, and whether the agent checks the name.
+const modelSaves = new Map();
+const choiceId = (key, projects) => [key, ...projects || []].join("-");
+
+// A new page starts without the unsaved names. A name with a running save stays, so a refusal keeps it.
+function dropModelDrafts() {
+  for (const id of modelDrafts.keys()) {
+    if (!modelSaves.has(id)) { modelDrafts.delete(id); }
+  }
+}
 
 function modelField(id, title, choice, selected, projects, onsave) {
   const saved = !projects && selected === choice.options[0] ? "" : selected;
@@ -7030,46 +7049,59 @@ function modelField(id, title, choice, selected, projects, onsave) {
     placeholder: projects ? `Default (${choiceName(choice.value)})` : choiceName(choice.options[0]),
     title: "A model name without spaces", "aria-label": title, autocomplete: "off", autocapitalize: "off", spellcheck: "false",
     oninput: () => { modelDrafts.set(id, input.value); paint(); } });
-  const paint = () => { save.disabled = input.value.trim() === saved; };
+  const paint = () => {
+    const saving = modelSaves.has(id);
+    input.readOnly = saving;
+    save.textContent = modelSaves.get(id) ? "Checking…" : "Save";
+    save.disabled = saving || input.value.trim() === saved;
+  };
   paint();
-  return h("form", { class: "model-field", onsubmit: event => { event.preventDefault(); return onsave(input, save); } }, input, save);
+  const write = async () => {
+    const name = input.value.trim();
+    // The server checks each name except the default of the agent.
+    const checked = Boolean(name) && name !== choice.options[0];
+    modelSaves.set(id, checked);
+    paint();
+    if (checked) { say("Checking the model. This can take up to a minute."); }
+    try {
+      const data = await saveChoice(choice.key, name || null, projects, checked);
+      modelDrafts.delete(id);
+      return data;
+    } finally { modelSaves.delete(id); }
+  };
+  return h("form", { class: "model-field", onsubmit: event => { event.preventDefault(); return onsave(input, save, write); } }, input, save);
 }
 
-function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
+function choiceRow(choice, options, selected, projects, mark, ...notes) {
   const [title, text, details] = CHOICE_TEXT[choice.key] || [choice.key, "", ""];
-  const id = [choice.key, ...projects || []].join("-");
-  // busy is the control that the save disables. settle returns the control that shows the value after the save.
-  const change = async (input, busy, settle) => {
+  const id = choiceId(choice.key, projects);
+  // busy is the control that the save disables. write sends the value. settle returns the control that shows the value after the save.
+  const change = async (input, busy, write, settle) => {
     let active = null;
     const saved = await act(busy, async () => {
-      const label = busy.textContent;
-      // The message goes after some seconds, so the button also shows that the check runs.
-      if (choice.pattern && input.value.trim()) {
-        say("Checking the model. This can take up to a minute.");
-        busy.textContent = "Checking…";
+      let data;
+      try {
+        data = await write();
+        return data;
+      } finally {
+        active = document.activeElement;
+        // The user can leave this page and come back during the save, so the shown page paints.
+        state.repaintChoices(data);
       }
-      const data = await saveChoice(choice.key, input.value.trim() || null, projects)
-        .finally(() => {
-          active = document.activeElement;
-          if (choice.pattern) { busy.textContent = label; }
-        });
-      modelDrafts.delete(id);
-      repaint(data);
-      return data;
     });
     const shown = settle(saved);
     // The save disables the buttons and the repaint replaces them, so set the keyboard focus again.
     // A user who moved to another control during the save stays there. During another save,
-    // that save sets the focus.
-    if (state.actions) { return; }
+    // that save sets the focus. A model check runs too long to wait for it.
+    if (state.actions > modelSaves.size) { return; }
     const moved = active && active !== document.body && !control.contains(active);
     const target = moved ? document.getElementById(active.id) : shown || input;
     target?.focus({ preventScroll: true });
   };
   // After a failure, a model field keeps its text, and the buttons show the saved value again.
   const control = choice.pattern
-    ? modelField(id, title, choice, selected, projects, (input, save) => change(input, save, () => document.getElementById(id)))
-    : segments(id, title, options, selected, input => change(input, control, saved => {
+    ? modelField(id, title, choice, selected, projects, (input, save, write) => change(input, save, write, () => document.getElementById(id)))
+    : segments(id, title, options, selected, input => change(input, control, () => saveChoice(choice.key, input.value || null, projects), saved => {
       input.checked = Boolean(saved);
       const shown = document.getElementById(`${id}-${saved ? input.value : selected}`);
       if (shown) { shown.checked = true; }
@@ -7097,16 +7129,18 @@ function choiceRows(choices, row) {
 // more returns the rows of the choices that the project keeps itself. They follow the settings in one list.
 function projectChoices(settings, digest, more = () => []) {
   const box = h("div", { class: "choices" });
-  modelDrafts.clear();
-  const paint = data => {
+  let shown = settings;
+  const paint = (data = shown) => {
+    shown = data;
     const own = data.projects[digest] || { values: {}, problem: null };
     box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...choiceRows(data.choices, choice => {
       const value = own.values[choice.key] ?? "";
       return choiceRow(choice, [["", `Default (${choiceName(choice.value)})`], ...choice.options.map(option => [option, choiceName(option)])],
-        value, [digest], paint, value && value !== choice.value ? tag("Changed", "pinned") : null);
+        value, [digest], value && value !== choice.value ? tag("Changed", "pinned") : null);
     }), ...more());
   };
-  paint(settings);
+  state.repaintChoices = paint;
+  paint();
   return box;
 }
 
@@ -7144,7 +7178,6 @@ function settingsSections(sections, panels, address, opened) {
 }
 
 async function workspaceSettingsView() {
-  modelDrafts.clear();
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
   const defaultsProblem = h("div", {});
@@ -7153,16 +7186,19 @@ async function workspaceSettingsView() {
     const project = state.projects.find(p => p.digest === digest);
     return project?.available ? h("a", { id, href: `#/${digest}/settings/automation` }, projectLabel(project)) : project ? projectLabel(project) : digest.slice(0, 12);
   };
-  const reset = (id, key, projects, name) => h("button", { type: "button", id, onclick: event =>
+  // A running save of a model writes its name at the end, so it would undo the reset.
+  const reset = (id, key, projects, name) => h("button", { type: "button", id, disabled: projects.some(digest => modelSaves.has(choiceId(key, [digest]))), onclick: event =>
     act(event.currentTarget, async () => paint(await saveChoice(key, null, projects))) }, name);
 
-  function paint(data) {
+  let shown = settings;
+  function paint(data = shown) {
+    shown = data;
     const projects = Object.entries(data.projects);
     defaultsProblem.hidden = !data.problem;
     defaultsProblem.replaceChildren(data.problem ? h("p", { class: "callout" }, data.problem, " Correct or delete this file. Until then, no project loads its settings.") : "");
     choices.replaceChildren(...choiceRows(data.choices, choice => {
       const own = projects.filter(([, project]) => choice.key in project.values).map(([digest]) => digest);
-      return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, paint, null,
+      return choiceRow(choice, choice.options.map(value => [value, choiceName(value)]), choice.value, null, null,
         own.length ? h("div", { class: "actions" }, h("span", { class: "muted" }, counted(own.length, "project has its own value.", "projects have their own value.")),
           reset("reset-" + choice.key, choice.key, own, "Use the default everywhere")) : null);
     }));
@@ -7194,7 +7230,8 @@ async function workspaceSettingsView() {
   };
   const tabs = settingsSections(SETTINGS_SECTIONS, panels, name => "#/settings/" + name, parseHash().section || "appearance");
 
-  paint(settings);
+  state.repaintChoices = paint;
+  paint();
   return h("section", { class: "reading-column" }, h("h1", {}, "Settings"),
     tabs.node, Object.values(panels));
 }

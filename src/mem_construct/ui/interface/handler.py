@@ -1538,7 +1538,13 @@ class Handler(BaseHTTPRequestHandler):
             with self.server.store_lock:
                 judge = model_choice_judge(key, value)
         # The run takes seconds, so it does not hold the store lock.
-        check_model(judge)
+        try:
+            check_model(judge)
+        except RuntimeError as exc:
+            raise HTTPProblem(
+                HTTPStatus.BAD_REQUEST,
+                f"The model {value} was not saved, because its check failed. {exc}",
+            ) from exc
 
     def judge_agent(self, digest: str) -> dict[str, str]:
         """Name the judge agent that the settings of this project select."""

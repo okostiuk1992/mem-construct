@@ -50,12 +50,14 @@ if os.environ.get("FAKE_CODEX_FAIL"):
     sys.exit(3)
 answer = args[args.index("--output-last-message") + 1]
 with open(args[args.index("--output-schema") + 1]) as schema:
-    asks_domains = bool({{"suggestions", "new_domain"}} & set(json.load(schema)["properties"]))
+    fields = set(json.load(schema)["properties"])
+asks_domains = bool({{"suggestions", "new_domain"}} & fields)
 with open(answer, "w") as out:
     if asks_domains and os.environ.get("FAKE_CODEX_DOMAINS"):
         out.write(os.environ["FAKE_CODEX_DOMAINS"])
         sys.exit(0)
     out.write(os.environ.get("FAKE_CODEX_ANSWER") or json.dumps(
+        {{"ok": True}} if "ok" in fields else
         {{"decision": "accept", "reason": "The check supports the claim.",
           "evidence": "make test passed."}}))
 """
@@ -70,8 +72,9 @@ with open({log!r}, "w") as log:
     json.dump({{"args": args, "cwd": os.getcwd(), "prompt": prompt,
                "reminder": os.environ.get("MEMORY_SUBMIT_REMINDER"),
                "verdicts": os.environ.get("MEMORY_AGENT_VERDICTS")}}, log)
+asks_ok = "ok" in json.loads(args[args.index("--json-schema") + 1])["properties"]
 print(os.environ.get("FAKE_CLAUDE_REPLY") or json.dumps({{"is_error": False,
-    "structured_output": {{"decision": "accept", "reason": "The check supports the claim.",
+    "structured_output": {{"ok": True}} if asks_ok else {{"decision": "accept", "reason": "The check supports the claim.",
     "evidence": "make test passed."}}}}))
 
 """
@@ -457,6 +460,8 @@ class JudgeTests(ProjectFixture):
             ("", codex, "Not supported."),
             ("", " model refused ", "model refused"),
             ("only stdout", "", "only stdout"),
+            ("the reason", "warning: old flag", "the reason\nwarning: old flag"),
+            ('{"result": ""}', "the reason", '{"result": ""}\nthe reason'),
         ):
             self.assertEqual(failure_detail(stdout, stderr), detail)
 

@@ -38,8 +38,12 @@ VECTOR_MIN_SIMILARITY = 0.35
 # The repository settings file is next to the store, so every worktree reads the same
 # values. A process environment variable overrides the value in the file.
 SETTINGS_FILE = "settings.json"
-# The model of each judge CLI, and the reasoning level of both.
-MODEL_SETTINGS = ("MEMORY_JUDGE_CODEX_MODEL", "MEMORY_JUDGE_CLAUDE_MODEL")
+# The model setting of each judge CLI, with its provider.
+MODEL_SETTINGS = {
+    "MEMORY_JUDGE_CODEX_MODEL": "codex",
+    "MEMORY_JUDGE_CLAUDE_MODEL": "claude",
+}
+# The models, and the reasoning level of both CLIs.
 JUDGE_OPTIONS = (*MODEL_SETTINGS, "MEMORY_JUDGE_EFFORT")
 PROFILE_SETTINGS = (
     "MEMORY_CATALOG",
@@ -240,23 +244,22 @@ def judge_option(key: str) -> str | None:
     return None if value == CLI_DEFAULT else value
 
 
-def judge_command_setting(provider: str) -> str:
-    """Return the command of a judge provider. The default is its name on PATH."""
-    key = f"MEMORY_JUDGE_{provider.upper()}"
-    command = os.getenv(key, provider).strip()
+def provider_judge(
+    provider: str, model: str | None, effort: str | None = None
+) -> JudgeAgent:
+    """Return the judge agent of a provider with the command that its setting names."""
+    command = os.getenv(f"MEMORY_JUDGE_{provider.upper()}", provider).strip()
+    agent = JudgeAgent(provider, command, model, effort)
     if not command:
-        raise ValueError(f"{key} must name the {provider.capitalize()} command.")
-    return command
+        raise ValueError(f"{agent.command_setting} must name the {agent.name} command.")
+    return agent
 
 
 def model_choice_judge(key: str, model: str) -> JudgeAgent:
     """Return the judge that a model setting names, with this model."""
     if not supported_choice(key, model):
         raise ValueError(f"{key}={model} is not a supported choice.")
-    provider = next(
-        p for p in JUDGE_PROVIDERS if key == f"MEMORY_JUDGE_{p.upper()}_MODEL"
-    )
-    return JudgeAgent(provider, judge_command_setting(provider), model=model)
+    return provider_judge(MODEL_SETTINGS[key], model)
 
 
 def judge_agent_setting() -> JudgeAgent:
@@ -269,9 +272,8 @@ def judge_agent_setting() -> JudgeAgent:
     provider = os.getenv("MEMORY_JUDGE_PROVIDER", "codex").strip()
     if provider not in JUDGE_PROVIDERS:
         raise ValueError("MEMORY_JUDGE_PROVIDER must be codex or claude.")
-    return JudgeAgent(
+    return provider_judge(
         provider,
-        judge_command_setting(provider),
         model=judge_option(f"MEMORY_JUDGE_{provider.upper()}_MODEL"),
         effort=judge_option("MEMORY_JUDGE_EFFORT"),
     )

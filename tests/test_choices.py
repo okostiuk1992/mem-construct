@@ -4,7 +4,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import test_ui_records_history
@@ -12,6 +15,7 @@ from test_judge import FAKE_CLAUDE, FAKE_CODEX
 from test_ui import ServerFixture
 
 
+from mem_construct.agents.infrastructure.judge import MODEL_CHECK_TIMEOUT_SECONDS
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.settings import (
     CHOICES,
@@ -152,6 +156,66 @@ class ChoiceTests(ServerFixture):
         self.assertEqual(self.applied()[codex], "gpt-6")
         self.assertNotIn(claude, self.applied())
         self.assertFalse((self.s.folder / SETTINGS_FILE).exists())
+
+    def test_a_wrong_answer_of_the_agent_refuses_the_model(self) -> None:
+        wrong = {"is_error": False, "structured_output": {"decision": "accept"}}
+        env = {
+            "FAKE_CODEX_ANSWER": '{"ok": false}',
+            "FAKE_CLAUDE_REPLY": json.dumps(wrong),
+        }
+        for name in ("CLAUDE", "CODEX"):
+            with patch.dict(os.environ, env):
+                reply = self.save(f"MEMORY_JUDGE_{name}_MODEL", "odd", None)
+            self.assertEqual(reply.status, 400)
+            self.assertIn("requested answer", reply.json()["error"])
+        self.assertFalse((self.server.state / SETTINGS_FILE).exists())
+
+    def slow_agent(self) -> tuple[Path, Path]:
+        """Make Codex wait for a file. Return the file of its start and that file."""
+        folder = self.s.root.parent
+        started, release = folder / "started", folder / "release"
+        command = folder / "slow-codex"
+        command.write_text(
+            f"#!/bin/sh\n: > '{started}'\n"
+            f"while [ ! -e '{release}' ]; do sleep 0.05; done\nexit 3\n"
+        )
+        command.chmod(0o700)
+        os.environ["MEMORY_JUDGE_CODEX"] = str(command)
+        self.addCleanup(release.touch)
+        return started, release
+
+    def test_a_model_check_does_not_hold_the_server(self) -> None:
+        for projects in (None, [self.digest]):
+            started, release = self.slow_agent()
+            started.unlink(missing_ok=True)
+            release.unlink(missing_ok=True)
+            replies = []
+            check = threading.Thread(
+                target=lambda: replies.append(
+                    self.save("MEMORY_JUDGE_CODEX_MODEL", "slow", projects)
+                )
+            )
+            check.start()
+            deadline = time.monotonic() + 20
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            self.assertTrue(started.exists())
+            self.assertFalse(self.server.store_lock.locked())
+            self.assertEqual(self.save(AUTO, "off", None).status, 200)
+            self.assertEqual(replies, [])
+            release.touch()
+            check.join(20)
+            self.assertEqual([reply.status for reply in replies], [400])
+
+    def test_a_model_check_ends_after_its_time_limit(self) -> None:
+        self.assertEqual(MODEL_CHECK_TIMEOUT_SECONDS, 60)
+        self.slow_agent()
+        limit = "mem_construct.agents.infrastructure.judge.MODEL_CHECK_TIMEOUT_SECONDS"
+        with patch(limit, 1):
+            reply = self.save("MEMORY_JUDGE_CODEX_MODEL", "slow", None)
+        self.assertEqual(reply.status, 400)
+        self.assertIn("did not answer in 1 seconds", reply.json()["error"])
+        self.assertFalse((self.server.state / SETTINGS_FILE).exists())
 
     def test_a_wrong_change_writes_nothing(self):
         for key, value, projects in (
@@ -377,7 +441,8 @@ const settings={choices:[{key:KEY,options:["default"],pattern:"[a-z]+",value:"gp
  {key:"MEMORY_JUDGE_EFFORT",options:["default","low"],pattern:null,value:"default",environment:null}],projects:{[D]:{values:{},problem:null}}};
 context.settings=settings;
 vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();document.getElementById=()=>null;
-api=async(path,options)=>{calls.push(options.body);return settings;};`,context);
+globalThis.said=[];say=message=>said.push(message);
+api=async(path,options)=>{if(options)calls.push(options.body);return settings;};`,context);
 const plain=value=>JSON.parse(JSON.stringify(value));
 const own=context.projectChoices(settings,D);
 const field=()=>nodes(own).find(n=>n.attrs?.id===id);
@@ -401,11 +466,9 @@ assert.equal(save().disabled,true);
 field().value="bad";field().attrs.oninput();
 vm.runInContext(`globalThis.goodApi=api;act=(_,work)=>work().catch(()=>undefined);
 api=async()=>{calls.push(checking());throw new Error("Refused.");};`,context);
-const pressed=save();
-context.checking=()=>pressed.textContent;
-pressed.textContent="Save";
+context.checking=()=>save().textContent;
 await form().attrs.onsubmit({preventDefault(){}});
-assert.deepEqual([context.calls.pop(),pressed.textContent,field().value],["Checking…","Save","bad"]);
+assert.deepEqual([context.calls.pop(),save().textContent,field().value],["Checking…","Save","bad"]);
 vm.runInContext("api=goodApi;act=(_,work)=>work();",context);
 // A user who moved to another Save button during the save stays there. The repaint finds it by its ID.
 const other=nodes(own).filter(n=>n.tag==="button").at(-1);
@@ -420,7 +483,136 @@ context.document.activeElement=context.document.body;
 field().value="";field().attrs.oninput();
 await form().attrs.onsubmit({preventDefault(){}});
 assert.equal(plain(context.calls.pop()).value,null);
+// The server does not check the default of the agent, so the page names no check.
+context.said.length=0;
+field().value="default";field().attrs.oninput();
+await form().attrs.onsubmit({preventDefault(){}});
+assert.equal(plain(context.calls.pop()).value,"default");
+assert.doesNotMatch(context.said.join(" "),/Checking/);
 """)
+
+    def test_a_model_check_does_not_hold_the_other_settings(self) -> None:
+        self.run_frontend(r"""
+const D="d".repeat(64),KEY="MEMORY_JUDGE_CODEX_MODEL",id=KEY+"-"+D;
+const settings={choices:[{key:KEY,options:["default"],pattern:"[a-z]+",value:"default",environment:null},
+ {key:"MEMORY_JUDGE_EFFORT",options:["default","low"],pattern:null,value:"default",environment:null}],projects:{[D]:{values:{},problem:null}}};
+context.settings=settings;context.focused=[];context.checks=[];
+vm.runInContext(`globalThis.calls=[];
+act=async(_,work)=>{state.actions+=1;try{return await work();}catch(error){return undefined;}finally{state.actions-=1;}};
+document.getElementById=id=>({focus(){focused.push(id);}});
+api=async(path,options)=>{
+  if(!options)return settings;
+  calls.push(options.body.key);
+  if(options.body.key.endsWith("_MODEL"))await new Promise((resolve,reject)=>checks.push({resolve,reject}));
+  return settings;
+};`,context);
+const own=context.projectChoices(settings,D);
+const field=()=>nodes(own).find(n=>n.attrs?.id===id);
+const form=()=>nodes(own).find(n=>n.tag==="form");
+const save=()=>nodes(form()).find(n=>n.tag==="button");
+const low=async()=>{const input=nodes(own).find(n=>n.attrs?.id==="MEMORY_JUDGE_EFFORT-"+D+"-low");await input.attrs.onchange({target:input});};
+const view=()=>[save().textContent,save().disabled,field().readOnly,field().value];
+const start=()=>{field().value="o9";field().attrs.oninput();return form().attrs.onsubmit({preventDefault(){}});};
+const refused=start();
+const first=field();
+await low();
+assert.deepEqual(Array.from(context.calls),[KEY,"MEMORY_JUDGE_EFFORT"]);
+assert.deepEqual(Array.from(context.focused),["MEMORY_JUDGE_EFFORT-"+D+"-low"]);
+// The other save painted a new field, and it still shows the check.
+assert.notEqual(field(),first);
+assert.deepEqual(view(),["Checking…",true,true,"o9"]);
+context.checks.shift().reject(new Error("Refused."));
+await refused;
+assert.deepEqual(view(),["Save",false,false,"o9"]);
+const accepted=start();
+settings.projects[D].values[KEY]="o9";
+context.checks.shift().resolve();
+await accepted;
+assert.deepEqual(view(),["Save",true,false,"o9"]);
+""")
+
+    MODEL_PAGES = r"""
+const D="d".repeat(64),KEY="MEMORY_JUDGE_CODEX_MODEL",id=KEY+"-"+D;
+const plain=value=>JSON.parse(JSON.stringify(value));
+const settings={choices:[{key:KEY,options:["default"],pattern:"[a-z]+",value:"default",environment:null}],
+ projects:{[D]:{values:{[KEY]:"old"},problem:null}},standard_commands:[],state:"/state",version:null,commit:null};
+context.server=settings;context.writes=[];
+vm.runInContext(`document.documentElement={dataset:{}};document.getElementById=()=>null;globalPage=()=>true;
+state.projects=[{digest:"${"d".repeat(64)}",name:"Demo",available:true}];
+act=async(_,work)=>{state.actions+=1;try{return await work();}catch(error){return undefined;}finally{state.actions-=1;}};
+api=(path,options)=>options?new Promise((resolve,reject)=>writes.push({body:options.body,resolve,reject})):Promise.resolve(server);`,context);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const open=()=>{context.dropModelDrafts();return context.projectChoices(context.server,D);};
+const find=(page,id)=>nodes(page).find(n=>n.attrs?.id===id);
+const view=page=>[find(page,id+"-save").textContent,find(page,id).readOnly,find(page,id).value];
+const submit=(page,name)=>{
+  const input=find(page,id);input.value=name;input.attrs.oninput();
+  return nodes(page).find(n=>n.tag==="form").attrs.onsubmit({preventDefault(){}});
+};
+const store=name=>{context.server={...settings,projects:{[D]:{values:name?{[KEY]:name}:{},problem:null}}};};
+"""
+
+    def test_a_model_name_survives_a_page_that_the_user_opens_again(self) -> None:
+        self.run_frontend(
+            self.MODEL_PAGES
+            + r"""
+const refused=submit(open(),"bad");
+const again=open();
+assert.deepEqual(view(again),["Checking…",true,"bad"]);
+context.writes.shift().reject(new Error("Refused."));
+await refused;
+assert.deepEqual(view(again),["Save",false,"bad"]);
+// The next page drops the name that the user did not save.
+assert.deepEqual(view(open()),["Save",false,"old"]);
+const accepted=submit(open(),"new");
+const last=open();
+store("new");
+context.writes.shift().resolve(context.server);
+await accepted;
+assert.deepEqual(view(last),["Save",false,"new"]);
+// A live render that does not paint leaves the hook of the shown page.
+const hooks=context.pageHooks();
+const checked=submit(last,"bad");
+context.projectChoices(context.server,D);
+context.restorePageHooks(hooks);
+context.writes.shift().reject(new Error("Refused."));
+await checked;
+assert.deepEqual(view(last),["Save",false,"bad"]);
+"""
+        )
+
+    def test_a_model_field_stays_locked_during_each_save(self) -> None:
+        self.run_frontend(
+            self.MODEL_PAGES
+            + r"""
+const page=open();
+const saved=submit(page,"default");
+await settle();
+// No agent checks this name, so the button keeps its text.
+assert.deepEqual(view(page),["Save",true,"default"]);
+assert.equal(find(page,id+"-save").disabled,true);
+store("default");
+context.writes.shift().resolve(context.server);
+await saved;
+assert.deepEqual(view(page),["Save",false,"default"]);
+"""
+        )
+
+    def test_a_reset_waits_for_the_model_check_of_the_project(self) -> None:
+        self.run_frontend(
+            self.MODEL_PAGES
+            + r"""
+const checked=submit(open(),"new");
+const all=await context.workspaceSettingsView();
+const resets=()=>["reset-"+KEY,`reset-${KEY}-${D}`].map(name=>Boolean(find(all,name).attrs.disabled));
+assert.deepEqual(resets(),[true,true]);
+store("new");
+context.writes.shift().resolve(context.server);
+await checked;
+assert.deepEqual(resets(),[false,false]);
+assert.match(text(all),/Demo\s+Codex model\s+new/);
+"""
+        )
 
     def test_a_saved_choice_loads_the_name_of_the_review_agent(self) -> None:
         self.run_frontend(r"""

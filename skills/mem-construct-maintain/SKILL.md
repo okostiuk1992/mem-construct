@@ -106,10 +106,12 @@ Evaluate each suggestion against the evidence. Distinguish your local assessment
 - **Keep** the current configuration when the evidence is weak or frequent matches reflect useful work.
 
 In 0.7.0 and later, the UI route is **Domains** > **Tidy up**. In 0.6.0 and 0.6.1, this tab is **Recommendations**.
-**Prepare a plan with Codex** or **Prepare a plan with Claude** sends the catalog, aggregate counts and the shared terms of up to 5 pairs of domains to the judge. Obtain permission first.
+**Prepare a plan with Codex** or **Prepare a plan with Claude** sends the catalog with all its terms and overlaps, and aggregate counts, to the judge. It also sends one request with the shared terms of each of up to 5 pairs of domains. Obtain permission first.
+In 0.8.0 and later, this button also sends the path and the first 200 lines of up to 10 committed modules without a domain, and the user sees no preview. Name this source code when you ask for permission.
 The plan lists **Safe changes**, **Needs a look** and **Advice**. The user selects the changes and applies them, or selects **Review change** for one change.
 A plan for an earlier catalog cannot be applied. Ask the user to prepare a new plan.
 **Alias overlaps** lists each pair of domains that share a term. The user selects **Keep**, **Edit** or **Suggest a fix**. **Suggest a fix** sends the two domains and their shared terms to the judge. Obtain permission first.
+In 0.8.0 and later, a plan can suggest other terms for a pair that the user kept, and the change says so. It stays under **Needs a look**.
 **Share in the catalog file** writes the kept pairs to `kept_overlaps`. Ask the user to commit the catalog file.
 
 ### Preview priorities locally

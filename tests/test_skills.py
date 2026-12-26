@@ -350,6 +350,9 @@ class SkillTests(ProjectFixture):
         self.assertIn("Domain check of new modules", onboard)
 
         setup = (SKILLS / "mem-construct-setup" / "SKILL.md").read_text()
+        # Both skills name the source code that the button of a tidy-up plan sends.
+        for skill in (maintain, setup):
+            self.assertIn("first 200 lines of up to 10 committed modules", skill)
         self.assertIn("memc skills update", setup)
         self.assertNotIn("**Recommendations** in", setup)
         self.assertIn("Domain check of new modules", setup)

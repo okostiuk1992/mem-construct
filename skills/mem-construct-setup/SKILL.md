@@ -109,6 +109,8 @@ Set `MEMORY_SUMMARY_ON_PUSH` to `off` in the repository settings to disable auto
 In 0.6.0 and later, a passing standard test command can approve a new fact or pitfall after an agent stops. The command runs without a question.
 To disable automatic approval, use **Settings** of `memc ui` or set `MEMORY_AUTO_APPROVE` to `off` in the repository settings.
 Do not save this setting with an older CLI. It rejects the settings file and stops recall.
+In 0.8.0 and later, **Settings** of `memc ui` can also set the model and the reasoning level of the judge.
+Before the user saves one of them, check that each installation that uses the store runs 0.8.0 or later: the agent sessions, the UI, and the command that the hooks of each worktree name. An earlier version rejects the settings file and stops recall.
 In 0.6.0 and later, an agent can add its new module to an existing domain in the catalog file without a question.
 New domains and shared modules wait for the user. MemConstruct makes no commit.
 To turn this off, use **Add new modules to the catalog** in **Settings** of `memc ui`. In Codex, a shell variable does not stop it.
@@ -158,7 +160,8 @@ A frequent domain can be useful. A background domain matches automatically only 
 
 If available, show the user **Domains** > **Tidy up** in `memc ui`. In 0.6.0 and 0.6.1, this tab is **Recommendations**. Before 0.6.0, the page is **Domain Health**.
 Obtain permission before the user selects **Prepare a plan with Codex** or **Prepare a plan with Claude**.
-It sends catalog details, aggregate counts and the shared terms of up to 5 pairs of domains to the configured judge.
+It sends the catalog with all its terms and overlaps, and aggregate counts, to the judge. It also sends one request with the shared terms of each of up to 5 pairs of domains.
+In 0.8.0 and later, this button also sends the path and the first 200 lines of up to 10 committed modules without a domain, and the user sees no preview.
 For a priority change, expand **Effect on recent tasks**.
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.

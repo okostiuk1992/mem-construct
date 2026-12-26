@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import test_ui_records_history
+from test_judge import FAKE_CLAUDE, FAKE_CODEX
 from test_ui import ServerFixture
 
 
@@ -36,6 +37,14 @@ class ChoiceTests(ServerFixture):
         self.addCleanup(patcher.stop)
         for key in CHOICES:
             os.environ.pop(key, None)
+        self.calls = self.s.root.parent / "judge-call.json"
+        for name, script in (("CODEX", FAKE_CODEX), ("CLAUDE", FAKE_CLAUDE)):
+            command = self.s.root.parent / f"fake-{name.lower()}"
+            command.write_text(
+                script.format(python=sys.executable, log=str(self.calls))
+            )
+            command.chmod(0o700)
+            os.environ[f"MEMORY_JUDGE_{name}"] = str(command)
 
     def save(self, key: str, value: str | None, projects: list[str] | None):
         body = {"key": key, "value": value, "projects": projects}
@@ -106,6 +115,44 @@ class ChoiceTests(ServerFixture):
                 judge = judge_agent_setting()
             self.assertEqual((judge.model, judge.effort), (model, "low"))
 
+    def test_a_model_name_is_checked_before_the_save(self):
+        key = "MEMORY_JUDGE_CLAUDE_MODEL"
+        for projects in (None, [self.digest]):
+            self.calls.unlink(missing_ok=True)
+            self.assertEqual(self.save(key, "opus", projects).status, 200)
+            call = json.loads(self.calls.read_text())
+            self.assertEqual(call["args"][call["args"].index("--model") + 1], "opus")
+            self.assertEqual(call["prompt"], "Answer with ok set to true.")
+        # The default of the agent needs no check.
+        self.calls.unlink()
+        for value in ("default", None):
+            self.assertEqual(self.save(key, value, None).status, 200)
+        self.assertFalse(self.calls.exists())
+
+    def test_a_model_that_the_agent_refuses_is_not_saved(self):
+        codex, claude = (f"MEMORY_JUDGE_{p}_MODEL" for p in ("CODEX", "CLAUDE"))
+        self.assertEqual(self.save(codex, "gpt-6", None).status, 200)
+        failures = {
+            codex: ({"FAKE_CODEX_FAIL": "1"}, "Codex exited with status 3"),
+            claude: (
+                {"FAKE_CLAUDE_REPLY": '{"is_error": true, "result": "No such model"}'},
+                "No such model",
+            ),
+        }
+        for key, (env, reason) in failures.items():
+            for projects in (None, [self.digest]):
+                with patch.dict(os.environ, env):
+                    reply = self.save(key, "gone", projects)
+                self.assertEqual(reply.status, 400)
+                self.assertIn("gone was not saved", reply.json()["error"])
+                self.assertIn(reason, reply.json()["error"])
+        with patch.dict(os.environ, {"MEMORY_JUDGE_CODEX": "/no/codex"}):
+            reply = self.save(codex, "gone", None)
+        self.assertIn("did not start", reply.json()["error"])
+        self.assertEqual(self.applied()[codex], "gpt-6")
+        self.assertNotIn(claude, self.applied())
+        self.assertFalse((self.s.folder / SETTINGS_FILE).exists())
+
     def test_a_wrong_change_writes_nothing(self):
         for key, value, projects in (
             ("MEMORY_CATALOG", "x", None),
@@ -121,6 +168,8 @@ class ChoiceTests(ServerFixture):
             self.assertEqual(self.save(key, value, projects).status, 400, value)
         self.assertFalse((self.server.state / SETTINGS_FILE).exists())
         self.assertFalse((self.s.folder / SETTINGS_FILE).exists())
+        # The agent gets no name with a wrong format.
+        self.assertFalse(self.calls.exists())
 
     def test_a_default_file_holds_only_choices(self):
         data = {"MEMORY_CATALOG": "x"}
@@ -348,6 +397,16 @@ await form().attrs.onsubmit({preventDefault(){}});
 assert.deepEqual(plain(context.calls),[{key:KEY,value:"o9",projects:[D]}]);
 assert.equal(field().value,"o9");
 assert.equal(save().disabled,true);
+// The button shows the check while it runs, and its name again after a refusal.
+field().value="bad";field().attrs.oninput();
+vm.runInContext(`globalThis.goodApi=api;act=(_,work)=>work().catch(()=>undefined);
+api=async()=>{calls.push(checking());throw new Error("Refused.");};`,context);
+const pressed=save();
+context.checking=()=>pressed.textContent;
+pressed.textContent="Save";
+await form().attrs.onsubmit({preventDefault(){}});
+assert.deepEqual([context.calls.pop(),pressed.textContent,field().value],["Checking…","Save","bad"]);
+vm.runInContext("api=goodApi;act=(_,work)=>work();",context);
 // A user who moved to another Save button during the save stays there. The repaint finds it by its ID.
 const other=nodes(own).filter(n=>n.tag==="button").at(-1);
 context.focused=[];

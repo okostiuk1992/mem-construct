@@ -21,6 +21,8 @@ TRANSCRIPT_MAX_CHARS = 80_000
 MESSAGE_MAX_CHARS = 2000
 TOOL_TEXT_MAX_CHARS = 600
 JUDGE_TIMEOUT_SECONDS = 600
+# The user waits for this check, and its prompt needs only a few seconds.
+MODEL_CHECK_TIMEOUT_SECONDS = 60
 MACOS_COMMAND_DIRS = ("/opt/homebrew/bin", "/usr/local/bin")
 EVIDENCE_MAX_CHARS = 4000
 REASON_MAX_CHARS = 500
@@ -538,6 +540,7 @@ def run_agent(
     prompt: str,
     answer_schema: dict[str, Any],
     repository: RepositoryAccess | None = None,
+    timeout: int = JUDGE_TIMEOUT_SECONDS,
 ) -> str:
     """Run the judge agent once and return its final message, which follows answer_schema."""
     with tempfile.TemporaryDirectory(prefix="mem-construct-judge-") as name:
@@ -552,22 +555,22 @@ def run_agent(
                 input=prompt,
                 text=True,
                 capture_output=True,
-                timeout=JUDGE_TIMEOUT_SECONDS,
+                timeout=timeout,
                 env=judge_environment(judge),
                 cwd=workdir,
             )
         except subprocess.TimeoutExpired:
             raise RuntimeError(
-                f"The judge did not answer in {JUDGE_TIMEOUT_SECONDS} seconds."
+                f"The judge did not answer in {timeout} seconds."
             ) from None
         except OSError as exc:
             raise RuntimeError(
                 f"{judge.name} did not start: {exc}. Set {judge.command_setting}."
             ) from None
         if done.returncode != 0:
-            detail = (done.stderr or done.stdout).strip()[-500:]
             raise RuntimeError(
-                f"{judge.name} exited with status {done.returncode}: {detail}"
+                f"{judge.name} exited with status {done.returncode}: "
+                f"{failure_detail(done.stdout, done.stderr)}"
             )
         if judge.provider == "claude":
             return claude_answer(done.stdout)
@@ -575,6 +578,43 @@ def run_agent(
         if not answer.exists():
             raise RuntimeError("Codex wrote no final answer.")
         return answer.read_text()
+
+
+def failure_detail(stdout: str, stderr: str) -> str:
+    """Return the reason that a failed judge run printed, without the warnings around it."""
+    # Claude prints its reason as the result of a JSON reply.
+    try:
+        reply = json.loads(stdout)
+    except json.JSONDecodeError:
+        reply = None
+    if isinstance(reply, dict) and isinstance(reply.get("result"), str):
+        return reply["result"].strip()[-500:]
+    # Codex can print the same error line twice.
+    errors = [line for line in stderr.splitlines() if line.startswith("ERROR: ")]
+    if errors:
+        return errors[-1].removeprefix("ERROR: ")[-500:]
+    return (stderr or stdout).strip()[-500:]
+
+
+def check_model(judge: JudgeAgent) -> None:
+    """Refuse a model that the judge agent cannot run. The request holds no project data."""
+    schema = {
+        "type": "object",
+        "properties": {"ok": {"type": "boolean"}},
+        "required": ["ok"],
+        "additionalProperties": False,
+    }
+    try:
+        run_agent(
+            judge,
+            "Answer with ok set to true.",
+            schema,
+            timeout=MODEL_CHECK_TIMEOUT_SECONDS,
+        )
+    except RuntimeError as exc:
+        raise ValueError(
+            f"The model {judge.model} was not saved, because its check failed. {exc}"
+        ) from exc
 
 
 def claude_answer(output: str) -> str:

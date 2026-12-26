@@ -240,6 +240,25 @@ def judge_option(key: str) -> str | None:
     return None if value == CLI_DEFAULT else value
 
 
+def judge_command_setting(provider: str) -> str:
+    """Return the command of a judge provider. The default is its name on PATH."""
+    key = f"MEMORY_JUDGE_{provider.upper()}"
+    command = os.getenv(key, provider).strip()
+    if not command:
+        raise ValueError(f"{key} must name the {provider.capitalize()} command.")
+    return command
+
+
+def model_choice_judge(key: str, model: str) -> JudgeAgent:
+    """Return the judge that a model setting names, with this model."""
+    if not supported_choice(key, model):
+        raise ValueError(f"{key}={model} is not a supported choice.")
+    provider = next(
+        p for p in JUDGE_PROVIDERS if key == f"MEMORY_JUDGE_{p.upper()}_MODEL"
+    )
+    return JudgeAgent(provider, judge_command_setting(provider), model=model)
+
+
 def judge_agent_setting() -> JudgeAgent:
     """The judge agent. MEMORY_JUDGE_PROVIDER picks codex, the default, or claude.
 
@@ -250,15 +269,12 @@ def judge_agent_setting() -> JudgeAgent:
     provider = os.getenv("MEMORY_JUDGE_PROVIDER", "codex").strip()
     if provider not in JUDGE_PROVIDERS:
         raise ValueError("MEMORY_JUDGE_PROVIDER must be codex or claude.")
-    agent = JudgeAgent(
+    return JudgeAgent(
         provider,
-        os.getenv(f"MEMORY_JUDGE_{provider.upper()}", provider).strip(),
+        judge_command_setting(provider),
         model=judge_option(f"MEMORY_JUDGE_{provider.upper()}_MODEL"),
         effort=judge_option("MEMORY_JUDGE_EFFORT"),
     )
-    if not agent.command:
-        raise ValueError(f"{agent.command_setting} must name the {agent.name} command.")
-    return agent
 
 
 def submit_reminder_setting() -> bool:

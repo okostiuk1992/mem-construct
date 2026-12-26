@@ -22,6 +22,7 @@ from mem_construct.agents.infrastructure.judge import (
     MESSAGE_MAX_CHARS,
     TRANSCRIPT_MAX_CHARS,
     REVIEW_SCHEMA,
+    failure_detail,
     parse_review,
     run_record_judge,
     transcript_excerpt,
@@ -447,6 +448,17 @@ class JudgeTests(ProjectFixture):
             with patch.dict(os.environ, env):
                 with self.assertRaisesRegex(ValueError, key):
                     judge_agent_setting()
+
+    def test_a_failed_run_names_the_reason_without_the_warnings(self):
+        claude = json.dumps({"is_error": True, "result": "Unknown model."})
+        codex = "warning: old flag\nERROR: Not supported.\nERROR: Not supported.\n"
+        for stdout, stderr, detail in (
+            (claude, "[unrecognized_model]", "Unknown model."),
+            ("", codex, "Not supported."),
+            ("", " model refused ", "model refused"),
+            ("only stdout", "", "only stdout"),
+        ):
+            self.assertEqual(failure_detail(stdout, stderr), detail)
 
     def test_the_judge_gets_the_chosen_model_and_reasoning_level(self):
         claude = self.base / "claude"

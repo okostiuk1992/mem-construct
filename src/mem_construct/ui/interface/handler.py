@@ -51,11 +51,14 @@ from mem_construct.memory.domain.records import (
 )
 from mem_construct.memory.domain.tasks import SummaryChangedError
 from mem_construct.workspace.infrastructure.settings import (
+    CLI_DEFAULT,
+    MODEL_SETTINGS,
     JudgeAgent,
     recall_token_budget,
     vector_min_similarity,
     automatic_approval_setting,
     judge_agent_setting,
+    model_choice_judge,
 )
 from mem_construct.agents.application.summarize_task import (
     prepare_summary,
@@ -108,6 +111,7 @@ from mem_construct.agents.application.judge_record import (
 from mem_construct.agents.infrastructure.judge import (
     EVIDENCE_MAX_CHARS,
     RepositoryAccess,
+    check_model,
     judge_command,
     run_record_judge,
     run_record_advice,
@@ -373,6 +377,8 @@ class Handler(BaseHTTPRequestHandler):
 
         if parts == ["api", "settings"]:
             change = None if method == "GET" else choice_change(self.body())
+            if change is not None:
+                self.check_model_choice(*change)
             with self.server.store_lock:
                 if change is not None:
                     change_choice(self.server.state, *change)
@@ -1517,6 +1523,22 @@ class Handler(BaseHTTPRequestHandler):
                     shlex.join(c) for c in store.suggest_approval_commands()
                 ][:APPROVAL_SUGGESTIONS_MAX],
             }
+
+    def check_model_choice(
+        self, key: str, value: str | None, projects: list[str] | None
+    ) -> None:
+        """Ask the agent of a model setting to run a new model name before the save."""
+        if key not in MODEL_SETTINGS or value in (None, CLI_DEFAULT):
+            return
+        # A project can name its own agent command. The page saves a name for one project.
+        if projects:
+            with self.server.open_store(projects[0], vectors=False):
+                judge = model_choice_judge(key, value)
+        else:
+            with self.server.store_lock:
+                judge = model_choice_judge(key, value)
+        # The run takes seconds, so it does not hold the store lock.
+        check_model(judge)
 
     def judge_agent(self, digest: str) -> dict[str, str]:
         """Name the judge agent that the settings of this project select."""

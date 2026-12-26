@@ -6977,9 +6977,9 @@ const CHOICE_TEXT = {
   MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent that drafts summaries, gives second opinions and suggests domains.",
     "MemConstruct runs the command-line tool of this agent. Its provider receives the requests."],
   MEMORY_JUDGE_CODEX_MODEL: ["Codex model", "The model when Codex is the review agent.",
-    "Enter a model name that your Codex accepts. The review agent ignores the model in your Codex configuration. Enter default to use the model that Codex selects."],
+    "Enter a model name that your Codex accepts. Save sends Codex a short test request without project data, and refuses a model that fails. The review agent ignores the model in your Codex configuration. Enter default to use the model that Codex selects."],
   MEMORY_JUDGE_CLAUDE_MODEL: ["Claude model", "The model when Claude is the review agent.",
-    "Enter a full model name, or an alias such as sonnet. The review agent ignores the model in your Claude settings. Enter default to use the model that Claude selects."],
+    "Enter a full model name, or an alias such as sonnet. Save sends Claude a short test request without project data, and refuses a model that fails. The review agent ignores the model in your Claude settings. Enter default to use the model that Claude selects."],
   MEMORY_JUDGE_EFFORT: ["Reasoning", "How much the review agent thinks before it answers.",
     "A higher level can give better reviews, but it takes more time and tokens. A review stops after 10 minutes. CLI default sends no level."],
 };
@@ -7042,8 +7042,17 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
   const change = async (input, busy, settle) => {
     let active = null;
     const saved = await act(busy, async () => {
+      const label = busy.textContent;
+      // The message goes after some seconds, so the button also shows that the check runs.
+      if (choice.pattern && input.value.trim()) {
+        say("Checking the model. This can take up to a minute.");
+        busy.textContent = "Checking…";
+      }
       const data = await saveChoice(choice.key, input.value.trim() || null, projects)
-        .finally(() => { active = document.activeElement; });
+        .finally(() => {
+          active = document.activeElement;
+          if (choice.pattern) { busy.textContent = label; }
+        });
       modelDrafts.delete(id);
       repaint(data);
       return data;

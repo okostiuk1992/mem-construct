@@ -402,7 +402,8 @@ You can also press `⌘K` or `Ctrl+K` and search for a theme.
 The page groups these settings under **Memories**, **Domains**, and **Reviews and summaries**.
 Select a button to change a setting. For a model, enter a name and select **Save**. An empty field uses the default. In a project, **Default** follows the value for all projects, and the button shows that value.
 The model and reasoning settings apply to each run of the review agent: summaries, second opinions, domain suggestions and tidy-up plans.
-MemConstruct sends the model name to the selected agent without a check of the name. A run with an unknown model fails, and the page shows the error of the agent.
+When you save a model name, MemConstruct sends one short test request to that agent with the model. The request holds no project data, and it counts toward your usage. If the agent does not answer within 60 seconds or reports an error, the page shows the reason and keeps the earlier value. This check needs the command-line tool of the agent and a network connection.
+`default` and an empty field need no check. MemConstruct does not check a name in an environment variable or a settings file. A run with an unknown model then fails, and the page shows the error of the agent.
 `MEMORY_JUDGE_EFFORT` accepts `default`, `low`, `medium` and `high`. With `default`, the command-line tool of the agent selects the model or the level. The review agent does not read the model in your own Codex or Claude configuration.
 MemConstruct versions without these settings refuse a settings file that holds them. Remove them before you go back to such a version.
 Select **More** next to a description to see the details of a setting, such as the data that it sends.

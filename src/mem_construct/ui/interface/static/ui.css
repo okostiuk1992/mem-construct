@@ -398,10 +398,18 @@ code.term { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(
 .overlap-groups, .tidy-groups { display: grid; gap: 12px; }
 :is(.overlap-groups, .tidy-groups) > h3 { font-weight: 700; }
 :is(.overlap-groups, .tidy-groups) > .module-rows + h3 { margin-block-start: 12px; }
-/* A change of a tidy-up plan: what it does, then the reason of the judge. */
-.tidy-row { display: grid; gap: 4px; padding: 10px 14px; }
+/* A change of a tidy-up plan: its title, then its terms, its effect and the reason of the judge. */
+.tidy-row { display: grid; gap: 6px; padding: 12px 14px; }
 .tidy-row + .tidy-row { border-top: 1px solid var(--rule); }
-.tidy-row > p { margin: 0; }
+/* The details start below the title, past the box. */
+.tidy-details { display: grid; gap: 6px; }
+label.check-option + .tidy-details { padding-inline-start: 21px; }
+.tidy-details p { color: var(--muted); }
+.tidy-details p > strong { color: var(--ink); font-weight: 600; }
+/* The bar at the bottom of the window does not cover a control that gets the focus. */
+.tidy-row :is(input, button, summary, a) { scroll-margin-block-end: 100px; }
+.tidy-terms { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.domain-health ul.tidy-pairs { display: grid; gap: 12px; list-style: none; margin-block-start: 12px; padding: 0; }
 @media (max-width: 720px) {
   .overlap-row, .overlap-domain { grid-template-columns: minmax(0, 1fr); }
   /* The lines stack, so each part shows its label and the headings go. */
@@ -1141,7 +1149,8 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 .domain-warning:empty { display: none; }
 .domain-health .empty { background: var(--sheet); border: 1px dashed var(--rule); border-radius: var(--radius-lg); }
 .domain-health ul { margin: 0; padding-left: 20px; }
-.domain-bar { position: sticky; bottom: 12px; background: var(--sheet); padding: 12px 16px; border: 1px solid var(--ours); border-radius: var(--radius-lg); justify-content: space-between; box-shadow: 0 4px 22px rgb(0 0 0 / 0.12); }
+.domain-bar, .tidy-bar { position: sticky; bottom: 12px; background: var(--sheet); padding: 12px 16px; border: 1px solid var(--ours); border-radius: var(--radius-lg); justify-content: space-between; box-shadow: 0 4px 22px rgb(0 0 0 / 0.12); }
+.tidy-bar { margin-block-start: 12px; }
 .domain-health .domain-impact table { font-variant-numeric: tabular-nums; }
 .domain-health .domain-impact td:last-child { color: var(--ours); font-weight: 600; }
 .domain-health .domain-impact p { font-size: var(--text-sm); }
@@ -1151,7 +1160,7 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
   table.domain-history tbody th { align-self: center; white-space: normal; overflow-wrap: anywhere; border: 0; padding: 3px 12px; }
 }
 @media (max-width: 580px) {
-  .domain-bar { padding: 10px; bottom: 4px; }
+  .domain-bar, .tidy-bar { padding: 10px; bottom: 4px; }
 }
 .domain-example { padding-block: 10px; gap: 4px; border-bottom: 1px solid var(--rule); }
 .domain-impact { min-width: 0; overflow-x: auto; }

@@ -386,17 +386,17 @@ assert.match(text(tab.page),/The judge did not answer for one pair\./);
 assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);
 assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs with the most tasks first\./);
 // Only a change that takes nothing away is safe. A removed term and the place of a module need a look.
-assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the overlap of Calls and Usage: nextiva[^]*Usage: add meter/);
-assert.match(text(tab.page),/Needs a look\s+3[^]*Calls: remove nextiva, and add phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls\. 3 memories move[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage/);
+assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the shared terms of Calls and Usage[^]*Match both:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\.[^]*Add 1 term to Usage[^]*Add:\s+meter[^]*A prompt with an added term can get the memories of Usage\./);
+assert.match(text(tab.page),/Needs a look\s+3[^]*Change the terms of Calls[^]*Remove:\s+nextiva[^]*Add:\s+phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls[^]*Calls takes its terms and its 3 memories\.[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage[^]*What to do:/);
 assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,false]);
-// A screen reader reads the reason of a change with its box.
-assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-reason-t4");
-assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-reason-t4"&&/Reason of t4/.test(text(n))));
+// A screen reader reads the effect and the reason of a change with its box.
+assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-details-t4");
+assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-details-t4"&&/Reason of t4/.test(text(n))));
 assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 // A change of terms, a merge or a removal opens in the dialog of its domain. The other kinds have no dialog.
 const reviews=nodes(tab.page).filter(n=>n.tag==="button"&&text(n).trim()==="Review change");
-assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Usage: add meter",
-  "Review the change: Calls: remove nextiva, and add phone call","Review the change: Merge Old calls into Calls. 3 memories move"]);
+assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Add 1 term to Usage",
+  "Review the change: Change the terms of Calls","Review the change: Merge Old calls into Calls"]);
 reviews[2].attrs.onclick();
 assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
 // A change of the priority shows its effect on the recent tasks, with the tasks that change.
@@ -421,7 +421,7 @@ assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: T
 
 // The changes that the server saved by itself are listed apart, without a box.
 const auto=open({...plan,items:[],problems:[],unanswered:[],applied:[plan.items[5]]});
-assert.match(text(auto.page),/Applied by itself\s+1[^]*Usage: add meter[^]*Reason of t6\./);
+assert.match(text(auto.page),/Applied by itself\s+1[^]*Add 1 term to Usage[^]*meter[^]*Reason of t6\./);
 assert.equal(boxes(auto.page).length,0);
 assert.doesNotMatch(text(auto.page),/The plan has no change/);
 assert.equal(context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs?.name==="autoTidyApply"&&n.checked).attrs.value,"off");

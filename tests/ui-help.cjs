@@ -1065,3 +1065,46 @@ test('Recall preview separates its sections and keeps labels compact', async t =
   const facts = await page.locator('.recall-preview > *').evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()).map(box => [box.top, box.bottom]));
   assert.ok(facts.slice(1).every(([top], i) => top - facts[i][1] >= 12));
 });
+
+test('A tidy-up plan says the effect of each change and keeps its action in view', async t => {
+  const page = await appPage(t);
+  await page.evaluate(() => {
+    const names = { calls: 'Calls', usage: 'Usage', hours: 'Clinic hours', groups: 'Organizations', old: 'Old calls' };
+    state.catalog = { domains: Object.entries(names).map(([id, name]) => ({ id, name })) };
+    state.digest = 'example';
+    state.preferences = {};
+    const pair = (id, domain, other, alias) => ({ id, kind: 'keep_overlap', risk: 'safe',
+      reason: 'No recent task got both domains for these terms.', overlaps: [{ domain, alias, also_labels: other }] });
+    const plan = { token: 'one', created: '2026-01-02T03:04:05+00:00', judge: 'Claude', recent: 200, catalog_version: 'v1',
+      tasks: 200, problems: [], unanswered: [], unread_pairs: 0, items: [
+        { id: 't1', kind: 'aliases', risk: 'safe', domain: 'calls', add_aliases: ['phone call', 'dialer'], drop_aliases: [], reason: '15 active memories but no matches.' },
+        pair('t2', 'hours', 'groups', 'organization_clinic_identifier'), pair('t3', 'calls', 'usage', 'call meter'),
+        { id: 't4', kind: 'remove', risk: 'review', domain: 'old', reason: 'No memories, lookups or files.' },
+        { id: 't5', kind: 'foreground', risk: 'review', domain: 'usage', reason: 'Matches mostly alone.' },
+        { id: 't6', kind: 'merge', risk: 'review', domain: 'old', merge_into: 'calls', memories: 3, reason: 'Both hold calls.' },
+        { id: 't7', kind: 'split', risk: 'advice', domain: 'groups', reason: 'It holds two features.' }] };
+    const tab = tidyTab({ plan, run: { running: false, error: null } }, { digest: 'example', judge: 'Claude', catalogVersion: 'v1',
+      tasks: new Map(), stillShown: () => true });
+    document.body.append(h('section', { class: 'domain-health' }, h('section', { class: 'domain-content' }, tab.nodes())));
+  });
+  const apply = page.getByRole('button', { name: /^Apply/ });
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 700 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    const box = await apply.boundingBox();
+    assert.ok(box.y + box.height <= 700, 'The action is in view at the top of the plan');
+  }
+  assert.equal(await page.getByRole('status').innerText(), '3 of 6 changes selected');
+  // One row holds the pairs without an effect. Its box follows the boxes of the pairs.
+  const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 2 pairs of domains' });
+  const pair = page.getByRole('checkbox', { name: 'Calls and Usage' });
+  assert.ok(await all.isChecked());
+  await page.getByText('Show the 2 pairs').click();
+  await pair.uncheck();
+  assert.equal(await all.evaluate(node => node.indeterminate), true);
+  assert.equal(await apply.innerText(), 'Apply 2 selected changes');
+  await all.check();
+  assert.ok(await pair.isChecked());
+  await all.uncheck();
+  assert.equal(await apply.innerText(), 'Apply 1 selected change');
+});

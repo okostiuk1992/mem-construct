@@ -5342,13 +5342,22 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
   dialog.showModal();
 }
 
+// The descriptions that the headers of the domain table show on hover.
+const DOMAIN_COLUMN_HELP = {
+  "Domain": "A part of the project that groups its memories. Select the name to see its active memories.",
+  "Priority": "A foreground domain can match any task. A background domain matches automatically only when no foreground domain matches.",
+  "Active memories": "The confirmed memories in this domain that a lookup can return.",
+  "First lookups": "The recent tasks whose first prompt lookup included this domain.",
+  "With delivery": "The first lookups that returned at least one memory, of this domain or another.",
+  "Hidden matches": "The extra recent tasks that would match this background domain if you changed only its priority to foreground.",
+};
+
 function domainHistory(usage, catalog, digest, actions, edit) {
   const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
   return h("section", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), actions),
-    h("p", { class: "muted" }, "Each first lookup counts for every domain it included. A delivery means the lookup returned at least one memory."),
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
-      h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col" }, label)))),
+      h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col", title: DOMAIN_COLUMN_HELP[label] }, label)))),
       h("tbody", {}, catalog.domains.map(domain => {
         const { id, name, background } = domain;
         const row = usage[id];
@@ -5357,8 +5366,7 @@ function domainHistory(usage, catalog, digest, actions, edit) {
             h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit")),
           h("td", {}, background ? tag("Background", "pinned") : "Foreground"),
           [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: "n", "data-label": measures[i] }, n)));
-      })))),
-    h("p", { class: "muted" }, "Hidden matches count extra tasks that would match each background domain if only that domain had foreground priority."));
+      })))));
 }
 
 // The numbers of recent tasks that the Domains page can read.

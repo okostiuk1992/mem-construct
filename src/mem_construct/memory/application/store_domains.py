@@ -25,6 +25,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_text,
     catalog_version,
     module_coverage,
+    module_domains,
     shared_modules,
     tracked_code_files,
 )
@@ -48,7 +49,8 @@ class DomainPlan(TypedDict):
     memories: DomainMemories
     # The modules that no domain names after the change.
     uncovered_modules: list[str]
-    # The modules that a domain names only after the change.
+    # The modules that an edit places in its domain, also when they are shared or have
+    # another domain. A merge moves modules, and a removal places none.
     placed_modules: list[str]
 
 
@@ -75,11 +77,19 @@ class DomainStore(RecordStore):
             module_coverage(files, each, shared)["uncovered_modules"]
             for each in (self.nodes, nodes)
         )
+        placed: list[str] = []
+        if isinstance(change, DomainEdit):
+            named = module_domains(files, self.nodes)
+            placed = [
+                path
+                for path, domains in module_domains(files, nodes).items()
+                if change.id in domains and change.id not in named[path]
+            ]
         return DomainPlan(
             nodes=nodes,
             memories=self._count_domain_memories(change.id),
             uncovered_modules=[path for path in after if path not in before],
-            placed_modules=[path for path in before if path not in after],
+            placed_modules=placed,
         )
 
     def change_domain(
@@ -91,7 +101,7 @@ class DomainStore(RecordStore):
     ) -> None:
         """Save a change in the catalog file, and move the stored data in the same step.
 
-        may_place names the modules without a domain that the change can place. A change
+        may_place names the modules that the change can place in a domain. A change
         that places another one is refused. Without may_place, there is no limit.
         """
         self._check_domain_change(change, version)

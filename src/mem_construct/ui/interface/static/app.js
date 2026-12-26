@@ -5258,12 +5258,15 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
       start.reason && h("p", { class: "muted" }, start.reason), modes, form, effect),
     h("div", { class: "task-delete-footer" }, status, h("div", { class: "actions" }, cancel, preview, save)));
   let mode;
+  // The modules that the last preview named. The server refuses to place another one.
+  let placed = [];
   let running = false;
   dialog.oncancel = event => { if (running) { event.preventDefault(); } };
 
   // The effect belongs to the shown values, so any edit needs a new preview.
   function reset() {
     effect.replaceChildren();
+    placed = [];
     status.textContent = "";
     save.disabled = true;
     preview.disabled = mode === "merge" && !into.value;
@@ -5295,7 +5298,7 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     try {
       result = await projectApi("catalog/domains/change",
         { body: { operation, action: mode, id: domain.id, version: catalog.version, recent, ...change(),
-          ...(tidy && operation === "apply" ? { tidy } : {}) } }, digest);
+          ...(operation === "apply" ? { modules: placed, ...(tidy ? { tidy } : {}) } : {}) } }, digest);
       // The page loads the task titles only for a report that needs them.
       if (result.impact?.examples.length && !tasks.size) {
         for (const task of await projectApi("tasks", {}, digest)) { tasks.set(task.id, task); }
@@ -5312,7 +5315,8 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     }
     await done(result);
   }
-  preview.onclick = () => run("preview", "Checking the effect…", ({ memories, uncovered_modules: modules, impact }) => {
+  preview.onclick = () => run("preview", "Checking the effect…", ({ memories, uncovered_modules: modules, placed_modules, impact }) => {
+    placed = placed_modules;
     const { active, waiting, shared } = memories;
     const target = into.selectedOptions[0]?.textContent;
     effect.replaceChildren(...[
@@ -5324,6 +5328,8 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
         + ". Export them again to share the new domain."),
       modules.length > 0 && h("div", {}, h("p", {}, "Modules will list " + counted(modules.length, "file", "files") + " without a domain:"),
         h("ul", {}, modules.map(path => h("li", {}, h("code", {}, path))))),
+      placed.length > 0 && h("div", {}, h("p", {}, "The name or a term is also the name of a file or folder. It places " + counted(placed.length, "module", "modules") + " in " + domain.name + ":"),
+        h("ul", {}, placed.map(path => h("li", {}, h("code", {}, path))))),
       domainImpact(domain.name, impact, "Proposed", mode === "merge"),
       affectedTasks(impact.examples, tasks, digest),
     ].filter(Boolean));
@@ -5699,7 +5705,8 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     applying = true;
     repaint();
     // The server refuses a term that places a module that this page does not name.
-    const modules = plan.items.filter(item => chosen.has(item.id)).flatMap(item => item.placed_modules || []);
+    const modules = Object.fromEntries(plan.items.filter(item => chosen.has(item.id) && item.placed_modules?.length)
+      .map(item => [item.id, item.placed_modules]));
     let reply;
     try {
       reply = await projectApi("catalog/tidy/apply", { body: { token: plan.token, items: [...chosen], modules } }, digest);
@@ -5787,14 +5794,14 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       .filter(([, , items]) => items.length);
     const openModules = () => h("a", { href: `#/${digest}/${MODULES_PATH}` }, "Open Modules");
     // A problem, a part without an answer, or a module that waits can still need a change.
-    const settled = ![...plan.problems, ...plan.unanswered].length && !plan.unread_modules && !plan.other_modules;
+    const settled = ![...plan.problems, ...plan.unanswered].length && !plan.unread_modules && !plan.other_modules && !plan.unread_pairs;
     return [
       h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
       stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
       plan.unanswered.map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
       plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
-        + `${plan.judge} reads the pairs that wait before the kept pairs, and the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
+        + `${plan.judge} reads the pairs that wait before the kept pairs, and the pairs with the most tasks first. ${plan.items.length ? "Apply these changes, then prepare" : "Prepare"} a new plan.`) : null,
       plan.unread_modules ? h("p", { class: "muted" }, `At the time of the plan, ${counted(plan.unread_modules, "module", "modules")} had no domain and no suggestion. `
         + (plan.needs_more_domains ? "The catalog needs new domains before the judge can place them. "
           : `Prepare a new plan to ask about up to ${PLAN_MODULES_MAX} of them. `),
@@ -5803,7 +5810,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
         openModules()) : null,
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
-        h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. Commit the catalog file to share them. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
+        h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. New terms are in the catalog file, so commit it to share them. A kept overlap stays on this computer until you select Share in the catalog file in Alias overlaps. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
         h("ul", { class: "module-rows", "aria-label": "Applied by itself" }, plan.applied.map(plainRow))] : null,
       groups.flatMap(([heading, text, items]) => [h("h3", {}, heading + " ", tag(String(items.length))), h("p", { class: "muted" }, text),
         h("ul", { class: "module-rows", "aria-label": heading }, rows(items))]),

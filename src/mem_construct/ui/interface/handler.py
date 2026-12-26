@@ -166,6 +166,8 @@ STATIC_FILES = {
 OPERATIONS = ("verify", "pin", "unpin", "scope", "forget", "restore", "reopen")
 MAX_RECORD_ID = 2**63 - 1
 BODY_MAX_BYTES = 64_000
+# A term that names a folder can place many modules, and the page sends each path back.
+PLACED_MODULES_MAX_BYTES = 1_000_000
 # A larger refused body is not read, and the connection closes.
 DRAIN_MAX_BYTES = 1024 * 1024
 SEARCH_MAX_CHARS = 200
@@ -534,7 +536,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["catalog", "tidy", "apply"] and method == "POST":
             return self.send_json(
-                HTTPStatus.OK, self.apply_tidy_plan(digest, self.body())
+                HTTPStatus.OK,
+                self.apply_tidy_plan(digest, self.body(PLACED_MODULES_MAX_BYTES)),
             )
         if parts == ["catalog", "overlaps", "suggest"] and method == "POST":
             return self.send_json(
@@ -550,7 +553,8 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["catalog", "domains", "change"] and method == "POST":
             return self.send_json(
-                HTTPStatus.OK, self.change_domain(digest, self.body())
+                HTTPStatus.OK,
+                self.change_domain(digest, self.body(PLACED_MODULES_MAX_BYTES)),
             )
         if parts == ["tasks", "domains"] and method == "POST":
             return self.send_json(
@@ -925,12 +929,10 @@ class Handler(BaseHTTPRequestHandler):
             or not all(isinstance(item, str) for item in ids)
         ):
             raise ValueError("Select changes of the plan.")
-        # The modules that the page named as an effect of the selected terms.
-        modules = body.get("modules", [])
-        if not isinstance(modules, list) or not all(
-            isinstance(path, str) for path in modules
-        ):
-            raise ValueError("The modules must be a list of files.")
+        shown = body.get("modules", {})
+        if not isinstance(shown, dict):
+            raise ValueError("Supply the modules of each change.")
+        modules = {item: self.module_paths(paths) for item, paths in shown.items()}
         with self.server.changed_catalog(digest) as store:
             return dict(apply_tidy_items(store, token, ids, shown_modules=modules))
 
@@ -1049,6 +1051,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Select a change of the plan.")
         return token, item
 
+    @staticmethod
+    def module_paths(modules: object) -> list[str]:
+        """Return the modules that the page named as an effect of a change."""
+        if not isinstance(modules, list) or not all(
+            isinstance(path, str) for path in modules
+        ):
+            raise ValueError("The modules must be a list of files.")
+        return modules
+
     def change_domain(self, digest: str, body: dict) -> dict[str, object]:
         """Preview or save an edit, a merge or a removal of one domain."""
         change = domain_change_value(body)
@@ -1058,12 +1069,13 @@ class Handler(BaseHTTPRequestHandler):
         if not version or not operation:
             raise ValueError("Supply the operation and the catalog version.")
         reviewed = self.reviewed_tidy_item(body) if operation == "apply" else None
+        shown = self.module_paths(body.get("modules", []))
         with self.server.open_store(digest, vectors=False) as store:
             if operation == "apply":
                 # The catalog and the plan change under one store lock.
                 if reviewed:
                     check_reviewed_item(store, *reviewed, change.id)
-                store.change_domain(change, version)
+                store.change_domain(change, version, may_place=shown)
                 # The counts are old from here, also when the plan cannot follow.
                 self.server.project_work_counts.pop(digest, None)
                 if reviewed:
@@ -1074,6 +1086,7 @@ class Handler(BaseHTTPRequestHandler):
         return {
             "memories": plan["memories"],
             "uncovered_modules": plan["uncovered_modules"],
+            "placed_modules": plan["placed_modules"],
             "impact": preview_domain_change(nodes, plan["nodes"], change, lookups),
         }
 

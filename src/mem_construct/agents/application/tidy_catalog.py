@@ -73,7 +73,7 @@ class TidyItem(TypedDict):
     drop_aliases: NotRequired[list[str]]
     merge_into: NotRequired[str]
     overlaps: NotRequired[list[dict[str, str]]]
-    # The modules without a domain that an added term places in the domain.
+    # The modules that an added term places in the domain.
     placed_modules: NotRequired[list[str]]
     # Whether the change removes a term that the user or the team decided to keep.
     drops_kept: NotRequired[bool]
@@ -192,7 +192,7 @@ def overlap_item(
         waiting = [row for row in overlaps if overlap_key(row) not in kept]
         return kept_overlap(waiting, REVIEW, suggestion["reason"]) if waiting else None
 
-    item = TidyItem(
+    return TidyItem(
         id="",
         kind="aliases",
         # refresh_item finds the safe changes of terms, because it knows the modules.
@@ -202,14 +202,6 @@ def overlap_item(
         add_aliases=suggestion["add_aliases"],
         drop_aliases=dropped,
     )
-    kept_terms = {
-        row["alias"]
-        for row in overlaps
-        if overlap_key(row) in kept and row["domain"] == domain
-    }
-    if not kept_terms.isdisjoint(dropped):
-        item["drops_kept"] = True
-    return item
 
 
 def overlap_items(
@@ -298,14 +290,19 @@ def plan_modules(store: Store) -> PlanModules:
     crowded = needs_more_domains(gaps)
     unread = unanswered if crowded else store.modules_to_judge()
     errors = store.module_errors([path for path in unanswered if path not in unread])
+    problems = [
+        f"{path}: {error} Suggest domains in Modules reads it again."
+        for path, error in errors.items()
+    ]
+    if staged := len(unanswered) - len(unread) - len(errors):
+        problems.append(
+            f"The judge reads only committed files. Modules without a commit: {staged}."
+        )
     return PlanModules(
         suggestions=suggestions,
         unread=len(unread),
         needs_more_domains=crowded,
-        problems=[
-            f"{path}: {error} Suggest domains in Modules reads it again."
-            for path, error in errors.items()
-        ],
+        problems=problems,
     )
 
 
@@ -431,6 +428,7 @@ def checked_tidy_items(
     """Drop each change that the catalog cannot take, and update the effect of the others."""
     version = store.current_catalog_version()
     files = tracked_code_files(store.root)
+    kept = {(row["domain"], row["alias"]) for row in store.kept_overlaps()}
     checked = []
     for item in items:
         problem = refresh_item(store, item, version, files)
@@ -438,6 +436,11 @@ def checked_tidy_items(
             name = item.get("domain", "An overlap")
             problems.append(f"{name}: {problem}")
             continue
+        if item["kind"] == "aliases":
+            # The user can keep an overlap after the plan, and the catalog keeps its version.
+            item["drops_kept"] = any(
+                (item["domain"], term) in kept for term in item["drop_aliases"]
+            )
         checked.append(item)
     return checked
 
@@ -548,16 +551,16 @@ def apply_tidy_items(
     token: str,
     ids: list[str],
     *,
-    shown_modules: Collection[str] = (),
+    shown_modules: Mapping[str, Collection[str]] | None = None,
     by_itself: bool = False,
 ) -> TidyResult:
     """Save the selected changes of the plan, one after another, and keep the rest in the plan.
 
     The plan must be for the catalog as it is now. A change that the store refuses stays
     in the plan with its reason, and the changes before it stay saved. The other
-    changes are then checked against the new catalog. shown_modules are the modules that
-    the user saw as an effect of the selected terms. A term that places another module is
-    refused. With by_itself, the plan lists the saved changes, because no user selected them.
+    changes are then checked against the new catalog. shown_modules has the
+    modules that the user saw as an effect of each change, by the ID of the change. A
+    change that places another module is refused. With by_itself, the plan lists the saved changes, because no user selected them.
     """
     plan = stored_tidy_plan(store)
     if plan is None or plan["token"] != token:
@@ -575,7 +578,9 @@ def apply_tidy_items(
         try:
             for item in chosen:
                 try:
-                    apply_tidy_item(store, item, shown_modules)
+                    apply_tidy_item(
+                        store, item, (shown_modules or {}).get(item["id"], ())
+                    )
                 except ValueError as exc:
                     failed.append(FailedItem(id=item["id"], error=str(exc)))
                     continue

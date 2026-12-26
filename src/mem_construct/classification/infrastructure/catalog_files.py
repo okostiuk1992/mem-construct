@@ -374,6 +374,22 @@ def catalog_coverage(
     return coverage
 
 
+def module_domains(
+    files: list[str], nodes: dict[str, dict[str, Any]]
+) -> dict[str, set[str]]:
+    """Return all domains that name each module or one of its package folders."""
+    # Two domains can have the same term. module_names keeps only the last of them.
+    names = {key: set(module_names({key: node})) for key, node in nodes.items()}
+    return {
+        file: {
+            key
+            for key, terms in names.items()
+            if any(name.casefold() in terms for name in (module, *folders))
+        }
+        for file, module, folders in project_modules(files)
+    }
+
+
 def module_coverage(
     files: list[str], nodes: dict[str, dict[str, Any]], shared: list[str]
 ) -> dict[str, list[Any]]:

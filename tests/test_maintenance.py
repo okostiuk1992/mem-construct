@@ -512,14 +512,19 @@ class MaintenanceTests(ServerFixture):
         self.assertEqual(modules, ["ledger.py", "shop/ledgers/rows.py"])
         # The user can still apply such a change.
         body = {"token": plan["token"], "items": [plan["items"][0]["id"]]}
-        for modules in ("ledger.py", [1]):
+        for modules in ("ledger.py", ["ledger.py"], {"t1": "ledger.py"}, {"t1": [1]}):
             reply = self.api("POST", "catalog/tidy/apply", {**body, "modules": modules})
             self.assertEqual(reply.status, 400)
         # The page did not name the module, for example because its file came later.
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual(reply["applied"], 0)
         self.assertIn("also places ledger.py", reply["failed"][0]["error"])
-        body["modules"] = ["ledger.py"]
+        # The approval of another change does not count. The list can also be long.
+        body["modules"] = {"other": ["ledger.py"]}
+        reply = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual(reply["applied"], 0)
+        paths = [f"{'folder/' * 10}{number}.py" for number in range(1000)]
+        body["modules"] = {body["items"][0]: ["ledger.py", *paths]}
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual((reply["applied"], reply["failed"]), (1, []))
 
@@ -528,7 +533,6 @@ class MaintenanceTests(ServerFixture):
         (self.root / "shop/ledgers/rows.py").write_text("ROWS = 1\n")
         git(self.root, "add", ".")
         git(self.root, "commit", "-q", "-m", "more")
-        # The local alias of the folder places the file, so the term places nothing.
         self.s.start("task", "Refund")
         with self.s.db:
             self.s.db.execute(
@@ -536,7 +540,7 @@ class MaintenanceTests(ServerFixture):
                 "VALUES('task','b','ledgers','accepted')"
             )
         blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
-        term = {**blank, "id": "s", "add_aliases": ["rows"], "reason": "Tasks say it."}
+        term = {**blank, "id": "s", "add_aliases": ["money"], "reason": "Tasks say it."}
         answer = self.module_judge({"RATE = 1": RATE_ANSWER}, [term])
         with patch(JUDGE, side_effect=answer):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
@@ -560,10 +564,77 @@ class MaintenanceTests(ServerFixture):
         ):
             apply_safe_items(store, plan["token"])
         self.assertEqual(path.read_text(), before)
-        item = self.api("GET", "catalog/tidy").json()["plan"]["items"][0]
+
+    def test_a_term_that_adds_a_domain_to_a_module_waits_for_the_user(self) -> None:
+        self.tidy_plan_in_background()
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["shared_modules"] = ["ledger"]
+        next(d for d in data["domains"] if d["id"] == "b")["aliases"] = ["rows"]
+        path.write_text(json.dumps(data))
+        (self.root / "shop/ledgers").mkdir(parents=True)
+        (self.root / "shop/ledgers/rows.py").write_text("ROWS = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "more")
+        self.quiet_catalog()
+        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
+        # One term names a shared module, and one a folder of a module of another domain.
+        health = [
+            {**blank, "id": domain, "add_aliases": [term], "reason": "Tasks say it."}
+            for domain, term in (("s", "ledger"), ("r", "ledgers"))
+        ]
+        with patch(JUDGE, return_value=json.dumps({"suggestions": health})):
+            plan = self.poll_tidy_plan()
+        self.assertEqual(plan.get("applied", []), [])
         self.assertEqual(
-            (item["risk"], item["placed_modules"]), ("review", ["shop/ledgers/rows.py"])
+            {
+                item["domain"]: (item["risk"], item["placed_modules"])
+                for item in plan["items"]
+            },
+            {
+                "s": ("review", ["ledger.py"]),
+                "r": ("review", ["shop/ledgers/rows.py"]),
+            },
         )
+
+    def test_the_module_check_stops_when_the_user_selects_another_judge(self) -> None:
+        self.add_modules("rates.py")
+        self.allow_module_check()
+        self.quiet_catalog()
+
+        def answer(judge: object, prompt: str, *args: object) -> str:
+            os.environ["MEMORY_JUDGE_PROVIDER"] = "claude"
+            return json.dumps(RATE_ANSWER)
+
+        with (
+            patch.dict(os.environ, {"MEMORY_JUDGE_PROVIDER": "codex"}),
+            patch(JUDGE, side_effect=answer) as judge,
+        ):
+            self.finish_module_check()
+        judge.assert_called_once()
+
+    def test_a_plan_names_the_modules_that_wait_for_a_commit(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        (self.root / "draft.py").write_text("")
+        git(self.root, "add", "draft.py")
+        with patch(JUDGE, return_value=json.dumps({"suggestions": []})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual((plan["items"], plan["unread_modules"]), ([], 0))
+        self.assertIn("Modules without a commit: 1.", plan["problems"][0])
+
+    def test_an_invalid_judge_setting_ends_the_module_check_with_its_reason(
+        self,
+    ) -> None:
+        self.allow_module_check()
+        self.quiet_catalog()
+        with (
+            patch.dict(os.environ, {"MEMORY_JUDGE_EFFORT": "huge"}),
+            patch(JUDGE) as judge,
+        ):
+            self.finish_module_check()
+            state = self.api("POST", "catalog/modules/auto-check", {}).json()
+        judge.assert_not_called()
+        self.assertIn("MEMORY_JUDGE_EFFORT", state["error"])
 
     def test_a_placed_module_leaves_the_plan(self) -> None:
         blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
@@ -576,7 +647,7 @@ class MaintenanceTests(ServerFixture):
         body = {
             "token": plan["token"],
             "items": [kinds["aliases"]],
-            "modules": ["ledger.py"],
+            "modules": {kinds["aliases"]: ["ledger.py"]},
         }
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual((reply["applied"], reply["plan"]["items"]), (1, []))

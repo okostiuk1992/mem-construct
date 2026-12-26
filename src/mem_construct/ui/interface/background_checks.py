@@ -274,15 +274,19 @@ def module_check_wait(store: Store) -> float | None:
 
 def judge_modules(open_store: OpenStore, proceed: Proceed) -> str | None:
     """Ask the judge about the modules while the project allows it."""
+    with open_store(False):
+        # An invalid setting ends the run with its reason, not each module in silence.
+        judge = judge_agent_setting()
 
     def allowed(done: int, total: int) -> bool:
-        # Each module sends source code. Another UI server can turn the setting off.
+        # Each module sends source code. The user can turn the setting off or select
+        # another judge during the run. The next run then starts with that judge.
         with open_store(False) as store:
-            if not allows_module_check(store):
+            if not allows_module_check(store) or judge_agent_setting() != judge:
                 return False
         return proceed(done, total)
 
-    return judge_waiting_modules(open_store, allowed)
+    return judge_waiting_modules(open_store, allowed, judge)
 
 
 def allows_tidy_plan(store: Store) -> bool:

@@ -24,6 +24,8 @@ from mem_construct.cli import main as cli_main
 from mem_construct.agents.application.review_sources import propose_source_review
 from mem_construct.agents.application.suggest_task_domains import (
     CATALOG_PROMPT_MAX_CHARS,
+    count_shared_matches,
+    suits_background,
 )
 from mem_construct.agents.application.tidy_catalog import module_items
 from mem_construct.agents.infrastructure.domain_suggestions import OVERLAP_SCHEMA
@@ -1006,6 +1008,7 @@ class HandlerTests(ServerFixture):
 
     def test_the_tidy_plan_shows_and_saves_a_change_of_the_priority(self) -> None:
         self.addCleanup(self.s.close)
+        original = self.s.catalog_path().read_text()
         # More tasks than the middle window: the plan and the overlap list read all of them.
         for number in range(60):
             task = f"k{number}"
@@ -1055,9 +1058,9 @@ class HandlerTests(ServerFixture):
             )
         narrowed.assert_called_once()
         # A request that ends early still reads the memories for the priority that it saved.
-        # Without another foreground domain, no match of a domain has one beside it.
-        back = [{**item, "action": "foreground"} for item in (wide, bills)]
-        with self.summary_domains(back):
+        # The counts support the background for both domains, so begin with the first catalog.
+        self.s.catalog_path().write_text(original)
+        with self.summary_domains([wide, bills]):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         both["token"], both["items"] = plan["token"], [i["id"] for i in plan["items"]]
         saved = Store.set_domain_priorities
@@ -1175,6 +1178,20 @@ class HandlerTests(ServerFixture):
             (item["kind"], item["risk"], item["drop_aliases"], item["drops_kept"]),
             ("aliases", "review", ["shipping label"], True),
         )
+        # The same holds when the suggestion for the whole catalog removes the term.
+        with patch(target, return_value=json.dumps({"suggestions": [fix]})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(
+            [item["drops_kept"] for item in plan["items"] if item.get("drop_aliases")],
+            [True],
+        )
+        # The plan follows a decision on the overlap that comes after it.
+        self.s.restore_overlaps(both)
+        (item,) = self.api("GET", "catalog/tidy").json()["plan"]["items"]
+        self.assertFalse(item["drops_kept"])
+        self.s.keep_overlaps(both)
+        (item,) = self.api("GET", "catalog/tidy").json()["plan"]["items"]
+        self.assertTrue(item["drops_kept"])
         # The judge reads a pair with one kept overlap once. Only the other overlap waits.
         self.s.restore_overlaps(both[1:])
         (item,), calls = prepare(keep)
@@ -1407,6 +1424,46 @@ class HandlerTests(ServerFixture):
                     if suits == "background"
                     else ([], ["foreground"]),
                 )
+        # Two background domains that match together keep the counts of both.
+        for node in catalog["domains"]:
+            node["background"] = node["id"] in ("app", "s")
+        counts, left = review("app", True, "foreground")
+        self.assertEqual(counts, {"matched": 7, "shared": 6, "with": {"s": 6}})
+        self.assertEqual(left, [])
+
+    def test_the_counts_support_one_priority_beside_other_background_domains(
+        self,
+    ) -> None:
+        app = {"id": "app", "name": "App", "background": True}
+        parent = {"id": "o", "name": "Orders"}
+        child = {"id": "x", "name": "Orders export", "parent": "o", "background": True}
+        shipping = {"id": "s", "name": "Shipping"}
+        billing = {"id": "b", "name": "Billing"}
+        for key, nodes, text in (
+            # The classifier reads the file names only without a match of the words.
+            ("s", (app, shipping, billing), "Fix app in shipping.py and billing.py"),
+            # A child in the foreground hides its parent.
+            ("o", (parent, child, shipping), "Shipping the orders export"),
+        ):
+            with self.subTest(key=key):
+                catalog = {node["id"]: node for node in nodes}
+                before = count_shared_matches(catalog, [text] * 6)
+                catalog[key] = {**catalog[key], "background": True}
+                after = count_shared_matches(catalog, [text] * 6)
+                self.assertTrue(suits_background(before, key))
+                self.assertTrue(suits_background(after, key))
+        # One plan can move two domains that match only through their file names.
+        catalog = {node["id"]: node for node in (app, shipping, billing)}
+        for key in ("s", "b"):
+            catalog[key] = {**catalog[key], "background": True}
+        texts = ["Fix app in shipping.py and billing.py"] * 6
+        after = count_shared_matches(catalog, texts)
+        self.assertTrue(suits_background(after, "s") and suits_background(after, "b"))
+        # The count that supports no removal wins when a child hides its parent.
+        catalog = {"o": {**parent, "background": True}, "x": child}
+        self.assertEqual(
+            count_shared_matches(catalog, ["The orders export"] * 6).matched["o"], 6
+        )
 
     def test_domain_skew_replays_each_change_independently(self) -> None:
         self.addCleanup(self.s.close)

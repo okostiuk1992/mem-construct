@@ -418,7 +418,7 @@ merge.checked=true;merge.attrs.onchange();
 keep.checked=false;keep.attrs.onchange();
 assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 await button(tab.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"],modules:[]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"],modules:{}}]]);
 // The catalog changed, so the page loads again. A refused change is named.
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
@@ -450,12 +450,12 @@ grouped.page=context.h("div",{},grouped.nodes());
 assert.deepEqual(boxes(grouped.page).map(box=>box.checked),[false,true,false,true]);
 assert.equal(boxes(grouped.page)[0].indeterminate,true);
 await button(grouped.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["p1","p3"],modules:[]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["p1","p3"],modules:{}}]]);
 // The request names the modules that the selected terms place, as the page showed them.
 const placer=open({...plan,items:[{...item("m1","aliases","safe",{domain:"usage",add_aliases:["meter"],drop_aliases:[]}),placed_modules:["meter.py"]},
   {...item("m2","aliases","review",{domain:"calls",add_aliases:["dial"],drop_aliases:[]}),placed_modules:["dial.py"]}]});
 await button(placer.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["m1"],modules:["meter.py"]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["m1"],modules:{m1:["meter.py"]}}]]);
 context.said.splice(1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes.",false]]);
 
@@ -472,7 +472,8 @@ assert.equal(button(old.page,"Apply").disabled,true);
 assert.ok(boxes(old.page).every(box=>box.attrs.disabled));
 assert.ok(button(old.page,"Prepare a new plan"));
 // A plan without a change says so. A plan without an answer is not complete, and advice alone has no Apply.
-assert.match(text(open({...plan,items:[],unanswered:[],problems:[]}).page),/The plan has no change\./);
+assert.match(text(open({...plan,items:[],unanswered:[],problems:[],unread_pairs:0}).page),/The plan has no change\./);
+assert.doesNotMatch(text(open({...plan,items:[],unanswered:[],problems:[]}).page),/The plan has no change/);
 // The modules that the judge did not read, or that the plan cannot place, are work that is left.
 assert.doesNotMatch(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change/);
 const modules=open({...plan,items:[],problems:[],unanswered:[],unread_modules:2,other_modules:1});
@@ -1838,7 +1839,7 @@ globalThis.sent=[];
 projectApi=async(path,options,digest)=>{
   sent.push([path,options.body,digest]);
   if(sent.length===1){throw new Error("Remove the alias refund: it overlaps domain billing.");}
-  return options.body.operation==="apply"?{version:"2"}:{memories:{active:0,waiting:0,shared:0},uncovered_modules:["csv_writer.py"],impact:{tasks:0,skipped:0,examples:[]}};
+  return options.body.operation==="apply"?{version:"2"}:{memories:{active:0,waiting:0,shared:0},uncovered_modules:["csv_writer.py"],placed_modules:["report_file.py"],impact:{tasks:0,skipped:0,examples:[]}};
 };
 `,context);
 const domain={id:"x",name:"Exports",description:"",aliases:["csv","old name"]};
@@ -1856,6 +1857,7 @@ assert.match(text(dialog),/it overlaps domain billing/);
 assert.ok(button("Save changes").disabled&&!button("Preview").disabled);
 await button("Preview").onclick();
 assert.match(text(dialog),/1 file without a domain:.*csv_writer\.py/);
+assert.match(text(dialog),/It places 1 module in Exports:.*report_file\.py/);
 assert.ok(!button("Save changes").disabled);
 aliases.value="csv";
 aliases.oninput();
@@ -1866,7 +1868,7 @@ await button("Save changes").onclick();
 assert.deepEqual(saved,["Saved Exports."]);
 assert.ok(dialog.closed);
 assert.deepEqual(JSON.parse(JSON.stringify(context.sent.at(-1))),["catalog/domains/change",
-  {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",shown:["csv","old name"],aliases:["csv"]},"project"]);
+  {operation:"apply",action:"edit",id:"x",version:"1",recent:50,name:"Exports",description:"",shown:["csv","old name"],aliases:["csv"],modules:["report_file.py"]},"project"]);
 // A dialog that a change of a tidy-up plan opened names that change when it saves, and only then.
 context.sent.length=0;
 context.domainChangeDialog({digest:"project",domain,catalog:{version:"1",domains:[domain,{id:"r",name:"Returns",aliases:[]}]},

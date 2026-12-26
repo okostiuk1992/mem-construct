@@ -483,9 +483,60 @@ class DomainChangeTests(ServerFixture):
                 store.recall(task, prompt, "turn")
         plan = self.change("preview", action="remove", id="x")
         self.assertEqual(plan["uncovered_modules"], ["csv_writer.py"])
+        self.assertEqual(plan["placed_modules"], [])
         self.assertEqual(plan["impact"]["lost"], 2)
         plan = self.change("preview", action="merge", id="x", into="r")
         self.assertEqual(plan["uncovered_modules"], [])
+
+    def test_an_edit_places_only_the_modules_of_its_preview(self) -> None:
+        shown = next(
+            row
+            for row in self.api("GET", "catalog").json()["domains"]
+            if row["id"] == "r"
+        )
+        fields = {
+            "action": "edit",
+            "id": "r",
+            "name": shown["name"],
+            "description": "",
+            "shown": shown["aliases"],
+            "aliases": [*shown["aliases"], "csv_writer"],
+        }
+        self.assertEqual(self.change("preview", **fields)["placed_modules"], [])
+        # The file comes after the preview.
+        (self.s.root / "csv_writer.py").write_text("pass\n")
+        subprocess.run(["git", "-C", self.s.root, "add", "csv_writer.py"], check=True)
+        before = self.s.catalog_path().read_bytes()
+        refused = self.change("apply", 400, **fields, modules=[])
+        self.assertIn("also places csv_writer.py", refused["error"])
+        self.assertEqual(self.s.catalog_path().read_bytes(), before)
+        modules = self.change("preview", **fields)["placed_modules"]
+        self.assertEqual(modules, ["csv_writer.py"])
+        # A folder can hold more paths than the size limit of other requests.
+        paths = [f"{'folder/' * 10}{number}.py" for number in range(1000)]
+        self.change("apply", **fields, modules=[*modules, *paths])
+        self.assertIn("csv_writer", self.domains()["r"]["aliases"])
+
+    def test_a_change_of_a_shared_term_places_no_module(self) -> None:
+        self.write(
+            {"id": "x", "name": "Exports", "aliases": ["csv_writer"]},
+            {"id": "y", "name": "Files", "aliases": ["csv_writer"]},
+        )
+        (self.s.root / "csv_writer.py").write_text("pass\n")
+        subprocess.run(["git", "-C", self.s.root, "add", "csv_writer.py"], check=True)
+        drop = {"action": "edit", "id": "y", "name": "Files", "description": ""}
+        drop |= {"shown": ["csv_writer"], "aliases": []}
+        for fields in (
+            drop,
+            {"action": "remove", "id": "y"},
+            {"action": "merge", "id": "x", "into": "r"},
+        ):
+            with self.subTest(change=fields["action"]):
+                plan = self.change("preview", **fields)
+                self.assertEqual(plan["placed_modules"], [])
+        # A save without modules thus works for a merge that moves the file.
+        self.change("apply", action="merge", id="x", into="r")
+        self.assertIn("csv_writer", self.domains()["r"]["aliases"])
 
 
 class DomainSuggestionTests(ServerFixture):

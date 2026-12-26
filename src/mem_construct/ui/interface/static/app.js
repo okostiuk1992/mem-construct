@@ -5530,7 +5530,7 @@ const TIDY_GROUPS = [
 ];
 const pairNames = item => overlapGroups(item.overlaps)[0].domains.map(domainName).join(" and ");
 const domainAliases = id => state.catalog.domains.find(domain => domain.id === id)?.aliases || [];
-const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept, and later overlap checks leave them out.";
+const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept. A later plan lists them again only to suggest a change of terms.";
 const PRIORITY_EFFECT = "An active or waiting memory with foreground and background domains keeps only the foreground domains.";
 function aliasesTitle(name, added, dropped) {
   if (added.length && dropped.length) { return `Change the terms of ${name}`; }
@@ -5546,7 +5546,8 @@ const TIDY_CHANGES = {
       title: aliasesTitle(name, added, dropped),
       terms: [["Remove", dropped], ["Add", added]],
       effect: [added.length && `A prompt with an added term can get the memories of ${name}.`,
-        dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`].filter(Boolean).join(" "),
+        dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`,
+        item.drops_kept && "You or your team decided earlier to keep a removed term."].filter(Boolean).join(" "),
     };
   },
   merge: item => ({ title: `Merge ${domainName(item.domain)} into ${domainName(item.merge_into)}`,
@@ -5727,7 +5728,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       plan.unanswered.map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
       plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
-        + `${plan.judge} reads the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
+        + `${plan.judge} reads the pairs that wait before the kept pairs, and the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
         h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. Commit the catalog file to share them. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),

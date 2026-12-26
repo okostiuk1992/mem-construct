@@ -45,11 +45,8 @@ def prepare_tidy_plan(open_store: OpenStore, judge: JudgeAgent) -> TidyPlan:
         sample["active"],
         files=files,
         used=used_domains(sample),
-        overlaps=[
-            overlap
-            for overlap in catalog_overlaps(nodes)
-            if overlap_key(overlap) not in kept
-        ],
+        overlaps=catalog_overlaps(nodes),
+        kept=kept,
         modules=modules,
     )
 

@@ -89,7 +89,11 @@ class KeptOverlap(TypedDict):
     shared: bool
 
 
-def overlap_key(overlap: Mapping[str, object]) -> tuple[object, object, object]:
+# The domain, the alias and the other domain of an overlap.
+OverlapKey = tuple[object, object, object]
+
+
+def overlap_key(overlap: Mapping[str, object]) -> OverlapKey:
     """Return the columns of kept_overlaps for an overlap of the catalog."""
     return overlap["domain"], overlap["alias"], overlap["also_labels"]
 

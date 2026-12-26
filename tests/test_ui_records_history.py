@@ -385,7 +385,7 @@ assert.match(text(tab.page),/Plan of[^]*by Codex, for the last 200 tasks\./);
 assert.match(text(tab.page),/The judge did not answer for one pair\./);
 // A change that the catalog refused has its own line, and so have the pairs that the judge did not read.
 assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);
-assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs with the most tasks first\./);
+assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs that wait before the kept pairs, and the pairs with the most tasks first\./);
 // Only a change that takes nothing away is safe. A removed term and the place of a module need a look.
 assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the shared terms of Calls and Usage[^]*Shared terms:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\.[^]*Add 1 term to Usage[^]*Add:\s+meter[^]*A prompt with an added term can get the memories of Usage\./);
 assert.match(text(tab.page),/Needs a look\s+3[^]*Change the terms of Calls[^]*Remove:\s+nextiva[^]*Add:\s+phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls[^]*Calls takes its name and terms\. Its memories move too: 3 active or waiting memories at the time of the plan\.[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage[^]*What to do:/);
@@ -428,6 +428,9 @@ assert.match(effect("background",{domain:"usage"}),/gives Usage to a prompt only
 assert.match(effect("foreground",{domain:"usage"}),/A prompt with a term of Usage can get it also when another domain matches\./);
 assert.match(effect("place_module",{domain:"usage",module:"src/sync.py"}),/The module name becomes a term of Usage/);
 assert.match(effect("aliases",{domain:"calls",add_aliases:[],drop_aliases:["dialer"]}),/Remove 1 term from Calls[^]*Calls no longer uses a removed term\./);
+const dropped={domain:"calls",add_aliases:[],drop_aliases:["dialer"]};
+assert.match(effect("aliases",{...dropped,drops_kept:true}),/You or your team decided earlier to keep a removed term\./);
+assert.doesNotMatch(effect("aliases",dropped),/decided earlier/);
 // A background domain can lose each shared term to the other domain, so the row does not promise both.
 assert.doesNotMatch(effect("keep_overlap",{overlaps:plan.items[3].overlaps}),/both domains/);
 // The row of the quiet pairs applies the pairs that stay selected, also after a repaint.

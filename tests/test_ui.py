@@ -1125,6 +1125,61 @@ class HandlerTests(ServerFixture):
         path.write_text(json.dumps(data))
         self.assertEqual(waiting(), 0)
 
+    def test_the_tidy_plan_reviews_the_kept_overlaps_again(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+        health = self.api("POST", "catalog/domains/health", {}).json()
+        both = [
+            {"domain": "b", "alias": "shipping label", "also_labels": "s"},
+            {"domain": "s", "alias": "Shipping", "also_labels": "b"},
+        ]
+        self.assertEqual(health["kept_overlaps"], [])
+        blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+        keep = {**blank, "action": "keep", "id": None, "reason": "Both print it."}
+        fix = {
+            **blank,
+            "action": "aliases",
+            "id": "b",
+            "drop_aliases": ["shipping label"],
+            "reason": "Shipping prints it.",
+        }
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+
+        def prepare(overlap: dict) -> tuple[list[dict], int]:
+            def answer(judge: object, prompt: str, schema: dict) -> str:
+                reply = overlap if schema is OVERLAP_SCHEMA else {"suggestions": []}
+                return json.dumps(reply)
+
+            with patch(target, side_effect=answer) as judge:
+                plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+            self.assertEqual(plan["unanswered"], [])
+            return plan["items"], judge.call_count
+
+        self.s.nodes = {node["id"]: node for node in data["domains"]}
+        self.s.keep_overlaps(both)
+        # A kept pair without an effect on a recent task needs no request and no change.
+        self.assertEqual(prepare(fix), ([], 1))
+        self.s.start("label", "Print the shipping label")
+        self.s.record_host_turn("label", "label", "label", None)
+        self.s.recall("label", "Print the shipping label", "label")
+        # The judge reads the kept pair again. The plan does not repeat a choice that stands.
+        self.assertEqual(prepare(keep), ([], 2))
+        (item,), calls = prepare(fix)
+        self.assertEqual(calls, 2)
+        # The change goes against a choice of the user, so it is never a safe change.
+        self.assertEqual(
+            (item["kind"], item["risk"], item["drop_aliases"], item["drops_kept"]),
+            ("aliases", "review", ["shipping label"], True),
+        )
+        # The judge reads a pair with one kept overlap once. Only the other overlap waits.
+        self.s.restore_overlaps(both[1:])
+        (item,), calls = prepare(keep)
+        self.assertEqual((calls, item["overlaps"]), (2, both[1:]))
+
     def test_the_tidy_plan_keeps_the_other_parts_when_the_judge_fails(self) -> None:
         self.addCleanup(self.s.close)
         target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"

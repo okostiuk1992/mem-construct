@@ -7,6 +7,7 @@ such as MEMORY_SOCKET and MEMORY_STATE.
 
 import json
 import os
+import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from importlib import resources
@@ -59,6 +60,9 @@ PROFILE_SETTINGS = (
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
+    "MEMORY_JUDGE_CODEX_MODEL",
+    "MEMORY_JUDGE_CLAUDE_MODEL",
+    "MEMORY_JUDGE_EFFORT",
     "MEMORY_SOCKET",
 )
 # Agents do not forward these variables to the MCP server. Hooks and their commands read
@@ -68,7 +72,12 @@ HOOK_SETTINGS = (
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_AUTO_APPROVE",
     "MEMORY_PLACE_MODULES",
+    "MEMORY_JUDGE_CODEX_MODEL",
+    "MEMORY_JUDGE_CLAUDE_MODEL",
+    "MEMORY_JUDGE_EFFORT",
 )
+# The judge CLI picks its own model or reasoning level for this value.
+CLI_DEFAULT = "default"
 # The settings that the user can also choose for all projects, with their values. The first
 # value applies without a choice. The settings pages keep this order and put a heading
 # before the first setting of each group.
@@ -78,8 +87,17 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_DOMAIN_PROPOSALS": ("on", "off"),
     "MEMORY_PLACE_MODULES": ("on", "off"),
     "MEMORY_JUDGE_PROVIDER": ("codex", "claude"),
+    "MEMORY_JUDGE_CODEX_MODEL": (CLI_DEFAULT,),
+    "MEMORY_JUDGE_CLAUDE_MODEL": (CLI_DEFAULT,),
+    # Both CLIs accept these levels.
+    "MEMORY_JUDGE_EFFORT": (CLI_DEFAULT, "low", "medium", "high"),
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
 }
+# These choices also accept a model name. Each CLI knows its models, so no list is here.
+# A name cannot start with a hyphen, because the CLI would read it as an option.
+# The settings page uses the pattern too, so each escape must be valid in JavaScript.
+MODEL_SETTINGS = ("MEMORY_JUDGE_CODEX_MODEL", "MEMORY_JUDGE_CLAUDE_MODEL")
+MODEL_NAME_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:@\/\[\]\-]{0,199}"
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
 # Machine paths and choices. A new profile keeps them from the current file, unless the
@@ -95,6 +113,9 @@ MACHINE_SETTINGS = (
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
+    "MEMORY_JUDGE_CODEX_MODEL",
+    "MEMORY_JUDGE_CLAUDE_MODEL",
+    "MEMORY_JUDGE_EFFORT",
 )
 PROFILES: dict[str, dict[str, str]] = {
     # Both profiles enable submission reminders and change tracking.
@@ -112,6 +133,13 @@ PROFILES: dict[str, dict[str, str]] = {
 # Earlier freezes held these settings. A shell or a settings file of an earlier version
 # can still set them, so each stays a valid name with any value. No code reads them.
 RETIRED_SETTINGS: tuple[str, ...] = tuple(FROZEN["retired_settings"]["names"])
+
+
+def supported_choice(key: str, value: str) -> bool:
+    """Whether a choice accepts this value."""
+    if key in MODEL_SETTINGS:
+        return re.fullmatch(MODEL_NAME_PATTERN, value) is not None
+    return value in CHOICES.get(key, ())
 
 
 def fixed_setting_problem(key: str, value: str) -> str | None:
@@ -193,6 +221,9 @@ class JudgeAgent:
 
     provider: str
     command: str
+    # None keeps the default of the CLI.
+    model: str | None = None
+    effort: str | None = None
 
     @property
     def name(self) -> str:
@@ -205,17 +236,34 @@ class JudgeAgent:
         return f"MEMORY_JUDGE_{self.provider.upper()}"
 
 
+def judge_option(key: str) -> str | None:
+    """Return the model or the reasoning level of the judge. None keeps the CLI default."""
+    value = os.getenv(key, CLI_DEFAULT).strip()
+    if not supported_choice(key, value):
+        expected = (
+            "a model name"
+            if key in MODEL_SETTINGS
+            else f"one of {', '.join(CHOICES[key])}"
+        )
+        raise ValueError(f"{key} must be {expected}.")
+    return None if value == CLI_DEFAULT else value
+
+
 def judge_agent_setting() -> JudgeAgent:
     """The judge agent. MEMORY_JUDGE_PROVIDER picks codex, the default, or claude.
 
     MEMORY_JUDGE_CODEX and MEMORY_JUDGE_CLAUDE name the commands. The defaults are
-    codex and claude on PATH.
+    codex and claude on PATH. The CLI ignores the user configuration, so the model and
+    the reasoning level come only from the MEMORY_JUDGE_* settings.
     """
     provider = os.getenv("MEMORY_JUDGE_PROVIDER", "codex").strip()
     if provider not in JUDGE_PROVIDERS:
         raise ValueError("MEMORY_JUDGE_PROVIDER must be codex or claude.")
     agent = JudgeAgent(
-        provider, os.getenv(f"MEMORY_JUDGE_{provider.upper()}", provider).strip()
+        provider,
+        os.getenv(f"MEMORY_JUDGE_{provider.upper()}", provider).strip(),
+        model=judge_option(f"MEMORY_JUDGE_{provider.upper()}_MODEL"),
+        effort=judge_option("MEMORY_JUDGE_EFFORT"),
     )
     if not agent.command:
         raise ValueError(f"{agent.command_setting} must name the {agent.name} command.")
@@ -313,7 +361,7 @@ def read_defaults(root: Path) -> dict[str, str]:
     found = read_settings(root)
     settings = found["settings"] if found else {}
     for key, value in settings.items():
-        if value not in CHOICES.get(key, ()):
+        if not supported_choice(key, value):
             raise ValueError(
                 f"{root / SETTINGS_FILE} has an unsupported setting: {key}={value}."
             )
@@ -322,7 +370,7 @@ def read_defaults(root: Path) -> dict[str, str]:
 
 def save_choice(folder: Path, key: str, value: str | None) -> None:
     """Save a choice in the settings file of a store, or of all projects. None removes it."""
-    if key not in CHOICES or (value is not None and value not in CHOICES[key]):
+    if key not in CHOICES or (value is not None and not supported_choice(key, value)):
         raise ValueError(f"{key}={value} is not a supported choice.")
     found = read_settings(folder) or RepositorySettings(profile="custom", settings={})
     settings = {k: v for k, v in found["settings"].items() if k != key}

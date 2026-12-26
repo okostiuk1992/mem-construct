@@ -14,10 +14,13 @@ from test_ui import ServerFixture
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.settings import (
     CHOICES,
+    MODEL_NAME_PATTERN,
+    MODEL_SETTINGS,
     SETTINGS_FILE,
     apply_settings,
     automatic_approval_setting,
     current_choice,
+    judge_agent_setting,
     read_settings,
     settings_text,
 )
@@ -86,7 +89,22 @@ class ChoiceTests(ServerFixture):
     def test_the_review_agent_comes_before_the_summary_that_needs_it(self):
         keys = [c["key"] for c in self.request("GET", "api/settings").json()["choices"]]
         judge = keys.index("MEMORY_JUDGE_PROVIDER")
-        self.assertEqual(keys[judge + 1], "MEMORY_SUMMARY_ON_PUSH")
+        self.assertEqual(
+            keys[judge + 1 :],
+            [*MODEL_SETTINGS, "MEMORY_JUDGE_EFFORT", "MEMORY_SUMMARY_ON_PUSH"],
+        )
+
+    def test_a_project_changes_the_model_of_all_projects(self):
+        key = "MEMORY_JUDGE_CODEX_MODEL"
+        self.assertEqual(self.save(key, "gpt-6", None).status, 200)
+        self.assertEqual(self.save("MEMORY_JUDGE_EFFORT", "low", None).status, 200)
+        for value, model in ((None, "gpt-6"), ("o9/x", "o9/x"), ("default", None)):
+            reply = self.save(key, value, [self.digest]).json()
+            self.assertIsNone(reply["projects"][self.digest]["problem"])
+            with patch.dict(os.environ):
+                apply_settings(self.s.root, self.server.state)
+                judge = judge_agent_setting()
+            self.assertEqual((judge.model, judge.effort), (model, "low"))
 
     def test_a_wrong_change_writes_nothing(self):
         for key, value, projects in (
@@ -96,6 +114,9 @@ class ChoiceTests(ServerFixture):
             (AUTO, "off", [self.digest, "../x"]),
             (AUTO, "off", self.digest),
             (AUTO, True, None),
+            ("MEMORY_JUDGE_CODEX_MODEL", "--sandbox", None),
+            ("MEMORY_JUDGE_CODEX_MODEL", "", None),
+            ("MEMORY_JUDGE_EFFORT", "huge", None),
         ):
             self.assertEqual(self.save(key, value, projects).status, 400, value)
         self.assertFalse((self.server.state / SETTINGS_FILE).exists())
@@ -274,7 +295,13 @@ assert.deepEqual([kept,radio(odd,id+"-on").checked],[true,false]);
 
     def test_both_pages_group_the_choices_under_headings(self) -> None:
         choices = [
-            {"key": key, "options": options, "value": options[0], "environment": None}
+            {
+                "key": key,
+                "options": options,
+                "pattern": MODEL_NAME_PATTERN if key in MODEL_SETTINGS else None,
+                "value": options[0],
+                "environment": None,
+            }
             for key, options in CHOICES.items()
         ]
         self.run_frontend(
@@ -285,13 +312,46 @@ vm.runInContext(`document.documentElement={dataset:{}};api=async()=>settings;`,c
 const outline=page=>nodes(page).filter(n=>n.tag==="h3"||n.tag==="strong").map(n=>(n.tag==="h3"?"# ":"")+text(n).trim());
 const groups=["# Memories","Automatic approval","Reminder to submit a memory",
  "# Domains","Domain suggestions from agents","Add new modules to the catalog",
- "# Reviews and summaries","Review agent","Task summary after a push"];
+ "# Reviews and summaries","Review agent","Codex model","Claude model","Reasoning","Task summary after a push"];
 assert.deepEqual(outline(context.projectChoices(context.settings,"d")),groups);
 const all=outline(await context.workspaceSettingsView());
 const start=all.indexOf(groups[0]);
 assert.deepEqual(all.slice(start,start+groups.length),groups);
 """
         )
+
+    def test_a_model_field_saves_its_text_and_keeps_a_draft(self) -> None:
+        self.run_frontend(r"""
+const D="d".repeat(64),KEY="MEMORY_JUDGE_CODEX_MODEL",id=KEY+"-"+D;
+const settings={choices:[{key:KEY,options:["default"],pattern:"[a-z]+",value:"gpt-6",environment:null},
+ {key:"MEMORY_JUDGE_EFFORT",options:["default","low"],pattern:null,value:"default",environment:null}],projects:{[D]:{values:{},problem:null}}};
+context.settings=settings;
+vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();document.getElementById=()=>null;
+api=async(path,options)=>{calls.push(options.body);return settings;};`,context);
+const plain=value=>JSON.parse(JSON.stringify(value));
+const own=context.projectChoices(settings,D);
+const field=()=>nodes(own).find(n=>n.attrs?.id===id);
+const form=()=>nodes(own).find(n=>n.tag==="form");
+const save=()=>nodes(form()).find(n=>n.tag==="button");
+assert.equal(field().attrs.placeholder,"Default (gpt-6)");
+assert.equal(save().disabled,true);
+field().value=" o9 ";field().attrs.oninput();
+assert.equal(save().disabled,false);
+// A save of another setting paints the rows again and keeps the text.
+const low=nodes(own).find(n=>n.attrs?.id==="MEMORY_JUDGE_EFFORT-"+D+"-low");
+await low.attrs.onchange({target:low});
+assert.equal(field().value," o9 ");
+context.calls.length=0;
+settings.projects[D].values[KEY]="o9";
+await form().attrs.onsubmit({preventDefault(){}});
+assert.deepEqual(plain(context.calls),[{key:KEY,value:"o9",projects:[D]}]);
+assert.equal(field().value,"o9");
+assert.equal(save().disabled,true);
+// An empty field uses the default again.
+field().value="";field().attrs.oninput();
+await form().attrs.onsubmit({preventDefault(){}});
+assert.equal(plain(context.calls.pop()).value,null);
+""")
 
     def test_choices_save_in_the_order_of_the_clicks(self) -> None:
         self.run_frontend(r"""

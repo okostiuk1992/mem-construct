@@ -410,6 +410,22 @@ class JudgeTests(ProjectFixture):
                 {"MEMORY_JUDGE_PROVIDER": "claude", "MEMORY_JUDGE_CLAUDE": "/bin/cl"},
                 JudgeAgent("claude", "/bin/cl"),
             ),
+            (
+                {
+                    "MEMORY_JUDGE_CODEX_MODEL": "gpt-6",
+                    "MEMORY_JUDGE_CLAUDE_MODEL": "opus[1m]",
+                    "MEMORY_JUDGE_EFFORT": "low",
+                    "MEMORY_JUDGE_PROVIDER": "claude",
+                },
+                JudgeAgent("claude", "claude", model="opus[1m]", effort="low"),
+            ),
+            (
+                {
+                    "MEMORY_JUDGE_CODEX_MODEL": "default",
+                    "MEMORY_JUDGE_EFFORT": "default",
+                },
+                JudgeAgent("codex", "codex"),
+            ),
         ):
             with patch.dict(os.environ, {**unset, **env}, clear=True):
                 self.assertEqual(judge_agent_setting(), agent)
@@ -420,6 +436,38 @@ class JudgeTests(ProjectFixture):
         with patch.dict(os.environ, env):
             with self.assertRaisesRegex(ValueError, "MEMORY_JUDGE_CLAUDE"):
                 judge_agent_setting()
+
+    def test_a_wrong_model_or_reasoning_level_is_refused(self):
+        for key, value in (
+            ("MEMORY_JUDGE_CODEX_MODEL", "--sandbox"),
+            ("MEMORY_JUDGE_CODEX_MODEL", "two words"),
+            ("MEMORY_JUDGE_EFFORT", "huge"),
+        ):
+            env = {"MEMORY_JUDGE_PROVIDER": "codex", key: value}
+            with patch.dict(os.environ, env):
+                with self.assertRaisesRegex(ValueError, key):
+                    judge_agent_setting()
+
+    def test_the_judge_gets_the_chosen_model_and_reasoning_level(self):
+        claude = self.base / "claude"
+        claude.write_text(FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
+        claude.chmod(0o700)
+        for provider, command, effort in (
+            ("codex", self.codex, ["-c", 'model_reasoning_effort="high"']),
+            ("claude", claude, ["--effort", "high"]),
+        ):
+            with self.subTest(provider):
+                run_record_judge(JudgeAgent(provider, str(command)), "test")
+                plain = json.loads(self.log.read_text())["args"]
+                self.assertNotIn("--model", plain)
+                self.assertNotIn(effort[1], plain)
+                judge = JudgeAgent(provider, str(command), "some-model", "high")
+                run_record_judge(judge, "test")
+                args = json.loads(self.log.read_text())["args"]
+                start = args.index("--model")
+                self.assertEqual(
+                    args[start : start + 4], ["--model", "some-model", *effort]
+                )
 
     def submit_candidate(self) -> int:
         return self.s.submit(

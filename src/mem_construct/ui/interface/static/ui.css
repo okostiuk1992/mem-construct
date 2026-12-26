@@ -250,7 +250,10 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 .choice-about > p { margin-block-start: 4px; }
 .choice-override { color: var(--gate); }
 .choice-row.segment-row { grid-template-columns: minmax(0, 1fr) auto; }
-.segment-row > .segments { grid-area: 1 / 2 / 3 / 3; }
+.segment-row > .segments, .segment-row > .model-field { grid-area: 1 / 2 / 3 / 3; }
+.model-field { display: flex; gap: 8px; }
+.model-field input { width: 15rem; }
+.model-field input:user-invalid { border-color: var(--del); }
 .segments { display: flex; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--sheet); }
 .segments label { display: block; position: relative; cursor: pointer; }
 /* The input covers its segment, so the native control keeps the clicks and the focus. */
@@ -266,7 +269,10 @@ article.inline-candidate { display: grid; padding: 0; gap: 16px; }
 @media (max-width: 520px) {
   .choice-row select { grid-area: 1 / 2; }
   .choice-row > :not(label) { grid-column: 1 / -1; }
-  .segment-row > .segments { grid-area: auto / 1 / auto / -1; justify-self: start; }
+  .segment-row > .segments, .segment-row > .model-field { grid-area: auto / 1 / auto / -1; justify-self: start; max-width: 100%; }
+  /* Five options do not fit in one line of a phone. */
+  .segments { flex-wrap: wrap; }
+  .segments label > span { white-space: nowrap; }
 }
 #workspace-settings {
   border: 1px solid var(--rule); border-radius: var(--radius-md); padding: 6px 12px;

@@ -9,15 +9,20 @@ from mem_construct.memory.domain.records import STANDARD_TEST_COMMANDS
 from mem_construct.workspace.infrastructure.project import STORE_DIGEST, STORE_FILE
 from mem_construct.workspace.infrastructure.settings import (
     CHOICES,
+    MODEL_NAME_PATTERN,
+    MODEL_SETTINGS,
     read_defaults,
     read_settings,
     save_choice,
+    supported_choice,
 )
 
 
 class Choice(TypedDict):
     key: str
     options: list[str]
+    # A choice with a pattern takes free text that matches it.
+    pattern: str | None
     # The value for a project without its own value.
     value: str
     # The environment of this server hides both files. Agents can have another environment.
@@ -46,7 +51,7 @@ def _project_choices(folder: Path) -> ProjectChoices:
         return ProjectChoices(values={}, problem=str(exc))
     settings = found["settings"] if found else {}
     values = {key: settings[key] for key in CHOICES if key in settings}
-    wrong = [f"{key}={v}" for key, v in values.items() if v not in CHOICES[key]]
+    wrong = [f"{key}={v}" for key, v in values.items() if not supported_choice(key, v)]
     return ProjectChoices(
         values=values,
         problem=f"This value is not supported: {', '.join(wrong)}." if wrong else None,
@@ -75,6 +80,7 @@ def choices_overview(state: Path) -> ChoicesOverview:
             Choice(
                 key=key,
                 options=list(options),
+                pattern=MODEL_NAME_PATTERN if key in MODEL_SETTINGS else None,
                 value=defaults.get(key, options[0]),
                 environment=os.environ.get(key),
             )

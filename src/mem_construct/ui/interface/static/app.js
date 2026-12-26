@@ -6877,6 +6877,12 @@ const CHOICE_TEXT = {
     "One commit then holds the module and the catalog change. New domains and learned phrases always wait for you. You can undo an addition under Domains, Modules."],
   MEMORY_JUDGE_PROVIDER: ["Review agent", "The agent that drafts summaries, gives second opinions and suggests domains.",
     "MemConstruct runs the command-line tool of this agent. Its provider receives the requests."],
+  MEMORY_JUDGE_CODEX_MODEL: ["Codex model", "The model when Codex is the review agent.",
+    "Enter a model name that your Codex accepts. The review agent ignores the model in your Codex configuration. Enter default to use the model that Codex selects."],
+  MEMORY_JUDGE_CLAUDE_MODEL: ["Claude model", "The model when Claude is the review agent.",
+    "Enter a full model name, or an alias such as sonnet. The review agent ignores the model in your Claude settings. Enter default to use the model that Claude selects."],
+  MEMORY_JUDGE_EFFORT: ["Reasoning", "How much the review agent thinks before it answers.",
+    "A higher level can give better reviews, but it takes more time and tokens. A review stops after 10 minutes. CLI default sends no level."],
 };
 // The heading of each group, by its first setting. The server sends the settings of a group together.
 const CHOICE_HEADINGS = {
@@ -6884,7 +6890,8 @@ const CHOICE_HEADINGS = {
   MEMORY_DOMAIN_PROPOSALS: "Domains",
   MEMORY_JUDGE_PROVIDER: "Reviews and summaries",
 };
-const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude" })[value] || value;
+const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Claude",
+  default: "CLI default", low: "Low", medium: "Medium", high: "High" })[value] || value;
 
 // Save one choice. A null value uses the default again. A null project list changes the default.
 // The saves run one after another, so the reply of the last choice paints the page last.
@@ -6899,20 +6906,38 @@ async function saveChoice(key, value, projects) {
   return saved;
 }
 
+// The model names that the user typed and did not save, by the ID of the field.
+// A save of another setting paints the page again, and the text must stay.
+const modelDrafts = new Map();
+
+function modelField(id, title, choice, selected, projects, onsave) {
+  const saved = !projects && selected === choice.options[0] ? "" : selected;
+  const save = h("button", { type: "submit", "aria-label": "Save: " + title }, "Save");
+  const input = h("input", { type: "text", id, value: modelDrafts.get(id) ?? saved, pattern: choice.pattern, maxlength: 200,
+    placeholder: projects ? `Default (${choiceName(choice.value)})` : choiceName(choice.options[0]),
+    title: "A model name without spaces", "aria-label": title, autocomplete: "off", autocapitalize: "off", spellcheck: "false",
+    oninput: () => { modelDrafts.set(id, input.value); paint(); } });
+  const paint = () => { save.disabled = input.value.trim() === saved; };
+  paint();
+  return h("form", { class: "model-field", onsubmit: event => { event.preventDefault(); return onsave(input, save); } }, input, save);
+}
+
 function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
   const [title, text, details] = CHOICE_TEXT[choice.key] || [choice.key, "", ""];
   const id = [choice.key, ...projects || []].join("-");
-  const control = segments(id, title, options, selected, async input => {
+  const change = async (input, busy = control) => {
     let active = null;
-    const saved = await act(control, async () => {
-      const data = await saveChoice(choice.key, input.value || null, projects)
+    const saved = await act(busy, async () => {
+      const data = await saveChoice(choice.key, input.value.trim() || null, projects)
         .finally(() => { active = document.activeElement; });
+      modelDrafts.delete(id);
       repaint(data);
       return data;
     });
-    input.checked = Boolean(saved);
-    const shown = document.getElementById(`${id}-${saved ? input.value : selected}`);
-    if (shown) { shown.checked = true; }
+    // After a failure, a model field keeps its text, and the buttons show the saved value again.
+    if (!choice.pattern) { input.checked = Boolean(saved); }
+    const shown = document.getElementById(choice.pattern ? id : `${id}-${saved ? input.value : selected}`);
+    if (shown && !choice.pattern) { shown.checked = true; }
     // The save disables the buttons and the repaint replaces them, so set the keyboard focus again.
     // A user who moved to another control during the save stays there. During another save,
     // that save sets the focus.
@@ -6920,7 +6945,9 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
     const moved = active && active !== document.body && !control.contains(active);
     const target = moved ? document.getElementById(active.id) : shown || input;
     target?.focus({ preventScroll: true });
-  });
+  };
+  const control = choice.pattern ? modelField(id, title, choice, selected, projects, change)
+    : segments(id, title, options, selected, input => change(input));
   const environment = choice.environment === null ? null
     : h("p", { class: "choice-override" }, h("strong", {}, "In use on this server: " + choiceName(choice.environment)), ". Its environment sets ",
       h("code", {}, choice.key), ". Agents without this variable use your choice.");
@@ -6943,6 +6970,7 @@ function choiceRows(choices, row) {
 // more returns the rows of the choices that the project keeps itself. They follow the settings in one list.
 function projectChoices(settings, digest, more = () => []) {
   const box = h("div", { class: "choices" });
+  modelDrafts.clear();
   const paint = data => {
     const own = data.projects[digest] || { values: {}, problem: null };
     box.replaceChildren(own.problem ? h("p", { class: "callout" }, own.problem) : "", ...choiceRows(data.choices, choice => {
@@ -6989,6 +7017,7 @@ function settingsSections(sections, panels, address, opened) {
 }
 
 async function workspaceSettingsView() {
+  modelDrafts.clear();
   const choices = h("div", { class: "choices" });
   const differences = h("section", {});
   const defaultsProblem = h("div", {});

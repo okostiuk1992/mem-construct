@@ -348,6 +348,16 @@ def repository_options(judge: JudgeAgent, repository: RepositoryAccess) -> list[
     ]
 
 
+def model_options(judge: JudgeAgent) -> list[str]:
+    """Return the options of the chosen model and reasoning level."""
+    options = ["--model", judge.model] if judge.model else []
+    if judge.effort and judge.provider == "claude":
+        options += ["--effort", judge.effort]
+    elif judge.effort:
+        options += ["-c", f'model_reasoning_effort="{judge.effort}"']
+    return options
+
+
 def judge_command(
     judge: JudgeAgent,
     folder: Path,
@@ -381,6 +391,7 @@ def judge_command(
             '{"disableAllHooks":true}',
             "--no-session-persistence",
             "--disable-slash-commands",
+            *model_options(judge),
             *reader,
         ]
     return [
@@ -405,6 +416,7 @@ def judge_command(
         str(folder / "schema.json"),
         "--output-last-message",
         str(folder / "answer.json"),
+        *model_options(judge),
         *reader,
         "-",
     ]

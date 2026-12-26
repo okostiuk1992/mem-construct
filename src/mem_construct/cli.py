@@ -1333,7 +1333,7 @@ def domain_health_result(
         report = review_domain_health(
             judge,
             store.nodes,
-            sample["labels"],
+            sample["texts"],
             lookups,
             sample["active"],
             files=store.domain_files(),

@@ -113,7 +113,7 @@ def alias_risk(dropped: list[str]) -> str:
 def health_items(
     judge: JudgeAgent,
     nodes: dict[str, dict[str, Any]],
-    labels: list[list[str]],
+    texts: list[str],
     lookups: list[TaskLookup],
     active: list[list[str]],
     files: Mapping[str, int],
@@ -121,7 +121,7 @@ def health_items(
 ) -> list[TidyItem]:
     """Return the changes that the judge suggests for single domains."""
     report = review_domain_health(
-        judge, nodes, labels, lookups, active, files=files, used=used
+        judge, nodes, texts, lookups, active, files=files, used=used
     )
     items = []
     for suggestion in report["suggestions"]:
@@ -256,7 +256,7 @@ class TidyDraft(TypedDict):
 def draft_tidy_items(
     judge: JudgeAgent,
     nodes: dict[str, dict[str, Any]],
-    labels: list[list[str]],
+    texts: list[str],
     lookups: list[TaskLookup],
     active: list[list[str]],
     *,
@@ -273,7 +273,7 @@ def draft_tidy_items(
     unanswered: list[str] = []
     items: list[TidyItem] = []
     try:
-        items += health_items(judge, nodes, labels, lookups, active, files, used)
+        items += health_items(judge, nodes, texts, lookups, active, files, used)
     except RuntimeError as exc:
         unanswered.append(str(exc) or type(exc).__name__)
     pairs, unread = overlap_items(judge, nodes, lookups, overlaps, unanswered)

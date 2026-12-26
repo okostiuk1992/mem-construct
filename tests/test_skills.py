@@ -214,7 +214,8 @@ class SkillTests(ProjectFixture):
         self.assertEqual(report["usage"], stats["usage"])
         self.assertNotIn("Private", log.read_text())
         self.assertNotIn("example-", log.read_text())
-        self.assertEqual(len(report["suggestions"]), 2)
+        # Each match of App has another domain, so the report leaves out its foreground priority.
+        self.assertEqual([row["id"] for row in report["suggestions"]], ["s"])
         confidence = report["suggestions"][0]["overlap_confidence"]
         self.assertEqual(confidence["level"], "Moderate")
         self.assertIn("5 of 5", confidence["reason"])

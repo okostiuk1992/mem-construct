@@ -40,7 +40,7 @@ def prepare_tidy_plan(open_store: OpenStore, judge: JudgeAgent) -> TidyPlan:
     draft = draft_tidy_items(
         judge,
         nodes,
-        sample["labels"],
+        sample["texts"],
         lookups,
         sample["active"],
         files=files,

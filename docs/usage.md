@@ -683,8 +683,10 @@ Each domain in a lookup gets credit for a delivery if the lookup returned any me
 These counts cannot show which domain caused the delivery or whether the memory helped.
 
 The counts include automatic matches on first prompts and on active and candidate memory claims. The judge gets the counts, not the texts.
-A background recommendation requires at least five matching texts and two matches alongside other domains.
-The judge can also recommend restoring a foreground priority, refining aliases, or splitting a domain.
+They count the matches of each domain as if that domain had foreground priority, so a change of its priority does not change its own counts.
+A background recommendation requires at least five texts with a domain and two matches alongside other domains. At least half of the matches of the domain must be alongside other domains.
+The judge can recommend foreground priority only for a background domain that does not meet these conditions. A plan thus does not reverse a priority change while the counts stay the same.
+The judge can also recommend refining aliases or splitting a domain.
 It can also recommend that you merge a domain into another domain, or remove a domain.
 MemConstruct shows a removal only with at least 50 recent tasks, and only when no memory, lookup, match or source file uses the domain.
 A domain split stays advice. Create each new domain, then change the domains of the memories.

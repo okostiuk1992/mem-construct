@@ -6,7 +6,6 @@ that the user chose to run passes. A proposed command never runs without a key p
 
 import hashlib
 import json
-import re
 import shlex
 from collections.abc import Callable
 from typing import TypedDict
@@ -15,10 +14,10 @@ from mem_construct.classification.domain.catalog import (
     BackgroundScopedRecord,
     BroadDomain,
     CrowdedDomain,
+    automatic_scopes,
     background_scoped_records,
     broad_domains,
     crowded_domains,
-    classify,
 )
 from mem_construct.memory.application.checks import run_check
 from mem_construct.memory.application.store import Store
@@ -238,12 +237,7 @@ def decide(
 
 def catalog_labels(store: Store, text: str) -> list[str]:
     """Return the domains that the catalog in effect gives the text."""
-    # A domain tag skips the catalog words, and it can name an old domain.
-    text = re.sub(r"@domain\([^)]*\)", " ", text)
-    scopes = classify(text, store.nodes)["scopes"]
-    if not isinstance(scopes, list):
-        raise TypeError("The classifier returned no scope list.")
-    return [str(scope) for scope in scopes]
+    return automatic_scopes(text, store.nodes)
 
 
 class CatalogScopeProblems(TypedDict):
@@ -255,6 +249,8 @@ class CatalogScopeProblems(TypedDict):
 class CatalogSample(TypedDict):
     lookups: list[TaskLookup]
     active: list[list[str]]
+    # The recent prompts and the claims, and the domains that the catalog gives each of them.
+    texts: list[str]
     labels: list[list[str]]
     stored: list[tuple[int, list[str]]]
 
@@ -278,6 +274,7 @@ def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
         "active": [
             scopes for r, (_, scopes) in zip(records, stored) if r["status"] == "active"
         ],
+        "texts": texts,
         "labels": [catalog_labels(store, text) for text in texts],
         "stored": stored,
     }

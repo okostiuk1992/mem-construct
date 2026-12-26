@@ -404,6 +404,16 @@ def module_scopes(prompt: str, nodes: dict[str, dict[str, Any]]) -> list[str]:
     return sorted({names[m.casefold()] for m in modules if m.casefold() in names})
 
 
+def automatic_scopes(text: str, nodes: dict[str, dict[str, Any]]) -> list[str]:
+    """Return the domains that the catalog gives a text without its domain tags."""
+    # A domain tag skips the catalog words, and it can name an old domain.
+    text = re.sub(r"@domain\([^)]*\)", " ", text)
+    scopes = classify(text, nodes)["scopes"]
+    if not isinstance(scopes, list):
+        raise TypeError("The classifier returned no scope list.")
+    return [str(scope) for scope in scopes]
+
+
 def classify(
     prompt: str,
     nodes: dict[str, dict[str, Any]],

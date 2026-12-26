@@ -1043,7 +1043,8 @@ class HandlerTests(ServerFixture):
         )
         self.assertTrue(shipping["background"])
         # Two priorities in one request change before the memories are read, once.
-        with self.summary_domains([{**wide, "action": "foreground"}, bills]):
+        refunds = {**bills, "id": "r"}
+        with self.summary_domains([bills, refunds]):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         both = {"token": plan["token"], "items": [i["id"] for i in plan["items"]]}
         self.assertEqual(len(both["items"]), 2)
@@ -1054,7 +1055,9 @@ class HandlerTests(ServerFixture):
             )
         narrowed.assert_called_once()
         # A request that ends early still reads the memories for the priority that it saved.
-        with self.summary_domains([wide, {**bills, "action": "foreground"}]):
+        # Without another foreground domain, no match of a domain has one beside it.
+        back = [{**item, "action": "foreground"} for item in (wide, bills)]
+        with self.summary_domains(back):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         both["token"], both["items"] = plan["token"], [i["id"] for i in plan["items"]]
         saved = Store.set_domain_priorities
@@ -1268,10 +1271,9 @@ class HandlerTests(ServerFixture):
         )
         self.assertTrue(report["usage"]["export"]["overlaps"])
         self.assertEqual(
-            {row["id"]: row["action"] for row in report["suggestions"]}, actions
-        )
-        self.assertEqual(
-            report["suggestions"][1]["impact"]["background"]["matching_tasks"], 10
+            {row["id"]: row["action"] for row in report["suggestions"]},
+            # Each match of App has another domain, so its counts speak for the background.
+            {key: action for key, action in actions.items() if key != "app"},
         )
 
         changes = ("--recent", "10", "--background", "s", "--foreground", "app")
@@ -1306,6 +1308,50 @@ class HandlerTests(ServerFixture):
         self.assertEqual(self.domain_health(*changes, "--apply", token)[0], 0)
         updated = self.api("GET", "catalog").json()["domains"]
         self.assertEqual([row["id"] for row in updated if row["background"]], ["s"])
+
+    def test_domain_health_does_not_reverse_a_priority(self) -> None:
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        catalog = json.loads(path.read_text())
+        catalog["domains"].append({"id": "app", "name": "App"})
+        # App matches beside Shipping in most tasks. Billing matches alone in most tasks.
+        prompts = ["Shipping in the app"] * 6 + ["The app"] + ["Billing"] * 6
+        prompts += ["Shipping and billing"] * 2
+        for number, prompt in enumerate(prompts):
+            task = f"task-{number}"
+            self.s.start(task, prompt)
+            self.s.record_host_turn(task, task, "turn", None)
+            self.s.recall(task, prompt, "turn")
+
+        def review(domain: str, background: bool, action: str) -> tuple[dict, list]:
+            """Return the counts that the judge gets, and the actions that stay."""
+            for node in catalog["domains"]:
+                if node["id"] == domain:
+                    node["background"] = background
+            path.write_text(json.dumps(catalog))
+            reply = {"id": domain, "action": action, "reason": "Review the counts."}
+            with self.summary_domains([reply]) as agent:
+                report = self.analyze_domains()
+            sent = json.loads(agent.call_args.args[1].splitlines()[-1])[domain]
+            counts = {key: sent.get(key) for key in ("matched", "shared", "with")}
+            self.assertNotIn("hidden", sent)
+            return counts, [row["action"] for row in report["suggestions"]]
+
+        for domain, suits, counts in (
+            ("app", "background", {"matched": 7, "shared": 6, "with": {"s": 6}}),
+            ("b", "foreground", {"matched": 8, "shared": 2, "with": {"s": 2}}),
+        ):
+            with self.subTest(domain=domain):
+                before = review(domain, False, "background")
+                after = review(domain, True, "foreground")
+                self.assertEqual((before[0], after[0]), (counts, counts))
+                # The counts support one priority, whichever one the domain has now.
+                self.assertEqual(
+                    (before[1], after[1]),
+                    (["background"], [])
+                    if suits == "background"
+                    else ([], ["foreground"]),
+                )
 
     def test_domain_skew_replays_each_change_independently(self) -> None:
         self.addCleanup(self.s.close)

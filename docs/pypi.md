@@ -31,6 +31,7 @@ Turn each one off in **Project settings** of the project. They have no switch fo
 Rules, revisions, imports and conflicts always wait for your decision.
 A passing test does not prove that the test checks the claim, so turn automatic approval off if you do not trust the tests in the repository.
 
+**If you upgrade from 0.7.1**, read the [notes for 0.8.0](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-080) before you set a model for the review agent. Earlier versions refuse the settings file, and recall stops.
 **If you upgrade from 0.6.1 or an earlier version**, read the [upgrade notes](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070) before you start the UI. The check of memories is on by default. In 0.7.0, the check of modules is also on by default.
 **If you upgrade from 0.5.0 or an earlier version**, also read the [notes for 0.6.0](https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060). Three defaults changed.
 
@@ -38,6 +39,8 @@ A passing test does not prove that the test checks the claim, so turn automatic 
 
 Run `memc ui`. **To review** holds new memories, and **Needs attention** holds memories whose sources or checks changed.
 **Get a second opinion** asks Codex or Claude about a memory. You see the request before you send it.
+**Settings** selects the agent, its model and its reasoning level.
+**Tidy up** in **Domains** gathers the suggested changes of the domain catalog in one plan. Its button sends the catalog, counts, and the path and the first 200 lines of up to 10 modules without a domain to the agent.
 If the review needs verification, [give the test to your coding agent](https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent).
 Local notes can reach agents during recall. Team exports exclude notes. Keep secrets out of notes.
 

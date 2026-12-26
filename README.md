@@ -72,7 +72,7 @@ Confirm each finding against project rules. The checker reports possible issues 
 
 MemConstruct classifies each task with keyword rules and module names. It retrieves records with SQLite full-text search, an embedder fallback, and a fixed lookup rule. MemConstruct runs one configuration, the [frozen configuration](#frozen-configuration). [Related work](https://github.com/okostiuk1992/memory-harness/blob/main/docs/related-work.md) describes which parts of the published methods the harness uses. Each Git repository has one store outside its worktree. Linked worktrees share the store.
 
-MemConstruct 0.6.0 turns on [automatic approval, module placement and domain suggestions](docs/install.md#upgrade-to-060) by default. MemConstruct 0.7.0 turns on [two background domain checks of the UI server](docs/install.md#upgrade-to-070), which send memory text and the start of each committed module without a domain to the judge. In 0.7.1 and later, the module check waits until you turn it on. For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
+MemConstruct 0.6.0 turns on [automatic approval, module placement and domain suggestions](docs/install.md#upgrade-to-060) by default. MemConstruct 0.7.0 turns on [two background domain checks of the UI server](docs/install.md#upgrade-to-070), which send memory text and the start of each committed module without a domain to the judge. In 0.7.1 and later, the module check waits until you turn it on. MemConstruct 0.8.0 changes no default, but [the button that prepares a tidy-up plan sends more data](docs/install.md#upgrade-to-080). For a short path, read the [install guide](docs/install.md) and the [usage guide](docs/usage.md). This README gives all options.
 [How MemConstruct works](https://okostiuk1992.github.io/mem-construct/how-it-works.html) explains the whole system, with diagrams and the papers and tools that it uses. Two pages keep the history of the recall configuration: [the freeze of 2026-11-21](https://okostiuk1992.github.io/mem-construct/frozen-2026-11-21.html) and [its change of 2026-11-24](https://okostiuk1992.github.io/mem-construct/frozen-diff.html).
 
 ## Install
@@ -200,7 +200,7 @@ Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review
 The skill asks for explicit approval before each catalog, alias, or memory change.
 Separately, agents add the names of their new modules to the catalog file by default. Set [`MEMORY_PLACE_MODULES`](docs/usage.md#settings) to `off` to stop these additions.
 Run [`memc domain-health`](docs/usage.md#review-domains-in-the-cli) to inspect all domains and preview priority changes locally.
-In the UI, open **Domains** and select [**Tidy up**](docs/usage.md#review-domains-in-the-ui). One plan gathers the catalog changes that the judge suggests. You select the changes and apply them.
+In the UI, open **Domains** and select [**Tidy up**](docs/usage.md#review-domains-in-the-ui). One plan gathers the catalog changes that the judge suggests, with the effect of each change. You select the changes and apply them. The button sends the catalog, counts, and the path and the first 200 lines of up to 10 modules without a domain to the judge.
 
 For a manual review, use the following steps when you change modules or receive a reminder.
 
@@ -268,7 +268,7 @@ When Codex, Claude Code, or Antigravity pushes, the push hook immediately starts
 The judge receives task evidence and transcript excerpts without a confirmation prompt. It drafts the summary without changing task domains.
 The draft then becomes the task summary, unless the task changed meanwhile. You can undo it on the task. Set `MEMORY_SUMMARY_ON_PUSH` to `off` to disable automatic drafts.
 Use **Settings** in `memc ui` to change such a choice for all projects.
-While the UI server runs, the judge also checks the domains of memories after a catalog change, and suggests a domain for each committed module without one. Both checks are on by default, and **Project settings** turns them off for one project. See [what leaves this computer](docs/usage.md#what-leaves-this-computer).
+While the UI server runs, the judge also checks the domains of memories after a catalog change. This check is on by default. After you turn it on, the judge also suggests a domain for each committed module without one. **Project settings** turns each check on or off for one project. See [what leaves this computer](docs/usage.md#what-leaves-this-computer).
 See [task context](docs/usage.md#maintain-context-for-a-long-task).
 
 ### Claude Code

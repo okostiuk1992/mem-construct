@@ -3,7 +3,31 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Upgrade to 0.8.0
+
+The upgrade changes no store, no hook, no MCP tool and no default. It adds three optional settings and sends more data for one button.
+
+- **Prepare a plan** in **Domains** > **Tidy up** now also sends the path and the first 200 lines of up to 10 committed modules without a domain. The button sends them at once. The plan in the background sends no source code. See [what leaves this computer](usage.md#what-leaves-this-computer).
+- **Settings** has a model for Codex, a model for Claude, and a reasoning level for the review agent. The default of each one keeps the choice of the command-line tool. See [the settings](usage.md#settings).
+- A plan can suggest other terms for an overlap that you kept. MemConstruct never saves that change by itself.
+- A plan and `memc domain-health --analyze` leave out a priority change that the counts do not support.
+
+1. Stop all agents, the UI and the menu bar app.
+2. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check that `memc --version` shows 0.8.0 or later.
+   If you installed an exact version, uv keeps it. Then run `uv tool install --upgrade mem-construct`.
+   If you use the embedding worker, run `uv tool install --upgrade "mem-construct[embeddings]"` with the `--python` option of your first installation.
+3. Run `memc skills update` in each worktree. For Claude Code, add `--agent claude`.
+4. Start the agents and the UI again. If you use the menu bar app from a source checkout, run `make tray` to build it again.
+
+**Read this before you set a model or a reasoning level.** Version 0.7.1 and earlier versions refuse a settings file that holds one of these settings, and recall stops. An agent session that started before the upgrade still runs the earlier version, so start each session again first. The hooks of a worktree can also name another installation, for example a source checkout. Run `memc doctor` in the repository, and check `command_hint` and `worktrees`. Upgrade each installation that uses the store.
+
+**To return to 0.7.1**, stop all agents, the UI and the menu bar app. Then remove `MEMORY_JUDGE_CODEX_MODEL`, `MEMORY_JUDGE_CLAUDE_MODEL` and `MEMORY_JUDGE_EFFORT` from `settings.json` in the state directory and from `REPOSITORY-ID/settings.json` in each store. Then install 0.7.1 with `uv tool install mem-construct==0.7.1` or `pipx install --force mem-construct==0.7.1`, run `memc skills update` in each worktree, and start the agents and the UI again.
+
+From 0.7.0 or 0.7.1, follow these steps. From 0.6.1 or an earlier version, first read [Upgrade to 0.7.0](#upgrade-to-070).
+
 ## Upgrade to 0.7.0
+
+These steps install the latest version, so also read [Upgrade to 0.8.0](#upgrade-to-080).
 
 The upgrade keeps all data. Two background checks of the UI server are now on by default. Each one sends project data to the judge without a question.
 In 0.7.1 and later, the module check is not on by default. **Domains** > **Modules** asks one time, and the check waits for the answer.
@@ -35,7 +59,7 @@ If the file is already unchanged for 5 minutes, a check starts when the UI serve
 With the three other choices off, the checks only suggest. MemConstruct then changes no domain of a memory and no catalog file.
 
 1. Stop all agents, the UI and the menu bar app.
-2. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check that `memc --version` shows 0.7.0.
+2. Upgrade the package with `uv tool upgrade mem-construct` or `pipx upgrade mem-construct`. Check that `memc --version` shows 0.7.0 or later.
    If you installed an exact version, uv keeps it. Then run `uv tool install --upgrade mem-construct`.
    If you use the embedding worker, run `uv tool install --upgrade "mem-construct[embeddings]"` with the `--python` option of your first installation.
 3. To send no data from the two checks, turn them off before you start the UI again. The file `REPOSITORY-ID/ui-preferences.json` in the state directory (`MEMORY_STATE` or `~/.local/state/mem-construct` by default) holds the choices of one project.

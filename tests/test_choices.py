@@ -363,6 +363,38 @@ await form().attrs.onsubmit({preventDefault(){}});
 assert.equal(plain(context.calls.pop()).value,null);
 """)
 
+    def test_a_saved_choice_loads_the_name_of_the_review_agent(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`globalThis.said=[];globalThis.fail=false;
+say=(message,bad)=>said.push([message,Boolean(bad)]);api=async()=>({});
+projectApi=async path=>{if(fail){throw new Error("Down.");}return {agent:"Claude"};};
+state.view="settings";state.digest="d";state.judge="Codex";`,context);
+context.globalPage=()=>false;
+await context.saveChoice("MEMORY_JUDGE_PROVIDER","claude",["d"]);
+assert.equal(vm.runInContext("state.judge",context),"Claude");
+const texts=()=>context.catalogChangeRows().map(row=>text(row)).join(" ");
+assert.match(texts(),/Claude suggests a domain for each module/);
+// A late name of an earlier save does not replace the name of the last save.
+context.late=[];
+vm.runInContext('globalThis.plainJudge=projectApi;projectApi=()=>new Promise(resolve=>late.push(resolve));',context);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const one=context.saveChoice("A","x",["d"]),two=context.saveChoice("B","y",["d"]);
+await settle();
+assert.equal(context.late.length,1);
+context.late.shift()({agent:"Codex"});
+await one;await settle();
+context.late.shift()({agent:"Claude"});
+await two;
+assert.equal(vm.runInContext("state.judge",context),"Claude");
+vm.runInContext('projectApi=plainJudge',context);
+// The choice is saved also when the name does not load.
+context.fail=true;
+await context.saveChoice("MEMORY_JUDGE_EFFORT","low",["d"]);
+assert.deepEqual(JSON.parse(JSON.stringify(context.said.at(-1))),["Saved. Down.",true]);
+assert.match(texts(),/The review agent suggests a domain for each module/);
+assert.doesNotMatch(texts(),/null/);
+""")
+
     def test_choices_save_in_the_order_of_the_clicks(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`globalThis.started=[];

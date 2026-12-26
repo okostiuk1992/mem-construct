@@ -6870,20 +6870,21 @@ async function settingsView() {
 
 // What the review agent does in the background. The project keeps these choices.
 function catalogChangeRows() {
+  const judge = state.judge || "The review agent";
   const row = (key, title, text) => settingRow(title, text,
     segments(key, title, [["on", "On"], ["off", "Off"]], state.preferences?.[key] === "on" ? "on" : "off",
       input => rememberView({ [key]: input.value })));
   return [
     row("autoDomainCheck", "Domain check after a catalog change",
-      `${state.judge} checks the domains of each affected memory in the background.`),
+      `${judge} checks the domains of each affected memory in the background.`),
     row("autoDomainApply", "Save the suggested domains",
       "A suggestion of the domain check replaces the domains of the memory. You can undo each change. This needs the domain check."),
     row("autoTidyPlan", "Tidy-up plan in the background",
-      `${state.judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. It starts after the domain check of new modules, if that is on, and takes its suggestions. Nothing changes before you apply a change.`),
+      `${judge} prepares the plan of Tidy up again after a change of the catalog and after 20 new tasks. It gets the catalog and counts. It starts after the domain check of new modules, if that is on, and takes its suggestions. Nothing changes before you apply a change.`),
     row("autoTidyApply", "Apply the safe tidy-up changes",
-      "After a plan in the background, MemConstruct saves its safe changes: new terms, and kept overlaps without an effect on the recent tasks. A kept overlap is not suggested again; list it again in Alias overlaps. They change the catalog file of this worktree, so commit the file. This needs the plan in the background."),
+      "After a plan in the background, MemConstruct saves its safe changes: new terms that place no module, and kept overlaps without an effect on the recent tasks. A new term changes the catalog file of this worktree, so commit the file. A kept overlap stays in the store of this computer, under Kept in Alias overlaps. This needs the plan in the background."),
     row("autoModuleCheck", "Domain check of new modules",
-      `${state.judge} suggests a domain for each module without one in the background, and receives the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
+      `${judge} suggests a domain for each module without one in the background, and receives the catalog, and the path and the first 200 lines of each file. Each suggestion waits in Domains until you save it.`),
   ];
 }
 
@@ -6988,13 +6989,27 @@ const choiceName = value => ({ on: "On", off: "Off", codex: "Codex", claude: "Cl
 // The saves run one after another, so the reply of the last choice paints the page last.
 let choiceWrites = Promise.resolve();
 async function saveChoice(key, value, projects) {
-  const write = choiceWrites.then(() => api("settings", { body: { key, value, projects } }));
+  const write = choiceWrites.then(async () => {
+    const saved = await api("settings", { body: { key, value, projects } });
+    return { saved, problem: await reloadJudge() };
+  });
   choiceWrites = write.catch(() => {});
-  const saved = await write;
-  // The review agent of the open project can be another one now.
-  state.judge = null;
-  say("Saved. Open agent sessions can keep the earlier value until they restart.");
+  const { saved, problem } = await write;
+  say("Saved. " + (problem || "Open agent sessions can keep the earlier value until they restart."), Boolean(problem));
   return saved;
+}
+
+// The review agent of the open project can be another one after a save. The next page loads
+// its name when this request fails. Return the reason of a failure.
+async function reloadJudge() {
+  state.judge = null;
+  if (globalPage()) { return null; }
+  const digest = state.digest;
+  try {
+    const { agent } = await projectApi("judge", undefined, digest);
+    if (state.digest === digest) { state.judge = agent; }
+    return null;
+  } catch (error) { return error.message; }
 }
 
 // The model names that the user typed and did not save, by the ID of the field.

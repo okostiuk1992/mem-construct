@@ -340,8 +340,9 @@ context.projectApi=async(path,options)=>{
   if(path==="catalog/tidy"){return tidyReply;}
   calls.push([path,options.body]);
   if(path.endsWith("/prepare")){return new Promise(resolve=>{answer=resolve;});}
-  return {applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
+  return applyReply;
 };
+let applyReply={applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 const reviewed=[];
 const open=(saved,version="v1",run=idle)=>{
   const tab=context.tidyTab({plan:saved,run},{digest:"p",judge:"Codex",catalogVersion:version,
@@ -386,8 +387,8 @@ assert.match(text(tab.page),/The judge did not answer for one pair\./);
 assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);
 assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs with the most tasks first\./);
 // Only a change that takes nothing away is safe. A removed term and the place of a module need a look.
-assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the shared terms of Calls and Usage[^]*Match both:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\.[^]*Add 1 term to Usage[^]*Add:\s+meter[^]*A prompt with an added term can get the memories of Usage\./);
-assert.match(text(tab.page),/Needs a look\s+3[^]*Change the terms of Calls[^]*Remove:\s+nextiva[^]*Add:\s+phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls[^]*Calls takes its terms and its 3 memories\.[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage[^]*What to do:/);
+assert.match(text(tab.page),/Safe changes\s+2[^]*Keep the shared terms of Calls and Usage[^]*Shared terms:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\.[^]*Add 1 term to Usage[^]*Add:\s+meter[^]*A prompt with an added term can get the memories of Usage\./);
+assert.match(text(tab.page),/Needs a look\s+3[^]*Change the terms of Calls[^]*Remove:\s+nextiva[^]*Add:\s+phone call[^]*Reason of t1\.[^]*Merge Old calls into Calls[^]*Calls takes its name and terms\. Its memories move too: 3 active or waiting memories at the time of the plan\.[^]*Place src\/sync\.py in Usage[^]*Advice\s+1[^]*Split Usage[^]*What to do:/);
 assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,false]);
 // A screen reader reads the effect and the reason of a change with its box.
 assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-details-t4");
@@ -395,8 +396,9 @@ assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-details-t4"&&/Reason of t4
 assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 // A change of terms, a merge or a removal opens in the dialog of its domain. The other kinds have no dialog.
 const reviews=nodes(tab.page).filter(n=>n.tag==="button"&&text(n).trim()==="Review change");
-assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Add 1 term to Usage",
-  "Review the change: Change the terms of Calls","Review the change: Merge Old calls into Calls"]);
+assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Add 1 term to Usage, meter",
+  "Review the change: Change the terms of Calls, nextiva, phone call","Review the change: Merge Old calls into Calls"]);
+assert.equal(reviews[1].attrs["aria-describedby"],"tidy-details-t1");
 reviews[2].attrs.onclick();
 assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
 // A change of the priority shows its effect on the recent tasks, with the tasks that change.
@@ -418,6 +420,29 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/app
 // The catalog changed, so the page loads again. A refused change is named.
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
+
+// Each kind says its effect as the server applies it.
+const effect=(kind,fields)=>text(open({...plan,items:[item("e1",kind,"review",fields)]}).page);
+assert.match(effect("remove",{domain:"old"}),/The removal fails if an active or waiting memory uses the domain\./);
+assert.match(effect("background",{domain:"usage"}),/gives Usage to a prompt only when no foreground domain matches\./);
+assert.match(effect("foreground",{domain:"usage"}),/A prompt with a term of Usage can get it also when another domain matches\./);
+assert.match(effect("place_module",{domain:"usage",module:"src/sync.py"}),/The module name becomes a term of Usage/);
+assert.match(effect("aliases",{domain:"calls",add_aliases:[],drop_aliases:["dialer"]}),/Remove 1 term from Calls[^]*Calls no longer uses a removed term\./);
+// A background domain can lose each shared term to the other domain, so the row does not promise both.
+assert.doesNotMatch(effect("keep_overlap",{overlaps:plan.items[3].overlaps}),/both domains/);
+// The row of the quiet pairs applies the pairs that stay selected, also after a repaint.
+const pairs=[["p1","calls","usage"],["p2","calls","old"],["p3","usage","old"]].map(([id,domain,also_labels])=>item(id,"keep_overlap","safe",{overlaps:[{domain,alias:"nextiva",also_labels}]}));
+applyReply={applied:2,failed:[],plan};
+const grouped=open({...plan,items:pairs});
+const second=boxes(grouped.page)[2];
+second.checked=false;second.attrs.onchange();
+assert.equal(boxes(grouped.page)[0].indeterminate,true);
+grouped.page=context.h("div",{},grouped.nodes());
+assert.deepEqual(boxes(grouped.page).map(box=>box.checked),[false,true,false,true]);
+assert.equal(boxes(grouped.page)[0].indeterminate,true);
+await button(grouped.page,"Apply").attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["p1","p3"]}]]);
+assert.deepEqual(context.said.splice(0),[["Applied 2 changes.",false]]);
 
 // The changes that the server saved by itself are listed apart, without a box.
 const auto=open({...plan,items:[],problems:[],unanswered:[],applied:[plan.items[5]]});

@@ -5524,14 +5524,14 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
 const tidyRuns = new Set();
 // The groups of a tidy-up plan by the risk of a change: its heading and what the group means.
 const TIDY_GROUPS = [
-  ["safe", "Safe changes", "Already selected. They add terms, or keep shared terms that changed no recent task. They take nothing away."],
-  ["review", "Needs a look", "Not selected. Read the effect of each change, and select the ones that you agree with."],
+  ["safe", "Safe changes", "Selected at the start. They add terms, or keep shared terms that changed no recent task. They take nothing away."],
+  ["review", "Needs a look", "You select these. Read the effect of each change first."],
   ["advice", "Advice", "The plan cannot apply these. Change the domains yourself."],
 ];
 const pairNames = item => overlapGroups(item.overlaps)[0].domains.map(domainName).join(" and ");
-const KEPT_EFFECT = "The matching stays as it is: a prompt with such a term can still get both domains. "
-  + "Alias overlaps lists the pair under Kept, and later plans leave it out.";
-const PRIORITY_EFFECT = "A memory that has both a foreground and a background domain keeps only the foreground domain.";
+const domainAliases = id => state.catalog.domains.find(domain => domain.id === id)?.aliases || [];
+const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept, and later overlap checks leave them out.";
+const PRIORITY_EFFECT = "An active or waiting memory with foreground and background domains keeps only the foreground domains.";
 function aliasesTitle(name, added, dropped) {
   if (added.length && dropped.length) { return `Change the terms of ${name}`; }
   if (added.length) { return `Add ${counted(added.length, "term", "terms")} to ${name}`; }
@@ -5546,20 +5546,22 @@ const TIDY_CHANGES = {
       title: aliasesTitle(name, added, dropped),
       terms: [["Remove", dropped], ["Add", added]],
       effect: [added.length && `A prompt with an added term can get the memories of ${name}.`,
-        dropped.length && `A removed term no longer matches a prompt to ${name}.`].filter(Boolean).join(" "),
+        dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`].filter(Boolean).join(" "),
     };
   },
   merge: item => ({ title: `Merge ${domainName(item.domain)} into ${domainName(item.merge_into)}`,
-    effect: `${domainName(item.domain)} leaves the catalog. ${domainName(item.merge_into)} takes its terms`
-      + (item.memories ? ` and its ${counted(item.memories, "memory", "memories")}.` : ".") }),
+    terms: [["Move", domainAliases(item.domain)]],
+    effect: `${domainName(item.domain)} leaves the catalog. ${domainName(item.merge_into)} takes its name and terms.`
+      + (item.memories ? ` Its memories move too: ${counted(item.memories, "active or waiting memory", "active or waiting memories")} at the time of the plan. ${PRIORITY_EFFECT}` : "") }),
   remove: item => ({ title: `Remove ${domainName(item.domain)}`,
-    effect: `${domainName(item.domain)} and its terms leave the catalog. No active or waiting memory uses it.` }),
+    terms: [["Remove", domainAliases(item.domain)]],
+    effect: `${domainName(item.domain)} leaves the catalog. The removal fails if an active or waiting memory uses the domain.` }),
   background: item => ({ title: `Make ${domainName(item.domain)} a background domain`,
-    effect: `A prompt gets ${domainName(item.domain)} only when no foreground domain matches. ${PRIORITY_EFFECT}` }),
+    effect: `Automatic matching gives ${domainName(item.domain)} to a prompt only when no foreground domain matches. ${PRIORITY_EFFECT}` }),
   foreground: item => ({ title: `Make ${domainName(item.domain)} a foreground domain`,
-    effect: `A prompt with a term of ${domainName(item.domain)} gets it also when another domain matches. ${PRIORITY_EFFECT}` }),
+    effect: `A prompt with a term of ${domainName(item.domain)} can get it also when another domain matches. ${PRIORITY_EFFECT}` }),
   keep_overlap: item => ({ title: `Keep the shared terms of ${pairNames(item)}`,
-    terms: [["Match both", [...new Set(item.overlaps.map(overlap => overlap.alias))]]], effect: KEPT_EFFECT }),
+    terms: [["Shared terms", [...new Set(item.overlaps.map(overlap => overlap.alias))]]], effect: KEPT_EFFECT }),
   place_module: item => ({ title: `Place ${item.module} in ${domainName(item.domain)}`,
     effect: `The module name becomes a term of ${domainName(item.domain)}, and the files with that name belong to it.` }),
   split: item => ({ title: `Split ${domainName(item.domain)}`,
@@ -5697,9 +5699,12 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
   function row(item) {
     if (item.risk === "advice") { return plainRow(item); }
     const change = TIDY_CHANGES[item.kind](item);
+    // One plan can change the terms of a domain twice. The terms tell the buttons apart, and the details
+    // hold the reason of two changes with the same terms.
+    const name = item.kind === "aliases" ? [change.title, ...item.drop_aliases, ...item.add_aliases].join(", ") : change.title;
     // A change of terms, a merge or a removal opens in the dialog of its domain, where the user can adjust it.
     const review = domainActionModes[item.kind] && h("button", { type: "button", disabled: stale() || applying,
-      "aria-label": "Review the change: " + change.title, onclick: () => reviewChange(item, plan.token) }, "Review change");
+      "aria-label": "Review the change: " + name, "aria-describedby": detailsId(item), onclick: () => reviewChange(item, plan.token) }, "Review change");
     // A change of the priority shows how the domains of the recent tasks change.
     // The replay of the recent tasks says how strongly it supports a move to the background.
     const confidence = item.confidence && h("p", { class: "muted" },

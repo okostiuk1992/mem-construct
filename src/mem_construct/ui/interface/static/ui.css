@@ -413,7 +413,7 @@ label.check-option + .tidy-details { padding-inline-start: 21px; }
 .tidy-details p { color: var(--muted); }
 .tidy-details p > strong { color: var(--ink); font-weight: 600; }
 /* The bar at the bottom of the window does not cover a control that gets the focus. */
-.tidy-row :is(input, button, summary, a) { scroll-margin-block-end: 100px; }
+.tidy-row :is(input, button, summary, a) { scroll-margin-block-end: 8rem; }
 .tidy-terms { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .domain-health ul.tidy-pairs { display: grid; gap: 12px; list-style: none; margin-block-start: 12px; padding: 0; }
 @media (max-width: 720px) {

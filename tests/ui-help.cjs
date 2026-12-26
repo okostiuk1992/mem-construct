@@ -1069,8 +1069,8 @@ test('Recall preview separates its sections and keeps labels compact', async t =
 test('A tidy-up plan says the effect of each change and keeps its action in view', async t => {
   const page = await appPage(t);
   await page.evaluate(() => {
-    const names = { calls: 'Calls', usage: 'Usage', hours: 'Clinic hours', groups: 'Organizations', old: 'Old calls' };
-    state.catalog = { domains: Object.entries(names).map(([id, name]) => ({ id, name })) };
+    const names = { calls: 'Calls', usage: 'Usage', hours: 'Clinic hours', groups: 'Organizations', old: 'Old calls', legacy: 'Legacy' };
+    state.catalog = { domains: Object.entries(names).map(([id, name]) => ({ id, name, aliases: { legacy: ['old usage'], old: ['old dialer'] }[id] || [] })) };
     state.digest = 'example';
     state.preferences = {};
     const pair = (id, domain, other, alias) => ({ id, kind: 'keep_overlap', risk: 'safe',
@@ -1079,7 +1079,7 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
       tasks: 200, problems: [], unanswered: [], unread_pairs: 0, items: [
         { id: 't1', kind: 'aliases', risk: 'safe', domain: 'calls', add_aliases: ['phone call', 'dialer'], drop_aliases: [], reason: '15 active memories but no matches.' },
         pair('t2', 'hours', 'groups', 'organization_clinic_identifier'), pair('t3', 'calls', 'usage', 'call meter'),
-        { id: 't4', kind: 'remove', risk: 'review', domain: 'old', reason: 'No memories, lookups or files.' },
+        { id: 't4', kind: 'remove', risk: 'review', domain: 'legacy', reason: 'No memories, lookups or files.' },
         { id: 't5', kind: 'foreground', risk: 'review', domain: 'usage', reason: 'Matches mostly alone.' },
         { id: 't6', kind: 'merge', risk: 'review', domain: 'old', merge_into: 'calls', memories: 3, reason: 'Both hold calls.' },
         { id: 't7', kind: 'split', risk: 'advice', domain: 'groups', reason: 'It holds two features.' }] };
@@ -1095,6 +1095,15 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
     assert.ok(box.y + box.height <= 700, 'The action is in view at the top of the plan');
   }
   assert.equal(await page.getByRole('status').innerText(), '3 of 6 changes selected');
+  // A removal and a merge name the terms of the domain that leaves the catalog.
+  assert.match(await page.locator('#tidy-details-t6').innerText(), /old dialer/);
+  assert.match(await page.locator('#tidy-details-t4').innerText(), /old usage/);
+  // The bar does not cover a control that gets the focus from the keyboard.
+  const last = page.getByRole('button', { name: 'Review the change: Merge Old calls into Calls' });
+  await page.evaluate(() => scrollTo(0, 0));
+  await last.focus();
+  const [focused, bar] = [await last.boundingBox(), await page.locator('.tidy-bar').boundingBox()];
+  assert.ok(focused.y + focused.height <= bar.y);
   // One row holds the pairs without an effect. Its box follows the boxes of the pairs.
   const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 2 pairs of domains' });
   const pair = page.getByRole('checkbox', { name: 'Calls and Usage' });

@@ -227,7 +227,7 @@ class DomainStore(RecordStore):
             if len(alias) > limit:
                 raise ValueError(f"An alias can have at most {limit} characters.")
             if reason := self.alias_conflict(nodes, change.id, frozenset(terms(alias))):
-                raise ValueError(f"Remove the alias {alias}: {reason}.")
+                raise ValueError(f'"{alias}" cannot be a new alias because {reason}.')
             kept.append(alias)
 
     def _domain_records(self, domain: str) -> list[dict[str, Any]]:

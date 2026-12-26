@@ -389,6 +389,27 @@ class MaintenanceTests(ServerFixture):
         self.assertEqual((reply["applied"], reply["failed"]), (1, []))
         self.assertNotIn("ledger.py", self.maintenance()["uncovered_modules"])
 
+    def test_the_tidy_plan_says_why_it_left_out_a_suggested_alias(self) -> None:
+        name = self.s.nodes["s"]["name"].lower()
+        health = [
+            {
+                "id": "r",
+                "action": "aliases",
+                "add_aliases": [name],
+                "drop_aliases": [],
+                "merge_into": None,
+                "reason": "Tasks say it.",
+            }
+        ]
+        answer = self.module_judge({"RATE = 1": RATE_ANSWER}, health)
+        with patch(JUDGE, side_effect=answer):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual([item["kind"] for item in plan["items"]], ["place_module"])
+        self.assertEqual(
+            plan["problems"],
+            [f'r: "{name}" cannot be a new alias because it overlaps domain s.'],
+        )
+
     def test_one_tidy_plan_reads_a_limited_number_of_modules(self) -> None:
         self.add_modules(*(f"rate{number}.py" for number in range(PLAN_MODULES_MAX)))
         answer = self.module_judge({"RATE = 1": RATE_ANSWER})

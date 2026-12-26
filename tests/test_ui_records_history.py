@@ -1838,7 +1838,7 @@ textField=(label,value)=>{const input=h("input",{value});return {input,label:h("
 globalThis.sent=[];
 projectApi=async(path,options,digest)=>{
   sent.push([path,options.body,digest]);
-  if(sent.length===1){throw new Error("Remove the alias refund: it overlaps domain billing.");}
+  if(sent.length===1){throw new Error('"refund" cannot be a new alias because it overlaps domain billing.');}
   return options.body.operation==="apply"?{version:"2"}:{memories:{active:0,waiting:0,shared:0},uncovered_modules:["csv_writer.py"],placed_modules:["report_file.py"],impact:{tasks:0,skipped:0,examples:[]}};
 };
 `,context);

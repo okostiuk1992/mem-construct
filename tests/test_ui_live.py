@@ -240,8 +240,15 @@ run(`RENDERERS.records = async () => { state.filters.q = "typed"; const c = node
 await run("render(undefined, true)");
 assert.equal(view.replaced, undefined);
 
+// The user closes the reasons of a domain change while the renderer loads: no paint.
+run(`state.filters.q = ""; openReasons.add("DIGEST/1");
+RENDERERS.records = async () => { openReasons.delete("DIGEST/1"); const c = node("section");
+  c.querySelector = () => null; return c; };`);
+await run("render(undefined, true)");
+assert.equal(view.replaced, undefined);
+
 // A clean page paints, clears the touched set, and records the signature.
-run(`state.filters.q = ""; RENDERERS.records = async () => { const c = node("section", {}, node("h1"));
+run(`RENDERERS.records = async () => { const c = node("section", {}, node("h1"));
   c.querySelector = () => null; return c; };`);
 await run("render(undefined, true)");
 assert.equal(view.replaced, 1);

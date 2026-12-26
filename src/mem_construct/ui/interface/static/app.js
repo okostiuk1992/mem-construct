@@ -213,6 +213,17 @@ function domainTags(record) {
   return h("span", { class: "tags" }, domains(record).map((id) => tag(domainName(id))));
 }
 
+// The chips of a change that Undo can restore: the new domains, then the domains that the judge removed.
+function changedDomainTags(record) {
+  const { previous } = record.automatic_domains;
+  const current = domains(record);
+  const mark = (id, kind, sign, label) => h("span", { class: `tag domain-${kind}` },
+    h("span", { "aria-hidden": "true" }, sign), h("span", { class: "visually-hidden" }, label), " ", h("span", {}, domainName(id)));
+  return h("span", { class: "tags" },
+    current.map(id => previous.includes(id) ? tag(domainName(id)) : mark(id, "add", "+", "Added:")),
+    previous.filter(id => !current.includes(id)).map(id => mark(id, "remove", "−", "Removed:")));
+}
+
 function commandList(command) {
   if (!command || !command.length) return h("span", { class: "muted" }, "None");
   return h("ol", { class: "args" }, command.map((part) => h("li", {}, h("code", {}, part))));
@@ -667,6 +678,7 @@ async function render(focus, live = false) {
   // A live render that loaded with older filters or an older link does not paint.
   const filters = JSON.stringify(state.filters);
   const openTask = state.openTask;
+  const reasons = String([...openReasons]);
   if (["#/inbox", "#/projects"].includes(location.hash)) { history.replaceState(null, "", "#/overview"); }
   const link = currentLink(location.hash);
   if (link !== location.hash) { history.replaceState(null, "", link); }
@@ -749,7 +761,8 @@ async function render(focus, live = false) {
     // A page that could not load its table keeps the shown table, and the next poll tries again.
     const loadError = live ? content.querySelector(".load-error") : null;
     if (loadError) { state.liveError = loadError.textContent; }
-    if (live && (!canRepaint() || state.openTask !== openTask || JSON.stringify(state.filters) !== filters || location.hash !== hash || loadError)) {
+    if (live && (!canRepaint() || state.openTask !== openTask || String([...openReasons]) !== reasons
+      || JSON.stringify(state.filters) !== filters || location.hash !== hash || loadError)) {
       return;
     }
     if (route.digest && content.prepend) {
@@ -3065,7 +3078,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
           h("span", { class: "muted" }, h("code", {}, "#" + record.id), " · ",
             record.kind && record.kind + " · ", counted(record.deliveries ?? 0, "recall", "recalls")),
           attention && !isOpen && h("span", { class: "row-hint" }, nextStep))),
-      h("td", { "data-label": "Domains" }, domainTags(record),
+      h("td", { "data-label": "Domains" }, showsDomainChange(record) ? domainChange(record, reload) : domainTags(record),
         record.missing_domains?.length ? h("div", { class: "row-meta muted" }, "Removed from the catalog: ", record.missing_domains.join(", ")) : null,
         isCurrentRecord(record) && revalidationResult(record, reload)),
       hasStatus ? h("td", { "data-label": attention ? "Reason" : "Status" },
@@ -4349,6 +4362,34 @@ function spinner() {
   return h("span", { class: "spinner", "aria-hidden": "true" });
 }
 
+// A later check waits, runs or has its own result, so the row shows that in place of the change.
+function showsDomainChange(record) {
+  return isCurrentRecord(record) && Boolean(record.automatic_domains) && !record.domain_review
+    && !revalidationJob()?.steps.has(record.id);
+}
+
+// A repaint builds each row again. These changes keep their reasons open. Two projects can use the same memory ID.
+const openReasons = new Set();
+
+// The judge saved these domains. The chips show the change, and the part below them holds its reasons and the decision.
+function domainChange(record, reload) {
+  const { reasons } = record.automatic_domains;
+  const explained = domains(record).filter(id => Object.hasOwn(reasons, id));
+  const key = `${state.digest}/${record.id}`;
+  const decide = (action, label) => h("button", { type: "button", id: `${action}-domains-${record.id}`,
+    "aria-label": `${label} the domain change of memory ${record.id}`,
+    onclick: () => settleDomainChanges([record], action, reload) }, label);
+  // A click below the chips must not open the memory.
+  return [changedDomainTags(record), h("div", { class: "judge-change", onclick: event => event.stopPropagation() },
+    explained.length ? h("details", { open: openReasons.has(key) }, h("summary", { id: `domain-reasons-${record.id}`, onclick: event => {
+      // The toggle event comes late, so a repaint could miss it. The click comes before the change.
+      if (event.currentTarget.parentElement.open) { openReasons.delete(key); } else { openReasons.add(key); }
+    } }, "Changed by the judge"),
+      h("dl", {}, explained.map(id => [h("dt", {}, domainName(id)), h("dd", {}, reasons[id])])))
+      : h("span", { class: "muted" }, "Changed by the judge"),
+    h("div", { class: "actions" }, decide("undo", "Undo"), decide("keep", "Keep")))];
+}
+
 // The domain check result of a row, or null.
 function revalidationResult(item, reload) {
   const job = revalidationJob();
@@ -4373,21 +4414,6 @@ function revalidationResult(item, reload) {
       } }, "Review changes",
       added.length > 0 && h("span", { class: "domain-add" }, `+${added.length}`),
       removed.length > 0 && h("span", { class: "domain-remove" }, `−${removed.length}`));
-  }
-  if (item.automatic_domains) {
-    const names = ids => ids.map(domainName).join(", ");
-    const { previous, reasons } = item.automatic_domains;
-    // The names of both sides show a domain that the judge kept.
-    const change = `Domains from the judge: ${names(previous)} → ${names(domains(item))}.`;
-    return h("div", { class: "row-meta muted" }, [change, ...Object.values(reasons)].join(" ") + " ",
-      h("button", { type: "button", id: `undo-domains-${item.id}`, onclick: (event) => {
-        event.stopPropagation();
-        return settleDomainChanges([item], "undo", reload);
-      } }, "Undo"), " ",
-      h("button", { type: "button", id: `keep-domains-${item.id}`, class: "quiet", onclick: (event) => {
-        event.stopPropagation();
-        return settleDomainChanges([item], "keep", reload);
-      } }, "Keep"));
   }
   if (!recordDomainIssue(item) && job?.agrees.has(item.id) && job.agrees.get(item.id) === item.record_version) {
     return h("div", { class: "row-meta muted" }, `${job.judge} agrees`);

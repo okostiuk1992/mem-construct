@@ -90,7 +90,7 @@
           <a href="overview.jpeg" data-alt="The shop has two memories to review, a tidy-up plan with four changes, two modules without a domain and eight active memories."><b>Overview</b><span>Find pending reviews, catalog work and recent tasks.</span></a>
           <a href="recall.jpeg" data-alt="The recall explorer finds a seven-day expiry rule for pending refunds."><b>Recall</b><span>Preview which memories a prompt would retrieve.</span></a>
           <a href="review-queue.jpeg" data-alt="To review shows a proposed refund rule for carrier delays, with its example and evidence."><b>To review</b><span>Check the claim and its evidence before verification.</span></a>
-          <a href="domains.jpeg" data-alt="The Tidy up tab shows one plan for the domain catalog, with a safe change that is selected and three changes that need a look."><b>Domains</b><span>Tidy the domain catalog with one plan. Apply only the changes that you select.</span></a>
+          <a href="domains.jpeg" data-alt="The Tidy up tab shows one plan for the domain catalog, with the effect of a safe change that is selected and a bar that applies it."><b>Domains</b><span>See the effect of each suggested change. Apply only the changes that you select.</span></a>
           <a href="ask.jpeg" data-alt="The Ask Codex dialog shows the optional context and repository evidence controls."><b>Ask Codex</b><span>Preview a request with optional repository evidence.</span></a>
           <a href="sharing.jpeg" data-alt="Team sharing shows Git, local file and export actions."><b>Team sharing</b><span>Preview a Git or JSONL import and choose what to export.</span></a>
         </nav>
@@ -101,7 +101,7 @@
     <section class="details" id="automatic" aria-labelledby="automatic-title">
       <div>
         <h2 id="automatic-title">What runs without a question</h2>
-        <p>The first three steps are on by default from version 0.6.0. Open <b>Settings</b> in <code>memc ui</code> to turn each one off for one project or for all projects. The domain checks are on by default from version 0.7.0. Turn them off in <b>Project settings</b> of each project. A check can start when the UI first reads a project, so the upgrade notes show how to turn the checks off before that.</p>
+        <p>The first three steps are on by default from version 0.6.0. Open <b>Settings</b> in <code>memc ui</code> to turn each one off for one project or for all projects. The domain check of memories is on by default from version 0.7.0. The check of modules asks you first from version 0.7.1. Turn them off in <b>Project settings</b> of each project. A check that is on can start when the UI first reads a project, so the upgrade notes show how to turn the checks off before that.</p>
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-070">Read this before you upgrade from 0.6.1</a>
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/install.md#upgrade-to-060">Read this before you upgrade from 0.5.0</a>
       </div>
@@ -122,7 +122,7 @@
     <section class="details" aria-labelledby="review">
       <div>
         <h2 id="review">From a claim to a test</h2>
-        <p>On a candidate, expand <b>Not sure? Check the claim first</b>. Then select <b>Get a second opinion from Codex</b>, or from Claude if you chose it in <b>Settings</b>. You decide what to send, run and accept.</p>
+        <p>On a candidate, expand <b>Not sure? Check the claim first</b>. Then select <b>Get a second opinion from Codex</b>, or from Claude if you chose it in <b>Settings</b>. There you can also set its model and reasoning level. You decide what to send, run and accept.</p>
         <a href="https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent">Read the verification guide</a>
       </div>
       <ol>
@@ -254,8 +254,8 @@
           <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/c2-2026-11-27.md"><strong>29.6%</strong> less than with BM25 search <svg aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
         <p>Each comparison ran 61 tasks twice per method with Codex and <code>gpt-6.2-sol</code>. Every method solved every task, so the difference is context, not success. The 95% intervals are 45.8% to 58.8% and 21.0% to 37.0%.</p>
-        <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.1 retrieves the same memories for these tasks. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
-        <p>The installed hooks add their own instructions. On 12 small tasks, version 0.6.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-061-2026-12-24.md">17.0% less uncached input than 0.6.0</a>. Version 0.6.0 had used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-060-2026-12-24.md">20.7% more than 0.5.0</a> in an earlier run. Versions 0.5.0 and 0.6.1 did not run side by side. Version 0.7.0 changes no hook text. On the delivery checks of memory-harness, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-070-2026-12-25.md">it delivers the same memories as 0.6.1</a>. The descriptions of three MCP tools are longer, and we did not measure the tokens of 0.7.0.</p>
+        <p>These runs used the November 27, 2026 configuration and placed the memories directly in the prompt. Version 0.6.1 retrieves the same memories for these tasks, and version 0.8.0 does not change retrieval. The runs did not test follow-up searches or total cost. Results can vary by project.</p>
+        <p>The installed hooks add their own instructions. On 12 small tasks, version 0.6.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-061-2026-12-24.md">17.0% less uncached input than 0.6.0</a>. Version 0.6.0 had used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-060-2026-12-24.md">20.7% more than 0.5.0</a> in an earlier run. Versions 0.5.0 and 0.6.1 did not run side by side. Version 0.7.1 used <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-071-2026-12-26.md">about the same as 0.6.1</a> on the same 12 tasks, a difference of −0.4% with a 95% interval of −1.1% to +0.7%. Version 0.8.0 changes no hook text, no MCP tool and no retrieval code. On the delivery checks of memory-harness, <a href="https://github.com/okostiuk1992/memory-harness/blob/main/results/release-080-2026-12-26.md">it delivers the same memories as 0.7.1</a>. We did not measure its tokens again.</p>
       </div>
     </section>
     <section class="details" aria-labelledby="use">

@@ -1,7 +1,7 @@
 """Gather the suggested changes of the domain catalog in one plan, and apply the selected ones."""
 
 import secrets
-from collections.abc import Mapping, Set
+from collections.abc import Collection, Mapping, Set
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.agents.application.suggest_task_domains import (
@@ -25,6 +25,11 @@ from mem_construct.classification.domain.changes import (
     DomainRemoval,
 )
 from mem_construct.classification.domain.modules import ModuleSuggestion
+from mem_construct.classification.infrastructure.catalog_files import (
+    module_coverage,
+    shared_modules,
+    tracked_code_files,
+)
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.application.store_catalog import (
     CatalogChanged,
@@ -32,12 +37,13 @@ from mem_construct.memory.application.store_catalog import (
     TaskLookup,
     overlap_key,
 )
+from mem_construct.memory.application.store_modules import needs_more_domains
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 # The user can apply a safe change without a look at each memory. It moves no memory.
 SAFE, REVIEW, ADVICE = "safe", "review", "advice"
-# A safe change takes nothing away: the page selects it at the start, and the server
-# can save it by itself. alias_risk and overlap_items give the two safe cases.
+# A safe change takes nothing away and places no module: the page selects it at the start,
+# and the server can save it by itself. refresh_item and overlap_items give the two safe cases.
 # Each other change needs a look, and advice has no step that the plan can apply.
 # The kinds of change that the plan takes from the analysis of the domains.
 PRIORITY_KINDS = ("background", "foreground")
@@ -49,6 +55,8 @@ HEALTH_KINDS = frozenset(
 # The pairs of overlapping domains that one plan asks the judge about: the pairs that wait
 # before the kept ones, and then the pairs with the most recent tasks. Each pair is one request.
 OVERLAP_PAIRS_MAX = 5
+# The modules that one plan asks the judge about. Each module is one request.
+PLAN_MODULES_MAX = 10
 NO_EFFECT = "No recent task got both domains for these terms."
 
 
@@ -65,6 +73,8 @@ class TidyItem(TypedDict):
     drop_aliases: NotRequired[list[str]]
     merge_into: NotRequired[str]
     overlaps: NotRequired[list[dict[str, str]]]
+    # The modules without a domain that an added term places in the domain.
+    placed_modules: NotRequired[list[str]]
     # Whether the change removes a term that the user or the team decided to keep.
     drops_kept: NotRequired[bool]
     module: NotRequired[str]
@@ -88,12 +98,19 @@ class TidyPlan(TypedDict):
     tasks: int
     latest_task: str | None
     items: list[TidyItem]
-    # The changes that the catalog cannot take, each with its reason.
+    # The changes that the catalog cannot take, and the modules that the judge could not
+    # place, each with its reason.
     problems: list[str]
     # The parts that the judge did not answer.
     unanswered: list[str]
     # The pairs of overlapping domains past OVERLAP_PAIRS_MAX that the judge did not read.
     unread_pairs: int
+    # The modules without a domain and without an answer of the judge.
+    unread_modules: NotRequired[int]
+    # Whether the catalog names so few modules that the judge reads none of them.
+    needs_more_domains: NotRequired[bool]
+    # The modules with a suggestion that the plan cannot apply: a new domain, or shared.
+    other_modules: NotRequired[int]
     # The safe changes that the server saved by itself after it prepared this plan.
     applied: NotRequired[list[TidyItem]]
 
@@ -107,11 +124,6 @@ def overlap_pairs(
         pair = frozenset((overlap["domain"], overlap["also_labels"]))
         pairs.setdefault(pair, []).append(overlap)
     return list(pairs.values())
-
-
-def alias_risk(dropped: list[str]) -> str:
-    """Return the risk of a change of terms. A removed term changes which memories a task gets."""
-    return REVIEW if dropped else SAFE
 
 
 def health_items(
@@ -144,7 +156,6 @@ def health_items(
             item["drop_aliases"] = suggestion.get("drop_aliases", [])
             if not item["add_aliases"] and not item["drop_aliases"]:
                 continue
-            item["risk"] = alias_risk(item["drop_aliases"])
         impact = suggestion.get("impact")
         if kind in PRIORITY_KINDS and impact:
             item["impact"] = impact
@@ -184,7 +195,8 @@ def overlap_item(
     item = TidyItem(
         id="",
         kind="aliases",
-        risk=alias_risk(dropped),
+        # refresh_item finds the safe changes of terms, because it knows the modules.
+        risk=REVIEW,
         reason=suggestion["reason"],
         domain=domain,
         add_aliases=suggestion["add_aliases"],
@@ -265,12 +277,45 @@ def module_items(
     ]
 
 
+class PlanModules(TypedDict):
+    """The modules without a domain, as a plan reads them."""
+
+    suggestions: dict[str, ModuleSuggestion]
+    # The number of modules without an answer of the judge.
+    unread: int
+    needs_more_domains: bool
+    # Why the judge could not place a module.
+    problems: list[str]
+
+
+def plan_modules(store: Store) -> PlanModules:
+    """Return the suggestions for the modules without a domain, and what the judge left open."""
+    gaps = store.module_gaps()
+    waiting = gaps["uncovered_modules"]
+    suggestions = store.module_suggestions(waiting)
+    unanswered = [path for path in waiting if path not in suggestions]
+    # The judge reads no module of such a catalog, so none of them waits for it.
+    crowded = needs_more_domains(gaps)
+    unread = unanswered if crowded else store.modules_to_judge()
+    errors = store.module_errors([path for path in unanswered if path not in unread])
+    return PlanModules(
+        suggestions=suggestions,
+        unread=len(unread),
+        needs_more_domains=crowded,
+        problems=[
+            f"{path}: {error} Suggest domains in Modules reads it again."
+            for path, error in errors.items()
+        ],
+    )
+
+
 class TidyDraft(TypedDict):
     """The changes that the judge suggested, before the catalog checks them."""
 
     items: list[TidyItem]
     unanswered: list[str]
     unread_pairs: int
+    other_modules: int
 
 
 def draft_tidy_items(
@@ -299,10 +344,16 @@ def draft_tidy_items(
         unanswered.append(str(exc) or type(exc).__name__)
     pairs, unread = overlap_items(judge, nodes, lookups, overlaps, kept, unanswered)
     items += pairs
-    items += module_items(nodes, modules)
+    placed = module_items(nodes, modules)
+    items += placed
     for number, item in enumerate(items, 1):
         item["id"] = f"t{number}"
-    return TidyDraft(items=items, unanswered=unanswered, unread_pairs=unread)
+    return TidyDraft(
+        items=items,
+        unanswered=unanswered,
+        unread_pairs=unread,
+        other_modules=len(modules) - len(placed),
+    )
 
 
 def domain_change(store: Store, item: TidyItem) -> DomainChange:
@@ -328,8 +379,14 @@ def domain_change(store: Store, item: TidyItem) -> DomainChange:
     )
 
 
-def refused(store: Store, item: TidyItem, version: str) -> str | None:
-    """Return why the catalog as it is now cannot take a change of the plan, or None."""
+def refresh_item(
+    store: Store, item: TidyItem, version: str, files: list[str]
+) -> str | None:
+    """Give a change of the plan its effect on the catalog and the files as they are now:
+    the memories of a merge, or the risk and the placed modules of a change of terms.
+
+    Return why the catalog cannot take the change, or None.
+    """
     kind = item["kind"]
     if kind == "keep_overlap":
         current = catalog_overlaps(store.nodes)
@@ -343,26 +400,40 @@ def refused(store: Store, item: TidyItem, version: str) -> str | None:
         if is_background(store.nodes, domain) == (kind == "background"):
             return "The domain has this priority already."
         return None
+    if kind == "place_module":
+        shared = shared_modules(store.catalog_path())
+        coverage = module_coverage(files, store.nodes, shared)
+        if item["module"] not in coverage["uncovered_modules"]:
+            return (
+                f"{item['module']} has a domain now, or the project no longer has it."
+            )
+        return None
     if kind not in ("aliases", "merge", "remove"):
         return None
     try:
-        effect = store.plan_domain_change(domain_change(store, item), version)
+        effect = store.plan_domain_change(domain_change(store, item), version, files)
     except ValueError as exc:
         return str(exc)
     if kind == "merge":
         memories = effect["memories"]
         item["memories"] = memories["active"] + memories["waiting"]
+    if kind == "aliases":
+        placed = effect["placed_modules"]
+        item["placed_modules"] = placed
+        # A removed term changes which memories a task gets, and a placed module its domain.
+        item["risk"] = REVIEW if item["drop_aliases"] or placed else SAFE
     return None
 
 
 def checked_tidy_items(
     store: Store, items: list[TidyItem], problems: list[str]
 ) -> list[TidyItem]:
-    """Drop each change that the catalog cannot take, and count the memories of a merge."""
+    """Drop each change that the catalog cannot take, and update the effect of the others."""
     version = store.current_catalog_version()
+    files = tracked_code_files(store.root)
     checked = []
     for item in items:
-        problem = refused(store, item, version)
+        problem = refresh_item(store, item, version, files)
         if problem:
             name = item.get("domain", "An overlap")
             problems.append(f"{name}: {problem}")
@@ -378,6 +449,17 @@ def stored_tidy_plan(store: Store) -> TidyPlan | None:
     if plan is None or not TidyPlan.__required_keys__ <= plan.keys():
         return None
     return cast(TidyPlan, plan)
+
+
+def shown_tidy_plan(store: Store) -> TidyPlan | None:
+    """Return the plan of the store with the current effect of its changes, and save nothing.
+
+    A file that came after the plan can have the name of a term, and the catalog keeps
+    its version then."""
+    plan = stored_tidy_plan(store)
+    if plan and plan["catalog_version"] == store.current_catalog_version():
+        plan["items"] = checked_tidy_items(store, plan["items"], plan["problems"])
+    return plan
 
 
 def keep_plan_current(store: Store, plan: TidyPlan, items: list[TidyItem]) -> None:
@@ -432,12 +514,14 @@ def save_tidy_plan(store: Store, plan: TidyPlan) -> None:
     store.save_tidy_plan(plan)
 
 
-def apply_tidy_item(store: Store, item: TidyItem) -> None:
-    """Save one change of the plan through the command of its kind. The store checks it."""
+def apply_tidy_item(store: Store, item: TidyItem, may_place: Collection[str]) -> None:
+    """Save one change of the plan through the command of its kind. The store checks it.
+
+    may_place names the modules that a change of terms can place."""
     kind = item["kind"]
     version = store.current_catalog_version()
     if kind in ("aliases", "merge", "remove"):
-        store.change_domain(domain_change(store, item), version)
+        store.change_domain(domain_change(store, item), version, may_place=may_place)
     elif kind in PRIORITY_KINDS:
         store.set_domain_priorities({item["domain"]: kind == "background"}, version)
     elif kind == "keep_overlap":
@@ -460,14 +544,20 @@ class TidyResult(TypedDict):
 
 
 def apply_tidy_items(
-    store: Store, token: str, ids: list[str], *, by_itself: bool = False
+    store: Store,
+    token: str,
+    ids: list[str],
+    *,
+    shown_modules: Collection[str] = (),
+    by_itself: bool = False,
 ) -> TidyResult:
     """Save the selected changes of the plan, one after another, and keep the rest in the plan.
 
     The plan must be for the catalog as it is now. A change that the store refuses stays
     in the plan with its reason, and the changes before it stay saved. The other
-    changes are then checked against the new catalog. With by_itself, the plan lists
-    the saved changes, because no user selected them.
+    changes are then checked against the new catalog. shown_modules are the modules that
+    the user saw as an effect of the selected terms. A term that places another module is
+    refused. With by_itself, the plan lists the saved changes, because no user selected them.
     """
     plan = stored_tidy_plan(store)
     if plan is None or plan["token"] != token:
@@ -485,7 +575,7 @@ def apply_tidy_items(
         try:
             for item in chosen:
                 try:
-                    apply_tidy_item(store, item)
+                    apply_tidy_item(store, item, shown_modules)
                 except ValueError as exc:
                     failed.append(FailedItem(id=item["id"], error=str(exc)))
                     continue

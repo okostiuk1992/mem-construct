@@ -82,7 +82,7 @@ from mem_construct.agents.application.tidy_catalog import (
     apply_tidy_items,
     check_reviewed_item,
     drop_reviewed_item,
-    stored_tidy_plan,
+    shown_tidy_plan,
     unanswered_part,
 )
 from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
@@ -525,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
             )
         if parts == ["catalog", "tidy"] and get:
             with self.server.open_store(digest, vectors=False) as store:
-                plan = stored_tidy_plan(store)
+                plan = shown_tidy_plan(store)
             run = self.server.tidy_checks.describe(digest)
             return self.send_json(HTTPStatus.OK, {"plan": plan, "run": run})
         if parts == ["catalog", "tidy", "prepare"] and method == "POST":
@@ -906,7 +906,10 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False):
             judge = self.domain_judge(body)
         with self.server.tidy_checks.run_now(digest) as ended_early:
-            plan = prepare_tidy_plan(self.server.store_opener(digest), judge)
+            # The page says that the button sends the start of each module.
+            plan = prepare_tidy_plan(
+                self.server.store_opener(digest), judge, read_modules=True
+            )
             unanswered = unanswered_part(plan)
             if unanswered:
                 ended_early(unanswered)
@@ -922,8 +925,14 @@ class Handler(BaseHTTPRequestHandler):
             or not all(isinstance(item, str) for item in ids)
         ):
             raise ValueError("Select changes of the plan.")
+        # The modules that the page named as an effect of the selected terms.
+        modules = body.get("modules", [])
+        if not isinstance(modules, list) or not all(
+            isinstance(path, str) for path in modules
+        ):
+            raise ValueError("The modules must be a list of files.")
         with self.server.changed_catalog(digest) as store:
-            return dict(apply_tidy_items(store, token, ids))
+            return dict(apply_tidy_items(store, token, ids, shown_modules=modules))
 
     def suggest_overlap(self, digest: str, body: dict) -> dict[str, object]:
         overlaps = overlap_rows(body)

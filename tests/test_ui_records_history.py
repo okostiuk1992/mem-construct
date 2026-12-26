@@ -330,7 +330,7 @@ const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:
  item("t6","aliases","safe",{domain:"usage",add_aliases:["meter"],drop_aliases:[]})]};
 const idle={wait:0,running:false,error:null,done:0,total:0,stopping:false};
 const calls=[];
-let answer, shown=true, reloads=0;
+let answer, shown=true, reloads=0, refreshed=0;
 // The test runs each timer of the page itself.
 const timers=[];
 context.setTimeout=work=>{timers.push(work);};
@@ -347,7 +347,7 @@ const reviewed=[];
 const open=(saved,version="v1",run=idle)=>{
   const tab=context.tidyTab({plan:saved,run},{digest:"p",judge:"Codex",catalogVersion:version,
    tasks:new Map([["k1",{id:"k1",title:"Fix the meter"}]]),reviewChange:(item,token)=>reviewed.push([item.id,token]),
-   repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},stillShown:()=>shown});
+   repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},refreshModules:async()=>{refreshed+=1;},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
 };
@@ -375,6 +375,8 @@ assert.equal(button(first.page,"Prepare a plan with Codex").disabled,true);
 assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/prepare",{agent:"Codex"}]]);
 answer({plan,run:idle});
 await run;
+// The Modules tab gets the suggestions of the plan. The page does not load again for them.
+assert.deepEqual([refreshed,reloads],[1,0]);
 // A part without an answer is said with the count.
 assert.deepEqual(context.said.splice(0),[["The plan has 5 changes. Codex did not answer each part.",true]]);
 
@@ -416,7 +418,7 @@ merge.checked=true;merge.attrs.onchange();
 keep.checked=false;keep.attrs.onchange();
 assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
 await button(tab.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"],modules:[]}]]);
 // The catalog changed, so the page loads again. A refused change is named.
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
@@ -428,6 +430,10 @@ assert.match(effect("background",{domain:"usage"}),/gives Usage to a prompt only
 assert.match(effect("foreground",{domain:"usage"}),/A prompt with a term of Usage can get it also when another domain matches\./);
 assert.match(effect("place_module",{domain:"usage",module:"src/sync.py"}),/The module name becomes a term of Usage/);
 assert.match(effect("aliases",{domain:"calls",add_aliases:[],drop_aliases:["dialer"]}),/Remove 1 term from Calls[^]*Calls no longer uses a removed term\./);
+const placing={domain:"calls",add_aliases:["dialer"],drop_aliases:[]};
+assert.match(effect("aliases",{...placing,placed_modules:["dialer.py"]}),/It places dialer\.py in Calls\./);
+assert.match(effect("aliases",{...placing,placed_modules:["dialer/a.py","dialer/b.py","dialer/c.py"]}),/It places dialer\/a\.py and 2 more modules in Calls\./);
+assert.doesNotMatch(effect("aliases",{...placing,placed_modules:[]}),/It places/);
 const dropped={domain:"calls",add_aliases:[],drop_aliases:["dialer"]};
 assert.match(effect("aliases",{...dropped,drops_kept:true}),/You or your team decided earlier to keep a removed term\./);
 assert.doesNotMatch(effect("aliases",dropped),/decided earlier/);
@@ -444,7 +450,13 @@ grouped.page=context.h("div",{},grouped.nodes());
 assert.deepEqual(boxes(grouped.page).map(box=>box.checked),[false,true,false,true]);
 assert.equal(boxes(grouped.page)[0].indeterminate,true);
 await button(grouped.page,"Apply").attrs.onclick({currentTarget:{}});
-assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["p1","p3"]}]]);
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["p1","p3"],modules:[]}]]);
+// The request names the modules that the selected terms place, as the page showed them.
+const placer=open({...plan,items:[{...item("m1","aliases","safe",{domain:"usage",add_aliases:["meter"],drop_aliases:[]}),placed_modules:["meter.py"]},
+  {...item("m2","aliases","review",{domain:"calls",add_aliases:["dial"],drop_aliases:[]}),placed_modules:["dial.py"]}]});
+await button(placer.page,"Apply").attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["m1"],modules:["meter.py"]}]]);
+context.said.splice(1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes.",false]]);
 
 // The changes that the server saved by itself are listed apart, without a box.
@@ -460,7 +472,16 @@ assert.equal(button(old.page,"Apply").disabled,true);
 assert.ok(boxes(old.page).every(box=>box.attrs.disabled));
 assert.ok(button(old.page,"Prepare a new plan"));
 // A plan without a change says so. A plan without an answer is not complete, and advice alone has no Apply.
-assert.match(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change\./);
+assert.match(text(open({...plan,items:[],unanswered:[],problems:[]}).page),/The plan has no change\./);
+// The modules that the judge did not read, or that the plan cannot place, are work that is left.
+assert.doesNotMatch(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change/);
+const modules=open({...plan,items:[],problems:[],unanswered:[],unread_modules:2,other_modules:1});
+assert.match(text(modules.page),/2 modules had no domain and no suggestion\. Prepare a new plan to ask about up to 10 of them\.[^]*1 module needed a new domain, or a place in the shared modules\./);
+assert.ok(nodes(modules.page).some(n=>n.tag==="a"&&n.attrs.href==="#/p/aliases?tab=modules"));
+assert.doesNotMatch(text(modules.page),/The plan has no change/);
+assert.match(text(open({...plan,items:[],unread_modules:60,needs_more_domains:true}).page),/60 modules had no domain and no suggestion\. The catalog needs new domains/);
+// The text names the source code that the button sends.
+assert.match(text(modules.page),/For up to 10 modules without a domain, Codex also receives the path and the first 200 lines of the committed file\./);
 assert.match(text(open({...plan,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
 // The text says what changes by itself, as the two settings of the project allow.
 assert.match(text(open(plan).page),/Nothing changes before you apply a change\./);
@@ -504,7 +525,23 @@ open(plan,"v1",{...idle,running:true});
 await tick();
 assert.equal(timers.length,0);
 shown=true;
-// A run in the background that stopped names its reason.
+// A plan for a newer catalog than the one of the page loads the page again.
+const newer=open(null);
+const pages=reloads;
+const changing=button(newer.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
+answer({plan:{...plan,catalog_version:"v2"},run:idle});
+await changing;
+assert.equal(reloads,pages+1);
+// The store can keep suggestions also when the plan fails.
+const failing=open(null);
+const refreshes=refreshed;
+const failed=button(failing.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
+answer(Promise.reject(new Error("The catalog changed.")));
+await assert.rejects(failed,/The catalog changed/);
+assert.equal(refreshed,refreshes+1);
+// A run in the background that stopped names its reason. Without the setting, nothing tries again.
+assert.doesNotMatch(text(open(plan,"v1",{...idle,error:"The judge has no quota."}).page),/tries again/);
+vm.runInContext('state.preferences={autoTidyPlan:"on"}',context);
 assert.match(text(open(plan,"v1",{...idle,error:"The judge has no quota."}).page),/The plan in the background stopped\. The judge has no quota\. MemConstruct tries again in an hour/);
 assert.doesNotMatch(text(open(plan).page),/in the background stopped/);
 assert.ok(!button(open({...plan,items:[plan.items[2]]}).page,"Apply"));

@@ -304,13 +304,19 @@ def tidy_plan_wait(store: Store) -> float | None:
     """
     if not allows_tidy_plan(store) or not tidy_plan_due(store, TIDY_NEW_TASKS):
         return None
-    return store.catalog_quiet_wait()
+    wait = store.catalog_quiet_wait()
+    # A wait of the catalog ends the pause of an earlier error, so report it first. The plan
+    # takes the suggestions of the module check, so it then starts after that check.
+    if wait == 0 and allows_module_check(store) and store.modules_to_judge():
+        return None
+    return wait
 
 
 def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
     """Prepare the plan of the catalog with the judge of the project. A plan has no steps to stop at.
 
     If the project allows it, the safe changes of the new plan are then saved.
+    The plan sends no source code. Only the module check does, and the user can stop it.
     A part that the judge did not answer ends the run as a failure, so the next plan
     waits as after each failure of the judge.
     """
@@ -318,7 +324,7 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
         # The settings of the repository name the judge while its store is open.
         judge = judge_agent_setting()
     try:
-        plan = prepare_tidy_plan(open_store, judge)
+        plan = prepare_tidy_plan(open_store, judge, read_modules=False)
         with open_store(False) as store:
             # The user can turn a setting off while the judge reads.
             if allows_tidy_apply(store):

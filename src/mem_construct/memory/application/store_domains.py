@@ -1,7 +1,7 @@
 """Edit, merge and remove a catalog domain together with the stored data that names it."""
 
 import json
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
@@ -48,6 +48,8 @@ class DomainPlan(TypedDict):
     memories: DomainMemories
     # The modules that no domain names after the change.
     uncovered_modules: list[str]
+    # The modules that a domain names only after the change.
+    placed_modules: list[str]
 
 
 def _moved(scopes: list[str], change: DomainMerge | DomainRemoval) -> list[str]:
@@ -57,11 +59,17 @@ def _moved(scopes: list[str], change: DomainMerge | DomainRemoval) -> list[str]:
 
 
 class DomainStore(RecordStore):
-    def plan_domain_change(self, change: DomainChange, version: str) -> DomainPlan:
-        """Return the effect of a change without saving it."""
+    def plan_domain_change(
+        self, change: DomainChange, version: str, files: list[str] | None = None
+    ) -> DomainPlan:
+        """Return the effect of a change without saving it.
+
+        files are the tracked code files. A caller with many changes reads them once.
+        """
         self._check_domain_change(change, version)
         nodes = changed_catalog(self.nodes, change)
-        files = tracked_code_files(self.root)
+        if files is None:
+            files = tracked_code_files(self.root)
         shared = shared_modules(self.catalog_path())
         before, after = (
             module_coverage(files, each, shared)["uncovered_modules"]
@@ -71,11 +79,23 @@ class DomainStore(RecordStore):
             nodes=nodes,
             memories=self._count_domain_memories(change.id),
             uncovered_modules=[path for path in after if path not in before],
+            placed_modules=[path for path in before if path not in after],
         )
 
-    def change_domain(self, change: DomainChange, version: str) -> None:
-        """Save a change in the catalog file, and move the stored data in the same step."""
+    def change_domain(
+        self,
+        change: DomainChange,
+        version: str,
+        *,
+        may_place: Collection[str] | None = None,
+    ) -> None:
+        """Save a change in the catalog file, and move the stored data in the same step.
+
+        may_place names the modules without a domain that the change can place. A change
+        that places another one is refused. Without may_place, there is no limit.
+        """
         self._check_domain_change(change, version)
+        requested = change
         path = self.catalog_path()
         previous = catalog_text(path)
         if previous is None:
@@ -107,6 +127,9 @@ class DomainStore(RecordStore):
                 del data["kept_overlaps"]
 
         def move_data() -> None:
+            # A file can come while the formatter runs, so look right before the write.
+            if may_place is not None:
+                self._require_known_placements(requested, version, nodes, may_place)
             if isinstance(change, DomainEdit):
                 self._reject_dropped_aliases(change.id, dropped)
                 self.keep_modules_out(change.id, dropped)
@@ -125,6 +148,22 @@ class DomainStore(RecordStore):
 
         if not self._save_catalog(path, previous, data, move_data=move_data):
             raise ValueError(CATALOG_CHANGED)
+
+    def _require_known_placements(
+        self,
+        change: DomainChange,
+        version: str,
+        file_nodes: dict[str, dict[str, Any]],
+        may_place: Collection[str],
+    ) -> None:
+        # Another process can withdraw a local alias, and the file keeps its version then.
+        if self._merge_local_aliases(file_nodes) != self.nodes:
+            raise ValueError(CATALOG_CHANGED)
+        placed = self.plan_domain_change(change, version)["placed_modules"]
+        if unknown := [path for path in placed if path not in may_place]:
+            raise ValueError(
+                f"The change also places {unknown[0]}. Look at the change again."
+            )
 
     def tidy_plan(self) -> dict[str, Any] | None:
         """Return the latest plan of suggested changes of the catalog, or None."""

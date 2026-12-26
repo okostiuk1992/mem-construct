@@ -688,11 +688,16 @@ def revalidate_catalog_change(
 
 
 def judge_module_domain(
-    open_store: OpenStore, path: str, *, keep_error: bool = False
+    open_store: OpenStore,
+    path: str,
+    *,
+    judge: JudgeAgent | None = None,
+    only_waiting: bool = False,
 ) -> ModuleSuggestion | None:
     """Ask the judge to place the start of a committed module, and keep the suggestion.
 
-    Return None when another run reads the module now. With keep_error, a failure also
+    Without a judge, the settings name it. Return None when another run reads the module
+    now. With only_waiting, a module that waits no longer gives None too, and a failure
     stays in the store, so the background check does not ask again.
     """
     with open_store(False) as store:
@@ -700,11 +705,16 @@ def judge_module_domain(
             raise ValueError("Select a module without a domain. Reload the page.")
         root, commit = store.root, store.head()
         nodes, problem = store.nodes, store.new_domain_problem(path)
-        judge = judge_agent_setting()
+        judge = judge or judge_agent_setting()
         if not store.claim_module(path):
             return None
 
     try:
+        if only_waiting:
+            # Another run saves its answer before it releases the claim, so look after the claim.
+            with open_store(False) as store:
+                if path not in store.modules_to_judge():
+                    return None
         source = read_commit_file(root, commit, path, 1)
         instructions = MODULE_INSTRUCTIONS
         if problem:
@@ -718,7 +728,7 @@ def judge_module_domain(
         with open_store(False) as store:
             store.keep_module_suggestion(path, suggestion)
     except (RuntimeError, ValueError) as exc:
-        if keep_error:
+        if only_waiting:
             # Another server can take the module after the release, so save the error first.
             with open_store(False) as store:
                 version = judged_catalog_version(nodes)
@@ -731,12 +741,15 @@ def judge_module_domain(
 
 
 def judge_waiting_modules(
-    open_store: OpenStore, proceed: Callable[[int, int], bool]
+    open_store: OpenStore,
+    proceed: Callable[[int, int], bool],
+    judge: JudgeAgent | None = None,
 ) -> str | None:
     """Keep a suggestion or an error for each module that waits, and change no catalog.
 
     proceed and the result work as in revalidate_catalog_change. A module with an error
     waits for a catalog change. After an early stop, the last failures do not wait.
+    Without a judge, the settings name it for each module.
     """
     with open_store(False) as store:
         paths = store.modules_to_judge()
@@ -745,15 +758,12 @@ def judge_waiting_modules(
     for done, path in enumerate(paths):
         if not proceed(done, len(paths)):
             return None
-        with open_store(False) as store:
-            # The user or an agent can place the module while the judge reads another one.
-            if path not in store.modules_to_judge():
-                continue
         try:
-            if judge_module_domain(open_store, path, keep_error=True):
+            if judge_module_domain(open_store, path, judge=judge, only_waiting=True):
                 failed = []
         except ValueError:
-            # The file is unreadable, or the catalog refused the suggestion. The judge can work.
+            # The user or an agent placed the module, the file is unreadable, or the catalog
+            # refused the suggestion. The judge can work.
             continue
         except RuntimeError as exc:
             failed.append(path)

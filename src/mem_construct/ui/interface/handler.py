@@ -902,7 +902,9 @@ class Handler(BaseHTTPRequestHandler):
         return {"module": path}
 
     def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
-        judge = self.domain_judge(body)
+        # The settings of the project name the judge, and they apply only in its open store.
+        with self.server.open_store(digest, vectors=False):
+            judge = self.domain_judge(body)
         with self.server.tidy_checks.run_now(digest) as ended_early:
             plan = prepare_tidy_plan(self.server.store_opener(digest), judge)
             unanswered = unanswered_part(plan)
@@ -925,9 +927,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def suggest_overlap(self, digest: str, body: dict) -> dict[str, object]:
         overlaps = overlap_rows(body)
-        # The page names the judge with the suggestion, so another judge needs a reload.
-        judge = self.domain_judge(body)
         with self.server.open_store(digest, vectors=False) as store:
+            # The page names the judge with the suggestion, so another judge needs a reload.
+            judge = self.domain_judge(body)
             nodes = store.nodes
             lookups = store.recent_task_lookups(CATALOG_EVIDENCE_TASKS)
         # The judge runs outside the store lock.

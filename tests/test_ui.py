@@ -3616,6 +3616,47 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             "remaining": ["Review the proposal."],
         }
 
+    def test_catalog_requests_accept_the_judge_of_the_project_settings(self) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        billing = next(d for d in data["domains"] if d["id"] == "b")
+        billing["aliases"] = ["shipping label"]
+        path.write_text(json.dumps(data))
+        settings = {
+            "version": 1,
+            "profile": "custom",
+            "settings": {"MEMORY_JUDGE_PROVIDER": "claude"},
+        }
+        (self.s.folder / "settings.json").write_text(json.dumps(settings))
+        agent = self.api("GET", "judge").json()["agent"]
+        self.assertEqual(agent, "Claude")
+
+        overlap = {"domain": "b", "alias": "shipping label", "also_labels": "s"}
+        keep = {
+            "action": "keep",
+            "id": "b",
+            "add_aliases": [],
+            "drop_aliases": [],
+            "reason": "Both domains use the term.",
+        }
+        for path_name, body, answer in (
+            ("catalog/tidy/prepare", {}, {"suggestions": []}),
+            ("catalog/overlaps/suggest", {"overlaps": [overlap]}, keep),
+        ):
+            with (
+                self.subTest(path_name),
+                patch(
+                    "mem_construct.agents.infrastructure.domain_suggestions.run_agent",
+                    return_value=json.dumps(answer),
+                ) as judge,
+            ):
+                reply = self.api("POST", path_name, {**body, "agent": agent})
+                self.assertEqual(reply.status, 200, reply.body)
+                self.assertTrue(judge.called)
+                self.assertEqual(judge.call_args.args[0].name, "Claude")
+                refused = self.api("POST", path_name, {**body, "agent": "Codex"})
+                self.assertEqual(refused.status, 400)
+
     def summary_domains(self, suggestions=()):
         """Return domain suggestions without a judge CLI."""
         return patch(

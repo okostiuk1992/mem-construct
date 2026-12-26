@@ -572,7 +572,6 @@ def review_domain_health(
             len(lookups) < REMOVAL_MIN_TASKS
             or key in used
             or usage[key]["lookups"]
-            or usage[key]["hidden"]
             or matched[key]
             or files.get(key)
         ):

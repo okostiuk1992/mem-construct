@@ -25,7 +25,11 @@ from mem_construct.agents.application.suggest_task_domains import (
     preview_priorities,
     replay_tasks,
 )
-from mem_construct.classification.domain.catalog import catalog_overlaps, classify
+from mem_construct.classification.domain.catalog import (
+    automatic_scopes,
+    catalog_overlaps,
+    classify,
+)
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_coverage,
     catalog_text,
@@ -88,7 +92,6 @@ from mem_construct.memory.interface.team import send_export, team_file
 from mem_construct.memory.interface.review import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
-    catalog_labels,
     catalog_sample,
     used_domains,
     catalog_scope_problems,
@@ -1215,7 +1218,9 @@ def run_catalog_check(c: StoreCommand) -> object:
     a, store = c.args, c.store
     fixed = store.narrow_background_scopes() if a.fix_scopes else None
     recent = store.recent_prompts(a.recent)
-    unmatched = [text for text in recent if catalog_labels(store, text) == ["unknown"]]
+    unmatched = [
+        text for text in recent if automatic_scopes(text, store.nodes) == ["unknown"]
+    ]
     path = store.catalog_path()
 
     report: dict[str, object] = {
@@ -1225,7 +1230,8 @@ def run_catalog_check(c: StoreCommand) -> object:
         **catalog_coverage(store.root, store.nodes, shared_modules(path)),
         **catalog_scope_problems(store, a.recent),
         "prompts": [
-            {"prompt": text, "scopes": catalog_labels(store, text)} for text in a.prompt
+            {"prompt": text, "scopes": automatic_scopes(text, store.nodes)}
+            for text in a.prompt
         ],
         "recent": {
             "tasks": len(recent),

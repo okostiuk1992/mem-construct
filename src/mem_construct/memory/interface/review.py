@@ -235,11 +235,6 @@ def decide(
                 return True
 
 
-def catalog_labels(store: Store, text: str) -> list[str]:
-    """Return the domains that the catalog in effect gives the text."""
-    return automatic_scopes(text, store.nodes)
-
-
 class CatalogScopeProblems(TypedDict):
     broad_domains: list[BroadDomain]
     crowded_domains: list[CrowdedDomain]
@@ -275,7 +270,7 @@ def catalog_sample(store: Store, recent: int = RECENT_TASKS) -> CatalogSample:
             scopes for r, (_, scopes) in zip(records, stored) if r["status"] == "active"
         ],
         "texts": texts,
-        "labels": [catalog_labels(store, text) for text in texts],
+        "labels": [automatic_scopes(text, store.nodes) for text in texts],
         "stored": stored,
     }
 

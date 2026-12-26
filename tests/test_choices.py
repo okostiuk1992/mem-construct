@@ -324,6 +324,7 @@ assert.deepEqual(all.slice(start,start+groups.length),groups);
         self.run_frontend(r"""
 const D="d".repeat(64),KEY="MEMORY_JUDGE_CODEX_MODEL",id=KEY+"-"+D;
 const settings={choices:[{key:KEY,options:["default"],pattern:"[a-z]+",value:"gpt-6",environment:null},
+ {key:"MEMORY_JUDGE_CLAUDE_MODEL",options:["default"],pattern:"[a-z]+",value:"default",environment:null},
  {key:"MEMORY_JUDGE_EFFORT",options:["default","low"],pattern:null,value:"default",environment:null}],projects:{[D]:{values:{},problem:null}}};
 context.settings=settings;
 vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();document.getElementById=()=>null;
@@ -347,6 +348,15 @@ await form().attrs.onsubmit({preventDefault(){}});
 assert.deepEqual(plain(context.calls),[{key:KEY,value:"o9",projects:[D]}]);
 assert.equal(field().value,"o9");
 assert.equal(save().disabled,true);
+// A user who moved to another Save button during the save stays there. The repaint finds it by its ID.
+const other=nodes(own).filter(n=>n.tag==="button").at(-1);
+context.focused=[];
+vm.runInContext(`document.getElementById=id=>id?{focus(){focused.push(id);}}:null;`,context);
+context.document.activeElement={id:other.attrs.id};
+field().value="o8";field().attrs.oninput();
+await form().attrs.onsubmit({preventDefault(){}});
+assert.deepEqual(plain(context.focused),["MEMORY_JUDGE_CLAUDE_MODEL-"+D+"-save"]);
+context.document.activeElement=context.document.body;
 // An empty field uses the default again.
 field().value="";field().attrs.oninput();
 await form().attrs.onsubmit({preventDefault(){}});

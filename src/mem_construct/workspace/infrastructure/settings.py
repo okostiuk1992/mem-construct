@@ -38,6 +38,9 @@ VECTOR_MIN_SIMILARITY = 0.35
 # The repository settings file is next to the store, so every worktree reads the same
 # values. A process environment variable overrides the value in the file.
 SETTINGS_FILE = "settings.json"
+# The model of each judge CLI, and the reasoning level of both.
+MODEL_SETTINGS = ("MEMORY_JUDGE_CODEX_MODEL", "MEMORY_JUDGE_CLAUDE_MODEL")
+JUDGE_OPTIONS = (*MODEL_SETTINGS, "MEMORY_JUDGE_EFFORT")
 PROFILE_SETTINGS = (
     "MEMORY_CATALOG",
     "MEMORY_CATALOG_FORMATTER",
@@ -60,9 +63,7 @@ PROFILE_SETTINGS = (
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
-    "MEMORY_JUDGE_CODEX_MODEL",
-    "MEMORY_JUDGE_CLAUDE_MODEL",
-    "MEMORY_JUDGE_EFFORT",
+    *JUDGE_OPTIONS,
     "MEMORY_SOCKET",
 )
 # Agents do not forward these variables to the MCP server. Hooks and their commands read
@@ -72,9 +73,7 @@ HOOK_SETTINGS = (
     "MEMORY_SUMMARY_ON_PUSH",
     "MEMORY_AUTO_APPROVE",
     "MEMORY_PLACE_MODULES",
-    "MEMORY_JUDGE_CODEX_MODEL",
-    "MEMORY_JUDGE_CLAUDE_MODEL",
-    "MEMORY_JUDGE_EFFORT",
+    *JUDGE_OPTIONS,
 )
 # The judge CLI picks its own model or reasoning level for this value.
 CLI_DEFAULT = "default"
@@ -93,10 +92,9 @@ CHOICES: dict[str, tuple[str, ...]] = {
     "MEMORY_JUDGE_EFFORT": (CLI_DEFAULT, "low", "medium", "high"),
     "MEMORY_SUMMARY_ON_PUSH": ("on", "off"),
 }
-# These choices also accept a model name. Each CLI knows its models, so no list is here.
+# MODEL_SETTINGS also accept a model name. Each CLI knows its models, so no list is here.
 # A name cannot start with a hyphen, because the CLI would read it as an option.
 # The settings page uses the pattern too, so each escape must be valid in JavaScript.
-MODEL_SETTINGS = ("MEMORY_JUDGE_CODEX_MODEL", "MEMORY_JUDGE_CLAUDE_MODEL")
 MODEL_NAME_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._:@\/\[\]\-]{0,199}"
 # The settings of the frozen configuration stay valid in a settings file, with their
 # frozen values only, so files from earlier versions still load.
@@ -113,9 +111,7 @@ MACHINE_SETTINGS = (
     "MEMORY_JUDGE_PROVIDER",
     "MEMORY_JUDGE_CODEX",
     "MEMORY_JUDGE_CLAUDE",
-    "MEMORY_JUDGE_CODEX_MODEL",
-    "MEMORY_JUDGE_CLAUDE_MODEL",
-    "MEMORY_JUDGE_EFFORT",
+    *JUDGE_OPTIONS,
 )
 PROFILES: dict[str, dict[str, str]] = {
     # Both profiles enable submission reminders and change tracking.
@@ -240,12 +236,7 @@ def judge_option(key: str) -> str | None:
     """Return the model or the reasoning level of the judge. None keeps the CLI default."""
     value = os.getenv(key, CLI_DEFAULT).strip()
     if not supported_choice(key, value):
-        expected = (
-            "a model name"
-            if key in MODEL_SETTINGS
-            else f"one of {', '.join(CHOICES[key])}"
-        )
-        raise ValueError(f"{key} must be {expected}.")
+        raise ValueError(f"{key}={value} is not a supported choice.")
     return None if value == CLI_DEFAULT else value
 
 

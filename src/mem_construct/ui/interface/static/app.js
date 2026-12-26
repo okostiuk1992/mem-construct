@@ -5530,7 +5530,7 @@ const TIDY_GROUPS = [
 ];
 const pairNames = item => overlapGroups(item.overlaps)[0].domains.map(domainName).join(" and ");
 const domainAliases = id => state.catalog.domains.find(domain => domain.id === id)?.aliases || [];
-const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept, and later overlap checks leave them out.";
+const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept. A later plan lists them again only to suggest a change of terms.";
 const PRIORITY_EFFECT = "An active or waiting memory with foreground and background domains keeps only the foreground domains.";
 function aliasesTitle(name, added, dropped) {
   if (added.length && dropped.length) { return `Change the terms of ${name}`; }
@@ -5546,7 +5546,8 @@ const TIDY_CHANGES = {
       title: aliasesTitle(name, added, dropped),
       terms: [["Remove", dropped], ["Add", added]],
       effect: [added.length && `A prompt with an added term can get the memories of ${name}.`,
-        dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`].filter(Boolean).join(" "),
+        dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`,
+        item.drops_kept && "You or your team decided earlier to keep a removed term."].filter(Boolean).join(" "),
     };
   },
   merge: item => ({ title: `Merge ${domainName(item.domain)} into ${domainName(item.merge_into)}`,
@@ -5609,12 +5610,13 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
   const stale = () => Boolean(plan) && plan.catalog_version !== catalogVersion;
   // A request that applies changes runs. The plan then takes no other action.
   let applying = false;
+  const locked = () => stale() || applying;
   const applyButton = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, apply) });
   const selected = h("span", { role: "status" });
   function paintApply() {
     selected.textContent = `${chosen.size} of ${counted(applicable().length, "change", "changes")} selected`;
     applyButton.textContent = `Apply ${counted(chosen.size, "selected change", "selected changes")}`;
-    applyButton.disabled = !chosen.size || stale() || applying || tidyRuns.has(digest);
+    applyButton.disabled = !chosen.size || locked() || tidyRuns.has(digest);
   }
   // The judge gets the catalog and counts, as the analysis does. It changes nothing.
   async function prepare() {
@@ -5655,7 +5657,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
   const detailsId = item => "tidy-details-" + item.id;
   // The box of one change. A screen reader reads the details of the change with it.
   function changeBox(item, onchange) {
-    const box = h("input", { type: "checkbox", checked: chosen.has(item.id), disabled: stale() || applying, "aria-describedby": detailsId(item), onchange: () => {
+    const box = h("input", { type: "checkbox", checked: chosen.has(item.id), disabled: locked(), "aria-describedby": detailsId(item), onchange: () => {
       choose([item], box.checked);
       onchange?.();
     } });
@@ -5665,7 +5667,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
   // Its box selects all of them. The user can open the row and leave a pair out.
   function keptRow(items) {
     const details = "tidy-details-kept";
-    const all = h("input", { type: "checkbox", disabled: stale() || applying, "aria-describedby": details, onchange: () => {
+    const all = h("input", { type: "checkbox", disabled: locked(), "aria-describedby": details, onchange: () => {
       for (const box of boxes) { box.checked = all.checked; }
       choose(items, all.checked);
     } });
@@ -5703,7 +5705,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     // hold the reason of two changes with the same terms.
     const name = item.kind === "aliases" ? [change.title, ...item.drop_aliases, ...item.add_aliases].join(", ") : change.title;
     // A change of terms, a merge or a removal opens in the dialog of its domain, where the user can adjust it.
-    const review = domainActionModes[item.kind] && h("button", { type: "button", disabled: stale() || applying,
+    const review = domainActionModes[item.kind] && h("button", { type: "button", disabled: locked(),
       "aria-label": "Review the change: " + name, "aria-describedby": detailsId(item), onclick: () => reviewChange(item, plan.token) }, "Review change");
     // A change of the priority shows how the domains of the recent tasks change.
     // The replay of the recent tasks says how strongly it supports a move to the background.
@@ -5726,7 +5728,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       plan.unanswered.map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
       plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
-        + `${plan.judge} reads the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
+        + `${plan.judge} reads the pairs that wait before the kept pairs, and the pairs with the most tasks first. Apply these changes, then prepare a new plan.`) : null,
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
         h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. Commit the catalog file to share them. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
@@ -6917,8 +6919,8 @@ const modelDrafts = new Map();
 
 function modelField(id, title, choice, selected, projects, onsave) {
   const saved = !projects && selected === choice.options[0] ? "" : selected;
-  const save = h("button", { type: "submit", "aria-label": "Save: " + title }, "Save");
-  const input = h("input", { type: "text", id, value: modelDrafts.get(id) ?? saved, pattern: choice.pattern, maxlength: 200,
+  const save = h("button", { type: "submit", id: id + "-save", "aria-label": "Save: " + title }, "Save");
+  const input = h("input", { type: "text", id, value: modelDrafts.get(id) ?? saved, pattern: choice.pattern,
     placeholder: projects ? `Default (${choiceName(choice.value)})` : choiceName(choice.options[0]),
     title: "A model name without spaces", "aria-label": title, autocomplete: "off", autocapitalize: "off", spellcheck: "false",
     oninput: () => { modelDrafts.set(id, input.value); paint(); } });
@@ -6930,7 +6932,8 @@ function modelField(id, title, choice, selected, projects, onsave) {
 function choiceRow(choice, options, selected, projects, repaint, mark, ...notes) {
   const [title, text, details] = CHOICE_TEXT[choice.key] || [choice.key, "", ""];
   const id = [choice.key, ...projects || []].join("-");
-  const change = async (input, busy = control) => {
+  // busy is the control that the save disables. settle returns the control that shows the value after the save.
+  const change = async (input, busy, settle) => {
     let active = null;
     const saved = await act(busy, async () => {
       const data = await saveChoice(choice.key, input.value.trim() || null, projects)
@@ -6939,10 +6942,7 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
       repaint(data);
       return data;
     });
-    // After a failure, a model field keeps its text, and the buttons show the saved value again.
-    if (!choice.pattern) { input.checked = Boolean(saved); }
-    const shown = document.getElementById(choice.pattern ? id : `${id}-${saved ? input.value : selected}`);
-    if (shown && !choice.pattern) { shown.checked = true; }
+    const shown = settle(saved);
     // The save disables the buttons and the repaint replaces them, so set the keyboard focus again.
     // A user who moved to another control during the save stays there. During another save,
     // that save sets the focus.
@@ -6951,8 +6951,15 @@ function choiceRow(choice, options, selected, projects, repaint, mark, ...notes)
     const target = moved ? document.getElementById(active.id) : shown || input;
     target?.focus({ preventScroll: true });
   };
-  const control = choice.pattern ? modelField(id, title, choice, selected, projects, change)
-    : segments(id, title, options, selected, input => change(input));
+  // After a failure, a model field keeps its text, and the buttons show the saved value again.
+  const control = choice.pattern
+    ? modelField(id, title, choice, selected, projects, (input, save) => change(input, save, () => document.getElementById(id)))
+    : segments(id, title, options, selected, input => change(input, control, saved => {
+      input.checked = Boolean(saved);
+      const shown = document.getElementById(`${id}-${saved ? input.value : selected}`);
+      if (shown) { shown.checked = true; }
+      return shown;
+    }));
   const environment = choice.environment === null ? null
     : h("p", { class: "choice-override" }, h("strong", {}, "In use on this server: " + choiceName(choice.environment)), ". Its environment sets ",
       h("code", {}, choice.key), ". Agents without this variable use your choice.");

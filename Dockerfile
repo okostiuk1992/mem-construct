@@ -1,3 +1,6 @@
+# Debian has an older Node.js. The frontend tests run app.js in this one.
+FROM node:26.15.1-trixie-slim AS node
+
 FROM python:3.15.2-slim-trixie
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -7,11 +10,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git make nodejs procps \
+    && apt-get install -y --no-install-recommends git libatomic1 libstdc++6 make procps \
     && rm -rf /var/lib/apt/lists/* \
     && git config --system user.name "Test" \
     && git config --system user.email "test@example.invalid" \
     && python -m pip install --no-cache-dir poetry==2.5.1
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/
 
 COPY .python-version pyproject.toml poetry.toml poetry.lock ./
 COPY docs/pypi.md docs/

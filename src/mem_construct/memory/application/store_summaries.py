@@ -381,18 +381,11 @@ class SummaryStore(ReportStore):
             )
             return True
 
-    def pin_summary_push(self, task: str, review: str) -> None:
-        """Keep the review of the turn that pushed. A later turn can open another."""
-        with self.db:
-            self.db.execute(
-                "UPDATE summary_pushes SET review=? WHERE task=? AND review IS NULL",
-                (review, task),
-            )
-
     def pushed_review(self, task: str) -> str | None:
         """Return the review whose summary a push waits for, or None without a push.
 
-        A push without a pinned review goes to the latest review.
+        An earlier version pinned the review of the turn that pushed. A push without
+        a pinned review goes to the latest review.
         """
         row = self.db.execute(
             "SELECT review FROM summary_pushes WHERE task=?", (task,)

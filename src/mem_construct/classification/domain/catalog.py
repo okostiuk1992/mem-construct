@@ -116,12 +116,6 @@ def domain_name(module: str) -> str:
     return module.replace("_", " ").replace("-", " ").strip().capitalize()
 
 
-def same_family(nodes: dict[str, dict[str, Any]], a: str, b: str) -> bool:
-    """A domain, its parent, and its children. The keyword rules expect their
-    words to overlap, and keep a parent only when the prompt also names it."""
-    return a == b or nodes[a].get("parent") == b or nodes[b].get("parent") == a
-
-
 def rule_words(node: dict[str, Any]) -> list[frozenset[str]]:
     """The word sets of the name and the aliases, which the keyword rules read."""
     names = [node["name"], *node.get("aliases", [])]

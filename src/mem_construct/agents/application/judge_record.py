@@ -345,15 +345,6 @@ def prepare_record_review(
     return _prepare_record(store, memory, additional_context, RECORD_JUDGE_INSTRUCTIONS)
 
 
-def prepare_record_improvement(
-    store: Store, memory: int, additional_context: str = ""
-) -> PreparedRecordReview:
-    """Capture a candidate improvement or active-record revision without changing either."""
-    return _prepare_record(
-        store, memory, additional_context, IMPROVEMENT_INSTRUCTIONS, allow_active=True
-    )
-
-
 def build_record_judge_prompt(store: Store, memory: int) -> str:
     """Build a review prompt for callers that only display the evidence."""
     return prepare_record_review(store, memory).prompt

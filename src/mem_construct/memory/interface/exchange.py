@@ -113,11 +113,3 @@ def parse_exchange(lines: Iterable[bytes]) -> Exchange:
     if not result:
         raise ValueError("Supply at least one memory.")
     return Exchange(result, version_one)
-
-
-def parse_records(lines: Iterable[bytes]) -> list[SharedRecord]:
-    """Keep the original reader restricted to version 1."""
-    exchange = parse_exchange(lines)
-    if not exchange.legacy:
-        raise ValueError("Unsupported memory exchange version.")
-    return [item["record"] for item in exchange.changes if item["record"] is not None]

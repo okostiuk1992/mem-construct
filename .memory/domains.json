@@ -8,7 +8,8 @@
         "recall",
         "retrieval",
         "verification"
-      ]
+      ],
+      "background": true
     },
     {
       "id": "classification",
@@ -87,7 +88,8 @@
         "recheck",
         "saved check",
         "suggested check",
-        "automatic approval"
+        "automatic approval",
+        "automatically approved"
       ]
     },
     {
@@ -104,7 +106,11 @@
     },
     {
       "id": "cli",
-      "name": "CLI"
+      "name": "CLI",
+      "aliases": [
+        "command line",
+        "cli command"
+      ]
     },
     {
       "id": "architecture",

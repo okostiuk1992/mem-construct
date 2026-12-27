@@ -3,6 +3,12 @@
 This guide installs the memory system for one Git repository. It gives the steps in order. The [README](../README.md) gives all options.
 The [usage guide](usage.md) tells you how to use the system after you install it.
 
+## Return to 0.8.0 or an earlier version
+
+Versions after 0.8.0 can sort **Memories** by **Newest first**. Version 0.8.0 and earlier versions reject this choice, and their UI cannot read or save the view preferences of that project.
+
+Before you install the earlier version, select another choice in **Sort by** in each project that uses **Newest first**. If you already installed it, stop the UI and the menu bar app, remove the key `memorySort` from `REPOSITORY-ID/ui-preferences.json` in the state directory, and start them again.
+
 ## Upgrade to 0.8.0
 
 The upgrade changes no store, no hook, no MCP tool and no default. It adds three optional settings and sends more data for one button.

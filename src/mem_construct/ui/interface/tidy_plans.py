@@ -72,7 +72,7 @@ def prepare_tidy_plan(
     with open_store(False) as store:
         if store.current_catalog_version() != version:
             raise CatalogChanged
-        problems = modules["problems"]
+        refused: list[str] = []
         plan = TidyPlan(
             created=datetime.now(UTC).isoformat(timespec="seconds"),
             judge=judge.name,
@@ -80,8 +80,9 @@ def prepare_tidy_plan(
             catalog_version=version,
             tasks=len(lookups),
             latest_task=lookups[0]["task"] if lookups else None,
-            items=checked_tidy_items(store, draft["items"], problems),
-            problems=problems,
+            items=checked_tidy_items(store, draft["items"], refused),
+            problems=modules["problems"],
+            refused=refused,
             unanswered=draft["unanswered"],
             unread_pairs=draft["unread_pairs"],
             unread_modules=modules["unread"],

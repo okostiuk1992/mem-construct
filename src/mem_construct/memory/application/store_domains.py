@@ -207,12 +207,13 @@ class DomainStore(RecordStore):
             # A local alias can change while the file version stays the same.
             if set(change.shown) != set(self.nodes[change.id].get("aliases", [])):
                 raise ValueError(CATALOG_CHANGED)
-            self._check_new_aliases(change)
+            if refused := self.refused_aliases(change):
+                raise ValueError(next(iter(refused.values())))
         elif isinstance(change, DomainRemoval):
             self._require_unused_domain(change)
 
-    def _check_new_aliases(self, change: DomainEdit) -> None:
-        """Refuse an added alias that would label tasks of other domains.
+    def refused_aliases(self, change: DomainEdit) -> dict[str, str]:
+        """Return each added alias that would label tasks of other domains, with the reason.
 
         An earlier alias stays valid, also with an overlap. Alias overlaps lists it.
         """
@@ -221,14 +222,19 @@ class DomainStore(RecordStore):
         node = {**self.nodes[change.id], "name": change.name, "aliases": kept}
         nodes = {**self.nodes, change.id: node}
         limit = DOMAIN_FIELD_LIMITS["name"]
+        refused = {}
         for alias in change.aliases:
             if alias in earlier:
                 continue
             if len(alias) > limit:
-                raise ValueError(f"An alias can have at most {limit} characters.")
-            if reason := self.alias_conflict(nodes, change.id, frozenset(terms(alias))):
-                raise ValueError(f'"{alias}" cannot be a new alias because {reason}.')
-            kept.append(alias)
+                refused[alias] = f"An alias can have at most {limit} characters."
+            elif reason := self.alias_conflict(
+                nodes, change.id, frozenset(terms(alias))
+            ):
+                refused[alias] = f'"{alias}" cannot be a new alias because {reason}.'
+            else:
+                kept.append(alias)
+        return refused
 
     def _domain_records(self, domain: str) -> list[dict[str, Any]]:
         return [

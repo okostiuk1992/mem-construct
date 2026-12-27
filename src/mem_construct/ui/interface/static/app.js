@@ -5823,6 +5823,11 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       !groups.length && plan.unanswered.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
       !groups.length && settled && !plan.applied?.length
         ? h("p", {}, "The plan has no change. The catalog needs no tidy-up for these tasks.") : null,
+      // The checks of the catalog refused these, so the user has nothing to do.
+      plan.refused.length ? h("details", { class: "section-disclosure muted" },
+        h("summary", {}, `Left out of the plan: ${counted(plan.refused.length, "suggestion", "suggestions")}`),
+        h("p", {}, "The catalog cannot take these suggestions. You do not need to do anything."),
+        h("ul", {}, plan.refused.map(reason => h("li", {}, reason)))) : null,
     ];
   }
   return {

@@ -42,6 +42,18 @@ RATE_ANSWER = ModuleSuggestion(domain="r", new_domain=None, reason="It holds the
 JUDGE = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
 
 
+def alias_suggestion(domain: str, *terms: str) -> dict[str, object]:
+    """Return the answer of the judge that adds terms to a domain."""
+    return {
+        "id": domain,
+        "action": "aliases",
+        "add_aliases": list(terms),
+        "drop_aliases": [],
+        "merge_into": None,
+        "reason": "Tasks say it.",
+    }
+
+
 class MaintenanceTests(ServerFixture):
     def setUp(self) -> None:
         super().setUp()
@@ -225,6 +237,10 @@ class MaintenanceTests(ServerFixture):
             self.assertEqual(add_tasks(4, 5)["token"], newer["token"])
             newer = add_tasks(6, 6)
             self.assertEqual(newer["latest_task"], "task-6")
+            # A plan from before the list of refused changes stays usable.
+            earlier = {k: v for k, v in newer.items() if k != "refused"}
+            self.s.save_tidy_plan(earlier)
+            self.assertEqual(self.api("GET", "catalog/tidy").json()["plan"], newer)
             # A plan in the format of an earlier version counts as no plan.
             for field in ("unanswered", "unread_pairs", "latest_task"):
                 earlier = {k: v for k, v in newer.items() if k != field}
@@ -395,24 +411,42 @@ class MaintenanceTests(ServerFixture):
 
     def test_the_tidy_plan_says_why_it_left_out_a_suggested_alias(self) -> None:
         name = self.s.nodes["s"]["name"].lower()
-        health = [
-            {
-                "id": "r",
-                "action": "aliases",
-                "add_aliases": [name],
-                "drop_aliases": [],
-                "merge_into": None,
-                "reason": "Tasks say it.",
-            }
-        ]
+        health = [alias_suggestion("r", name)]
         answer = self.module_judge({"RATE = 1": RATE_ANSWER}, health)
         with patch(JUDGE, side_effect=answer):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         self.assertEqual([item["kind"] for item in plan["items"]], ["place_module"])
-        self.assertEqual(
-            plan["problems"],
-            [f'r: "{name}" cannot be a new alias because it overlaps domain s.'],
-        )
+        reason = f'r: "{name}" cannot be a new alias because it overlaps domain s.'
+        self.assertEqual((plan["refused"], plan["problems"]), ([reason], []))
+
+    def test_a_refused_alias_leaves_the_other_terms_in_the_tidy_plan(self) -> None:
+        name = self.s.nodes["s"]["name"].lower()
+        health = [alias_suggestion("r", name, "money back", "cash return")]
+        answer = self.module_judge({"RATE = 1": RATE_ANSWER}, health)
+        with patch(JUDGE, side_effect=answer):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        item = next(item for item in plan["items"] if item["kind"] == "aliases")
+        self.assertEqual(item["add_aliases"], ["money back", "cash return"])
+        self.assertEqual(len(plan["refused"]), 1)
+
+        # An alias accepted on this computer keeps the catalog version of the plan.
+        self.s.start("parcel", "Send the parcel.")
+        self.s.propose_aliases("parcel", "s", ["cash return"])
+        (proposal,) = self.s.alias_proposals()
+        self.s.decide_alias(proposal["id"], True)
+        shown = self.api("GET", "catalog/tidy").json()["plan"]
+        item = next(item for item in shown["items"] if item["kind"] == "aliases")
+        self.assertEqual(item["add_aliases"], ["money back"])
+
+        body = {"token": shown["token"], "items": [item["id"]]}
+        reply = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual((reply["applied"], reply["failed"]), (1, []))
+        self.assertEqual(reply["plan"]["refused"], shown["refused"])
+        nodes = json.loads(self.s.catalog_path().read_text())["domains"]
+        aliases = next(node for node in nodes if node["id"] == "r")["aliases"]
+        self.assertIn("money back", aliases)
+        self.assertNotIn("cash return", aliases)
+        self.assertNotIn(name, aliases)
 
     def test_one_tidy_plan_reads_a_limited_number_of_modules(self) -> None:
         self.add_modules(*(f"rate{number}.py" for number in range(PLAN_MODULES_MAX)))
@@ -514,13 +548,9 @@ class MaintenanceTests(ServerFixture):
         (self.root / "shop/ledgers/rows.py").write_text("ROWS = 1\n")
         git(self.root, "add", ".")
         git(self.root, "commit", "-q", "-m", "more")
-        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
         # One term is the name of a file, one of a subfolder, and one of no module.
         terms = {"s": "ledger", "b": "ledgers", "r": "money back"}
-        health = [
-            {**blank, "id": domain, "add_aliases": [term], "reason": "Tasks say it."}
-            for domain, term in terms.items()
-        ]
+        health = [alias_suggestion(domain, term) for domain, term in terms.items()]
         with patch(JUDGE, return_value=json.dumps({"suggestions": health})):
             plan = self.poll_tidy_plan()
         self.assertEqual([item["domain"] for item in plan["applied"]], ["r"])
@@ -564,8 +594,7 @@ class MaintenanceTests(ServerFixture):
                 "INSERT INTO alias_proposals(task,domain,alias,status) "
                 "VALUES('task','b','ledgers','accepted')"
             )
-        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
-        term = {**blank, "id": "s", "add_aliases": ["money"], "reason": "Tasks say it."}
+        term = alias_suggestion("s", "money")
         answer = self.module_judge({"RATE = 1": RATE_ANSWER}, [term])
         with patch(JUDGE, side_effect=answer):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
@@ -602,10 +631,9 @@ class MaintenanceTests(ServerFixture):
         git(self.root, "add", ".")
         git(self.root, "commit", "-q", "-m", "more")
         self.quiet_catalog()
-        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
         # One term names a shared module, and one a folder of a module of another domain.
         health = [
-            {**blank, "id": domain, "add_aliases": [term], "reason": "Tasks say it."}
+            alias_suggestion(domain, term)
             for domain, term in (("s", "ledger"), ("r", "ledgers"))
         ]
         with patch(JUDGE, return_value=json.dumps({"suggestions": health})):
@@ -662,8 +690,7 @@ class MaintenanceTests(ServerFixture):
         self.assertIn("MEMORY_JUDGE_EFFORT", state["error"])
 
     def test_a_placed_module_leaves_the_plan(self) -> None:
-        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
-        term = {**blank, "id": "s", "add_aliases": ["ledger"], "reason": "Tasks."}
+        term = alias_suggestion("s", "ledger")
         answer = self.module_judge({"RATE = 1": RATE_ANSWER}, [term])
         with patch(JUDGE, side_effect=answer):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
@@ -676,12 +703,11 @@ class MaintenanceTests(ServerFixture):
         }
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual((reply["applied"], reply["plan"]["items"]), (1, []))
-        self.assertIn("ledger.py has a domain now", reply["plan"]["problems"][0])
+        self.assertIn("ledger.py has a domain now", reply["plan"]["refused"][0])
 
     def test_a_file_that_came_after_the_plan_stops_the_automatic_save(self) -> None:
-        blank = {"action": "aliases", "drop_aliases": [], "merge_into": None}
         health = [
-            {**blank, "id": domain, "add_aliases": [term], "reason": "Tasks say it."}
+            alias_suggestion(domain, term)
             for domain, term in (("s", "parcel"), ("r", "money back"), ("b", "tariff"))
         ]
         answer = self.module_judge({"RATE = 1": RATE_ANSWER}, health)
@@ -803,8 +829,7 @@ class MaintenanceTests(ServerFixture):
         self.tidy_plan_in_background()
         path = self.root / ".memory/domains.json"
         before = path.read_text()
-        blank = {"drop_aliases": [], "merge_into": None, "reason": "Tasks say it."}
-        term = {**blank, "id": "s", "action": "aliases", "add_aliases": ["parcel"]}
+        term = alias_suggestion("s", "parcel")
 
         def answer(*args: object) -> str:
             # The user turns the plan off while the judge reads.

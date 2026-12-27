@@ -321,7 +321,7 @@ assert.equal(state()[0],"Codex");
         self.run_frontend(r"""
 vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"old",name:"Old calls"}]};act=(_,work)=>work();tidyRuns.clear();say=(message,bad)=>said.push([message,Boolean(bad)]);globalThis.said=[];',context);
 const item=(id,kind,risk,fields)=>({id,kind,risk,reason:"Reason of "+id+".",...fields});
-const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:200,catalog_version:"v1",tasks:9,problems:["Old calls: The catalog no longer has this domain."],unanswered:["The judge did not answer for one pair."],unread_pairs:2,items:[
+const plan={token:"k1",created:"2026-01-02T03:04:05+00:00",judge:"Codex",recent:200,catalog_version:"v1",tasks:9,problems:["Old calls: The catalog no longer has this domain."],refused:[],unanswered:["The judge did not answer for one pair."],unread_pairs:2,items:[
  item("t1","aliases","review",{domain:"calls",add_aliases:["phone call"],drop_aliases:["nextiva"]}),
  item("t2","merge","review",{domain:"old",merge_into:"calls",memories:3}),
  item("t3","split","advice",{domain:"usage"}),
@@ -474,6 +474,13 @@ assert.ok(button(old.page,"Prepare a new plan"));
 // A plan without a change says so. A plan without an answer is not complete, and advice alone has no Apply.
 assert.match(text(open({...plan,items:[],unanswered:[],problems:[],unread_pairs:0}).page),/The plan has no change\./);
 assert.doesNotMatch(text(open({...plan,items:[],unanswered:[],problems:[]}).page),/The plan has no change/);
+// A refused suggestion is no work for the user, so a closed note lists it and the plan can still be settled.
+const refusing=open({...plan,items:[],unanswered:[],problems:[],unread_pairs:0,refused:["Usage: \"calls\" cannot be a new alias."]}).page;
+const leftOut=nodes(refusing).find(n=>n.tag==="details"&&/Left out of the plan: 1 suggestion/.test(text(n)));
+assert.match(text(leftOut),/You do not need to do anything\.[^]*"calls" cannot be a new alias\./);
+assert.ok(!leftOut.attrs.open);
+assert.ok(!nodes(refusing).some(n=>n.attrs?.class==="callout"));
+assert.match(text(refusing),/The plan has no change\./);
 // The modules that the judge did not read, or that the plan cannot place, are work that is left.
 assert.doesNotMatch(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change/);
 const modules=open({...plan,items:[],problems:[],unanswered:[],unread_modules:2,other_modules:1});

@@ -1204,7 +1204,7 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
     const pair = (id, domain, other, alias) => ({ id, kind: 'keep_overlap', risk: 'safe',
       reason: 'No recent task got both domains for these terms.', overlaps: [{ domain, alias, also_labels: other }] });
     const plan = { token: 'one', created: '2026-01-02T03:04:05+00:00', judge: 'Claude', recent: 200, catalog_version: 'v1',
-      tasks: 200, problems: [], unanswered: [], unread_pairs: 0, items: [
+      tasks: 200, problems: [], refused: [], unanswered: [], unread_pairs: 0, items: [
         { id: 't1', kind: 'aliases', risk: 'safe', domain: 'calls', add_aliases: ['phone call', 'dialer'], drop_aliases: [], reason: '15 active memories but no matches.' },
         pair('t2', 'hours', 'groups', 'organization_clinic_identifier'), pair('t3', 'calls', 'usage', 'call meter'),
         { id: 't4', kind: 'remove', risk: 'review', domain: 'legacy', reason: 'No memories, lookups or files.' },

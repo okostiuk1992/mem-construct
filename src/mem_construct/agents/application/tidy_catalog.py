@@ -98,9 +98,10 @@ class TidyPlan(TypedDict):
     tasks: int
     latest_task: str | None
     items: list[TidyItem]
-    # The changes that the catalog cannot take, and the modules that the judge could not
-    # place, each with its reason.
+    # The modules that the judge could not place, each with its reason.
     problems: list[str]
+    # The changes and the new terms that the catalog cannot take, each with its reason.
+    refused: list[str]
     # The parts that the judge did not answer.
     unanswered: list[str]
     # The pairs of overlapping domains past OVERLAP_PAIRS_MAX that the judge did not read.
@@ -113,6 +114,11 @@ class TidyPlan(TypedDict):
     other_modules: NotRequired[int]
     # The safe changes that the server saved by itself after it prepared this plan.
     applied: NotRequired[list[TidyItem]]
+
+
+def changes_no_term(item: TidyItem) -> bool:
+    """Whether a change of terms adds and removes nothing."""
+    return not item["add_aliases"] and not item["drop_aliases"]
 
 
 def overlap_pairs(
@@ -154,7 +160,7 @@ def health_items(
         if kind == "aliases":
             item["add_aliases"] = suggestion.get("add_aliases", [])
             item["drop_aliases"] = suggestion.get("drop_aliases", [])
-            if not item["add_aliases"] and not item["drop_aliases"]:
+            if changes_no_term(item):
                 continue
         impact = suggestion.get("impact")
         if kind in PRIORITY_KINDS and impact:
@@ -360,6 +366,12 @@ def domain_change(store: Store, item: TidyItem) -> DomainChange:
         return DomainMerge(domain, item["merge_into"])
     if item["kind"] == "remove":
         return DomainRemoval(domain)
+    return alias_edit(store, item)
+
+
+def alias_edit(store: Store, item: TidyItem) -> DomainEdit:
+    """Return the edit of a change of terms, for the catalog as it is now."""
+    domain = item["domain"]
     node = store.nodes.get(domain)
     if node is None:
         raise ValueError("The catalog no longer has this domain.")
@@ -374,6 +386,22 @@ def domain_change(store: Store, item: TidyItem) -> DomainChange:
         (*kept, *added),
         tuple(current),
     )
+
+
+def leave_out_refused_aliases(store: Store, items: list[TidyItem]) -> list[str]:
+    """Take the new terms that the catalog refuses out of the changes of terms.
+
+    Return why it refuses each of them. A change keeps its other terms.
+    """
+    reasons = []
+    for item in items:
+        if item["kind"] != "aliases" or item["domain"] not in store.nodes:
+            continue
+        refused = store.refused_aliases(alias_edit(store, item))
+        added = [term for term in item["add_aliases"] if term not in refused]
+        item["add_aliases"] = added
+        reasons += [f"{item['domain']}: {reason}" for reason in refused.values()]
+    return reasons
 
 
 def refresh_item(
@@ -423,18 +451,22 @@ def refresh_item(
 
 
 def checked_tidy_items(
-    store: Store, items: list[TidyItem], problems: list[str]
+    store: Store, items: list[TidyItem], refused: list[str]
 ) -> list[TidyItem]:
-    """Drop each change that the catalog cannot take, and update the effect of the others."""
+    """Drop each change and each new term that the catalog cannot take, and add the reason
+    to refused. Update the effect of the other changes."""
     version = store.current_catalog_version()
     files = tracked_code_files(store.root)
     kept = {(row["domain"], row["alias"]) for row in store.kept_overlaps()}
+    refused += leave_out_refused_aliases(store, items)
     checked = []
     for item in items:
+        if item["kind"] == "aliases" and changes_no_term(item):
+            continue
         problem = refresh_item(store, item, version, files)
         if problem:
             name = item.get("domain", "An overlap")
-            problems.append(f"{name}: {problem}")
+            refused.append(f"{name}: {problem}")
             continue
         if item["kind"] == "aliases":
             # The user can keep an overlap after the plan, and the catalog keeps its version.
@@ -449,7 +481,11 @@ def stored_tidy_plan(store: Store) -> TidyPlan | None:
     """Return the plan of the store. A plan in the format of an earlier version counts
     as no plan, so the user prepares a new one."""
     plan = store.tidy_plan()
-    if plan is None or not TidyPlan.__required_keys__ <= plan.keys():
+    if plan is None:
+        return None
+    # An earlier version kept the refused changes in problems. Its plan stays usable.
+    plan.setdefault("refused", [])
+    if not TidyPlan.__required_keys__ <= plan.keys():
         return None
     return cast(TidyPlan, plan)
 
@@ -461,13 +497,13 @@ def shown_tidy_plan(store: Store) -> TidyPlan | None:
     its version then."""
     plan = stored_tidy_plan(store)
     if plan and plan["catalog_version"] == store.current_catalog_version():
-        plan["items"] = checked_tidy_items(store, plan["items"], plan["problems"])
+        plan["items"] = checked_tidy_items(store, plan["items"], plan["refused"])
     return plan
 
 
 def keep_plan_current(store: Store, plan: TidyPlan, items: list[TidyItem]) -> None:
     """Make the plan the plan of the catalog as it is now, with the changes that it can take."""
-    plan["items"] = checked_tidy_items(store, items, plan["problems"])
+    plan["items"] = checked_tidy_items(store, items, plan["refused"])
     plan["catalog_version"] = store.current_catalog_version()
     # The effect of a priority was counted for the earlier catalog.
     shown = [item for item in plan["items"] if "impact" in item]
@@ -523,6 +559,8 @@ def apply_tidy_item(store: Store, item: TidyItem, may_place: Collection[str]) ->
     may_place names the modules that a change of terms can place."""
     kind = item["kind"]
     version = store.current_catalog_version()
+    if kind == "aliases" and changes_no_term(item):
+        raise ValueError("The catalog can take no term of this change now.")
     if kind in ("aliases", "merge", "remove"):
         store.change_domain(domain_change(store, item), version, may_place=may_place)
     elif kind in PRIORITY_KINDS:
@@ -572,6 +610,9 @@ def apply_tidy_items(
     ]
     if not chosen or len(chosen) != len(set(ids)):
         raise ValueError("Select changes of the plan.")
+    # An alias accepted on this computer can come after the plan, and the catalog keeps its
+    # version then. The page shows the change without the terms that this alias refuses.
+    plan["refused"] += leave_out_refused_aliases(store, chosen)
     applied: set[str] = set()
     failed: list[FailedItem] = []
     try:

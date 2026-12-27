@@ -41,7 +41,14 @@ class ViewPreferences(TypedDict, total=False):
 
 
 VIEW_OPTIONS = {
-    "memorySort": ("id", "last_update", "last_verified", "deliveries", "last_recall"),
+    "memorySort": (
+        "id",
+        "id_desc",
+        "last_update",
+        "last_verified",
+        "deliveries",
+        "last_recall",
+    ),
     "memoryTab": ("active", "attention", "review", "archived", "all"),
     "taskFilter": ("needs", "all", "dismissed"),
     "status": ("", *STATUSES),

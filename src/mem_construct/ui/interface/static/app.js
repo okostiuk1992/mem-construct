@@ -2706,7 +2706,7 @@ function recordReference(id, label = `Memory #${id}`) {
   } }, label);
 }
 
-const memorySorts = [["id", "Memory ID"], ["last_update", "Recently updated"],
+const memorySorts = [["id", "Oldest first"], ["id_desc", "Newest first"], ["last_update", "Recently updated"],
   ["last_verified", "Last verified"], ["last_recall", "Last recalled"], ["deliveries", "Most recalled"]];
 
 async function recordsView(linkedRecord) {
@@ -2905,6 +2905,7 @@ async function recordsView(linkedRecord) {
     // The last Undo or Keep ends the filter, and so does another tab.
     if (!automatic.length) { state.automaticOnly = null; }
     if (state.automaticOnly && state.automaticOnly === state.digest) { visible = automatic; }
+    // The server returns the oldest memory first. No record has an id_desc field, so that sort uses only the ID.
     if (sort.value !== "id") {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
     }

@@ -1895,6 +1895,8 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.api("GET", "preferences").json(), reply)
         # The file keeps only the choices of the user, not the defaults.
         self.assertEqual(json.loads(path.read_text()), {**legacy, **expected})
+        newest = self.api("POST", "preferences", {"memorySort": "id_desc"}).json()
+        self.assertEqual(newest["memorySort"], "id_desc")
 
         first = self.record("Billing rules.", "b")
         self.record("Refunds expire.", "r")

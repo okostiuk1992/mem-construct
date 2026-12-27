@@ -201,8 +201,13 @@ test('Memories show evidence below the selected row without narrowing the list',
       el.scrollHeight > el.clientHeight && el.clientHeight <= 2 * parseFloat(getComputedStyle(el).lineHeight) + 1));
     assert.ok(!(await first.innerText()).includes(evidence));
   }
+  const firstId = first.locator('.row-meta code');
+  await page.getByLabel('Sort by').selectOption({ label: 'Newest first' });
+  assert.equal(await firstId.innerText(), '#1021');
+  await page.getByLabel('Sort by').selectOption({ label: 'Oldest first' });
+  assert.equal(await firstId.innerText(), '#1000');
   await page.getByLabel('Sort by').selectOption('deliveries');
-  assert.equal(await first.locator('.row-meta code').innerText(), '#1021');
+  assert.equal(await firstId.innerText(), '#1021');
   assert.match(await first.innerText(), /21 recalls/);
   assert.ok(await first.getByText('Source changed').isVisible());
   await select.click();

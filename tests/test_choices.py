@@ -315,13 +315,21 @@ class ChoicePageTests(unittest.TestCase):
     def test_the_modules_tab_lists_and_undoes_a_placed_module(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();render=()=>{};
-projectApi=async(path,options)=>{calls.push([path,options.body]);return {};};`,context);
-const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"}]},"d")});
+projectApi=async(path,options,digest)=>{calls.push([path,options.body,digest]);return {};};`,context);
+const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"},{id:"b",name:"Billing"}]},"d")});
 assert.equal(tab([]).childNodes.length,1);
-const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."}]).childNodes;
-assert.match(text(section),/src\/ledger\.py[\s\S]*Rates[\s\S]*It holds rates/);
-await nodes(section).find(n=>n.tag==="button").attrs.onclick({});
-assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"}]]);
+const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."},
+ {path:"tax.py",name:"tax",domain:"b",reason:"It holds taxes."},
+ {path:"src/fees.py",name:"fees",domain:"r",reason:"It holds fees."}]).childNodes;
+const groups=nodes(section).filter(n=>n.tag==="h3").map(n=>text(n).replace(/\s+/g," ").trim());
+assert.deepEqual([...groups],["Billing 1 file","Rates 2 files"]);
+const uls=nodes(section).filter(n=>n.tag==="ul");
+assert.deepEqual([...uls.map(n=>n.attrs.role+": "+n.attrs["aria-label"])],["list: Files in Billing","list: Files in Rates"]);
+const lists=uls.map(text);
+assert.match(lists[0],/tax\.py[\s\S]*It holds taxes/);
+assert.match(lists[1],/src\/\s*ledger\.py[\s\S]*It holds rates[\s\S]*fees\.py/);
+await nodes(section).find(n=>n.attrs?.["aria-label"]==="Undo the domain of src/ledger.py").attrs.onclick({});
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"},"d"]]);
 """)
 
     def test_the_page_changes_a_default_and_resets_a_project(self) -> None:

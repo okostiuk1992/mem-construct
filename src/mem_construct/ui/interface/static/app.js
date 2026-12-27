@@ -5410,7 +5410,7 @@ function overlapRows(label, groups, { actions, note = () => null, edit = null })
   // The headings name the two parts of each line. A screen reader and a narrow screen get the labels in the lines.
   const head = h("div", { class: "overlap-head", "aria-hidden": "true" }, h("span", {}, "Domain"), h("span", {}, "Terms that also match the other domain"));
   // The actions are last, so the keyboard reaches them in the order that the row shows.
-  return [head, h("ul", { class: "module-rows", "aria-label": label }, groups.map(group => {
+  return [head, h("ul", { class: "module-rows", role: "list", "aria-label": label }, groups.map(group => {
     const pair = group.domains.map(domainName).join(" and ");
     const count = counted(group.tasks.length, "recent task", "recent tasks");
     return h("li", { class: "overlap-row" },
@@ -5535,7 +5535,7 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
     const groups = taskGroups(overlaps);
     const active = groups.filter(group => group.tasks.length);
     const quiet = groups.filter(group => !group.tasks.length);
-    return h("section", { class: "card overlap-groups" },
+    return h("section", { class: "card row-groups" },
       h("div", { class: "card-head" }, h("h2", {}, "Overlapping names and aliases")),
       h("p", { class: "muted" }, "Each pair of domains shares a term, so one prompt can get both domains. "
         + "Use a more specific term, or keep the overlap when such a prompt needs both."),
@@ -5816,9 +5816,9 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
         h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. New terms are in the catalog file, so commit it to share them. A kept overlap stays on this computer until you select Share in the catalog file in Alias overlaps. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
-        h("ul", { class: "module-rows", "aria-label": "Applied by itself" }, plan.applied.map(plainRow))] : null,
+        h("ul", { class: "module-rows", role: "list", "aria-label": "Applied by itself" }, plan.applied.map(plainRow))] : null,
       groups.flatMap(([heading, text, items]) => [h("h3", {}, heading + " ", tag(String(items.length))), h("p", { class: "muted" }, text),
-        h("ul", { class: "module-rows", "aria-label": heading }, rows(items))]),
+        h("ul", { class: "module-rows", role: "list", "aria-label": heading }, rows(items))]),
       // A part without an answer can hold a change, so the plan is not complete then.
       !groups.length && plan.unanswered.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
       !groups.length && settled && !plan.applied?.length
@@ -5837,7 +5837,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       const background = state.preferences?.autoTidyPlan === "on";
       const bySelf = background && state.preferences?.autoTidyApply === "on";
       paintApply();
-      return [h("section", { class: "card tidy-groups" },
+      return [h("section", { class: "card row-groups" },
         h("div", { class: "card-head" }, h("h2", {}, "Tidy up the catalog")),
         h("p", { class: "muted" }, "Memories are grouped by domain, and the terms of a domain decide which prompts get its memories. "
           + judge + " suggests changes that make these matches better. It gets the catalog and counts, without a prompt or a memory. "
@@ -6493,25 +6493,38 @@ function modulesTab(modules, catalog, digest, keepFillIn = () => {}) {
   return [unplaced, removedModules(modules), placed].filter(Boolean);
 }
 
-// The modules that agents added to the catalog without a decision of the user.
+// The modules that agents added to the catalog without a decision of the user, in a group for each domain.
 function placedModules(placed, catalog, digest) {
   if (!placed.length) { return null; }
   const nameOf = id => catalog.domains.find(d => d.id === id)?.name || id;
+  const byDomain = new Map();
+  for (const item of placed) { byDomain.set(item.domain, [...(byDomain.get(item.domain) || []), item]); }
+  const groups = [...byDomain].sort(([a], [b]) => nameOf(a).localeCompare(nameOf(b)));
   return h("details", { class: "section-disclosure" },
     h("summary", {}, "Added by agents ", tag(String(placed.length))),
-    h("div", { class: "disclosure-body" },
-      h("p", { class: "muted" }, "An agent added each of these files to a domain of the catalog file. "
-        + "Undo removes the file from its domain. The file then waits for your choice."),
-      // The rows of Modules without a domain have the same parts: the file, its domain, the action, the reason.
-      h("div", { class: "module-rows" }, placed.map(({ path, domain, reason }) => h("div", { class: "module-row" },
-        h("code", {}, path), tag(nameOf(domain)),
-        h("button", { type: "button", "aria-label": "Undo the domain of " + path,
-          onclick: event => act(event.currentTarget, async () => {
-            await projectApi("catalog/modules/undo", { body: { module: path } }, digest);
-            say("Removed from the domain catalog. Commit the catalog file to share the change.");
-            if (state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
-          }) }, "Undo"),
-        h("p", { class: "muted" }, reason))))));
+    h("div", { class: "disclosure-body row-groups" },
+      h("p", { class: "muted" }, "Agents added these files to the domains below. "
+        + "Undo removes a file from its domain. The file then waits for your choice."),
+      groups.map(([domain, items]) => [
+        h("h3", {}, nameOf(domain), " ", tag(counted(items.length, "file", "files"))),
+        h("ul", { class: "module-rows", role: "list", "aria-label": "Files in " + nameOf(domain) },
+          items.map(item => placedRow(item, digest)))])));
+}
+
+function placedRow({ path, reason }, digest) {
+  const nameStart = path.lastIndexOf("/") + 1;
+  return h("li", { class: "placed-row" },
+    h("div", {},
+      h("code", {}, h("span", { class: "muted" }, path.slice(0, nameStart)), h("strong", {}, path.slice(nameStart))),
+      h("p", { class: "muted" }, reason)),
+    h("button", { type: "button", "aria-label": "Undo the domain of " + path,
+      onclick: event => act(event.currentTarget, () => undoPlacedModule(path, digest)) }, "Undo"));
+}
+
+async function undoPlacedModule(path, digest) {
+  await projectApi("catalog/modules/undo", { body: { module: path } }, digest);
+  say("Removed from the domain catalog. Commit the catalog file to share the change.");
+  if (state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
 }
 
 function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalog, digest, keepFillIn) {

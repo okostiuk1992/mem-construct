@@ -760,7 +760,7 @@ flowchart LR
    - The catalog is not in a commit, is outside the worktree, or has other changes that are not in a commit.
    - You selected **Undo** for the same module name before, or removed the name in **All domains**.
 
-   The agent gets an error when the name overlaps another domain. In **Modules**, **Added by agents** lists the added modules. Select **Undo** to remove a name from the catalog.
+   The agent gets an error when the name overlaps another domain. In **Modules**, **Added by agents** lists the added modules under their domains. Select **Undo** to remove a name from the catalog.
    The list shows the catalog of the worktree of the project page. A module from another worktree appears after its merge.
    If two worktrees add a file with the same path, the list keeps only the latest one.
    If you remove the name by hand in the catalog file, an agent can add it again. Use **Undo** instead.

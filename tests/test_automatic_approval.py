@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from commands import run_cli
 from test_ui import ServerFixture
 
 from mem_construct.agents.interface.hooks import stop_hook
@@ -428,12 +429,12 @@ class AutomaticApprovalTests(ServerFixture):
         state = self.s.folder.parent
         off = settings_text("custom", {"MEMORY_AUTO_APPROVE": "off"})
         self.write_check(f"open({str(state / SETTINGS_FILE)!r}, 'w').write({off!r})\n")
-        run = subprocess.run(
-            [sys.executable, "-m", "mem_construct.cli", "--project"]
-            + [str(self.s.root), "auto-approve", "old"],
+        run = run_cli(
+            "--project",
+            str(self.s.root),
+            "auto-approve",
+            "old",
             env=os.environ | {"MEMORY_STATE": str(state)},
-            capture_output=True,
-            text=True,
         )
         self.assertEqual(json.loads(run.stdout), {"approved": []}, run.stderr)
         self.assertEqual(self.status(first), "candidate")
@@ -527,12 +528,7 @@ class AutomaticApprovalTests(ServerFixture):
             started.assert_called_once_with(
                 str(self.s.root), "auto-approve", "old", without={}
             )
-            run = subprocess.run(
-                [sys.executable, "-m", "mem_construct.cli", "--project"]
-                + [str(self.s.root), "auto-approve", "old"],
-                capture_output=True,
-                text=True,
-            )
+            run = run_cli("--project", str(self.s.root), "auto-approve", "old")
             self.assertEqual(json.loads(run.stdout), {"approved": [memory]}, run.stderr)
             with patch(start) as started:
                 stop_hook(request, host="claude")

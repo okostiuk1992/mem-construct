@@ -1,13 +1,9 @@
 """Propose the memories that a new claim replaces, and retire them on approval."""
 
-import asyncio
 import json
-import os
-import subprocess
 import sys
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from commands import run_cli
 from test_ui import ServerFixture
 
 from mem_construct.memory.application.store import Store
@@ -87,6 +83,9 @@ class ReplacementTests(ServerFixture):
 
         self.s.edit(active, "scope", scopes=["b"])
         self.assertTrue(self.card(new)["replaces"][0]["changed"])
+        # An identical retry keeps the change visible.
+        self.assertEqual(self.draft("Refunds round up.", active), new)
+        self.assertTrue(self.card(new)["replaces"][0]["changed"])
         refused = self.approve(new, before)
         self.assertEqual(refused.status, 400)
         self.assertEqual(refused.json()["code"], "record_changed")
@@ -151,13 +150,6 @@ class ReplacementTests(ServerFixture):
         self.assertEqual({r["id"] for r in card["related"]}, set(rules))
         self.assertTrue(card["approval_needs_proof"])
 
-    def test_an_identical_retry_keeps_the_change_visible(self) -> None:
-        active = self.record("Refunds round down.", "r")
-        new = self.draft("Refunds round up.", active)
-        self.s.edit(active, "scope", scopes=["b"])
-        self.assertEqual(self.draft("Refunds round up.", active), new)
-        self.assertTrue(self.card(new)["replaces"][0]["changed"])
-
     def test_both_shared_memories_leave_the_team_file(self) -> None:
         first = self.record("Refunds round down.", "r")
         second = self.record("Refund fees stay.", "r")
@@ -202,52 +194,17 @@ class ReplacementTests(ServerFixture):
             ["active", "superseded", "active", "forgotten"],
         )
 
-        cli = [sys.executable, "-m", "mem_construct.cli", "--project", str(self.root)]
-        submitted = subprocess.run(
-            [*cli, "submit", "old", "Refund fees change.", "Seen.", "--replaces"]
-            + [str(fees), "The fee changed."],
-            capture_output=True,
-            text=True,
+        project = ("--project", str(self.root))
+        submit = ("submit", "old", "Refund fees change.", "Seen.")
+        submitted = run_cli(
+            *project, *submit, "--replaces", str(fees), "The fee changed."
         )
         self.assertEqual(submitted.returncode, 0, submitted.stderr)
         reply = json.loads(submitted.stdout)
         self.assertEqual(reply["replaces"], [fees])
-        verified = subprocess.run(
-            [*cli, "verify", str(reply["id"]), "Read refunds.py."],
-            capture_output=True,
-            text=True,
-        )
+        verified = run_cli(*project, "verify", str(reply["id"]), "Read refunds.py.")
         self.assertIn(f"#{fees} stays active", verified.stderr)
         self.assertEqual(self.status(fees), "active")
-
-    def test_mcp_submit_takes_replaces(self) -> None:
-        active = self.record("Refunds round down.", "r")
-
-        async def exercise() -> dict:
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-m", "mem_construct.cli", "--project", str(self.root), "mcp"],
-                env={key: os.environ[key] for key in ("MEMORY_STATE", "MEMORY_SOCKET")},
-            )
-            async with (
-                stdio_client(server) as streams,
-                ClientSession(*streams) as client,
-            ):
-                await client.initialize()
-                reply = await client.call_tool(
-                    "submit",
-                    {
-                        "task": "old",
-                        "text": "Refunds round up.",
-                        "evidence": "Seen in refunds.py.",
-                        "replaces": [{"memory": active, "reason": "The code changed."}],
-                    },
-                )
-                self.assertFalse(reply.isError, reply.content)
-                return json.loads(reply.content[0].text)
-
-        reply = asyncio.run(exercise())
-        self.assertEqual(reply["replaces"], [active])
 
     def test_deletion_and_older_stores(self) -> None:
         old = self.draft("Refunds round to even.")

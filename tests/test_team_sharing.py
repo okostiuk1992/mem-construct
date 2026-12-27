@@ -3,13 +3,13 @@
 import json
 import os
 import re
-import sys
 from contextlib import nullcontext
 import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
+from commands import run_cli
 from test_store import ProjectFixture
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.sharing import (
@@ -339,19 +339,9 @@ class SharingTests(ProjectFixture):
         git(self.base, "clone", "-q", "--branch", "main", str(bare), str(target))
 
         def run(root: Path, *args: str) -> dict:
-            output = subprocess.check_output(
-                [
-                    sys.executable,
-                    "-m",
-                    "mem_construct.cli",
-                    "--project",
-                    str(root),
-                    "sync",
-                    *args,
-                ],
-                text=True,
-            )
-            return json.loads(output)
+            result = run_cli("--project", str(root), "sync", *args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
 
         memory = self.record("Apply the refund policy.", "r")
         run(self.root, "push", "--direct", str(memory))

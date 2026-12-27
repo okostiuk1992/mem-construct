@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from test_repository_install import mcp_calls
+from commands import mcp_calls, run_cli
 from test_store import ProjectFixture
 
 from mem_construct.agents.application.judge_record import source_review
@@ -542,21 +542,6 @@ class SourceLineTests(ProjectFixture):
         # One process reads HEAD, and one reads all files.
         self.assertEqual(run.call_count, 2)
 
-    def test_files_that_git_does_not_track_are_refused(self) -> None:
-        self.write(".env\n", path=".gitignore")
-        self.write("TOKEN = private value\n", path=".env")
-        (self.root / "alias.json").symlink_to(self.root / MANIFEST)
-        (self.root / "folder").symlink_to(self.root / "extension")
-        for path, line in (
-            (".env", "TOKEN = private value"),
-            (".git/config", "repositoryformatversion = 0"),
-            ("alias.json", IDLE),
-            ("folder/manifest.json", IDLE),
-            ("extension/MANIFEST.json", IDLE),
-        ):
-            with self.subTest(path=path), self.assertRaises(ValueError):
-                self.submit(source_lines=[{"path": path, "line": line}])
-
     def test_shared_source_review_uses_the_store_and_commit(self) -> None:
         memory = self.submit()
         self.s.edit(memory, "verify", "Checked.")
@@ -632,6 +617,10 @@ class SourceLineTests(ProjectFixture):
         outside.write_text("token = private value\n")
         (self.root / "link.txt").symlink_to(outside)
         self.write("mode = strict\n", path="docs/note: a.md")
+        self.write(".env\n", path=".gitignore")
+        self.write("TOKEN = private value\n", path=".env")
+        (self.root / "alias.json").symlink_to(self.root / MANIFEST)
+        (self.root / "folder").symlink_to(self.root / "extension")
         valid = {"path": MANIFEST, "line": IDLE}
         for lines in (
             [{"path": MANIFEST, "line": '"run_at": "document_start"'}],
@@ -641,6 +630,12 @@ class SourceLineTests(ProjectFixture):
             [{"path": "link.txt", "line": "token = private value"}],
             # The editor separates the path and the line with a colon and a space.
             [{"path": "docs/note: a.md", "line": "mode = strict"}],
+            # Git does not track these files.
+            [{"path": ".env", "line": "TOKEN = private value"}],
+            [{"path": ".git/config", "line": "repositoryformatversion = 0"}],
+            [{"path": "alias.json", "line": IDLE}],
+            [{"path": "folder/manifest.json", "line": IDLE}],
+            [{"path": "extension/MANIFEST.json", "line": IDLE}],
             [{"path": MANIFEST, "line": "}"}],
             [{"path": MANIFEST, "line": f'{IDLE}\n  "js": []'}],
             [{"path": MANIFEST, "line": 1}],
@@ -791,11 +786,8 @@ class SourceLineTests(ProjectFixture):
         self.assertEqual(json.loads(details)["source_lines"][0]["state"], "removed")
 
         def cli(*args: str) -> list[dict]:
-            run = subprocess.run(
-                [sys.executable, "-m", "mem_construct.cli", "--project"]
-                + [str(self.root), "source-lines", str(memory), *args],
-                capture_output=True,
-                text=True,
+            run = run_cli(
+                "--project", str(self.root), "source-lines", str(memory), *args
             )
             self.assertEqual(run.returncode, 0, run.stderr)
             return json.loads(run.stdout)

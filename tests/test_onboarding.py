@@ -13,6 +13,7 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from commands import run_cli
 from mem_construct.memory.application.store import Store
 from mem_construct.memory.domain.records import EVIDENCE_MAX_CHARS, TEXT_MAX_CHARS
 from mem_construct.memory.interface.demo import demo
@@ -39,19 +40,12 @@ class OnboardingTests(unittest.TestCase):
         )
 
     def cli(self, *args: str, answers: str = "", code: int = 0) -> str:
-        # macOS can shrink pipes to 512 bytes. A file cannot block long answers.
-        with tempfile.TemporaryFile("w+") as stdin:
-            stdin.write(answers)
-            stdin.seek(0)
-            run = subprocess.run(
-                [sys.executable, "-m", "mem_construct.cli", *args],
-                cwd=self.base if args[0] == "demo" else self.project,
-                env=self.env,
-                stdin=stdin,
-                capture_output=True,
-                text=True,
-                timeout=30,
-            )
+        run = run_cli(
+            *args,
+            stdin=answers,
+            cwd=self.base if args[0] == "demo" else self.project,
+            env=self.env,
+        )
         self.assertEqual(run.returncode, code, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         return run.stdout

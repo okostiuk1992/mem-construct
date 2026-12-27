@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from zipfile import ZipFile
 
+from commands import run_cli
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 from mem_construct.workspace.infrastructure.project import record_project, store_folder
@@ -67,10 +68,7 @@ class SkillTests(ProjectFixture):
         self.assertIsInstance(result["records"], list)
         failure = 'set +e\nmemc() { echo "$1"; return 1; }\n'
         self.assertEqual(self.shell(failure + script + "\ntrue"), "start")
-
-    def test_failed_recall_leaves_the_task_id_for_retry(self) -> None:
-        skill = (SKILLS / "mem-construct-recall" / "SKILL.md").read_text()
-        (script,) = re.findall(r"```sh\n(.*?)\n```", skill, re.DOTALL)
+        # A failed recall leaves the task ID for a retry.
         stub = 'set +e\nmemc() { test "$1" = start && command memc "$@"; }\n'
         task = self.shell(stub + script + "\ntrue").splitlines()[-1]
         self.assertTrue(self.s.has_task(task))
@@ -272,12 +270,10 @@ class SkillTests(ProjectFixture):
         token = preview["preview_token"]
 
         def refused(*args: str, root: Path = self.root) -> None:
-            result = subprocess.run(
-                [sys.executable, "-m", "mem_construct.cli", "domain-health", *args],
+            result = run_cli(
+                "domain-health",
+                *args,
                 cwd=root,
-                text=True,
-                capture_output=True,
-                timeout=30,
                 env={
                     **os.environ,
                     "MEMORY_JUDGE_PROVIDER": "codex",

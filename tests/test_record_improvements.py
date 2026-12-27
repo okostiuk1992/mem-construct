@@ -68,7 +68,7 @@ class RecordImprovementTests(ProjectFixture):
         memory = self.candidate()
         before = self.s.inspect(memory)
         self.s.edit(memory, "scope", scopes=["s"])
-        with self.assertRaisesRegex(ValueError, "record changed"):
+        with self.assertRaises(RecordChangedError):
             self.s.apply_record_improvement(
                 memory, improvement(), expected_version=before["record_version"]
             )
@@ -224,7 +224,7 @@ class RecordImprovementTests(ProjectFixture):
         self.s.apply_record_improvement(
             memory, improvement(), expected_version=before["record_version"]
         )
-        with self.assertRaisesRegex(ValueError, "record changed"):
+        with self.assertRaises(RecordChangedError):
             self.s.edit(
                 memory,
                 "verify",
@@ -318,16 +318,3 @@ class RecordImprovementTests(ProjectFixture):
         history = self.s.record_review_history(memory)
         self.assertIsNone(history[0]["record_snapshot"])
         self.assertTrue(self.s.candidates()[0]["proposed_review"]["stale"])
-
-    def test_version_conflicts_have_a_typed_recovery_error(self):
-        memory = self.candidate()
-        version = self.s.inspect(memory)["record_version"]
-        self.s.edit(memory, "scope", scopes=["s"])
-        with self.assertRaises(RecordChangedError):
-            self.s.apply_record_improvement(
-                memory, improvement(), expected_version=version
-            )
-        with self.assertRaises(RecordChangedError):
-            self.s.edit(
-                memory, "verify", "Reviewed old claim.", expected_version=version
-            )

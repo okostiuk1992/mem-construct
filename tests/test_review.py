@@ -1,14 +1,12 @@
 """Proposed checks and the review command, through the CLI and the MCP server."""
 
-import asyncio
 import json
 import os
 import shlex
 import subprocess
 import sys
 
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
+from commands import mcp_calls, run_cli
 from test_store import ProjectFixture
 
 from mem_construct.memory.interface.review import review, show
@@ -20,19 +18,7 @@ FAIL = [sys.executable, "-c", "raise SystemExit(3)"]
 
 class ReviewTests(ProjectFixture):
     def cli(self, *args: str, stdin: str = "") -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                *args,
-            ],
-            input=stdin,
-            capture_output=True,
-            text=True,
-        )
+        return run_cli("--project", str(self.root), *args, stdin=stdin)
 
     def status(self, memory: int) -> str:
         return self.s.inspect(memory)["status"]
@@ -262,30 +248,18 @@ class ReviewTests(ProjectFixture):
         self.assertIn("The suggested check changed.", "\n".join(said))
         self.assertEqual(self.status(memory), "candidate")
 
-    def test_mcp_submit_takes_a_check(self):
-        async def exercise():
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-m", "mem_construct.cli", "--project", str(self.root), "mcp"],
-                env={key: os.environ[key] for key in ("MEMORY_STATE", "MEMORY_SOCKET")},
-            )
-            async with (
-                stdio_client(server) as streams,
-                ClientSession(*streams) as client,
-            ):
-                await client.initialize()
-                reply = await client.call_tool(
-                    "submit",
-                    {
-                        "task": "old",
-                        "text": "Ship heavy parcels by truck.",
-                        "evidence": "Seen in shipping.py.",
-                        "scopes": ["s"],
-                        "check": PASS,
-                    },
-                )
-                self.assertFalse(reply.isError, reply.content)
-                return json.loads(reply.content[0].text)["id"]
-
-        memory = asyncio.run(exercise())
-        self.assertEqual(self.s.inspect(memory)["proposed_check"], PASS)
+    def test_mcp_submit_takes_a_check_and_replaces(self) -> None:
+        active = self.record("Ship heavy parcels by plane.", "s")
+        submission = {
+            "task": "old",
+            "text": "Ship heavy parcels by truck.",
+            "evidence": "Seen in shipping.py.",
+            "scopes": ["s"],
+            "check": PASS,
+            "replaces": [{"memory": active, "reason": "The code changed."}],
+        }
+        [(failed, text)] = mcp_calls(self.root, os.environ, [("submit", submission)])
+        self.assertFalse(failed, text)
+        reply = json.loads(text)
+        self.assertEqual(reply["replaces"], [active])
+        self.assertEqual(self.s.inspect(reply["id"])["proposed_check"], PASS)

@@ -1,15 +1,18 @@
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
+const { after, before, test } = require('node:test');
 const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright-core');
 
 const home = pathToFileURL('docs/index.html').href;
 
+let browser;
+before(async () => { browser = await chromium.launch({ channel: 'chrome' }); });
+after(() => browser?.close());
+
 for (const width of [320, 390, 1280]) {
   test(`Landing page at ${width}px`, async t => {
-    const browser = await chromium.launch({ channel: 'chrome' });
-    t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 740 } });
+    t.after(() => page.close());
     page.setDefaultTimeout(3000);
     await page.goto(home);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);

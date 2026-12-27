@@ -316,7 +316,7 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertEqual(self.s.task_summary("new")["title"], SUMMARY["title"])
 
         with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, "status 3"):
                 draft_summary(
                     self.s, "new", self.judge, self.s.claim_summary_draft("new")
                 )
@@ -384,6 +384,8 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertEqual(prepared.covered_turn, "turn-2")
         self.assertLessEqual(len(prepared.prompt), JUDGE_PROMPT_MAX_CHARS)
         self.assertIn(SUMMARY["goal"], prepared.prompt)
+        with self.assertRaisesRegex(ValueError, "8000"):
+            prepare_summary(self.s, "new", "x" * 8001)
 
     def test_worktree_list_keeps_complete_paths_within_budget(self):
         roots = [Path("/w") / f"{n:03d}{'x' * 95}" for n in range(30)]
@@ -395,10 +397,6 @@ class SummaryGenerationTests(ProjectFixture):
         self.assertEqual(listed.splitlines()[:-1], [str(r) for r in roots[:19]])
         self.assertTrue(listed.endswith("(11 more are not listed.)\n"))
         self.assertLessEqual(len(listed), SUMMARY_WORKTREES_MAX_CHARS + 40)
-
-    def test_additional_context_cannot_exceed_budget(self):
-        with self.assertRaisesRegex(ValueError, "8000"):
-            prepare_summary(self.s, "new", "x" * 8001)
 
     def test_invalid_generated_content_does_not_save(self):
         invalid = [
@@ -414,13 +412,6 @@ class SummaryGenerationTests(ProjectFixture):
         for answer in invalid:
             with self.subTest(answer=answer[:60]), self.assertRaises(RuntimeError):
                 parse_summary(answer)
-        self.assertIsNone(self.s.task_summary("new"))
-
-    def test_generator_reports_codex_failure_without_saving(self):
-        prepared = prepare_summary(self.s, "new")
-        with patch.dict(os.environ, {"FAKE_CODEX_FAIL": "1"}):
-            with self.assertRaisesRegex(RuntimeError, "status 3"):
-                run_summary_generation(self.judge, prepared.prompt)
         self.assertIsNone(self.s.task_summary("new"))
 
     def test_real_missing_worktree_is_explicit_and_does_not_block_summary(self):

@@ -183,7 +183,11 @@ class MaintenanceTests(ServerFixture):
         # The other background checks ask the judge too, so they are off here.
         other = {"autoModuleCheck": "off", "autoDomainCheck": "off"}
         self.assertEqual(self.api("POST", "preferences", other).status, 200)
-        with patch(JUDGE, return_value=json.dumps(health)) as judge:
+        limit = "mem_construct.ui.interface.background_checks.TIDY_NEW_TASKS"
+        with (
+            patch(JUDGE, return_value=json.dumps(health)) as judge,
+            patch(limit, 3),
+        ):
             # Without the setting, no poll asks the judge.
             self.quiet_catalog()
             self.assertIsNone(self.poll_tidy_plan())
@@ -212,15 +216,15 @@ class MaintenanceTests(ServerFixture):
                 self.server.tidy_checks.end_pause(self.digest)
                 return self.poll_tidy_plan()
 
-            # Nineteen new tasks do not make the plan old. The twentieth does.
-            self.assertEqual(add_tasks(1, 19)["token"], plan["token"])
-            newer = add_tasks(20, 20)
+            # Two new tasks do not make the plan old. The third does.
+            self.assertEqual(add_tasks(1, 2)["token"], plan["token"])
+            newer = add_tasks(3, 3)
             self.assertNotEqual(newer["token"], plan["token"])
-            self.assertEqual(newer["latest_task"], "task-20")
+            self.assertEqual(newer["latest_task"], "task-3")
             # The count starts again at the newest task of the new plan.
-            self.assertEqual(add_tasks(21, 39)["token"], newer["token"])
-            newer = add_tasks(40, 40)
-            self.assertEqual(newer["latest_task"], "task-40")
+            self.assertEqual(add_tasks(4, 5)["token"], newer["token"])
+            newer = add_tasks(6, 6)
+            self.assertEqual(newer["latest_task"], "task-6")
             # A plan in the format of an earlier version counts as no plan.
             for field in ("unanswered", "unread_pairs", "latest_task"):
                 earlier = {k: v for k, v in newer.items() if k != field}
@@ -238,7 +242,7 @@ class MaintenanceTests(ServerFixture):
             self.assertEqual(row["tidy_changes"], 0)
             self.server.tidy_checks.end_pause(self.digest)
             newer = self.poll_tidy_plan()
-            self.assertEqual(newer["latest_task"], "task-40")
+            self.assertEqual(newer["latest_task"], "task-6")
             # A change of the catalog makes the plan old too.
             path = self.root / ".memory/domains.json"
             data = json.loads(path.read_text())
@@ -927,12 +931,15 @@ class MaintenanceTests(ServerFixture):
         self.assertIn("ledger.py", self.maintenance()["errors"])
 
     def test_a_broken_judge_stops_the_module_check(self) -> None:
-        self.add_modules("rates.py", "taxes.py", "tips.py")
+        # The unreadable file does not hide the error of the judge.
+        self.add_modules("credentials.py", "rates.py", "taxes.py", "tips.py")
         self.allow_module_check()
         self.quiet_catalog()
         with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as judge:
             self.finish_module_check()
             self.assertEqual(judge.call_count, 3)
+            errors = self.maintenance()["errors"]
+            self.assertIn("readable file", errors["credentials.py"])
             self.server.module_checks.checks[self.digest].ended -= 120
             stopped = {**IDLE_CATALOG_RUN, "error": "Codex timed out."}
             self.assertEqual(self.finish_module_check(), stopped)
@@ -1083,15 +1090,6 @@ class MaintenanceTests(ServerFixture):
             self.server.module_checks.checks.clear()
             self.finish_module_check()
         self.assertEqual(list(self.maintenance()["suggestions"]), ["tips.py"])
-
-    def test_an_unreadable_file_does_not_hide_a_broken_judge(self) -> None:
-        self.add_modules("credentials.py", "rates.py", "taxes.py", "tips.py")
-        self.allow_module_check()
-        self.quiet_catalog()
-        with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as judge:
-            self.finish_module_check()
-        self.assertEqual(judge.call_count, 3)
-        self.assertIn("readable file", self.maintenance()["errors"]["credentials.py"])
 
     def test_an_error_keeps_the_catalog_that_the_judge_read(self) -> None:
         self.allow_module_check()

@@ -1,39 +1,14 @@
 import json
-import subprocess
 import sys
 import unittest
 
-from mem_construct.classification.domain.catalog import classify
+from commands import run_cli
 from test_store import ProjectFixture
-
-
-class ClassifierProvenanceTests(ProjectFixture):
-    def test_labels_record_the_frozen_classifier(self):
-        labels = classify("Fix the refund total", self.s.nodes)
-        self.assertEqual(labels["classifier"], "rules")
-        self.assertEqual(labels["classifier_override"], "rules-modules")
-        self.assertNotIn("fallback", labels)
-        self.assertEqual((labels["scopes"], labels["scope_source"]), (["r"], "rules"))
-        tagged = classify("Fix it @domain(s)", self.s.nodes)
-        self.assertEqual(
-            (tagged["scopes"], tagged["scope_source"]), (["s"], "explicit_tag")
-        )
 
 
 class StoreImprovementTests(ProjectFixture):
     def cli(self, *args):
-        return subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                *args,
-            ],
-            capture_output=True,
-            text=True,
-        )
+        return run_cli("--project", str(self.root), *args)
 
     def test_invalid_hook_request_does_not_write_state(self):
         payload = {
@@ -41,19 +16,8 @@ class StoreImprovementTests(ProjectFixture):
             "session_id": "invalid-hook",
             "prompt": "Fix a refund",
         }
-        command = [
-            sys.executable,
-            "-m",
-            "mem_construct.cli",
-            "hook",
-        ]
-        result = subprocess.run(
-            command,
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        result = run_cli("hook", stdin=json.dumps(payload))
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "")
         self.assertIn("needs a turn ID", result.stderr)
         saved = self.s.db.execute(

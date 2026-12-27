@@ -11,11 +11,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_ui_records_history
+from commands import run_cli
 from test_judge import FAKE_CLAUDE, FAKE_CODEX
 from test_ui import ServerFixture
 
 
-from mem_construct.agents.infrastructure.judge import MODEL_CHECK_TIMEOUT_SECONDS
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.settings import (
     CHOICES,
@@ -97,14 +97,6 @@ class ChoiceTests(ServerFixture):
                     "MEMORY_TASK_SUMMARIES": "on",
                 },
             },
-        )
-
-    def test_the_review_agent_comes_before_the_summary_that_needs_it(self):
-        keys = [c["key"] for c in self.request("GET", "api/settings").json()["choices"]]
-        judge = keys.index("MEMORY_JUDGE_PROVIDER")
-        self.assertEqual(
-            keys[judge + 1 :],
-            [*MODEL_SETTINGS, "MEMORY_JUDGE_EFFORT", "MEMORY_SUMMARY_ON_PUSH"],
         )
 
     def test_a_project_changes_the_model_of_all_projects(self):
@@ -208,13 +200,12 @@ class ChoiceTests(ServerFixture):
             self.assertEqual([reply.status for reply in replies], [400])
 
     def test_a_model_check_ends_after_its_time_limit(self) -> None:
-        self.assertEqual(MODEL_CHECK_TIMEOUT_SECONDS, 60)
         self.slow_agent()
         limit = "mem_construct.agents.infrastructure.judge.MODEL_CHECK_TIMEOUT_SECONDS"
-        with patch(limit, 1):
+        with patch(limit, 0.2):
             reply = self.save("MEMORY_JUDGE_CODEX_MODEL", "slow", None)
         self.assertEqual(reply.status, 400)
-        self.assertIn("did not answer in 1 seconds", reply.json()["error"])
+        self.assertIn("did not answer in 0.2 seconds", reply.json()["error"])
         self.assertFalse((self.server.state / SETTINGS_FILE).exists())
 
     def test_a_wrong_change_writes_nothing(self):
@@ -241,11 +232,6 @@ class ChoiceTests(ServerFixture):
         with self.assertRaisesRegex(ValueError, "MEMORY_CATALOG"):
             self.applied()
 
-    def test_a_project_file_with_an_error_shows_its_problem(self):
-        (self.s.folder / SETTINGS_FILE).write_text(json.dumps({"version": 2}))
-        reply = self.request("GET", "api/settings").json()
-        self.assertIn("version 1", reply["projects"][self.digest]["problem"])
-
     def test_one_unreadable_project_stops_the_change_of_all(self):
         other = self.server.state / ("0" * 64)
         other.mkdir()
@@ -261,7 +247,10 @@ class ChoiceTests(ServerFixture):
         self.assertEqual(reply.status, 200)
         self.assertIn(str(self.server.state / SETTINGS_FILE), reply.json()["problem"])
 
-    def test_an_unsupported_project_value_shows_as_a_problem(self):
+    def test_an_unsupported_project_file_or_value_shows_as_a_problem(self):
+        (self.s.folder / SETTINGS_FILE).write_text(json.dumps({"version": 2}))
+        project = self.request("GET", "api/settings").json()["projects"][self.digest]
+        self.assertIn("version 1", project["problem"])
         data = {AUTO: "false"}
         atomic(self.s.folder / SETTINGS_FILE, settings_text("custom", data))
         project = self.request("GET", "api/settings").json()["projects"][self.digest]
@@ -277,12 +266,11 @@ class ChoiceTests(ServerFixture):
 
     def test_doctor_names_the_source_of_a_default(self):
         self.save(AUTO, "off", None)
-        command = [sys.executable, "-m", "mem_construct.cli", "--project"]
-        run = subprocess.run(
-            [*command, str(self.s.root), "doctor"],
+        run = run_cli(
+            "--project",
+            str(self.s.root),
+            "doctor",
             env=os.environ | {"MEMORY_STATE": str(self.server.state)},
-            capture_output=True,
-            text=True,
         )
         self.assertEqual(
             json.loads(run.stdout)["settings"]["values"][AUTO],

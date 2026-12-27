@@ -313,7 +313,10 @@ class IntegrationTests(ProjectFixture):
         mid = self.s.submit("old", claim, "Confirmed receipt.", ["s"], "rule")["id"]
         self.s.edit(mid, "verify", "Owner confirmed.", example=example)
         policy = []
-        with patch("mem_construct.codex.run", return_value={}) as runner:
+        with (
+            patch.dict(os.environ, {"CODEX_HOME": str(self.base)}),
+            patch("mem_construct.codex.run", return_value={}) as runner,
+        ):
             for name, request, expected in (
                 ("empty-77", "Preserve the integer unchanged.", []),
                 ("ticket-42", "Resolve Hazel611.\nPreserve my second line.", [mid]),
@@ -343,20 +346,6 @@ class IntegrationTests(ProjectFixture):
                 )
         self.assertEqual(policy[0], policy[1])
         self.assertEqual(self.s.inspect(mid)["revision"], "unborn")
-
-    def test_headless_task_keeps_the_request_and_attaches_memory(self):
-        request = "Check the shipping contract."
-        with (
-            patch.dict(os.environ, {"CODEX_HOME": str(self.base)}),
-            patch("mem_construct.codex.run", return_value={}) as runner,
-        ):
-            codex_task(self.root, request, "task-domain", trace=self.base / "trace")
-        original, _, data = runner.call_args.args[1].partition("\n\nProject memory:\n")
-        self.assertEqual(original, request)
-        self.assertEqual(json.loads(data)["task"], "task-domain")
-        config = runner.call_args.kwargs["config"]
-        instructions = [v for v in config if v.startswith("developer_instructions=")]
-        self.assertEqual(len(instructions), 1)
 
     def test_domain_hook_identifies_each_verified_rule_and_its_confirmed_reference(
         self,
@@ -541,29 +530,3 @@ class IntegrationTests(ProjectFixture):
                 )
 
         asyncio.run(exercise())
-
-    def test_check_accepts_example_after_id_and_passes_command_options_verbatim(self):
-        mid = self.s.submit("old", "Round the amounts.", "Contract", ["r"], "rule")[
-            "id"
-        ]
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                "check",
-                str(mid),
-                "--example",
-                "18 yields 17",
-                "--",
-                sys.executable,
-                "-c",
-                "import sys; assert sys.argv[1:] == ['--example'] and 18//17*17==17",
-                "--example",
-            ],
-            check=True,
-            capture_output=True,
-        )
-        self.assertEqual(self.s.inspect(mid)["example"], "18 yields 17")

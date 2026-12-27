@@ -5,12 +5,11 @@ import io
 import json
 import os
 import shlex
-import subprocess
 import sys
 from contextlib import redirect_stderr
 from unittest.mock import patch
 
-from test_repository_install import mcp_calls
+from commands import mcp_calls, run_cli
 from test_store import ProjectFixture
 
 from mem_construct.cli import main
@@ -19,14 +18,7 @@ from mem_construct.memory.interface.exchange import format_record
 
 class DistributionTests(ProjectFixture):
     def command(self, *args: str, answers: str = "", error: bool = False) -> str:
-        run = subprocess.run(
-            [sys.executable, "-m", "mem_construct.cli", *args],
-            cwd=self.root,
-            input=answers,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        run = run_cli(*args, cwd=self.root, stdin=answers)
         self.assertEqual(run.returncode, 1 if error else 0, run.stderr)
         self.assertNotIn("Traceback", run.stderr)
         return run.stderr if error else run.stdout

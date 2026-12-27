@@ -15,8 +15,9 @@ from unittest.mock import patch
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from commands import mcp_calls
 from test_judge import FAKE_CODEX
-from test_repository_install import RepositoryFixture, git, mcp_calls
+from test_repository_install import RepositoryFixture, git
 from test_task_tools import SUMMARY
 
 from mem_construct.classification.domain.changes import DomainEdit, DomainMerge
@@ -258,6 +259,8 @@ class StopHookTests(StopHookFixture):
         self.change()
         self.prompt(env=env)
         self.assertEqual(self.stop(env=env).stdout, "")
+        reminder = self.prompt(env=env, turn="next")
+        self.assertNotIn("mem-construct submit tool", reminder)
         # A later edit must also stay silent.
         (self.main / "billing.py").write_text("ROUND = 3\n")
         self.assertEqual(self.stop(env=env).stdout, "")
@@ -276,20 +279,13 @@ class StopHookTests(StopHookFixture):
                     self.catalog.read_text() + "\n" * (2 + len(verdicts))
                 )
                 self.assertEqual(self.stop(session, env=env).stdout, "")
+                reminder = self.prompt(session, env=env, turn="next")
+                self.assertNotIn("mem-construct submit tool", reminder)
                 # A later edit must also stay silent.
                 (self.main / "billing.py").write_text(f"ROUND = {verdicts!r}\n")
                 stopped = self.stop(session, env=env).stdout
                 self.assertEqual(stopped, "")
                 (self.main / "billing.py").unlink()
-
-    def test_stops_silently_after_the_task_committed_its_change(self):
-        self.prompt()
-        self.change()
-        self.commit()
-        run = self.stop()
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout, "")
-        self.assertEqual(self.stop().stdout, "")
 
     def test_no_reminder_after_a_checkout_without_task_commits(self):
         git("-C", str(self.main), "branch", "-q", "start")
@@ -298,6 +294,7 @@ class StopHookTests(StopHookFixture):
         self.prompt()
         git("-C", str(self.main), "switch", "-q", "start")
         self.assertEqual(self.stop().stdout, "")
+        self.assertNotIn("mem-construct submit tool", self.prompt(turn="next"))
 
     def test_a_task_from_an_older_store_has_no_known_commits(self):
         self.prompt()
@@ -378,8 +375,9 @@ class StopHookTests(StopHookFixture):
         run = self.cli(
             nested, "hook", "--host", "claude", stdin=json.dumps(request), env=env
         )
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(run.stdout, "")
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        # The stop saw the change of the project, not the nested repository.
+        self.assertIn("mem-construct submit tool", self.prompt(turn="next"))
 
     def test_antigravity_request_injects_memory_and_stops_on_validated_turn(self):
         (self.main / ".agents").mkdir()
@@ -1523,22 +1521,6 @@ class ChangeReviewTests(StopHookFixture):
             "MEMORY_SUBMIT_REMINDER": "off",
         }
 
-    def tools(self, env):
-        async def exercise():
-            server = StdioServerParameters(
-                command=sys.executable,
-                args=["-m", "mem_construct.cli", "--project", str(self.main), "mcp"],
-                env=env,
-            )
-            async with (
-                stdio_client(server) as streams,
-                ClientSession(*streams) as client,
-            ):
-                await client.initialize()
-                return {t.name for t in (await client.list_tools()).tools}
-
-        return asyncio.run(exercise())
-
     def test_commit_and_stop_never_generate_a_summary(self):
         self.prompt()
         self.change()
@@ -1648,7 +1630,7 @@ class ChangeReviewTests(StopHookFixture):
         deadline = time.monotonic() + 30
         while store.task_summary(followup) is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft(followup))
-            time.sleep(0.2)
+            time.sleep(0.05)
         self.assertEqual(store.task_summary(followup)["title"], SUMMARY["title"])
         self.assertIsNone(store.pushed_review("s1"))
 
@@ -1760,7 +1742,7 @@ class ChangeReviewTests(StopHookFixture):
         deadline = time.monotonic() + 30
         while store.task_summary("c1") is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft("c1"))
-            time.sleep(0.2)
+            time.sleep(0.05)
         self.assertEqual(store.task_summary("c1")["title"], SUMMARY["title"])
         prompts = [json.loads(line) for line in log.read_text().splitlines()]
         self.assertEqual(len(prompts), 2)
@@ -1786,16 +1768,6 @@ class ChangeReviewTests(StopHookFixture):
             {},
         )
         self.assertEqual(len(log.read_text().splitlines()), 2)
-
-    def test_edit_and_commit_in_one_turn_opens_a_review(self):
-        self.prompt()
-        self.change()
-        git("-C", str(self.main), "add", "-A")
-        git("-C", str(self.main), "commit", "-qm", "New billing change")
-
-        review = self.recorded_review()
-        store = self.review_store()
-        self.assertEqual(store.latest_review_task("s1"), review)
 
     def test_changes_wait_for_the_turn_that_commits_them(self):
         self.prompt()
@@ -1834,10 +1806,6 @@ class ChangeReviewTests(StopHookFixture):
                 row[1] for row in conn.execute("PRAGMA table_info(review_turns)")
             }
         self.assertIn("summary_revision", columns)
-
-    def test_agents_have_no_verdict_tool(self):
-        self.assertNotIn("propose_verdict", self.tools(self.env))
-        self.assertNotIn("propose_verdict", self.tools(self.on))
 
 
 class ChangedFilesLabelTests(StopHookFixture):

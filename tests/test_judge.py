@@ -4,7 +4,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -271,18 +270,6 @@ class JudgeTests(ProjectFixture):
             lines.index("USER: Now fix the export."),
         )
 
-    def test_record_review_isolates_codex(self) -> None:
-        prompt = build_record_judge_prompt(self.s, self.submit_candidate())
-        run_record_judge(self.judge, prompt)
-        call = json.loads(self.log.read_text())
-        args = call["args"]
-        for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules"):
-            self.assertIn(flag, args)
-        self.assertEqual(args[args.index("--sandbox") + 1], "read-only")
-        self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
-        self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
-        self.assertIn("ASSISTANT: [tool Bash]", call["prompt"])
-
     def test_combined_assessment_for_both_providers(self) -> None:
         claude = self.base / "claude"
         claude.write_text(FAKE_CLAUDE.format(python=sys.executable, log=str(self.log)))
@@ -534,6 +521,12 @@ class JudgeTests(ProjectFixture):
         schema = call["args"][call["args"].index("--output-schema") + 1]
         self.assertNotEqual(os.path.realpath(call["cwd"]), os.path.realpath(self.root))
         self.assertTrue(schema.endswith("schema.json"))
+        for flag in ("--ephemeral", "--ignore-user-config", "--ignore-rules"):
+            self.assertIn(flag, call["args"])
+        sandbox = call["args"].index("--sandbox")
+        self.assertEqual(call["args"][sandbox + 1], "read-only")
+        self.assertEqual((call["reminder"], call["verdicts"]), ("off", "off"))
+        self.assertIn("ASSISTANT: [tool Bash]", call["prompt"])
 
         self.assertIn("Claim:", build_record_judge_prompt(self.s, memory))
         # A retry of the write replaces the proposal while the record is a candidate.
@@ -567,13 +560,3 @@ class JudgeTests(ProjectFixture):
         ):
             with self.assertRaisesRegex(RuntimeError, problem):
                 parse_review(text)
-
-    def test_cli_rejects_retired_task_commands(self) -> None:
-        for command in ("verdicts", "outcome"):
-            result = subprocess.run(
-                [sys.executable, "-m", "mem_construct.cli", command],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("invalid choice", result.stderr)

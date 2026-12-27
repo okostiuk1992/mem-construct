@@ -86,7 +86,9 @@ class FakeWorker:
                 self.wfile.write(json.dumps(reply).encode() + b"\n")
 
         self.server = socketserver.ThreadingUnixStreamServer(str(path), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        ).start()
 
     def close(self):
         self.server.shutdown()
@@ -228,11 +230,13 @@ class HybridStoreTests(Repositories):
     def test_the_shipped_ranking_and_the_cutoff_keep_their_results(self):
         self.store.start("found", "fix billing invoices")
         result = self.store.recall("found", "fix billing invoices", "initial")
-        self.assertIn(self.bill, [r["id"] for r in result["records"]])
+        self.assertEqual(result["action"], "recall3")
+        self.assertEqual([r["id"] for r in result["records"]], [self.bill])
         self.assertNotIn("vector_scores", result)
         self.store.start("none", "rename a variable")
         result = self.store.recall("none", "rename a variable", "initial")
-        self.assertEqual((result["records"], "vector_scores" in result), ([], False))
+        self.assertEqual((result["action"], result["records"]), ("skip", []))
+        self.assertNotIn("vector_scores", result)
 
     def test_the_query_is_embedded_only_when_the_fallback_can_run(self):
         def embed_calls(task, prompt):
@@ -259,14 +263,6 @@ class HybridStoreTests(Repositories):
             self.store.start("race", "parcel heavy limit")
             result = self.store.recall("race", "parcel heavy limit", "initial")
         self.assertEqual((result["records"], "vector_scores" in result), ([], False))
-
-    def test_the_first_lookup_skips_only_when_the_ranking_finds_nothing(self):
-        self.store.start("found", "fix billing invoices")
-        found = self.store.recall("found", "fix billing invoices", "initial")
-        self.store.start("none", "rename a variable")
-        result = self.store.recall("none", "rename a variable", "initial")
-        self.assertEqual((found["action"], len(found["records"])), ("recall3", 1))
-        self.assertEqual((result["action"], result["records"]), ("skip", []))
 
     def test_the_first_lookup_keeps_the_records_within_the_margin(self):
         query = "fix billing invoices"
@@ -432,18 +428,6 @@ class HybridStoreTests(Repositories):
             "cwd": str(self.root),
         }
         self.assertIn("Shipment weighs at most 30 kg.", hook(payload))
-
-    def test_invalid_settings_are_rejected(self):
-        for name, value in (
-            ("MEMORY_RETRIEVAL", "lexical"),
-            ("MEMORY_VECTOR_GUARD", "off"),
-        ):
-            with patch.dict(os.environ, {name: value}):
-                with self.assertRaisesRegex(ValueError, "frozen configuration"):
-                    Store(self.root)
-        with patch.dict(os.environ, {"MEMORY_VECTOR_MIN_SIMILARITY": "2"}):
-            with self.assertRaises(ValueError):
-                vector_min_similarity()
 
 
 class DownloadModelTests(unittest.TestCase):

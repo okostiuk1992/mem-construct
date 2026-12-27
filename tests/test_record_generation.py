@@ -12,7 +12,7 @@ from test_store import ProjectFixture
 from test_task_tools import SUMMARY
 
 from mem_construct.agents.application.judge_record import (
-    prepare_record_improvement,
+    prepare_assistance,
     prepare_record_review,
     record_judge_prompt,
     save_record_review,
@@ -78,8 +78,13 @@ class RecordGenerationTests(ProjectFixture):
     def test_improvement_generation_reads_latest_summary_and_changes_nothing(self):
         self.s.update_task_summary("new", SUMMARY)
         before = self.s.inspect(self.memory)
-        prepared = prepare_record_improvement(
-            self.s, self.memory, "I checked the exported format."
+        prepared = prepare_assistance(
+            self.s,
+            self.memory,
+            "improve",
+            "I checked the exported format.",
+            False,
+            None,
         )
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(IMPROVEMENT)}):
             proposal = run_record_improvement(self.judge, prepared.prompt)
@@ -185,7 +190,9 @@ class RecordGenerationTests(ProjectFixture):
         evidence["start_head"] = "abc123"
         evidence["worktree_root"] = str(self.base / "removed")
         with patch.object(self.s, "review_evidence", return_value=evidence):
-            prepared = prepare_record_improvement(self.s, self.memory)
+            prepared = prepare_assistance(
+                self.s, self.memory, "improve", "", False, None
+            )
         self.assertIn("Commit evidence is unavailable", prepared.prompt)
 
     def test_passing_check_cannot_verify_a_changed_record(self):
@@ -221,8 +228,13 @@ class RecordGenerationTests(ProjectFixture):
             example="1.005 exports as 1.01.",
         )
         before = self.s.inspect(self.memory)
-        prepared = prepare_record_improvement(
-            self.s, self.memory, "Clarify the rounding boundary."
+        prepared = prepare_assistance(
+            self.s,
+            self.memory,
+            "improve",
+            "Clarify the rounding boundary.",
+            False,
+            None,
         )
         with patch.dict(os.environ, {"FAKE_CODEX_ANSWER": json.dumps(IMPROVEMENT)}):
             proposal = run_record_improvement(self.judge, prepared.prompt)
@@ -241,7 +253,7 @@ class RecordGenerationTests(ProjectFixture):
 
     def test_active_record_does_not_gain_candidate_review_or_ignore_proof_changes(self):
         self.s.edit(self.memory, "verify", "The first verification passed.")
-        prepared = prepare_record_improvement(self.s, self.memory)
+        prepared = prepare_assistance(self.s, self.memory, "improve", "", False, None)
         with self.assertRaisesRegex(ValueError, "candidate"):
             prepare_record_review(self.s, self.memory)
         self.s.edit(self.memory, "verify", "The user checked the latest boundary.")
@@ -253,4 +265,4 @@ class RecordGenerationTests(ProjectFixture):
         )
         self.s.edit(self.memory, "forget")
         with self.assertRaisesRegex(ValueError, "candidate|active"):
-            prepare_record_improvement(self.s, self.memory)
+            prepare_assistance(self.s, self.memory, "improve", "", False, None)

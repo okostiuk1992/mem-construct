@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from commands import run_cli
 from test_store import ProjectFixture
 
 from mem_construct.agents.interface.hooks import context
@@ -54,19 +55,36 @@ def commit_file(root: Path, rel: str, content: str, message: str) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+def commit_past_check_age(root: Path, rel: str) -> None:
+    """Commit a change of one file until an earlier check is old, in one Git process."""
+    branch = git(root, "symbolic-ref", "HEAD")
+    has_commit = git(root, "for-each-ref", branch)
+    stream = ""
+    for i in range(OLD_CHECK_COMMITS + 1):
+        parent = f"from {branch}^0\n" if i == 0 and has_commit else ""
+        content = f"value = {i + 2}\n"
+        stream += (
+            f"commit {branch}\ncommitter Test <test@example.com> now\n"
+            f"data 6\nChange\n{parent}M 100644 inline {rel}\n"
+            f"data {len(content)}\n{content}\n"
+        )
+    subprocess.run(
+        ["git", "-C", str(root), "fast-import", "--quiet", "--date-format=now"],
+        input=stream,
+        text=True,
+        check=True,
+    )
+    git(root, "reset", "-q", "--hard")
+
+
 class RecheckAndScopeHygieneTests(ProjectFixture):
     def cli(
         self, *args: str, cwd: Path | None = None
     ) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-m", "mem_construct.cli", *args],
-            cwd=cwd or self.root,
-            text=True,
-            capture_output=True,
-        )
+        return run_cli(*args, cwd=cwd or self.root)
 
     def test_recheck_deduplicates_commands_and_refreshes_revision(self) -> None:
-        commit_file(self.root, "app.py", "x = 1\n", "init")
+        # The repository has no commit when the checks are saved.
         first = self.record("First rule.", "r")
         second = self.record("Second rule.", "r")
         marker = self.base / "runs.txt"
@@ -77,13 +95,22 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         cmd = [sys.executable, "-c", probe]
         self.s.save_check(first, cmd)
         self.s.save_check(second, cmd)
+        old_revision = self.s.head()
+        self.assertEqual(old_revision, "unborn")
 
         # Advance 21 commits on a file in domain 'r' (refund) so both checks become stale.
-        for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(self.root, "refund/logic.py", f"v = {i}\n", f"commit {i}")
+        commit_past_check_age(self.root, "refund/logic.py")
 
         self.assertEqual(len(self.s.stale_checks()), 2)
         self.assertNotIn("saved checks", reminder(self.s))
+        dry = json.loads(self.cli("recheck", "--stale", "--dry-run").stdout)
+        self.assertTrue(dry["dry_run"])
+        self.assertEqual([c["id"] for c in dry["checks"]], [first, second])
+        [command] = dry["commands"]
+        self.assertEqual(command["memory_ids"], [first, second])
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.s.stored_checks([first])[0]["revision"], old_revision)
+
         rechecked = self.cli("recheck")
         self.assertEqual(rechecked.returncode, 0, rechecked.stderr)
         rows = json.loads(rechecked.stdout)
@@ -96,13 +123,17 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertEqual(self.s.stored_checks([second])[0]["revision"], head)
         self.assertEqual(self.s.stale_checks(), [])
 
+        # A run for one memory updates each memory with the same command.
+        rows = json.loads(self.cli("recheck", str(second)).stdout)
+        self.assertEqual([r["id"] for r in rows], [second, first])
+        self.assertTrue(all(r["saved"] for r in rows))
+
     def test_recheck_stale_runs_only_stale_and_rejects_ids(self) -> None:
         commit_file(self.root, "refund/a.py", "a = 1\n", "init")
         stale_id = self.record("Refund rule.", "r")
         fresh_id = self.record("Shipping rule.", "s")
         self.s.save_check(stale_id, [sys.executable, "-c", "pass"])
-        for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(self.root, "refund/a.py", f"a = {i + 2}\n", f"refund {i}")
+        commit_past_check_age(self.root, "refund/a.py")
         self.s.save_check(fresh_id, [sys.executable, "-c", "pass"])
 
         res = self.cli("recheck", "--stale")
@@ -118,8 +149,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.assertNotEqual(bad.returncode, 0)
 
     def age_checks(self) -> None:
-        for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(self.root, "refund/a.py", f"a = {i + 2}\n", f"refund {i}")
+        commit_past_check_age(self.root, "refund/a.py")
 
     def test_recall_names_a_stale_check_until_a_run(self) -> None:
         commit_file(self.root, "refund/a.py", "a = 1\n", "init")
@@ -217,17 +247,6 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
                 self.assertIn("not saved", ran.stderr)
                 self.assertEqual(self.s.stored_checks([rule])[0]["revision"], old)
                 self.assertIsNone(self.s.latest_check_failure(rule))
-
-    def test_a_recheck_updates_each_memory_with_the_command(self) -> None:
-        commit_file(self.root, "refund/a.py", "a = 1\n", "init")
-        first, second = self.record("First rule.", "r"), self.record("Second.", "r")
-        for memory in (first, second):
-            self.s.save_check(memory, [sys.executable, "-c", "pass"])
-        self.age_checks()
-        rows = json.loads(self.cli("recheck", str(second)).stdout)
-        self.assertEqual([r["id"] for r in rows], [second, first])
-        self.assertTrue(all(r["saved"] for r in rows))
-        self.assertEqual(self.s.stale_checks(), [])
 
     def test_a_failed_history_query_marks_no_check_as_stale(self) -> None:
         commit_file(self.root, "refund/a.py", "a = 1\n", "init")
@@ -399,9 +418,12 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
             "print('started'); sys.exit(1)"
         )
         started = time.monotonic()
-        code, tail = run_saved_check(
-            [sys.executable, "-c", script], self.root, lambda _: None
-        )
+        with patch(
+            "mem_construct.memory.infrastructure.check_process.DRAIN_SECONDS", 0.1
+        ):
+            code, tail = run_saved_check(
+                [sys.executable, "-c", script], self.root, lambda _: None
+            )
         self.assertEqual((code, tail), (1, "started"))
         self.assertLess(time.monotonic() - started, 10)
 
@@ -612,8 +634,7 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         self.s.save_check(m_unscoped, [sys.executable, "-c", "pass"])
 
         # 21 unrelated commits: only unscoped fallback should be flagged.
-        for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(self.root, "docs/notes.txt", f"note {i}\n", f"docs {i}")
+        commit_past_check_age(self.root, "docs/notes.txt")
         self.assertEqual(len(self.s.stale_checks()), 1)
 
         # Touching shipping/ship.py flags m_domain too (now 2: m_unscoped + m_domain).
@@ -718,31 +739,6 @@ class RecheckAndScopeHygieneTests(ProjectFixture):
         pulled = json.loads(self.cli("sync", "pull", cwd=teammate).stdout)
         self.assertEqual(len(pulled["imported"]), 1)
         self.assertNotIn("team memory changes", reminder(mate_store))
-
-    def test_recheck_dry_run_lists_deduplicated_commands_without_running(self) -> None:
-        flag = self.base / "ran.txt"
-        cmd = [
-            sys.executable,
-            "-c",
-            f"from pathlib import Path; Path({str(flag)!r}).write_text('ran')",
-        ]
-        m1 = self.record("First rule.", "r")
-        m2 = self.record("Second rule.", "r")
-        self.s.save_check(m1, cmd)
-        self.s.save_check(m2, cmd)
-        old_rev = self.s.head()
-        for i in range(OLD_CHECK_COMMITS + 1):
-            commit_file(
-                self.root, "refund/core.py", f"def f():\n    return {i}\n", f"c{i}"
-            )
-
-        dry = json.loads(self.cli("recheck", "--stale", "--dry-run").stdout)
-        self.assertTrue(dry["dry_run"])
-        self.assertEqual([c["id"] for c in dry["checks"]], [m1, m2])
-        self.assertEqual(len(dry["commands"]), 1)
-        self.assertEqual(dry["commands"][0]["memory_ids"], [m1, m2])
-        self.assertFalse(flag.exists())
-        self.assertEqual(self.s.stored_checks([m1])[0]["revision"], old_rev)
 
     def test_aliases_promote_pr_pushes_isolated_branch_on_master_remote(self) -> None:
         remote = self.base / "origin.git"

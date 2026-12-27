@@ -2,11 +2,9 @@
 
 import json
 import os
-import subprocess
-import sys
 from unittest.mock import patch
 
-from test_repository_install import mcp_calls
+from commands import mcp_calls, run_cli
 from test_store import ProjectFixture
 
 from mem_construct.agents.application.task_prompt import (
@@ -30,18 +28,7 @@ SUMMARY = {
 
 class TaskToolTests(ProjectFixture):
     def cli(self, *args):
-        run = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                *args,
-            ],
-            capture_output=True,
-            text=True,
-        )
+        run = run_cli("--project", str(self.root), *args)
         self.assertEqual(run.returncode, 0, run.stderr)
         return run.stdout
 
@@ -142,20 +129,7 @@ class TaskToolTests(ProjectFixture):
             ("new", "x" * 501),
             ("absent", "No changes."),
         ):
-            run = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "mem_construct.cli",
-                    "--project",
-                    str(self.root),
-                    "skip-memory",
-                    task,
-                    reason,
-                ],
-                capture_output=True,
-                text=True,
-            )
+            run = run_cli("--project", str(self.root), "skip-memory", task, reason)
             self.assertNotEqual(run.returncode, 0)
             self.assertTrue(run.stderr)
             self.assertNotIn("Traceback", run.stderr)

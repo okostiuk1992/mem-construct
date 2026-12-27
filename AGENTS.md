@@ -102,6 +102,8 @@ Use cases and boundaries:
 - Run `make typecheck` to check the package types.
 - Run `make test` for code changes. Use `make docker-test` for the Linux environment.
 - `make test` runs the tests in parallel processes with `tests/parallel.py`. Keep each test independent of the other tests and of their order. Run `make test JOBS=1` for one process that names each test.
+- Run `memc` commands and MCP calls in a test with `run_cli` and `mcp_calls` from `tests/commands.py`. They run in the test process and need no new interpreter. Start a subprocess only to test the process itself, such as a signal, a terminal, or the stdio transport.
+- Patch the judge in each test that can start a review. A test must not run an installed agent.
 - `make test` runs the browser tests in `tests/*.cjs` when Node.js can load `playwright-core`, and names the skip without it. The container has no Chrome, so `make docker-test` skips them. `.github/workflows/test.yml` runs them on each push to `main` and on each pull request.
 - `make test` does not check Ruff formatting. Run `make pre-commit` or `poetry run ruff format --check src tests` before you commit.
 - Add an architecture check to `tests/test_architecture.py` when a new layer rule can be checked.

@@ -10,6 +10,7 @@ from unittest.mock import patch
 from mem_construct.shared.files import atomic
 from mem_construct.workspace.infrastructure.project import store_folder
 from mem_construct.workspace.infrastructure.settings import (
+    vector_min_similarity,
     FIXED_SETTINGS,
     PROFILE_SETTINGS,
     RETIRED_SETTINGS,
@@ -74,11 +75,15 @@ class FixedSettingTests(unittest.TestCase):
             ("MEMORY_MODE", "fixed"),
             ("MEMORY_CLASSIFIER", "laya"),
             ("MEMORY_RETRIEVAL", "lexical"),
+            ("MEMORY_VECTOR_GUARD", "off"),
             ("MEMORY_LEARNED_WORDING", "on"),
         ):
             with self.subTest(key=key), patch.dict(os.environ, {key: value}):
                 with self.assertRaisesRegex(ValueError, f"{key}={value}"):
                     Store(self.root, self.state)
+        with patch.dict(os.environ, {"MEMORY_VECTOR_MIN_SIMILARITY": "2"}):
+            with self.assertRaises(ValueError):
+                vector_min_similarity()
         with patch.dict(os.environ, FIXED_SETTINGS):
             Store(self.root, self.state)
         # A shell of an earlier version can still set a retired setting, with any value.

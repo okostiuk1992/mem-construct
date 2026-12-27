@@ -1,11 +1,15 @@
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
+const { after, before, test } = require('node:test');
 const { chromium } = require('playwright-core');
 
+// The tests share one browser. Each page has its own browser context.
+let browser;
+before(async () => { browser = await chromium.launch({ channel: 'chrome' }); });
+after(() => browser?.close());
+
 async function appPage(t) {
-  const browser = await chromium.launch({ channel: 'chrome' });
-  t.after(() => browser.close());
   const page = await browser.newPage();
+  t.after(() => page.close());
   page.setDefaultTimeout(3000);
   await page.setContent('<!doctype html><body></body>');
   const assets = 'src/mem_construct/ui/interface/static';

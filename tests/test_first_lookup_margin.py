@@ -5,7 +5,6 @@ from unittest.mock import patch
 from mem_construct.memory.domain.policy import within_margin
 from mem_construct.workspace.infrastructure.settings import (
     FIRST_LOOKUP_MARGIN_SETTING,
-    FIXED_SETTINGS,
     check_fixed_settings,
 )
 
@@ -25,11 +24,6 @@ class WithinMarginTests(unittest.TestCase):
 
 
 class FirstLookupMarginSettingTests(unittest.TestCase):
-    def test_the_frozen_margin_is_one_and_a_quarter(self):
-        self.assertEqual(FIXED_SETTINGS[FIRST_LOOKUP_MARGIN_SETTING], "1.25")
-        with patch.dict(os.environ, {FIRST_LOOKUP_MARGIN_SETTING: "1.25"}):
-            check_fixed_settings()
-
     def test_other_margins_are_refused(self):
         for raw in ("off", "1.5", "1"):
             with (

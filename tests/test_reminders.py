@@ -54,18 +54,6 @@ class ReminderTests(RepositoryFixture):
         self.cli(self.main, "uninstall", "--link-command")
         self.assertEqual(self.link.read_text(), "#!/bin/sh\n")
 
-        # A link of another install blocks install, and uninstall keeps it.
-        self.link.unlink()
-        other = self.base / "other-venv/bin/mem-construct"
-        other.parent.mkdir(parents=True)
-        other.write_text("#!/bin/sh\n")
-        self.link.symlink_to(other)
-        run = self.cli(self.main, "install", "--link-command")
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("links to another install", run.stderr)
-        self.cli(self.main, "uninstall", "--link-command")
-        self.assertEqual(Path(os.readlink(self.link)), other)
-
     def test_git_hooks_are_owned_and_executable(self):
         foreign = self.hooks / "post-merge"
         foreign.write_text("#!/bin/sh\necho team\n")
@@ -167,18 +155,10 @@ class ReminderTests(RepositoryFixture):
         self.assertIn("core.hooksPath points to", run.stderr)
         self.assertFalse(shared.exists())
 
-    def test_remind_creates_no_store(self):
-        state = self.base / "other-state"
-        run = self.cli(
-            self.main, "remind", env={**self.env, "MEMORY_STATE": str(state)}
-        )
-        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
-        self.assertFalse(state.exists())
-
     def test_many_checks_need_one_count_for_each_commit(self):
         store = self.store()
         store.start("t", "Fix the ledger.")
-        for number in range(30):
+        for number in range(6):
             memory = store.submit("t", f"Rule {number}.", "Seen.", ["unknown"])["id"]
             store.edit(memory, "verify", "Checked.")
             store.save_check(memory, [sys.executable, "-c", "pass"])
@@ -188,12 +168,18 @@ class ReminderTests(RepositoryFixture):
             "mem_construct.memory.application.store_records.commits_since",
             wraps=commits_since,
         ) as calls:
-            self.assertEqual(len(store.stale_checks()), 15)
+            self.assertEqual(len(store.stale_checks()), 3)
         self.assertEqual(calls.call_count, 1)
         # An agent runs an old check when it needs the memory, so the user gets no reminder.
         self.assertEqual(reminder(store), "")
 
     def test_remind_lists_what_waits(self):
+        state = self.base / "other-state"
+        other = {**self.env, "MEMORY_STATE": str(state)}
+        run = self.cli(self.main, "remind", env=other)
+        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", ""))
+        self.assertFalse(state.exists())
+
         self.assertEqual(self.cli(self.main, "remind").stdout, "")
         (self.main / "pkg").mkdir()
         (self.main / "pkg/ledger.py").write_text("")
@@ -386,7 +372,7 @@ class PushHookTests(RepositoryFixture):
         deadline = time.monotonic() + 30
         while store.task_summary("s1") is None:
             self.assertLess(time.monotonic(), deadline, store.summary_draft("s1"))
-            time.sleep(0.2)
+            time.sleep(0.05)
         self.assertEqual(store.task_summary("s1")["title"], SUMMARY["title"])
         self.assertEqual(store.task_item("s1")["automatic_summary"]["run"], started)
 

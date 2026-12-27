@@ -16,6 +16,15 @@ from mem_construct.memory.interface.exchange import format_record
 
 
 class RecordExchangeTests(ProjectFixture):
+    def test_the_import_lookups_have_an_index(self) -> None:
+        for index, column in (
+            ("record_imports_memory", "memory"),
+            ("memories_text", "text"),
+        ):
+            with self.subTest(index=index):
+                rows = self.s.db.execute(f"PRAGMA index_info({index})").fetchall()
+                self.assertEqual([row[2] for row in rows], [column])
+
     def setUp(self) -> None:
         super().setUp()
         self.target = self.repo("clone")
@@ -261,16 +270,6 @@ class RecordExchangeTests(ProjectFixture):
         with self.assertRaisesRegex(ValueError, "whitespace"):
             store.import_records([record])
         self.assertEqual(store.records(), [])
-
-    def test_import_receipts_have_a_deletion_index(self) -> None:
-        columns = self.s.db.execute(
-            "PRAGMA index_info(record_imports_memory)"
-        ).fetchall()
-        self.assertEqual([column[2] for column in columns], ["memory"])
-
-    def test_local_matches_have_a_claim_index(self) -> None:
-        columns = self.s.db.execute("PRAGMA index_info(memories_text)").fetchall()
-        self.assertEqual([column[2] for column in columns], ["text"])
 
     def test_import_survives_local_changes_and_old_store_upgrade(self) -> None:
         records = self.s.export_records([self.record("Share this.", "r")])

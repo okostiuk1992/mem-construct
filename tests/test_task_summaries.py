@@ -227,13 +227,14 @@ class TaskSummaryTests(ProjectFixture):
     def test_a_push_keeps_the_review_of_its_turn(self):
         self.assertIsNone(self.s.pushed_review("old"))
         self.s.record_summary_push("old")
-        self.s.pin_summary_push("old", "old")
+        # An earlier version pinned the review of the turn that pushed.
+        with self.s.db:
+            self.s.db.execute("UPDATE summary_pushes SET review='old'")
         # A later turn opens another review. The push still belongs to the first.
         self.s.db.execute(
             "INSERT INTO change_reviews(task,source_task,tree,turn_revision) VALUES('new','old','t',0)"
         )
         self.assertEqual(self.s.latest_review_task("old"), "new")
-        self.s.pin_summary_push("old", "new")
         self.assertEqual(self.s.pushed_review("old"), "old")
         # A new push belongs to the latest review.
         self.s.record_summary_push("old")
@@ -473,6 +474,8 @@ class TaskSummaryTests(ProjectFixture):
         self.s.db.set_trace_callback(None)
         self.assertLess(len(statements), 12)
         self.assertEqual(sum(bool(item["automatic_summary"]) for item in items), 11)
+        listed = next(item for item in items if item["id"] == "old")
+        self.assertEqual(self.s.task_item("old"), listed)
 
     def test_reopening_skips_migrations_until_the_schema_changes(self) -> None:
         with closing(Store(self.root, vectors=False)):

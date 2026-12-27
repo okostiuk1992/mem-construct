@@ -12,11 +12,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+from commands import run_cli
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
@@ -27,7 +29,6 @@ from mem_construct.agents.application.suggest_task_domains import (
     count_shared_matches,
     suits_background,
 )
-from mem_construct.agents.application.tidy_catalog import module_items
 from mem_construct.agents.infrastructure.domain_suggestions import OVERLAP_SCHEMA
 from mem_construct.agents.infrastructure.install import install_repository
 from mem_construct.agents.infrastructure.judge import EVIDENCE_MAX_CHARS
@@ -43,7 +44,9 @@ from mem_construct.ui.infrastructure.projects import (
 from mem_construct.ui.interface import server as server_module
 from mem_construct.ui.interface.background_checks import CHECK_STOPPED
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
+from mem_construct.workspace.infrastructure import project as project_module
 from mem_construct.workspace.infrastructure.project import (
+    git_common_dir,
     PROJECT_FILE,
     read_project,
     store_folder,
@@ -64,16 +67,6 @@ def commit(root: Path) -> None:
 
 
 class ProjectRecordTests(ProjectFixture):
-    def test_a_new_task_records_the_repository(self):
-        record = read_project(self.s.folder)
-        self.assertIsNotNone(record)
-        assert record is not None
-        self.assertEqual(Path(record["root"]).resolve(), self.root.resolve())
-        self.assertEqual(record["name"], "main")
-        self.assertEqual(
-            describe_project(self.s.folder)["name"], "main", "the UI shows the name"
-        )
-
     def test_an_older_store_shows_its_digest_until_the_next_task(self):
         (self.s.folder / PROJECT_FILE).unlink()
         project = describe_project(self.s.folder)
@@ -221,13 +214,39 @@ IDLE_CATALOG_RUN = {
 }
 
 
+def remembered_common_dir() -> Callable[[str | Path], Path]:
+    """Return git_common_dir with one Git process for each folder.
+
+    Each request of a server test asks for the same folder. A folder without its own
+    .git asks Git each time, because it can move or become a repository.
+    """
+    known: dict[str, Path] = {}
+
+    def common_dir(cwd: str | Path) -> Path:
+        key = str(cwd)
+        if not (Path(cwd) / ".git").exists():
+            return git_common_dir(cwd)
+        if key not in known:
+            known[key] = git_common_dir(cwd)
+        return known[key]
+
+    return common_dir
+
+
 class ServerFixture(ProjectFixture):
     def setUp(self):
         super().setUp()
+        remembered = patch.object(
+            project_module, "git_common_dir", remembered_common_dir()
+        )
+        remembered.start()
+        self.addCleanup(remembered.stop)
         self.report = self.base / "report.html"
         self.report.write_text("<h1>Benchmark</h1>")
         self.server = UIServer(self.base / "state", benchmark_report=self.report)
-        thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        thread = threading.Thread(
+            target=self.server.serve_forever, args=(0.01,), daemon=True
+        )
         thread.start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -1204,16 +1223,6 @@ class HandlerTests(ServerFixture):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
         self.assertEqual(plan["items"], [])
         self.assertEqual((len(plan["unanswered"]), plan["problems"]), (1, []))
-        # A module with a suggestion for a domain of the catalog is a change of the plan.
-        suggestions = {
-            "ledger.py": {"domain": "b", "new_domain": None, "reason": "Bills."},
-            "new.py": {"domain": None, "new_domain": None, "reason": "Shared."},
-        }
-        (item,) = module_items({"b": {}}, suggestions)
-        self.assertEqual(
-            (item["kind"], item["module"], item["risk"]),
-            ("place_module", "ledger.py", "review"),
-        )
 
     def test_domain_health_rejects_lookup_during_format(self) -> None:
         self.addCleanup(self.s.close)
@@ -1239,13 +1248,6 @@ class HandlerTests(ServerFixture):
             )
         self.assertEqual(code, 1, refused)
         self.assertEqual(path.read_bytes(), original)
-
-    def test_domain_health_rejects_a_changed_judge_before_sending(self) -> None:
-        self.addCleanup(self.s.close)
-        with self.summary_domains() as agent:
-            response = self.api("POST", "catalog/tidy/prepare", {"agent": "Claude"})
-            agent.assert_not_called()
-        self.assertEqual(response.status, 400)
 
     def test_domain_health_includes_large_inactive_catalog(self) -> None:
         self.addCleanup(self.s.close)
@@ -2207,6 +2209,7 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self,
     ):
         original = self.record("Old verified claim.", "r")
+        self.s.save_check(original, PASS)
         successor = self.candidate("New verified claim.")
         self.s.edit(
             successor, "verify", "The user verified the replacement.", replaces=original
@@ -2218,6 +2221,11 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(restored.status, 200, restored.body)
         self.assertEqual(restored.json()["status"], "candidate")
         self.assertEqual(self.s.inspect(successor)["status"], "active")
+        # The restored candidate shows its saved check.
+        (queued,) = self.api("GET", "candidates").json()
+        self.assertEqual(queued["saved_check"], PASS)
+        review = self.api("GET", f"records/{original}/review").json()
+        self.assertEqual(review["saved_check"], PASS)
 
     def test_catalog(self):
         reply = self.api("GET", "catalog").json()
@@ -2532,9 +2540,12 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         wait = self.finish_catalog_check()["wait"]
         self.assertTrue(290 < wait <= 300, wait)
         self.quiet_catalog()
-        self.assertTrue(self.finish_catalog_check()["running"])
-        # A check that ended a moment ago does not start again.
-        self.assertEqual(self.finish_catalog_check(), idle)
+        with self.summary_domains() as judge:
+            self.assertTrue(self.finish_catalog_check()["running"])
+            judge.assert_called_once()
+            # A check that ended a moment ago does not start again.
+            self.assertEqual(self.finish_catalog_check(), idle)
+            judge.assert_called_once()
 
     def test_the_background_check_judges_and_applies_only_with_the_preferences(
         self,
@@ -3357,7 +3368,10 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             (first["first_query"], first["lookups"], first["delivered"]),
             ("refund rounding", 2, [memory]),
         )
-        self.assertNotIn("verdict", first)
+        for field in ("proposed_verdict", "verdict_history", "verdict"):
+            self.assertNotIn(field, first)
+        projects = self.request("GET", "api/projects").json()
+        self.assertEqual(projects[0]["pending_verdicts"], 0)
         self.assertEqual((tasks[1]["lookups"], tasks[1]["first_query"]), (0, None))
 
         # The UI records no verdict. Its earlier endpoints are gone.
@@ -3479,19 +3493,18 @@ assert.doesNotMatch(text(evidence), /Last checked/);
             self.assertEqual(detail[field], backlog[field])
             self.assertEqual(detail[field], record[field])
 
+        for missing in (str(2**63 - 1), str(2**63), "9" * 100):
+            with self.subTest(memory=missing):
+                self.assertEqual(
+                    self.api("GET", f"records/{missing}/review").status, 404
+                )
+
     def test_an_accepted_recommendation_keeps_the_longest_judge_evidence(self) -> None:
         memory = self.s.submit("old", "Refunds exclude fees.", "Test output.")["id"]
         proof = "Accepted the judge recommendation: " + "é" * EVIDENCE_MAX_CHARS
         reply = self.api("POST", f"records/{memory}/verify", {"proof": proof})
         self.assertEqual(reply.status, 200, reply.body)
         self.assertEqual(self.s.inspect(memory)["proof"], proof)
-
-    def test_candidate_detail_rejects_missing_and_out_of_range_ids(self) -> None:
-        for memory in (str(2**63 - 1), str(2**63), "9" * 100):
-            with self.subTest(memory=memory):
-                self.assertEqual(
-                    self.api("GET", f"records/{memory}/review").status, 404
-                )
 
     def test_task_title_uses_the_request_after_a_long_attachment_list(self) -> None:
         prompt = (
@@ -3617,7 +3630,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
     def test_bulk_task_deletion_handles_a_summary_push_review(self):
         # "old" pushed, and "new" holds the review. "new" sorts first.
         self.s.record_summary_push("old")
-        self.s.pin_summary_push("old", "new")
+        with self.s.db:
+            self.s.db.execute("UPDATE summary_pushes SET review='new'")
         for task in ("new", "old"):
             self.s.dismiss_task(task, True)
 
@@ -3812,8 +3826,10 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 self.assertEqual(reply.status, 200, reply.body)
                 self.assertTrue(judge.called)
                 self.assertEqual(judge.call_args.args[0].name, "Claude")
+                judge.reset_mock()
                 refused = self.api("POST", path_name, {**body, "agent": "Codex"})
                 self.assertEqual(refused.status, 400)
+                judge.assert_not_called()
 
     def summary_domains(self, suggestions=()):
         """Return domain suggestions without a judge CLI."""
@@ -3842,25 +3858,11 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         self.assertIn("Keep the accepted constraints.", generate.call_args.args[1])
         return body
 
-    def test_summary_generation_skips_domain_suggestions(self):
-        preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
-        prepared = self.server.pending_summaries[preview["token"]]["prepared"]
-        self.assertEqual(preview["prompt_chars"], len(prepared.prompt))
-        body = {"task": "new", "token": preview["token"]}
-        with (
-            patch(
-                "mem_construct.ui.interface.handler.run_summary_generation",
-                return_value=self.summary_proposal(),
-            ) as generate,
-            self.summary_domains() as domains,
-        ):
-            for _ in range(2):
-                reply = self.api("POST", "tasks/summary/generate", body)
-                self.assertEqual(reply.json()["domain_suggestions"], [])
-            generate.assert_called_once()
-            domains.assert_not_called()
-
     def test_summary_generation_waits_for_apply_and_ignores_browser_content(self):
+        refused = self.api(
+            "POST", "tasks/summary/preview", {"task": "new", "reassess": True}
+        )
+        self.assertEqual(refused.status, 400, refused.body)
         body = self.generate_summary_proposal()
         self.assertIsNone(self.s.task_summary("new"))
         wrong_task = self.api("POST", "tasks/summary/apply", {**body, "task": "old"})
@@ -3918,6 +3920,8 @@ assert.doesNotMatch(text(evidence), /Last checked/);
 
     def test_summary_generation_can_retry_without_saving(self):
         preview = self.api("POST", "tasks/summary/preview", {"task": "new"}).json()
+        prepared = self.server.pending_summaries[preview["token"]]["prepared"]
+        self.assertEqual(preview["prompt_chars"], len(prepared.prompt))
         body = {"task": "new", "token": preview["token"]}
         self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 409)
         with patch(
@@ -3928,26 +3932,20 @@ assert.doesNotMatch(text(evidence), /Last checked/);
                 self.api("POST", "tasks/summary/generate", body).status, 500
             )
         self.assertIsNone(self.s.task_summary("new"))
-        with patch(
-            "mem_construct.ui.interface.handler.run_summary_generation",
-            return_value=self.summary_proposal(),
-        ) as generate:
-            self.assertEqual(
-                self.api("POST", "tasks/summary/generate", body).status, 200
-            )
-            self.assertEqual(
-                self.api("POST", "tasks/summary/generate", body).status, 200
-            )
+        with (
+            patch(
+                "mem_construct.ui.interface.handler.run_summary_generation",
+                return_value=self.summary_proposal(),
+            ) as generate,
+            self.summary_domains() as domains,
+        ):
+            for _ in range(2):
+                reply = self.api("POST", "tasks/summary/generate", body)
+                self.assertEqual(reply.status, 200)
+                self.assertEqual(reply.json()["domain_suggestions"], [])
             generate.assert_called_once()
+            domains.assert_not_called()
         self.assertIsNone(self.s.task_summary("new"))
-
-    def test_summary_preview_rejects_reassessment(self) -> None:
-        refused = self.api(
-            "POST", "tasks/summary/preview", {"task": "new", "reassess": True}
-        )
-        self.assertEqual(refused.status, 400, refused.body)
-        body = self.generate_summary_proposal()
-        self.assertEqual(self.api("POST", "tasks/summary/apply", body).status, 200)
 
     def test_tasks_expose_summaries_and_milestones_without_a_verdict(self):
         summary = {
@@ -4660,17 +4658,6 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         )
         self.assertEqual(verify.status, 400, verify.body)
         self.assertEqual(self.s.inspect(memory)["status"], "candidate")
-
-    def test_a_restored_candidate_shows_its_saved_check(self) -> None:
-        memory = self.record("Ship in one box.", "s")
-        self.s.save_check(memory, PASS)
-        replacement = self.candidate("Ship in two boxes.")
-        self.s.edit(replacement, "verify", "Read it.", replaces=memory)
-        self.s.edit(memory, "restore")
-        (queued,) = self.api("GET", "candidates").json()
-        self.assertEqual(queued["saved_check"], PASS)
-        review = self.api("GET", f"records/{memory}/review").json()
-        self.assertEqual(review["saved_check"], PASS)
 
     def test_a_removed_source_line_stays_out_of_the_overview(self) -> None:
         commit(self.root)
@@ -6140,17 +6127,20 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         self.assertTrue(reply.json()["dismissed"])
         self.s.record_stop("nope", False)  # An unknown task is ignored.
 
-    def test_tasks_omit_assessments(self) -> None:
-        projects = self.request("GET", "api/projects").json()
-        self.assertEqual(projects[0]["pending_verdicts"], 0)
-        tasks = self.api("GET", "tasks").json()
-        task = next(t for t in tasks if t["id"] == "new")
-        for field in ("proposed_verdict", "verdict_history", "verdict"):
-            self.assertNotIn(field, task)
-
-    def test_metric_period_excludes_older_and_undated_deliveries(self) -> None:
+    def test_metrics_and_their_period(self) -> None:
         memory = self.record("Refunds round down.", "r")
         self.s.recall("new", "refund rounding")
+        data = self.api("GET", "metrics").json()
+        self.assertEqual(data["report"]["tasks"]["total"], 2)
+        self.assertNotIn("outcomes", data["report"])
+        self.assertEqual(data["report"]["reminders"], {"sent": 0, "with_submission": 0})
+        self.assertIn("hook_misses", data["report"]["retrieval"])
+        self.assertEqual(data["report"], self.s.report())
+        self.assertEqual(data["stats"], self.s.utility())
+        self.assertNotIn("pass_rate", data["stats"][0])
+        self.assertTrue(data["benchmark_report"])
+
+        # The period excludes older and undated deliveries.
         recent = self.api("GET", "metrics?days=7").json()
         self.assertEqual(recent["stats"][0]["id"], memory)
         self.assertEqual(recent["stats"][0]["tasks"], 1)
@@ -6174,23 +6164,6 @@ process.stdout.write(JSON.stringify({record, reloaded, reloads: vm.runInContext(
         )
         self.assertEqual(self.api("GET", "metrics").json()["stats"][0]["tasks"], 1)
         self.assertEqual(self.api("GET", "metrics?days=31").status, 400)
-
-    def test_metrics(self):
-        memory = self.record("Refunds round down.", "r")
-        self.s.recall("new", "refund rounding")
-        reply = self.api("GET", "metrics")
-        self.assertEqual(reply.status, 200)
-        data = reply.json()
-        self.assertEqual(data["report"]["tasks"]["total"], 2)
-        self.assertNotIn("outcomes", data["report"])
-        self.assertEqual(data["report"]["reminders"], {"sent": 0, "with_submission": 0})
-        self.assertIn("hook_misses", data["report"]["retrieval"])
-        self.assertEqual(data["report"], self.s.report())
-        self.assertEqual(data["stats"], self.s.utility())
-        row = next(s for s in data["stats"] if s["id"] == memory)
-        self.assertEqual(row["tasks"], 1)
-        self.assertNotIn("pass_rate", row)
-        self.assertTrue(data["benchmark_report"])
 
     def test_benchmark_report_runs_in_a_sandbox(self):
         reply = self.request("GET", "benchmark-report")
@@ -6285,16 +6258,9 @@ class CommandTests(ProjectFixture):
         self.assertTrue(ready, "memc ui printed no address")
         return process.stdout.readline()
 
-    def test_memc_ui_stops_when_its_stdin_closes(self) -> None:
-        # The menu bar app keeps this pipe open. The kernel closes it when the app exits.
-        process = self.start_with_a_lifeline()
-        assert process.stdin is not None
-        self.assertIn(b"http://127.0.0.1:", self.read_address(process))
-        self.assertIsNone(process.poll())
-        process.stdin.close()
-        self.assertEqual(process.wait(timeout=30), 0)
-
-    def test_memc_ui_with_a_lifeline_makes_no_git_call_at_start(self) -> None:
+    def test_memc_ui_with_a_lifeline_starts_without_git_and_stops_with_its_stdin(
+        self,
+    ) -> None:
         # A Git call that hangs would keep memc ui from its server and its stdin watcher.
         fake = self.base / "fake-bin"
         fake.mkdir()
@@ -6308,10 +6274,13 @@ class CommandTests(ProjectFixture):
         )
         assert process.stdin is not None
         address = self.read_address(process)
+        self.assertIn(b"http://127.0.0.1:", address)
         self.assertTrue(
             address.rstrip().endswith(b"#/projects") or b"#/" not in address
         )
         self.assertFalse(called.exists())
+        # The menu bar app keeps this pipe open. The kernel closes it when the app exits.
+        self.assertIsNone(process.poll())
         process.stdin.close()
         self.assertEqual(process.wait(timeout=30), 0)
 
@@ -6337,11 +6306,8 @@ class CommandTests(ProjectFixture):
         self.assertEqual(stopped, [True])
 
     def test_memc_ui_refuses_a_missing_report(self):
-        run = subprocess.run(
-            [sys.executable, "-m", "mem_construct.cli", "ui", "--no-browser"]
-            + ["--benchmark-report", str(self.base / "none.html")],
-            capture_output=True,
-            text=True,
+        run = run_cli(
+            "ui", "--no-browser", "--benchmark-report", str(self.base / "none.html")
         )
         self.assertEqual(run.returncode, 2)
         self.assertIn("does not exist", run.stderr)

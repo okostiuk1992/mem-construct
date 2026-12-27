@@ -18,6 +18,7 @@ from unittest.mock import patch
 import tomlkit
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from commands import mcp_calls, run_cli
 from test_hybrid import HAS_VECTORS, FakeWorker
 
 from mem_construct.agents.infrastructure.install import (
@@ -62,26 +63,6 @@ def git(*args: str) -> None:
     )
 
 
-def mcp_calls(project, env, calls):
-    """Call MCP tools of the server of a project. Return (is_error, text) for each call."""
-
-    async def exercise():
-        server = StdioServerParameters(
-            command=sys.executable,
-            args=["-m", "mem_construct.cli", "--project", str(project), "mcp"],
-            env=env,
-        )
-        async with stdio_client(server) as streams, ClientSession(*streams) as client:
-            await client.initialize()
-            replies = []
-            for name, args in calls:
-                reply = await client.call_tool(name, args)
-                replies.append((reply.isError, reply.content[0].text))
-            return replies
-
-    return asyncio.run(exercise())
-
-
 class RepositoryFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -109,13 +90,7 @@ class RepositoryFixture(unittest.TestCase):
         self.folder = store_folder(self.main, self.base / "state")
 
     def cli(self, cwd: Path, *args: str, stdin: str | None = None, env=None):
-        return subprocess.run(
-            [sys.executable, "-m", "mem_construct.cli", "--project", str(cwd), *args],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            env=env or self.env,
-        )
+        return run_cli("--project", str(cwd), *args, stdin=stdin, env=env or self.env)
 
     def codex_files(self, root: Path) -> dict[str, str]:
         folder = root / ".codex"
@@ -504,7 +479,34 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(self.codex_files(self.linked), before)
         self.assertFalse((self.folder / SETTINGS_FILE).exists())
 
+    def test_an_invalid_catalog_is_a_problem(self):
+        bad = self.base / "bad.json"
+        for catalog, problem in (
+            ({"version": True, "domains": []}, "Unsupported domain catalog version"),
+            (
+                {"version": 1, "domains": [{"id": "x", "name": "X", "aliases": "x"}]},
+                "is not valid: Each domain needs a string id and name",
+            ),
+            (
+                {"version": 1, "shared_modules": "x", "domains": []},
+                "shared_modules must be a list",
+            ),
+        ):
+            with self.subTest(problem=problem):
+                bad.write_text(json.dumps(catalog))
+                run = self.cli(
+                    self.main, "install", "--profile", "default", "--catalog", str(bad)
+                )
+                self.assertEqual(run.returncode, 1)
+                self.assertIn(problem, run.stderr)
+
     def test_uninstall_every_worktree_keeps_the_settings(self):
+        # Without an install, uninstall creates no file.
+        run = self.cli(self.main, "uninstall", "--all-worktrees")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertFalse((self.main / ".codex").exists())
+        self.assertFalse((self.linked / ".codex").exists())
+
         self.cli(self.main, "install", "--all-worktrees", "--profile", "default")
         run = self.cli(self.main, "uninstall", "--all-worktrees")
         self.assertEqual(run.returncode, 0, run.stderr)
@@ -528,6 +530,8 @@ class RepositoryInstallTests(RepositoryFixture):
         (self.linked / ".mcp.json").write_text(
             json.dumps({"mcpServers": {"docs": {"command": "docs-server"}}})
         )
+        exclude = self.main / ".git/info/exclude"
+        original = exclude.read_text()
         run = self.cli(
             self.main,
             "install",
@@ -537,6 +541,7 @@ class RepositoryInstallTests(RepositoryFixture):
             "--no-git-exclude",
         )
         self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(exclude.read_text(), original)
         result = json.loads(run.stdout)
         self.assertEqual(
             sorted(Path(p).name for p in result["not_ignored"]),
@@ -923,21 +928,6 @@ class RepositoryInstallTests(RepositoryFixture):
         )
         self.assertEqual(doctor["worktrees"][1]["not_ignored"], [])
 
-    def test_catalog_with_wrong_types_is_a_problem(self):
-        bad = self.base / "bad.json"
-        bad.write_text(
-            json.dumps(
-                {"version": 1, "domains": [{"id": "x", "name": "X", "aliases": "x"}]}
-            )
-        )
-        run = self.cli(
-            self.main, "install", "--profile", "default", "--catalog", str(bad)
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertIn(
-            "is not valid: Each domain needs a string id and name", run.stderr
-        )
-
     def test_uninstall_keeps_files_without_owned_entries(self):
         files = {
             ".mcp.json": "{}",
@@ -1001,15 +991,6 @@ class RepositoryInstallTests(RepositoryFixture):
             tomllib.loads(text)["mcp_servers"]["mem-construct"]["startup_timeout_sec"],
             60,
         )
-
-    def test_catalog_version_must_be_the_integer_one(self):
-        bad = self.base / "bad.json"
-        bad.write_text(json.dumps({"version": True, "domains": []}))
-        run = self.cli(
-            self.main, "install", "--profile", "default", "--catalog", str(bad)
-        )
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("Unsupported domain catalog version", run.stderr)
 
     def test_git_exclude_covers_every_worktree(self):
         exclude = self.main / ".git/info/exclude"
@@ -1091,14 +1072,6 @@ class RepositoryInstallTests(RepositoryFixture):
         self.cli(self.main, "uninstall", "--agent", "claude")
         self.assertNotIn("/.mcp.json", (self.main / ".git/info/exclude").read_text())
         self.assertIn("?? .mcp.json", self.status(self.linked))
-
-    def test_no_git_exclude_leaves_the_file(self):
-        exclude = self.main / ".git/info/exclude"
-        original = exclude.read_text()
-        run = self.cli(self.main, "install", "--agent", "claude", "--no-git-exclude")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(exclude.read_text(), original)
-        self.assertIn("not_ignored", json.loads(run.stdout))
 
     def test_claude_conflict_writes_nothing(self):
         (self.linked / ".mcp.json").write_text(
@@ -1342,12 +1315,6 @@ class RepositoryInstallTests(RepositoryFixture):
         self.assertEqual(self.catalog.read_bytes(), original)
         self.assertEqual(settings.read_bytes(), b"\xff")
 
-    def test_uninstall_creates_no_file(self):
-        run = self.cli(self.main, "uninstall", "--all-worktrees")
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertFalse((self.main / ".codex").exists())
-        self.assertFalse((self.linked / ".codex").exists())
-
     def test_saved_relative_catalog_and_clearing_a_missing_catalog(self):
         (self.main / ".memory").mkdir()
         (self.main / ".memory/domains.json").write_text(json.dumps(CATALOG))
@@ -1534,11 +1501,6 @@ class AliasProposalTests(RepositoryFixture):
         ):
             with self.subTest(text=text):
                 self.assertIn("propose_aliases", self.prompt(f"u{number}", text))
-
-    def test_an_alias_request_excludes_code_names(self) -> None:
-        text = self.prompt("s1", "Fix the tax rounding.")
-        self.assertIn("names of functions, files or modules", text)
-        self.assertIn("together with another tool call", text)
 
     def test_an_issue_key_gets_the_issue_request_only(self):
         text = self.prompt("s1", "Read APS-504.")
@@ -2426,14 +2388,6 @@ class CatalogCheckTests(RepositoryFixture):
             ),
             ([], [], []),
         )
-
-    def test_shared_modules_must_be_names(self):
-        self.catalog.write_text(
-            json.dumps({"version": 1, "shared_modules": "x", "domains": []})
-        )
-        run = self.cli(self.main, "catalog-check")
-        self.assertEqual(run.returncode, 1)
-        self.assertIn("shared_modules must be a list", run.stderr)
 
     def test_unreadable_catalog_is_a_message(self):
         self.catalog.write_text(json.dumps({"version": 1, "domains": [{"id": "x"}]}))

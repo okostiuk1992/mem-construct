@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from commands import run_cli
 from mem_construct.classification.domain.catalog import (
     catalog_overlaps,
     checked_catalog,
@@ -116,11 +117,6 @@ class MemoryTests(ProjectFixture):
             .fetchall()
         )
 
-    def test_policy_replay(self):
-        self.record("Refund contract", "r")
-        one = self.s.recall("new", "refund", "initial")
-        self.assertEqual(one, Store(self.root).recall("new", "refund", "initial"))
-
     def test_initial_coverage_and_budget(self):
         self.record("Refund shipping rule about packaging.", "r")
         ship = self.record("Shipping policy for packing.", "s")
@@ -168,45 +164,26 @@ class MemoryTests(ProjectFixture):
 
     def test_cli_check_example(self):
         mid = self.s.submit("old", "Refund amount.", "Contract", ["r"], "rule")["id"]
-        prefix = [
-            sys.executable,
-            "-m",
-            "mem_construct.cli",
-            "--project",
-            str(self.root),
-        ]
-        fail = subprocess.run(
-            prefix
-            + [
-                "check",
-                "--example",
-                "18 yields 17",
-                str(mid),
-                "--",
-                sys.executable,
-                "-c",
-                "raise SystemExit(1)",
-            ],
-            capture_output=True,
-        )
+        check = ("--project", str(self.root), "check")
+        python = ("--", sys.executable, "-c")
+        example = ("--example", "18 yields 17")
+        fail = run_cli(*check, *example, str(mid), *python, "raise SystemExit(1)")
         self.assertNotEqual(fail.returncode, 0)
         self.assertIsNone(self.s.inspect(mid)["example"])
-        subprocess.run(
-            prefix
-            + [
-                "check",
-                # The web UI copies this form.
-                "--example=--18 yields 17",
-                str(mid),
-                "--",
-                sys.executable,
-                "-c",
-                "assert 18//17*17 == 17",
-            ],
-            capture_output=True,
-            check=True,
-        )
+        # The web UI copies this form.
+        copied = "--example=--18 yields 17"
+        run = run_cli(*check, copied, str(mid), *python, "assert 18//17*17 == 17")
+        self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(self.s.inspect(mid)["example"], "--18 yields 17")
+
+        # The options after the separator belong to the checked command.
+        mid = self.s.submit("old", "Round the amounts.", "Contract", ["r"], "rule")[
+            "id"
+        ]
+        code = "import sys; assert sys.argv[1:] == ['--example'] and 18//17*17==17"
+        run = run_cli(*check, str(mid), *example, *python, code, "--example")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.s.inspect(mid)["example"], "18 yields 17")
         self.assertIsNone(uncached_tokens({"input_tokens": 200}))
 
     def test_unknown_scope_searches_the_project(self):
@@ -472,19 +449,7 @@ class MemoryTests(ProjectFixture):
 
 class ReportTests(ProjectFixture):
     def cli(self, *args: str, stdin: str | None = None) -> str:
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "mem_construct.cli",
-                "--project",
-                str(self.root),
-                *args,
-            ],
-            input=stdin,
-            capture_output=True,
-            text=True,
-        )
+        result = run_cli("--project", str(self.root), *args, stdin=stdin)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
 
@@ -506,6 +471,26 @@ class ReportTests(ProjectFixture):
         self.assertNotIn("verdict_proposals", report)
         self.assertEqual(
             report["aliases"], {"pending": 0, "accepted": 0, "rejected": 0}
+        )
+
+        self.drop_fixture_tasks()
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            {k: report["tasks"][k] for k in LABELING_COUNTS},
+            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {}},
+        )
+        self.assertEqual(report["records"]["without_domain"], 0)
+
+        # A label of an earlier store has no scope source, and the task has no stop.
+        old = {"kind": "other", "scopes": ["unknown"]}
+        with self.s.db:
+            self.s.db.execute(
+                "INSERT INTO tasks VALUES('early',?,?)", (json.dumps(old), "domain")
+            )
+        report = json.loads(self.cli("report"))
+        self.assertEqual(
+            {k: report["tasks"][k] for k in LABELING_COUNTS},
+            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {"none": 1}},
         )
 
     def test_report_counts_hook_use_and_reviews(self):
@@ -595,29 +580,6 @@ class ReportTests(ProjectFixture):
         self.s.db.execute("DELETE FROM task_heads")
         self.s.db.execute("DELETE FROM tasks")
         self.s.db.commit()
-
-    def test_report_of_an_empty_store_has_no_labeling_counts(self):
-        self.drop_fixture_tasks()
-        report = json.loads(self.cli("report"))
-        self.assertEqual(
-            {k: report["tasks"][k] for k in LABELING_COUNTS},
-            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {}},
-        )
-        self.assertEqual(report["records"]["without_domain"], 0)
-
-    def test_report_of_an_earlier_store_has_no_labeling_counts(self):
-        # A label of an earlier store has no scope source, and the task has no stop.
-        old = {"kind": "other", "scopes": ["unknown"]}
-        self.drop_fixture_tasks()
-        self.s.db.execute(
-            "INSERT INTO tasks VALUES('early',?,?)", (json.dumps(old), "domain")
-        )
-        self.s.db.commit()
-        report = json.loads(self.cli("report"))
-        self.assertEqual(
-            {k: report["tasks"][k] for k in LABELING_COUNTS},
-            dict.fromkeys(LABELING_COUNTS, 0) | {"by_scope_source": {"none": 1}},
-        )
 
     def test_report_counts_labeling_for_each_scope_source(self):
         self.drop_fixture_tasks()

@@ -10,6 +10,7 @@ from mem_construct.memory.infrastructure.database import remove_task_verdicts
 from mem_construct.memory.domain.tasks import SummaryChangedError, TaskSummaryContent
 from mem_construct.memory.application import store_summaries
 from mem_construct.workspace.infrastructure.project import (
+    add_worktree,
     code_snapshot,
     worktree_content,
 )
@@ -56,6 +57,30 @@ class TaskSummaryTests(ProjectFixture):
         self.assertEqual(worktree_content(self.root).tree, before)
         (self.root / "b.txt").write_text("2\n")
         self.assertNotEqual(worktree_content(self.root).tree, before)
+
+    def test_only_errors_of_a_repository_without_a_commit_are_skipped(self):
+        empty = "error: 'vendor/' does not have a commit checked out\n"
+        unindexed = "error: unable to index file 'vendor/'\n"
+        other = "error: unable to index file 'secret.txt'\n"
+
+        def add(stderr, code=1):
+            result = subprocess.CompletedProcess(["git"], code, "", stderr)
+            with patch.object(subprocess, "run", return_value=result):
+                add_worktree(["git"], {})
+
+        # Git 2.44 prints one line for the path. Git 2.54 prints two.
+        for stderr in (empty, empty + unindexed):
+            with self.subTest(stderr=stderr):
+                add(stderr)
+        for stderr, code in (
+            (unindexed, 1),
+            (empty + other, 1),
+            (empty + unindexed + other, 1),
+            (empty + unindexed, 128),
+        ):
+            with self.subTest(stderr=stderr, code=code):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    add(stderr, code)
 
     def save_draft(self, run, content, base=0, turn=None, **extra):
         self.s.save_summary_draft("old", run, content, base, turn, **extra)

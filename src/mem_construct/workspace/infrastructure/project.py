@@ -256,7 +256,15 @@ def tree_without(root: Path, tree: str, excluded: str | None) -> str:
 
 
 # Git refuses to add a nested repository that has no commit. The tree has no entry for it.
-EMPTY_REPOSITORY_ERROR = "does not have a commit checked out"
+EMPTY_REPOSITORY_ERROR = re.compile(r"error: ('.+') does not have a commit checked out")
+
+
+def only_empty_repositories(errors: list[str]) -> bool:
+    """Tell whether each error is about a nested repository without a commit."""
+    matches = [EMPTY_REPOSITORY_ERROR.fullmatch(error) for error in errors]
+    # Git 2.54 also prints a general error for the same path.
+    repeated = {f"error: unable to index file {match[1]}" for match in matches if match}
+    return all(match or error in repeated for match, error in zip(matches, errors))
 
 
 def add_worktree(command: list[str], env: dict[str, str]) -> None:
@@ -269,7 +277,7 @@ def add_worktree(command: list[str], env: dict[str, str]) -> None:
     )
     errors = [line for line in added.stderr.splitlines() if line.strip()]
     # With --ignore-errors, exit code 1 means that Git skipped a path. Skip only this one.
-    skipped = added.returncode == 1 and all(EMPTY_REPOSITORY_ERROR in e for e in errors)
+    skipped = added.returncode == 1 and only_empty_repositories(errors)
     if added.returncode != 0 and not skipped:
         raise subprocess.CalledProcessError(
             added.returncode, added.args, added.stdout, added.stderr

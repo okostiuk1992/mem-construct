@@ -98,6 +98,49 @@ class MaintenanceTests(ServerFixture):
         )
         self.assertEqual(self.maintenance()["uncovered_modules"], [])
 
+    def test_a_removed_shared_module_leaves_the_catalog(self) -> None:
+        catalog = self.root / ".memory/domains.json"
+        data = json.loads(catalog.read_text())
+        data["shared_modules"] = ["gone", "ledger", "old_rows"]
+        catalog.write_text(json.dumps(data))
+        self.assertEqual(
+            self.maintenance()["stale_shared_modules"], ["gone", "old_rows"]
+        )
+        # The page can still list a name that a new module took.
+        (self.root / "old_rows.py").write_text("ROWS = 1\n")
+        for refused in ("ledger", "old_rows", "other", "", None):
+            body = {"module": refused}
+            self.assertEqual(
+                self.api("POST", "catalog/modules/unshare", body).status, 400, refused
+            )
+        self.assertEqual(json.loads(catalog.read_text()), data)
+
+        body = {"module": "gone"}
+        self.assertEqual(self.api("POST", "catalog/modules/unshare", body).status, 200)
+        self.assertEqual(
+            json.loads(catalog.read_text()),
+            {**data, "shared_modules": ["ledger", "old_rows"]},
+        )
+        self.assertEqual(self.maintenance()["stale_shared_modules"], [])
+        self.assertEqual(self.api("POST", "catalog/modules/unshare", body).status, 400)
+
+    def test_a_shared_module_stays_when_the_catalog_changes_during_the_save(
+        self,
+    ) -> None:
+        catalog = self.root / ".memory/domains.json"
+        data = json.loads(catalog.read_text())
+        catalog.write_text(json.dumps({**data, "shared_modules": ["gone"]}))
+        changed = json.dumps({**data, "shared_modules": ["gone", "new"]})
+
+        def edit(_root: Path, _path: Path, text: str, _command: str) -> str:
+            catalog.write_text(changed)
+            return text
+
+        formatter = "mem_construct.memory.application.store_catalog.format_catalog"
+        with patch(formatter, edit), self.assertRaisesRegex(ValueError, "changed"):
+            self.s.remove_shared_module("gone")
+        self.assertEqual(catalog.read_text(), changed)
+
     def test_the_judge_reads_the_committed_module_and_changes_nothing(self) -> None:
         log = self.base / "codex.json"
         codex = self.base / "codex"

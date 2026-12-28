@@ -5981,6 +5981,14 @@ async function domainsView() {
       if (isCurrent()) { say(message); }
     } });
   }
+  // An alias also matches prompts, so the dialog shows the effect before the user saves.
+  function reviewRemovedAlias({ domain, alias }) {
+    const entry = catalog.domains.find(d => d.id === domain);
+    // The page reads the catalog and the modules in two requests, so the domain can be newer.
+    if (!entry) { return say("The catalog changed. Reload the page.", true); }
+    changeDomain(entry, "Modules",
+      { mode: "edit", drop_aliases: [alias], reason: `No tracked module has the name ${alias}. The form no longer lists it.` });
+  }
   const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async created => {
     if (!isCurrent()) { return; }
     choosePageTab("aliases", domainViews, digest, "All domains", entry);
@@ -5995,7 +6003,8 @@ async function domainsView() {
     ["Tidy up", tidy.count(), () => tidy.nodes()],
     ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
     ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
-    ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest, fillIn => { fillModules = fillIn; })],
+    ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest, fillIn => { fillModules = fillIn; },
+      reviewRemovedAlias)],
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain),
       domain => changeDomain(domain, "All domains"))]],
     ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
@@ -6527,11 +6536,12 @@ const SHARED_MODULE = "\0shared";
 const moduleKey = (digest, path) => digest + ":" + path;
 
 // keepFillIn gets the function that shows new suggestions in the rows of the tab.
-function modulesTab(modules, catalog, digest, keepFillIn = () => {}) {
+// reviewAlias opens the dialog that removes an alias from its domain.
+function modulesTab(modules, catalog, digest, keepFillIn = () => {}, reviewAlias = () => {}) {
   const placed = placedModules(modules.placed, catalog, digest);
   if (!modules.count) { return [empty("Nothing to review here."), placed].filter(Boolean); }
   const unplaced = modules.needs_more_domains ? catalogGroup(modules.uncovered_modules.length) : moduleGroup(modules, catalog, digest, keepFillIn);
-  return [unplaced, removedModules(modules), placed].filter(Boolean);
+  return [unplaced, removedModules(modules, catalog, digest, reviewAlias), placed].filter(Boolean);
 }
 
 // The modules that agents added to the catalog without a decision of the user, in a group for each domain.
@@ -6853,13 +6863,30 @@ function catalogGroup(count) {
       "Use the mem-construct-maintain skill to propose more domains for this repository. Show me the catalog changes before you make them.")));
 }
 
-function removedModules({ stale_module_aliases: aliases, stale_shared_modules: shared }) {
+function removedModules({ stale_module_aliases: aliases, stale_shared_modules: shared }, catalog, digest, reviewAlias) {
+  const nameOf = id => catalog.domains.find(d => d.id === id)?.name || id;
+  const row = (name, place, button) => h("li", { class: "placed-row" },
+    h("div", {}, h("code", {}, name), h("p", { class: "muted" }, place)), button);
   if (!aliases.length && !shared.length) { return null; }
   return h("section", { class: "health-group" },
     h("h2", {}, "Removed modules in the catalog ", tag(String(aliases.length + shared.length))),
-    h("p", { class: "muted" }, "No tracked module has these names. Remove them from the catalog file."),
-    h("ul", {}, aliases.map(({ domain, alias }) => h("li", {}, h("code", {}, alias), " in domain " + domain)),
-      shared.map(name => h("li", {}, h("code", {}, name), " in shared_modules"))));
+    h("p", { class: "muted" }, "No tracked module has these names. An alias also matches prompts, so keep one that prompts still use."),
+    h("ul", { class: "module-rows", role: "list", "aria-label": "Removed modules" },
+      aliases.map(item => row(item.alias, "Alias of " + nameOf(item.domain),
+        h("button", { type: "button", "aria-label": `Review removal of ${item.alias} from ${nameOf(item.domain)}`,
+          onclick: () => reviewAlias(item) }, "Review removal"))),
+      shared.map(name => row(name, "Shared by many domains",
+        h("button", { type: "button", "aria-label": `Remove ${name} from the shared modules`,
+          onclick: event => act(event.currentTarget, () => removeSharedModule(name, digest)) }, "Remove")))));
+}
+
+async function removeSharedModule(name, digest) {
+  await projectApi("catalog/modules/unshare", { body: { module: name } }, digest);
+  say("Removed from the domain catalog. Commit the catalog file to share the change.");
+  if (state.digest !== digest || state.view !== "aliases") { return; }
+  state.catalog = null;
+  // The repaint removes the button, so the pressed tab gets its focus.
+  render(`.page-tabs ${PRESSED_TAB}`);
 }
 
 const VISIBLE_SIGNALS = 5;

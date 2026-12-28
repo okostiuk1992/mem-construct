@@ -332,6 +332,26 @@ await nodes(section).find(n=>n.attrs?.["aria-label"]==="Undo the domain of src/l
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"},"d"]]);
 """)
 
+    def test_the_modules_tab_removes_the_names_of_removed_modules(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();render=()=>{};
+projectApi=async(path,options,digest)=>{calls.push([path,options.body,digest]);return {};};`,context);
+vm.runInContext(`globalThis.focused=[];render=focus=>focused.push(focus);state.digest="d";state.view="aliases";`,context);
+const reviewed=[];
+const removed={...NO_MAINTENANCE,count:2,stale_module_aliases:[{domain:"r",alias:"tab_rates"}],stale_shared_modules:["gone"]};
+const tab={children:context.modulesTab(removed,{domains:[{id:"r",name:"Rates"}]},"d",undefined,item=>reviewed.push(item))};
+assert.match(text(tab),/tab_rates\s+Alias of Rates[^]*gone\s+Shared by many domains/);
+const press=label=>nodes(tab).find(n=>n.attrs?.["aria-label"]===label).attrs.onclick({});
+// An alias opens its review and saves nothing. A shared module has no effect to review.
+await press("Review removal of tab_rates from Rates");
+assert.deepEqual(reviewed,[{domain:"r",alias:"tab_rates"}]);
+assert.equal(context.calls.length,0);
+await press("Remove gone from the shared modules");
+assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/unshare",{module:"gone"},"d"]]);
+// The repaint removes the button, so the pressed tab gets the focus.
+assert.deepEqual([...context.focused],['.page-tabs [aria-pressed="true"]']);
+""")
+
     def test_the_page_changes_a_default_and_resets_a_project(self) -> None:
         self.run_frontend(r"""
 const D="d".repeat(64);

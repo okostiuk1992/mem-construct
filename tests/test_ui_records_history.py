@@ -1075,6 +1075,22 @@ maintenance.stale_shared_modules=["gone"];
 maintenance.count=1;
 await context.domainsView();
 assert.equal(vm.runInContext("state.modulePainters.size",context),0);
+// An alias of a removed module opens the dialog of its domain without the alias.
+maintenance.stale_module_aliases=[{domain:"calls",alias:"old_calls"}];
+vm.runInContext("globalThis.changeDialog=domainChangeDialog;domainChangeDialog=options=>{globalThis.change=options;}",context);
+button(await context.domainsView(),"Review removal").attrs.onclick();
+assert.equal(context.change.domain.id,"calls");
+assert.equal(context.change.start.mode,"edit");
+assert.deepEqual([...context.change.start.drop_aliases],["old_calls"]);
+// The domain can be newer than the catalog of the page.
+maintenance.stale_module_aliases=[{domain:"newer",alias:"old_calls"}];
+context.change=null;
+vm.runInContext("globalThis.sayBefore=say;say=(...args)=>{globalThis.said=args;}",context);
+button(await context.domainsView(),"Review removal").attrs.onclick();
+assert.equal(context.change,null);
+assert.deepEqual([...context.said],["The catalog changed. Reload the page.",true]);
+vm.runInContext("say=sayBefore;domainChangeDialog=changeDialog",context);
+maintenance.stale_module_aliases=[];
 // A catalog without enough domains asks for domains first. It lists no module.
 Object.assign(maintenance,{uncovered_modules:Array(51).fill("src/a.py"),needs_more_domains:true});
 const empty=await context.domainsView();

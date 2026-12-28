@@ -38,6 +38,7 @@ from mem_construct.workspace.infrastructure.project import git, git_paths
 UNPLACED_MODULES_MAX = 50
 # A claim this old belongs to a judge call that never ended. A call takes at most 10 minutes.
 MODULE_CLAIM_SECONDS = 900
+CHANGED_DURING_SAVE = "The catalog changed during the save. Try again."
 USER_REMOVED_NAME = "The user removed this module name from the catalog."
 
 
@@ -85,7 +86,7 @@ class ModuleStore(TaskStore):
         files = tracked_code_files(self.root)
         data = self._catalog_with_module(previous, path_of_module, domain, files)
         if not self._save_catalog(path, previous, data):
-            raise ValueError("The catalog changed during the save. Try again.")
+            raise ValueError(CHANGED_DURING_SAVE)
         # The save also read the new catalog into the store.
         coverage = module_coverage(files, self.nodes, data.get("shared_modules", []))
         left = coverage["uncovered_modules"]
@@ -449,7 +450,22 @@ class ModuleStore(TaskStore):
             data,
             move_data=lambda: self._write_suggestion(path_of_module, undone),
         ):
-            raise ValueError("The catalog changed during the save. Try again.")
+            raise ValueError(CHANGED_DURING_SAVE)
+
+    def remove_shared_module(self, module: str) -> None:
+        """Remove a name from the shared modules when no module of the project has it."""
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        # The page can be old. A module with this name can exist again.
+        if module not in self.module_gaps()["stale_shared_modules"]:
+            raise ValueError(
+                "Select a shared module that no longer exists. Reload the page."
+            )
+        data = json.loads(previous or "{}")
+        shared = data.get("shared_modules", [])
+        data["shared_modules"] = [name for name in shared if name != module]
+        if not self._save_catalog(path, previous, data):
+            raise ValueError(CHANGED_DURING_SAVE)
 
     def keep_modules_out(self, domain: str, dropped: set[str]) -> None:
         """Treat an alias that the user removed from a domain as an Undo of its modules."""

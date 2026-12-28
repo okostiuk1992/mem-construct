@@ -768,6 +768,11 @@ flowchart LR
    If you delete the task that added a module, the name stays in the catalog and leaves this list. Remove it in **All domains**.
    If that name is not in a commit, agents add no other module until you commit the catalog.
    With more than 50 modules without a domain, MemConstruct adds no module, the stop hook and the background check ask nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
+   **Removed modules in the catalog** lists names in the catalog that no tracked module or folder has.
+   For an alias, select **Review removal**. The dialog of the domain opens without the alias. Select **Preview** to see the effect on recent tasks, then save.
+   An alias also matches prompts. Keep it if prompts still use the name. It then stays in the list.
+   For a shared module, select **Remove**. MemConstruct refuses the change if a module or folder has the name again.
+   Commit the catalog file to share the change. Agents cannot propose a removed alias again.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.

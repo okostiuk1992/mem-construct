@@ -206,7 +206,7 @@ For a manual review, use the following steps when you change modules or receive 
 
 1. For candidates to review, run `mem-construct review`.
 2. For alias proposals, run `mem-construct aliases list`. Accept or reject each proposal.
-3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`. You can also place modules on the **Modules** tab of **Domains** in the UI.
+3. For modules without a domain, or catalog entries for removed modules, run `mem-construct catalog-check`. Fix each entry in `uncovered_modules`, `stale_module_aliases`, and `stale_shared_modules`. You can also place modules and remove the names of removed modules on the **Modules** tab of **Domains** in the UI.
 4. For domains that label most tasks, or records that keep a background scope, run `mem-construct catalog-check`. Investigate `broad_domains` and `background_scoped_records` before making changes.
 5. After you edit the catalog, run `mem-construct catalog-check --prompt "..."` with the words of a typical task. Read `overlaps` and the domains of each prompt.
 6. Commit the catalog changes through a pull request.

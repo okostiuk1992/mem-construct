@@ -523,6 +523,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(
                 HTTPStatus.OK, self.undo_placed_module(digest, self.body())
             )
+        if parts == ["catalog", "modules", "unshare"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.remove_shared_module(digest, self.body())
+            )
         if parts == ["catalog", "domains"] and method == "POST":
             return self.send_json(
                 HTTPStatus.CREATED, self.create_domain(digest, self.body())
@@ -910,6 +914,12 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.changed_catalog(digest) as store:
             store.undo_placed_module(path)
         return {"module": path}
+
+    def remove_shared_module(self, digest: str, body: dict) -> dict[str, str]:
+        module = module_path(body)
+        with self.server.changed_catalog(digest) as store:
+            store.remove_shared_module(module)
+        return {"module": module}
 
     def prepare_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
         # The settings of the project name the judge, and they apply only in its open store.

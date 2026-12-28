@@ -373,7 +373,52 @@ def checked_tidy_items(
                 (item["domain"], term) in kept for term in item["drop_aliases"]
             )
         checked.append(item)
-    return checked
+    return leave_out_ended_overlaps(store, checked)
+
+
+def leave_out_ended_overlaps(store: Store, items: list[TidyItem]) -> list[TidyItem]:
+    """Take each overlap that another change of the plan ends out of the pairs to keep.
+
+    A keep is safe, so the server could save it against the change that the judge suggests.
+    When the user does not apply that change, the overlap waits in Alias overlaps.
+    """
+    dropped = {
+        (item["domain"], alias)
+        for item in items
+        for alias in item.get("drop_aliases", [])
+    }
+    removed = {item["domain"] for item in items if item["kind"] == "remove"}
+    merged = [
+        {item["domain"], item["merge_into"]}
+        for item in items
+        if item["kind"] == "merge"
+    ]
+    nodes = {
+        domain: {
+            **node,
+            "aliases": [
+                alias
+                for alias in node.get("aliases", [])
+                if (domain, alias) not in dropped
+            ],
+        }
+        for domain, node in store.nodes.items()
+    }
+    # A removed term can end the overlap of a term of the other domain too.
+    remaining = catalog_overlaps(nodes)
+
+    def stays(row: dict[str, str]) -> bool:
+        pair = {row["domain"], row["also_labels"]}
+        return row in remaining and not pair & removed and pair not in merged
+
+    left = []
+    for item in items:
+        if item["kind"] == "keep_overlap":
+            item["overlaps"] = [row for row in item["overlaps"] if stays(row)]
+            if not item["overlaps"]:
+                continue
+        left.append(item)
+    return left
 
 
 def item_name(item: TidyItem) -> str:

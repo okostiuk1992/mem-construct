@@ -1159,6 +1159,59 @@ class HandlerTests(ServerFixture):
         path.write_text(json.dumps(data))
         self.assertEqual(waiting(), 0)
 
+    def tidy_plan_of(self, aliases: dict[str, list[str]], health: list[dict]) -> dict:
+        """Give the domains these aliases, and return the plan with these suggestions."""
+        self.addCleanup(self.s.close)
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        if all(node["id"] != "x" for node in data["domains"]):
+            data["domains"].append({"id": "x", "name": "Exports"})
+        for node in data["domains"]:
+            if node["id"] in aliases:
+                node["aliases"] = aliases[node["id"]]
+        path.write_text(json.dumps(data))
+        blank = {"add_aliases": [], "drop_aliases": [], "merge_into": None}
+        with self.summary_domains([{**blank, "reason": "R.", **row} for row in health]):
+            reply = self.api("POST", "catalog/tidy/prepare", {}).json()
+        return reply["plan"]
+
+    def test_the_tidy_plan_keeps_no_overlap_that_another_change_ends(self) -> None:
+        drop = {"id": "b", "action": "aliases", "drop_aliases": ["shipping label"]}
+        plan = self.tidy_plan_of({"b": ["shipping label"]}, [drop])
+        # The removal ends the overlap from both sides, so the plan has no keep for the pair.
+        self.assertEqual([item["kind"] for item in plan["items"]], ["aliases"])
+        self.assertEqual(plan["refused"], [])
+        # Without the removal, the pair waits for a decision in Alias overlaps.
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 1)
+        body = {"token": plan["token"], "items": [plan["items"][0]["id"]]}
+        result = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual((result["applied"], result["failed"]), (1, []))
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 0)
+
+    def test_the_tidy_plan_keeps_no_overlap_of_a_domain_that_goes(self) -> None:
+        # The test project has no recent task, and a removal needs some.
+        minimum = (
+            "mem_construct.agents.application.suggest_task_domains.REMOVAL_MIN_TASKS"
+        )
+        for change in ({"action": "merge", "merge_into": "s"}, {"action": "remove"}):
+            with self.subTest(change["action"]), patch(minimum, 0):
+                plan = self.tidy_plan_of(
+                    {"x": ["shipping export"]}, [{"id": "x", **change}]
+                )
+                kinds = [item["kind"] for item in plan["items"]]
+                self.assertEqual(kinds, [change["action"]])
+
+    def test_a_kept_pair_follows_a_merge_of_the_same_request(self) -> None:
+        merge = {"id": "x", "action": "merge", "merge_into": "b"}
+        plan = self.tidy_plan_of({"x": ["shipping export"]}, [merge])
+        kinds = {item["kind"]: item["id"] for item in plan["items"]}
+        self.assertEqual(set(kinds), {"merge", "keep_overlap"})
+        body = {"token": plan["token"], "items": list(kinds.values())}
+        result = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual((result["applied"], result["failed"]), (2, []))
+        # The keep belongs to the merged domain now, so no pair waits.
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 0)
+
     def test_the_tidy_plan_reviews_the_kept_overlaps_again(self) -> None:
         self.addCleanup(self.s.close)
         path = self.s.catalog_path()

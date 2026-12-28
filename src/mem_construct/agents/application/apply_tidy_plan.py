@@ -130,6 +130,8 @@ def apply_tidy_items(
     ]
     if not chosen or len(chosen) != len(set(ids)):
         raise ValueError("Select changes of the plan.")
+    # A merge moves the kept pairs of its domain, so the pairs are kept first.
+    chosen.sort(key=lambda item: item["kind"] != "keep_overlap")
     # An alias accepted on this computer can come after the plan, and the catalog keeps its
     # version then. The page shows the change without the terms that this alias refuses.
     plan["refused"] += leave_out_refused_aliases(store, chosen)

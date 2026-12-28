@@ -6574,8 +6574,15 @@ function placedRow({ path, reason }, digest) {
 
 async function undoPlacedModule(path, digest) {
   await projectApi("catalog/modules/undo", { body: { module: path } }, digest);
+  showCatalogRemoval(digest);
+}
+
+function showCatalogRemoval(digest) {
   say("Removed from the domain catalog. Commit the catalog file to share the change.");
-  if (state.digest === digest && state.view === "aliases") { state.catalog = null; render(false); }
+  if (state.digest !== digest || state.view !== "aliases") { return; }
+  state.catalog = null;
+  // The repaint removes the button, so the pressed tab gets its focus.
+  render(`.page-tabs ${PRESSED_TAB}`);
 }
 
 function moduleGroup({ uncovered_modules: modules, suggestions, errors }, catalog, digest, keepFillIn) {
@@ -6882,11 +6889,7 @@ function removedModules({ stale_module_aliases: aliases, stale_shared_modules: s
 
 async function removeSharedModule(name, digest) {
   await projectApi("catalog/modules/unshare", { body: { module: name } }, digest);
-  say("Removed from the domain catalog. Commit the catalog file to share the change.");
-  if (state.digest !== digest || state.view !== "aliases") { return; }
-  state.catalog = null;
-  // The repaint removes the button, so the pressed tab gets its focus.
-  render(`.page-tabs ${PRESSED_TAB}`);
+  showCatalogRemoval(digest);
 }
 
 const VISIBLE_SIGNALS = 5;

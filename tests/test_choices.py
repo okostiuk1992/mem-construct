@@ -316,6 +316,7 @@ class ChoicePageTests(unittest.TestCase):
         self.run_frontend(r"""
 vm.runInContext(`globalThis.calls=[];act=(_,work)=>work();render=()=>{};
 projectApi=async(path,options,digest)=>{calls.push([path,options.body,digest]);return {};};`,context);
+vm.runInContext(`globalThis.focused=[];render=focus=>focused.push(focus);state.digest="d";state.view="aliases";`,context);
 const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"},{id:"b",name:"Billing"}]},"d")});
 assert.equal(tab([]).childNodes.length,1);
 const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."},
@@ -330,6 +331,8 @@ assert.match(lists[0],/tax\.py[\s\S]*It holds taxes/);
 assert.match(lists[1],/src\/\s*ledger\.py[\s\S]*It holds rates[\s\S]*fees\.py/);
 await nodes(section).find(n=>n.attrs?.["aria-label"]==="Undo the domain of src/ledger.py").attrs.onclick({});
 assert.deepEqual(JSON.parse(JSON.stringify(context.calls)),[["catalog/modules/undo",{module:"src/ledger.py"},"d"]]);
+// The repaint removes the button, so the pressed tab gets the focus.
+assert.deepEqual([...context.focused],['.page-tabs [aria-pressed="true"]']);
 """)
 
     def test_the_modules_tab_removes_the_names_of_removed_modules(self) -> None:

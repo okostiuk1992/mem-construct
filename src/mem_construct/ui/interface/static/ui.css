@@ -410,16 +410,32 @@ code.term { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(
 .placed-row code { overflow-wrap: anywhere; }
 .placed-row p { margin-block-start: 2px; }
 .module-row p > strong, .placed-row p > strong { font-weight: 600; }
-/* A change of a tidy-up plan is one line: its title, its terms, and Details at the end for its effect and reason. */
+/* The lines of text of the Tidy up card are short, so they can use its width. */
+.tidy-card p { max-width: 110ch; text-wrap: pretty; }
+.tidy-group { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.tidy-group > h3 { font-weight: 700; }
+details + .tidy-group, .module-rows + .tidy-group { margin-block-start: 12px; }
+/* The box is in the middle of the first line of its text, and the terms beside it share the baseline of that text. */
+.tidy-card label.check-option input { font: inherit; inline-size: 14px; block-size: 14px; margin-block-start: calc((1lh - 14px) / 2); }
+.tidy-line label.check-option > :not(input) { align-self: baseline; }
+/* A change of a tidy-up plan: a line with its title and terms, the start of its reason, and Details at the end. */
 .tidy-row { position: relative; padding: 10px 14px; }
 .tidy-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .tidy-row > .tidy-line { padding-inline-end: 6rem; }
 .tidy-more > summary { position: absolute; inset-block-start: 0; inset-inline-end: 14px; padding-block: 10px; font-size: var(--text-sm); }
 .tidy-more > .tidy-details { margin-block-start: 8px; }
+/* The open details have the whole reason. */
+.tidy-why { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-block-start: 2px; font-size: var(--text-sm); }
+.tidy-row:has(> .tidy-more[open]) > .tidy-why { display: none; }
+code.term-remove { color: var(--del); }
+code.term-add { color: var(--add); }
 .tidy-row + .tidy-row { border-top: 1px solid var(--rule); }
 .tidy-details { display: grid; gap: 6px; }
 /* The details start below the title, past the box. */
-.tidy-line:has(> label) + .tidy-more > .tidy-details { padding-inline-start: 21px; }
+.tidy-line:has(> label) ~ :is(.tidy-why, .tidy-more) { padding-inline-start: 22px; }
+/* Terms that wrap to a new line also start below the title. */
+.tidy-line:has(> label) { padding-inline-start: 22px; }
+.tidy-line > label { margin-inline-start: -22px; }
 .tidy-memories { display: grid; gap: 6px; }
 .tidy-details p { color: var(--muted); }
 .tidy-details p > strong { color: var(--ink); font-weight: 600; }
@@ -1219,7 +1235,7 @@ body:has(.tidy-bar, .domain-bar:not([hidden])) .status { inset-block: 16px auto;
   /* The button names the number of selected changes too, so the bar keeps one row. */
   .tidy-bar > [role="status"] { position: absolute; clip-path: inset(50%); }
   .tidy-bar { padding-inline: 8px; }
-  .tidy-bar button { padding-inline: 6px; font-size: var(--text-sm); }
+  .tidy-bar button { flex: 1; padding-inline: 6px; font-size: var(--text-sm); }
 }
 .domain-example { padding-block: 10px; gap: 4px; border-bottom: 1px solid var(--rule); }
 .domain-impact { min-width: 0; overflow-x: auto; }

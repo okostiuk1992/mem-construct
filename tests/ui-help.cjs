@@ -1212,6 +1212,7 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
       tasks: 200, problems: [], refused: [], unanswered: [], unread_pairs: 0, items: [
         { id: 't1', kind: 'aliases', risk: 'safe', domain: 'calls', add_aliases: ['phone call', 'dialer'], drop_aliases: [], reason: '15 active memories but no matches.' },
         pair('t2', 'hours', 'groups', 'organization_clinic_identifier'), pair('t3', 'calls', 'usage', 'call meter'),
+        pair('t8', 'usage', 'hours', 'hour meter'), pair('t9', 'groups', 'usage', 'group meter'),
         { id: 't4', kind: 'remove', risk: 'review', domain: 'legacy', reason: 'No memories, lookups or files.' },
         { id: 't5', kind: 'foreground', risk: 'review', domain: 'usage', reason: 'Matches mostly alone.' },
         { id: 't6', kind: 'merge', risk: 'review', domain: 'old', merge_into: 'calls', memories: 3, reason: 'Both hold calls.' },
@@ -1227,13 +1228,19 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
     const box = await apply.boundingBox();
     assert.ok(box.y + box.height <= 700, 'The action is in view at the top of the plan');
   }
-  assert.equal(await page.getByRole('status').textContent(), '3 of 6 selected');
+  assert.equal(await page.getByRole('status').textContent(), '5 of 8 selected');
   // The bar has one row, and the status line of the page does not cover it.
   assert.ok((await page.locator('.tidy-bar').boundingBox()).height < 700 * 0.12);
-  // A row is one line until the user opens its details.
+  // A row is one line and its reason until the user opens its details.
   await page.setViewportSize({ width: 1280, height: 700 });
   const heights = await page.locator('.tidy-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
-  assert.ok(heights.every(height => height < 50), String(heights));
+  assert.ok(heights.every(height => height < 72), String(heights));
+  // Each box is in the middle of the first line of its title.
+  const offsets = await page.locator('.tidy-line > label').evaluateAll(labels => labels.map(label => {
+    const [box, title] = [...label.children].map(node => node.getBoundingClientRect());
+    return Math.abs(box.top + box.height / 2 - title.top - title.height / 2);
+  }));
+  assert.ok(offsets.every(offset => offset <= 1.5), String(offsets));
   await page.setViewportSize({ width: 320, height: 700 });
   for (const row of await page.locator('.tidy-more > summary').all()) { await row.click(); }
   // A removal and a merge name the terms of the domain that leaves the catalog.
@@ -1246,12 +1253,12 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
   const [focused, bar] = [await last.boundingBox(), await page.locator('.tidy-bar').boundingBox()];
   assert.ok(focused.y + focused.height <= bar.y);
   // One row holds the pairs without an effect. Its box follows the boxes of the pairs.
-  const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 2 pairs of domains' });
+  const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 4 pairs of domains' });
   const pair = page.getByRole('checkbox', { name: 'Calls and Usage' });
   assert.ok(await all.isChecked());
   await pair.uncheck();
   assert.equal(await all.evaluate(node => node.indeterminate), true);
-  assert.equal(await apply.innerText(), 'Apply 2 changes');
+  assert.equal(await apply.innerText(), 'Apply 4 changes');
   await all.check();
   assert.ok(await pair.isChecked());
   await all.uncheck();

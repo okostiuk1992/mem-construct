@@ -2124,8 +2124,15 @@ await run();
 assert.deepEqual([reloads,repaints],[2,2]);
 assert.equal(context.timers[0][1],42000);
 vm.runInContext("state.renderCount+=1",context);
-context.timers[0][0]();
-assert.deepEqual(JSON.parse(JSON.stringify(context.renders)),[[null,true]]);
+// The live render waits for its turn. It does not start during a navigation or for another project.
+vm.runInContext("globalThis.view={inert:true};document.querySelector=()=>view",context);
+const ask=async()=>{context.timers[0][0]();await new Promise(resolve=>setImmediate(resolve));return context.renders.length;};
+assert.equal(await ask(),0);
+vm.runInContext('view.inert=false;globalThis.shown=state.digest;state.digest="other"',context);
+assert.equal(await ask(),0);
+vm.runInContext("state.digest=shown",context);
+assert.equal(await ask(),1);
+assert.equal(context.renders[0][1],true);
 // A reply that arrives after the user opened another project changes nothing there.
 vm.runInContext(`state.digest="first";
 projectApi=async(path,options,digest)=>{state.digest="second";return {wait:0,running:true,error:null};};`,context);

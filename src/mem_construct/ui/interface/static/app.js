@@ -817,6 +817,14 @@ async function render(focus, live = false) {
   }
 }
 
+// Two live renders at the same time would mix their page hooks, so each one waits for the one before it.
+let liveRender = Promise.resolve();
+function renderLive(needed = canRepaint) {
+  const next = async () => { if (needed()) { await render(undefined, true); } };
+  liveRender = liveRender.then(next, next);
+  return liveRender;
+}
+
 // Live updates. The hooks and the agents change the stores while the page is open.
 const LIVE_SECONDS = 3;
 
@@ -931,7 +939,7 @@ async function refreshJudge() {
   if (state.digest !== digest || agent === state.judge) { return; }
   state.judge = agent;
   // A page that the user edits keeps its text. Its next paint has the new name.
-  if (canRepaint()) { await render(undefined, true); }
+  await renderLive();
 }
 
 async function pollProjects() {
@@ -946,9 +954,7 @@ async function pollProjects() {
     }
     state.projects = projects;
     updateChrome();
-    if (liveSignature(projects) !== state.painted && canRepaint()) {
-      await render(undefined, true);
-    }
+    await renderLive(() => liveSignature(state.projects) !== state.painted && canRepaint());
     if (state.view === "projects") {
       for (const time of document.querySelectorAll(".project-table time")) {
         const age = changeAge(Number(time.dataset.changed));
@@ -4109,7 +4115,7 @@ async function autoCheckDomains(rows, reload, repaint) {
         CATALOG_RUN_POLL_SECONDS * 1000);
     } else if (wait > 0) {
       // The catalog changed recently. The shown page of the project asks again once it is quiet.
-      catalogCheckTimer = setTimeout(() => { if (state.digest === digest) { render(null, true); } }, Math.ceil(wait) * 1000);
+      catalogCheckTimer = setTimeout(() => { renderLive(() => state.digest === digest && !$("#view").inert); }, Math.ceil(wait) * 1000);
     }
     // A finished memory and the end of a run changed the store. Any other change only changes
     // the banner, and a repaint asks the server nothing, so it cannot repeat itself.

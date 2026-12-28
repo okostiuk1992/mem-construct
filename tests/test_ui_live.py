@@ -262,6 +262,54 @@ assert.equal(run("state.renderCount"), count + 1);
 """.replace("DIGEST", DIGEST)
         )
 
+    def test_overlapping_refreshes_keep_the_hooks_of_the_shown_page(self) -> None:
+        self.run_frontend(
+            r"""
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve)); };
+context.served = [project("DIGEST", 5)];
+context.replies = [];
+run(`state.digest = "DIGEST"; state.view = "records"; state.judge = "Codex";
+loadProjects = async () => { state.projects = served; };
+api = async () => served.map((p) => ({...p}));
+projectApi = async () => ({agent: "Claude"});
+updateChrome = () => {};
+let pages = 0;
+RENDERERS.records = async () => {
+  const page = node("section", {}, node("h1"));
+  page.number = ++pages;
+  state.repaintMemoryTabs = () => page.number;
+  await new Promise((resolve) => replies.push(resolve));
+  return page;
+};`);
+const shownHook = () => assert.equal(run("state.repaintMemoryTabs()"), view.children[0].number);
+
+// The agent changes, and a store changes while that refresh loads. The newest reply arrives first.
+const judge = run("refreshJudge()");
+await settle();
+const poll = run("pollProjects()");
+await settle();
+while (context.replies.length) { context.replies.pop()(); await settle(); }
+await Promise.all([judge, poll]);
+shownHook();
+assert.equal(view.replaced, 1, "the first refresh already shows the change");
+
+// A failed refresh does not stop the next one.
+run(`const working = render; render = async () => { render = working; throw new Error("Broken."); };`);
+await assert.rejects(run("renderLive(() => true)"));
+const next = run("renderLive(() => true)");
+await settle();
+context.replies.pop()();
+await next;
+assert.equal(view.replaced, 2);
+shownHook();
+
+// A refresh that waited does not start while a navigation loads its page.
+view.inert = true;
+await run("renderLive()");
+assert.equal(context.replies.length, 0);
+""".replace("DIGEST", DIGEST)
+        )
+
     def test_a_poll_repaints_only_after_a_change(self) -> None:
         self.run_frontend(
             r"""

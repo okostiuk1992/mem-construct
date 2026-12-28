@@ -85,4 +85,5 @@ These requests need 0.6.0 or later. Skip a request if its tool is unavailable.
 - If a hook asks for a memory decision and nothing qualifies, call `skip_memory(task, reason)` or run `memc skip-memory TASK REASON`. Give a specific reason without sensitive data.
 - If a hook asks for the domain of a new module, call `suggest_module_domain` with `task`, `module` and `reason`.
   Also give exactly one of `domain`, `new_domain` (`id`, `name`, `description`) or `shared=true`.
+  If another existing domain is close, set `also_considered` to its `domain` ID and the `reason` why it fits less well.
   With the status `placed`, include the catalog change in the commit of the module. With `pending`, the user decides. With `covered`, do nothing.

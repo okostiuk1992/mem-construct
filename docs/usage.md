@@ -739,6 +739,7 @@ flowchart LR
    The run also stops after three judge failures in a row. After a stop, it starts again after one hour, or after the next catalog change, and reads the failed files last.
    If you turn the setting off, the run ends after the current file.
    If the judge gives no suggestion for one file, the row shows the reason. The background check asks again after a change that the judge reads, such as a new domain. Select **Suggest domains** to ask at once.
+   Under the reason, **Also considered** names the closest other domain and why it fits less well. A suggestion from an earlier version, or a file without a close domain, does not have this line.
    If a new domain fits a file better, the judge drafts it. Select **Review new domain** in the row.
    Edit the draft and select **Create domain**. The row then selects the new domain, and **Save** places the file.
    A domain with the same ID or name as the file places it at once.

@@ -14,6 +14,7 @@ from mem_construct.classification.domain.catalog import (
 from mem_construct.classification.domain.changes import alias_key
 from mem_construct.classification.domain.modules import (
     has_other_changes,
+    ConsideredDomain,
     ModuleAnswer,
     ModuleSuggestion,
     PlacedModule,
@@ -171,6 +172,22 @@ class ModuleStore(TaskStore):
             return f"The domain {new['id']} exists. Suggest it as the existing domain."
         return self.new_domain_problem(path_of_module)
 
+    def _new_suggestion_problem(
+        self, path_of_module: str, suggestion: ModuleSuggestion
+    ) -> str | None:
+        """Return why the store cannot save a suggestion, or None."""
+        considered = suggestion.get("also_considered")
+        if considered and considered["domain"] not in self.nodes:
+            return (
+                f"The domain {considered['domain']} in also_considered does not exist."
+            )
+        return self.module_suggestion_problem(path_of_module, suggestion)
+
+    def _known_considered(self, saved: ModuleSuggestion) -> ConsideredDomain | None:
+        """Return the other domain of a saved suggestion while the catalog has it."""
+        considered = saved.get("also_considered")
+        return considered if considered and considered["domain"] in self.nodes else None
+
     def new_modules(self, task: str) -> list[str]:
         """Return the modules without a domain that the task added and no hook asked about.
 
@@ -258,7 +275,7 @@ class ModuleStore(TaskStore):
                 "that it needs no domain, such as a test, a script, or a migration. "
                 "Do not call again for it.",
             )
-        if problem := self.module_suggestion_problem(path_of_module, suggestion):
+        if problem := self._new_suggestion_problem(path_of_module, suggestion):
             raise ValueError(problem)
         if needs_more_domains(gaps):
             return pending_module(
@@ -416,18 +433,20 @@ class ModuleStore(TaskStore):
 
     def placed_modules(self) -> list[PlacedModule]:
         """Return the modules that agents added to the catalog of this worktree, newest first."""
-        return [
-            PlacedModule(
-                path=path,
-                name=module_name(path),
-                domain=domain,
-                reason=saved["reason"],
+        placed = []
+        for path, saved in self._saved_suggestions().items():
+            domain, name = saved["domain"], module_name(path)
+            if saved["state"] != "placed" or domain not in self.nodes:
+                continue
+            if name not in self.nodes[domain].get("aliases", []):
+                continue
+            item = PlacedModule(
+                path=path, name=name, domain=domain, reason=saved["reason"]
             )
-            for path, saved in self._saved_suggestions().items()
-            if saved["state"] == "placed"
-            and (domain := saved["domain"]) in self.nodes
-            and module_name(path) in self.nodes[domain].get("aliases", [])
-        ]
+            if considered := self._known_considered(saved):
+                item["also_considered"] = considered
+            placed.append(item)
+        return placed
 
     def undo_placed_module(self, path_of_module: str) -> None:
         """Remove a module name that an agent added. The suggestion then waits for the user."""
@@ -528,7 +547,7 @@ class ModuleStore(TaskStore):
         self, path_of_module: str, suggestion: ModuleSuggestion
     ) -> None:
         """Keep a suggestion of the judge until the user saves a domain for the module."""
-        if problem := self.module_suggestion_problem(path_of_module, suggestion):
+        if problem := self._new_suggestion_problem(path_of_module, suggestion):
             raise ValueError(problem)
         content = json.dumps(suggestion, ensure_ascii=False)
         version = judged_catalog_version(self.nodes)
@@ -582,6 +601,8 @@ class ModuleStore(TaskStore):
                 new_domain=saved["new_domain"],
                 reason=saved["reason"],
             )
+            if considered := self._known_considered(saved):
+                suggestion["also_considered"] = considered
             new = suggestion["new_domain"]
             if new is not None and new["id"] in self.nodes:
                 # The user created the domain for another module.

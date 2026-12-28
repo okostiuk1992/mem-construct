@@ -349,12 +349,18 @@ def serve(project: str) -> None:
             domain: str | None = None,
             new_domain: dict[str, str] | None = None,
             shared: bool = False,
+            also_considered: dict[str, str] | None = None,
         ) -> str:
-            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description if no domain covers its rules, or shared=true if it serves many domains. Use the task ID from the prompt hook. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Status covered means that the file needs no domain. Do not edit the catalog."""
+            """Give the catalog domain of a new source file that this task added. Call it before you commit the file, or when the stop hook names the file. Supply exactly one of domain, new_domain with id, name and description if no domain covers its rules, or shared=true if it serves many domains. In reason, tell the user in plain words what the file does and which part of the domain description covers it. If another existing domain is close, set also_considered to its domain ID in domain and why it fits less well in reason. Use the task ID from the prompt hook. Status placed means that the catalog file now names the module, so include that change in the commit. Status pending means that the user decides later. Status covered means that the file needs no domain. Do not edit the catalog."""
             if [domain is not None, new_domain is not None, shared].count(True) != 1:
                 raise ValueError("Supply one of domain, new_domain, or shared=true.")
             suggestion = checked_module_suggestion(
-                {"domain": domain, "new_domain": new_domain, "reason": reason}
+                {
+                    "domain": domain,
+                    "new_domain": new_domain,
+                    "reason": reason,
+                    "also_considered": also_considered,
+                }
             )
             task_store = open_task_store(project, task)
             if task_store is None:

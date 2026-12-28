@@ -539,6 +539,13 @@ class ModuleRequestTests(StopHookFixture):
             ({"domain": "gone"}, "Select an existing"),
             ({"new_domain": {"id": "rates"}}, "id, name, and description"),
             ({"new_domain": {**new, "id": "billing"}}, "exists"),
+            (
+                {
+                    "new_domain": new,
+                    "also_considered": {"domain": "gone", "reason": "Far."},
+                },
+                "does not exist",
+            ),
             ({"shared": True, "module": "earlier.py"}, "this task added"),
             ({"shared": True, "task": "other"}, "which files this task added"),
         ):
@@ -548,12 +555,20 @@ class ModuleRequestTests(StopHookFixture):
                 self.assertIn(problem, text)
         self.assertFalse(self.suggest(domain="billing")[0])
         # A later answer replaces the first one.
-        self.assertFalse(self.suggest(new_domain=new)[0])
+        other = {"domain": "billing", "reason": "It sends no bill."}
+        self.assertFalse(self.suggest(new_domain=new, also_considered=other)[0])
         self.assertEqual(self.catalog.read_text(), catalog)
         with closing(Store(self.main, self.base / "state", vectors=False)) as store:
             self.assertEqual(
                 store.module_suggestions(["ledger.py", "shipping.py"]),
-                {"ledger.py": {"domain": None, "new_domain": new, "reason": "Rates."}},
+                {
+                    "ledger.py": {
+                        "domain": None,
+                        "new_domain": new,
+                        "reason": "Rates.",
+                        "also_considered": other,
+                    }
+                },
             )
             store.dismiss_task("s1", True)
             version = store.task_deletion_preview("s1")["effects_version"]

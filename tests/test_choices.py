@@ -319,7 +319,7 @@ projectApi=async(path,options,digest)=>{calls.push([path,options.body,digest]);r
 vm.runInContext(`globalThis.focused=[];render=focus=>focused.push(focus);state.digest="d";state.view="aliases";`,context);
 const tab=placed=>({childNodes:context.modulesTab({...NO_MAINTENANCE,placed},{domains:[{id:"r",name:"Rates"},{id:"b",name:"Billing"}]},"d")});
 assert.equal(tab([]).childNodes.length,1);
-const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates."},
+const [,section]=tab([{path:"src/ledger.py",name:"ledger",domain:"r",reason:"It holds rates.",also_considered:{domain:"b",reason:"It sends no bill."}},
  {path:"tax.py",name:"tax",domain:"b",reason:"It holds taxes."},
  {path:"src/fees.py",name:"fees",domain:"r",reason:"It holds fees."}]).childNodes;
 const groups=nodes(section).filter(n=>n.tag==="h3").map(n=>text(n).replace(/\s+/g," ").trim());
@@ -327,6 +327,8 @@ assert.deepEqual([...groups],["Billing 1 file","Rates 2 files"]);
 const uls=nodes(section).filter(n=>n.tag==="ul");
 assert.deepEqual([...uls.map(n=>n.attrs.role+": "+n.attrs["aria-label"])],["list: Files in Billing","list: Files in Rates"]);
 const lists=uls.map(text);
+assert.match(lists[1],/Also considered: Billing\.\s+It sends no bill\./);
+assert.doesNotMatch(lists[0],/Also considered/);
 assert.match(lists[0],/tax\.py[\s\S]*It holds taxes/);
 assert.match(lists[1],/src\/\s*ledger\.py[\s\S]*It holds rates[\s\S]*fees\.py/);
 await nodes(section).find(n=>n.attrs?.["aria-label"]==="Undo the domain of src/ledger.py").attrs.onclick({});

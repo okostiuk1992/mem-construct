@@ -409,6 +409,7 @@ code.term { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(
 .placed-row + .placed-row { border-top: 1px solid var(--rule); }
 .placed-row code { overflow-wrap: anywhere; }
 .placed-row p { margin-block-start: 2px; }
+.module-row p > strong, .placed-row p > strong { font-weight: 600; }
 /* A change of a tidy-up plan: its title, then its terms, its effect and the reason of the judge. */
 .tidy-row { display: grid; gap: 6px; padding: 12px 14px; }
 .tidy-row + .tidy-row { border-top: 1px solid var(--rule); }

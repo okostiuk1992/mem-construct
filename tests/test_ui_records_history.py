@@ -91,6 +91,27 @@ assert.equal(ask.disabled,true);
 assert.match(text(run),/Each file has a suggestion or a domain\./);
 """)
 
+    def test_a_module_row_shows_the_closest_other_domain(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('state.view="aliases";state.preferences={autoModuleCheck:"off"};moduleChoices.clear();',context);
+const catalog={domains:[{id:"calls",name:"Calls"},{id:"hours",name:"Clinic hours"}]};
+const also_considered={domain:"hours",reason:"It has no hours rules."};
+const open=suggestion=>{
+  vm.runInContext("moduleChoices.clear()",context);
+  return context.h("div",{},context.modulesTab({...NO_MAINTENANCE,count:1,uncovered_modules:["a.py"],suggestions:{"a.py":suggestion}},catalog,"project"));
+};
+const page=open({domain:"calls",new_domain:null,reason:"It dials.",also_considered});
+assert.match(text(page),/It dials\.[\s\S]*Also considered: Clinic hours\.\s+It has no hours rules\./);
+// The note explains the suggestion, so it leaves with the choice of another domain.
+const select=nodes(page).find(n=>n.tag==="select");
+select.value="hours";
+select.attrs.onchange();
+assert.doesNotMatch(text(page),/Also considered/);
+assert.match(text(open({domain:null,new_domain:{id:"rates",name:"Rates"},reason:"Rates.",also_considered})),/Also considered: Clinic hours\./);
+// A suggestion from an earlier version has no other domain.
+assert.doesNotMatch(text(open({domain:"calls",new_domain:null,reason:"It dials."})),/Also considered/);
+""")
+
     # Three overlaps in two pairs of domains: Calls and Usage with two tasks, Sign in and Calls with none.
     OVERLAPS_TAB = r"""
 vm.runInContext('state.catalog={domains:[{id:"calls",name:"Calls"},{id:"usage",name:"Usage"},{id:"auth",name:"Sign in"}]};act=(_,work)=>work();overlapSuggestions.clear();say=message=>said.push(message);globalThis.said=[];',context);

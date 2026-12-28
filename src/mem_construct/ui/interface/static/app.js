@@ -6559,15 +6559,21 @@ function placedModules(placed, catalog, digest) {
       groups.map(([domain, items]) => [
         h("h3", {}, nameOf(domain), " ", tag(counted(items.length, "file", "files"))),
         h("ul", { class: "module-rows", role: "list", "aria-label": "Files in " + nameOf(domain) },
-          items.map(item => placedRow(item, digest)))])));
+          items.map(item => placedRow(item, catalog.domains, digest)))])));
 }
 
-function placedRow({ path, reason }, digest) {
+// The closest other domain of a suggestion, and why it fits less well.
+function consideredNote({ domain, reason }, domains) {
+  return [h("strong", {}, `Also considered: ${domains.find(d => d.id === domain)?.name || domain}.`), " ", reason];
+}
+
+function placedRow({ path, reason, also_considered: considered }, domains, digest) {
   const nameStart = path.lastIndexOf("/") + 1;
   return h("li", { class: "placed-row" },
     h("div", {},
       h("code", {}, h("span", { class: "muted" }, path.slice(0, nameStart)), h("strong", {}, path.slice(nameStart))),
-      h("p", { class: "muted" }, reason)),
+      h("p", { class: "muted" }, reason),
+      considered && h("p", { class: "muted" }, consideredNote(considered, domains))),
     h("button", { type: "button", "aria-label": "Undo the domain of " + path,
       onclick: event => act(event.currentTarget, () => undoPlacedModule(path, digest)) }, "Undo"));
 }
@@ -6795,6 +6801,7 @@ async function saveModules(paths, choiceOf, digest) {
 function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
   const key = moduleKey(digest, path);
   const reason = h("p", { class: "muted", role: "status" });
+  const other = h("p", { class: "muted", role: "status" });
   const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
     onclick: event => act(event.currentTarget, () => save([path])) }, "Save");
   const select = h("select", { "aria-label": "Domain of " + path, onchange: () => {
@@ -6810,12 +6817,14 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
     const choice = moduleChoices.get(key);
     select.value = choiceOf(path);
     reason.textContent = choice?.reason || "";
+    other.replaceChildren(...(choice?.considered ? consideredNote(choice.considered, domains) : []));
     review.hidden = !choice?.draft;
     add.disabled = !select.value;
     updateActions();
   }
   async function suggest() {
     reason.textContent = state.judge + " is reading the file…";
+    other.replaceChildren();
     const choice = await judgedChoice(path, digest);
     // The user can choose a domain while the judge reads.
     if (!moduleChoices.get(key)?.value) { moduleChoices.set(key, choice); }
@@ -6825,7 +6834,7 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
   }
 
   paint();
-  return { path, review, paint, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason, review) };
+  return { path, review, paint, suggest, node: h("div", { class: "module-row" }, h("code", {}, path), select, add, reason, other, review) };
 }
 
 async function judgedChoice(path, digest) {
@@ -6838,9 +6847,9 @@ async function judgedChoice(path, digest) {
 }
 
 // A new domain has no value to select until the user creates it.
-function suggestedChoice({ domain, new_domain: draft, reason }) {
-  return draft ? { value: "", draft, reason: `New domain ${draft.name}: ${reason}`, automatic: true }
-    : { value: domain ?? SHARED_MODULE, reason, automatic: true };
+function suggestedChoice({ domain, new_domain: draft, reason, also_considered: considered }) {
+  return draft ? { value: "", draft, reason: `New domain ${draft.name}: ${reason}`, considered, automatic: true }
+    : { value: domain ?? SHARED_MODULE, reason, considered, automatic: true };
 }
 
 const failedChoice = reason => ({ value: "", reason, automatic: true });
@@ -6851,7 +6860,7 @@ function moduleDomainDialog(digest, path = null, draft = null) {
     for (const [key, choice] of moduleChoices) {
       if (!choice.draft || !key.startsWith(digest + ":")) { continue; }
       // The new domain can fit the other files too, so their earlier drafts no longer count.
-      if (choice.draft.id === entry.id) { moduleChoices.set(key, { value: entry.id, reason: choice.reason }); }
+      if (choice.draft.id === entry.id) { moduleChoices.set(key, { value: entry.id, reason: choice.reason, considered: choice.considered }); }
       else { moduleChoices.delete(key); }
     }
     if (path) { moduleChoices.set(moduleKey(digest, path), { value: entry.id, reason: "" }); }

@@ -1301,6 +1301,39 @@ class MaintenanceTests(ServerFixture):
                     self.assertGreaterEqual(self.api("POST", path, body).status, 400)
         self.assertEqual((self.root / ".memory/domains.json").read_text(), catalog)
 
+    def test_a_suggestion_names_the_closest_other_domain(self) -> None:
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        catalog["domains"].append({"id": "books", "name": "Books"})
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        other = {"domain": "books", "reason": "It has no books."}
+        answer = {"domain": "r", "new_domain": None, "reason": "It holds the rate."}
+        path, body = "catalog/modules/suggest", {"module": "ledger.py"}
+        with patch(JUDGE) as judge:
+            for invalid in (
+                {"domain": "r", "reason": "The same domain."},
+                {"domain": "gone", "reason": "An unknown domain."},
+                {"domain": "books"},
+                {"domain": "books", "reason": " "},
+                "books",
+            ):
+                with self.subTest(considered=invalid):
+                    judge.return_value = json.dumps(
+                        {**answer, "also_considered": invalid}
+                    )
+                    self.assertGreaterEqual(self.api("POST", path, body).status, 400)
+            # The judge gives null when no other domain is close.
+            judge.return_value = json.dumps({**answer, "also_considered": None})
+            reply = self.api("POST", path, body).json()
+            self.assertEqual(reply, {"suggestion": answer})
+            full = {**answer, "also_considered": other}
+            judge.return_value = json.dumps(full)
+            self.assertEqual(self.api("POST", path, body).json(), {"suggestion": full})
+        self.assertEqual(self.maintenance()["suggestions"], {"ledger.py": full})
+        # The suggestion stays without a domain that the catalog no longer has.
+        catalog["domains"].pop()
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        self.assertEqual(self.maintenance()["suggestions"], {"ledger.py": answer})
+
     def test_an_existing_domain_can_have_a_long_id(self) -> None:
         long = "r" * 120
         catalog = json.loads((self.root / ".memory/domains.json").read_text())

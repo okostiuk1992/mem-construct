@@ -1,6 +1,6 @@
 """Hold the suggested place of a source file in the domain catalog."""
 
-from typing import Any, Literal, TypedDict
+from typing import Any, Literal, NotRequired, TypedDict
 
 from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
@@ -16,12 +16,21 @@ class NewDomain(TypedDict):
     description: str
 
 
+class ConsideredDomain(TypedDict):
+    """The closest other domain of the catalog, and why it fits less well."""
+
+    domain: str
+    reason: str
+
+
 class ModuleSuggestion(TypedDict):
     """An existing domain, or a draft of a new one. Without both, many domains share the file."""
 
     domain: str | None
     new_domain: NewDomain | None
     reason: str
+    # Older suggestions do not have it, and a file can have no close domain.
+    also_considered: NotRequired[ConsideredDomain]
 
 
 class SavedSuggestion(ModuleSuggestion):
@@ -39,6 +48,7 @@ class PlacedModule(TypedDict):
     name: str
     domain: str
     reason: str
+    also_considered: NotRequired[ConsideredDomain]
 
 
 class ModuleAnswer(TypedDict):
@@ -107,9 +117,24 @@ def checked_new_domain(value: object) -> NewDomain:
     )
 
 
+def checked_considered_domain(value: object) -> ConsideredDomain:
+    if not isinstance(value, dict) or value.keys() != {"domain", "reason"}:
+        raise ValueError("Supply the domain and the reason of also_considered.")
+    domain = value["domain"]
+    # The store checks that the domain exists.
+    if not isinstance(domain, str) or not domain.strip():
+        raise ValueError("Supply the ID of an existing domain in also_considered.")
+    return ConsideredDomain(
+        domain=domain,
+        reason=checked_text(
+            value["reason"], "reason of also_considered", REASON_MAX_CHARS
+        ),
+    )
+
+
 def checked_module_suggestion(value: object) -> ModuleSuggestion:
     """Validate a suggestion from an agent or the judge."""
-    if not isinstance(value, dict) or value.keys() != {
+    if not isinstance(value, dict) or value.keys() - {"also_considered"} != {
         "domain",
         "new_domain",
         "reason",
@@ -121,8 +146,13 @@ def checked_module_suggestion(value: object) -> ModuleSuggestion:
     # An existing ID can exceed the limit for a new one. The store checks that it exists.
     if domain is not None and (not isinstance(domain, str) or not domain.strip()):
         raise ValueError("Supply the ID of an existing domain.")
-    return ModuleSuggestion(
+    suggestion = ModuleSuggestion(
         domain=domain,
         new_domain=None if new is None else checked_new_domain(new),
         reason=checked_text(value["reason"], "reason", REASON_MAX_CHARS),
     )
+    if (considered := value.get("also_considered")) is not None:
+        suggestion["also_considered"] = checked_considered_domain(considered)
+        if suggestion["also_considered"]["domain"] == domain:
+            raise ValueError("Name another domain in also_considered.")
+    return suggestion

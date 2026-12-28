@@ -439,27 +439,27 @@ assert.match(text(tab.page),/The judge did not answer for one pair\./);
 assert.match(text(tab.page),/Old calls: The catalog no longer has this domain\./);
 assert.match(text(tab.page),/2 more pairs of overlapping domains changed recent tasks\. Codex reads the pairs that wait before the kept pairs, and the pairs with the most tasks first\./);
 // Only a change that takes nothing away is safe. A removed term and the place of a module need a look.
-assert.match(text(tab.page),/2 safe changes\s+Nothing is removed or moved\.[^]*Keep\s+the\s+shared\s+terms\s+of\s+Calls\s+and\s+Usage[^]*Shared terms:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\.[^]*Usage\s+domain\s+Terms:\s+Add:\s+\+\s+meter[^]*A prompt with an added term can get the memories of Usage\./);
-assert.match(text(tab.page),/Needs a look\s+3[^]*Calls\s+domain\s+Terms:\s+Remove:\s+−\s+nextiva[^]*Add:\s+\+\s+phone call[^]*Reason of t1\.[^]*Merge\s+the\s+Old\s+calls\s+domain\s+into\s+Calls[^]*Calls takes its name and terms\. Its memories move too: 3 active or waiting memories at the time of the plan\.[^]*Place src\/sync\.py in the\s+Usage\s+domain[^]*Advice\s+1[^]*Split the\s+Usage\s+domain[^]*What to do:/);
+assert.match(text(tab.page),/2 safe changes\s+Nothing is removed or moved\.[^]*Usage\s+domain\s+Terms:\s+Add:\s+\+\s+meter[^]*A prompt with an added term can get the memories of Usage\.[^]*Keep\s+the\s+shared\s+terms\s+of\s+Calls\s+and\s+Usage[^]*Shared terms:\s+nextiva[^]*Effect:\s+The matching stays as it is[^]*Why:\s+Reason of t4\./);
+assert.match(text(tab.page),/Needs a look\s+3[^]*Merge\s+the\s+Old\s+calls\s+domain\s+into\s+Calls[^]*Calls takes its name and terms\. Its memories move too: 3 active or waiting memories at the time of the plan\.[^]*Calls\s+domain\s+Terms:\s+Remove:\s+−\s+nextiva[^]*Add:\s+\+\s+phone call[^]*Reason of t1\.[^]*Place src\/sync\.py in the\s+Usage\s+domain[^]*Advice\s+1[^]*Split the\s+Usage\s+domain[^]*What to do:/);
 assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,false]);
 // A screen reader reads the effect and the reason of a change with its box.
-assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-details-t4");
+assert.equal(boxes(tab.page)[1].attrs["aria-describedby"],"tidy-details-t4");
 assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-details-t4"&&/Reason of t4/.test(text(n))));
 assert.match(text(button(tab.page,"Apply")),/Apply 2 changes/);
-// Each row is one line. Its terms and what else it moves show without the details.
+// The rows come by kind: whole domains, then terms, then modules. Each row is one line. Its terms and what else it moves show without the details.
 const lines=nodes(tab.page).filter(n=>n.attrs?.class==="tidy-line").map(n=>text(n).trim().replace(/\s+/g," "));
-assert.deepEqual(lines,["2 safe changes","Keep the shared terms of Calls and Usage Shared terms: nextiva","Usage domain Terms: Add: + meter",
-  "Calls domain Terms: Remove: − nextiva Add: + phone call","Merge the Old calls domain into Calls 3 memories move","Place src/sync.py in the Usage domain","Split the Usage domain"]);
+assert.deepEqual(lines,["2 safe changes","Usage domain Terms: Add: + meter","Keep the shared terms of Calls and Usage Shared terms: nextiva",
+  "Merge the Old calls domain into Calls 3 memories move","Calls domain Terms: Remove: − nextiva Add: + phone call","Place src/sync.py in the Usage domain","Split the Usage domain"]);
 assert.ok(nodes(tab.page).filter(n=>n.attrs?.class==="tidy-more").every(n=>n.tag==="details"&&!n.attrs.open));
 // The row shows its reason before the user opens the details. A box with a short title keeps its whole name.
-assert.deepEqual(nodes(tab.page).filter(n=>String(n.attrs?.class).startsWith("tidy-why")).map(n=>text(n).trim()),["Nothing is removed or moved.",...["t4","t6","t1","t2","t5","t3"].map(id=>`Reason of ${id}.`)]);
-assert.equal(boxes(tab.page)[2].attrs["aria-label"],"Change the terms of the Calls domain");
+assert.deepEqual(nodes(tab.page).filter(n=>String(n.attrs?.class).startsWith("tidy-why")).map(n=>text(n).trim()),["Nothing is removed or moved.",...["t6","t4","t2","t1","t5","t3"].map(id=>`Reason of ${id}.`)]);
+assert.equal(boxes(tab.page)[3].attrs["aria-label"],"Change the terms of the Calls domain");
 // A change of terms, a merge or a removal opens in the dialog of its domain. The other kinds have no dialog.
 const reviews=nodes(tab.page).filter(n=>n.tag==="button"&&text(n).trim()==="Review change");
 assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Add 1 term to the Usage domain, meter",
-  "Review the change: Change the terms of the Calls domain, nextiva, phone call","Review the change: Merge the Old calls domain into Calls"]);
-assert.equal(reviews[1].attrs["aria-describedby"],"tidy-details-t1");
-reviews[2].attrs.onclick();
+  "Review the change: Merge the Old calls domain into Calls","Review the change: Change the terms of the Calls domain, nextiva, phone call"]);
+assert.equal(reviews[2].attrs["aria-describedby"],"tidy-details-t1");
+reviews[1].attrs.onclick();
 assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
 // A change of the priority shows its effect on the recent tasks, with the tasks that change.
 const impact={tasks:9,skipped:0,current:{matching_tasks:4,average_domains:1.5,unmatched_tasks:0},background:{matching_tasks:2,average_domains:1,unmatched_tasks:0},changed:2,lost:0,
@@ -476,12 +476,12 @@ assert.match(text(effects[0]),/High confidence in fewer overlapping matches\s*\.
 assert.match(text(effects[0]),/2 tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
 assert.ok(!nodes(quiet.page).some(n=>n.tag==="button"&&text(n).trim()==="Review change"));
 // The user selects the merge and leaves one safe change out.
-const [keep,,,merge]=boxes(tab.page);
+const [,keep,merge]=boxes(tab.page);
 merge.checked=true;merge.attrs.onchange();
 keep.checked=false;keep.attrs.onchange();
 assert.match(text(button(tab.page,"Apply")),/Apply 2 changes/);
 // A decision beside the plan loads the page again, and the selection stays.
-assert.deepEqual(boxes(open(plan,"v1",idle,{keep:true}).page).map(box=>box.checked),[false,true,false,true,false]);
+assert.deepEqual(boxes(open(plan,"v1",idle,{keep:true}).page).map(box=>box.checked),[true,false,true,false,false]);
 // A change with a new effect needs a new look, so its selection ends.
 const placing2={...plan,items:plan.items.map(i=>i.id==="t6"?{...i,risk:"review",placed_modules:["meter.py"]}:i)};
 assert.deepEqual(boxes(open(placing2,"v1",idle,{keep:true}).page).filter(box=>box.checked).map(box=>box.attrs["aria-describedby"]),["tidy-details-t2"]);
@@ -491,6 +491,14 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/app
 // The catalog changed, so the page loads again. A refused change is named.
 assert.equal(reloads,1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes. 1 change failed: The module has a domain.",true]]);
+
+// A reason names each domain that it gives by ID. A term, a module and a word that is an ID too stay as they are.
+vm.runInContext('state.catalog.domains.push({id:"sign_in",name:"Sign in"})',context);
+const why=reason=>text(nodes(open({...plan,items:[{...item("r1","split","advice",{domain:"calls"}),reason}]}).page).find(n=>n.attrs?.class==="tidy-why muted")).trim();
+assert.equal(why("It overlaps with sign_in, and sign_in's calls."),"It overlaps with Sign in, and Sign in's calls.");
+const terms="The alias 'sign_in' of src/sign_in.py, sign_in.py, sign_in_form and old_domain matches calls.";
+assert.equal(why(terms),terms);
+vm.runInContext('state.catalog.domains.pop()',context);
 
 // Each kind says its effect as the server applies it.
 const effect=(kind,fields)=>text(open({...plan,items:[item("e1",kind,"review",fields)]}).page);

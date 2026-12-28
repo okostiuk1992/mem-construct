@@ -5658,6 +5658,12 @@ const TIDY_GROUPS = [
   ["review", "Needs a look", null],
   ["advice", "Advice", "The plan cannot apply these. Change the domains yourself."],
 ];
+// The rows of each group come in this order: changes of a whole domain, then of terms, then of modules.
+const TIDY_ORDER = ["merge", "remove", "split", "new_domain", "background", "foreground", "aliases", "keep_overlap", "place_module", "share_module", "unshare_module"];
+const byKind = items => items.toSorted((a, b) => TIDY_ORDER.indexOf(a.kind) - TIDY_ORDER.indexOf(b.kind));
+// The judge names domains by ID. Show the name of an ID with more than one word. An ID of one word can be a plain
+// word, and a text in quotes or in a path can be a term or a module, so these stay.
+const nameDomains = text => text.replace(/(?<![\w./'"`-])\w+(?:-\w+)*(?![\w/"`-]|'(?!s\b)|\.\w)/g, word => /[_-]/.test(word) ? domainName(word) : word);
 const domainAliases = id => state.catalog.domains.find(domain => domain.id === id)?.aliases || [];
 const memoryCheckText = judge => `${judge} receives the catalog, and the claim, the evidence and the example of each memory that a change affects or whose last check failed. `
   + "You can undo each change in Memories.";
@@ -5770,8 +5776,8 @@ function tidyLine(title, line, reason, details) {
 
 // A change without a box: advice, or a change that the server saved by itself.
 function tidyPlainRow(item) {
-  const change = TIDY_CHANGES[item.kind](item);
-  return tidyLine(titleText(change.title), [h("strong", {}, titleNodes(change.title)), tidyTerms(change.terms, TIDY_TERMS_SHOWN)], item.reason, tidyDetails(change, item.reason));
+  const change = TIDY_CHANGES[item.kind](item), reason = nameDomains(item.reason);
+  return tidyLine(titleText(change.title), [h("strong", {}, titleNodes(change.title)), tidyTerms(change.terms, TIDY_TERMS_SHOWN)], reason, tidyDetails(change, reason));
 }
 
 // The rows of the changes that the user can select, and the heading of each group. paint shows the selection again.
@@ -5800,7 +5806,7 @@ function tidyRows({ digest, tasks, locked, isChosen, choose, review }) {
   }
   function row(item) {
     if (item.risk === "advice") { return tidyPlainRow(item); }
-    const change = TIDY_CHANGES[item.kind](item), title = titleText(change.title);
+    const change = TIDY_CHANGES[item.kind](item), title = titleText(change.title), reason = nameDomains(item.reason);
     // One plan can change the terms of a domain twice. The terms tell the buttons apart, and the details
     // hold the reason of two changes with the same terms.
     const name = item.kind === "aliases" ? [title, ...item.drop_aliases, ...item.add_aliases].join(", ") : title;
@@ -5816,8 +5822,8 @@ function tidyRows({ digest, tasks, locked, isChosen, choose, review }) {
       domainImpact(domainName(item.domain), item.impact, item.kind === "background" ? "Background" : "Foreground"),
       affectedTasks(item.impact.examples, tasks, digest));
     return tidyLine(name, [h("label", { class: "check-option" }, changeBox(item, change.heading && title), h("strong", {}, titleNodes(change.heading || change.title))),
-      tidyTerms(change.terms, TIDY_TERMS_SHOWN), tidyFacts(item)], item.reason,
-    [h("div", { class: "tidy-details", id: detailsId(item) }, tidyDetails(change, item.reason)),
+      tidyTerms(change.terms, TIDY_TERMS_SHOWN), tidyFacts(item)], reason,
+    [h("div", { class: "tidy-details", id: detailsId(item) }, tidyDetails(change, reason)),
       effect, reviewButton && h("div", { class: "actions" }, reviewButton)]);
   }
   // The user selects a whole group at its heading, so one button cannot select the changes of another group.
@@ -5840,8 +5846,8 @@ function tidyRows({ digest, tasks, locked, isChosen, choose, review }) {
 
 // The changes of a plan in their groups, with what the judge and the catalog left open.
 function tidyPlanNodes(plan, { digest, left, settled, row, safeRow, groupHead }) {
-  const safe = plan.items.filter(item => item.risk === "safe");
-  const groups = TIDY_GROUPS.map(([risk, heading, text]) => [heading, text, plan.items.filter(item => item.risk === risk)])
+  const items = byKind(plan.items), safe = items.filter(item => item.risk === "safe");
+  const groups = TIDY_GROUPS.map(([risk, heading, text]) => [heading, text, items.filter(item => item.risk === risk)])
     .filter(([, , items]) => items.length);
   const openModules = () => h("a", { href: `#/${digest}/${MODULES_PATH}` }, "Open Modules");
   return [
@@ -5870,7 +5876,7 @@ function tidyPlanNodes(plan, { digest, left, settled, row, safeRow, groupHead })
     plan.refused.length ? h("details", { class: "section-disclosure muted" },
       h("summary", {}, `Left out of the plan: ${counted(plan.refused.length, "suggestion", "suggestions")}`),
       h("p", {}, "The catalog cannot take these suggestions. You do not need to do anything."),
-      h("ul", {}, plan.refused.map(reason => h("li", {}, reason)))) : null,
+      h("ul", {}, plan.refused.map(reason => h("li", {}, nameDomains(reason))))) : null,
   ];
 }
 

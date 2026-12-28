@@ -15,12 +15,14 @@ from mem_construct.agents.application.draft_tidy_plan import (
     lost_modules,
     move_lost_modules,
 )
+from mem_construct.agents.application.keep_tidy_plan import (
+    save_tidy_plan,
+)
 from mem_construct.agents.application.tidy_catalog import (
     TidyPlan,
     checked_tidy_items,
     leave_out_refused_aliases,
     plan_modules,
-    save_tidy_plan,
 )
 from mem_construct.classification.domain.catalog import catalog_overlaps
 from mem_construct.memory.application.store_catalog import (

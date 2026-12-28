@@ -1069,6 +1069,16 @@ test('A review that ends after the dialog closed refreshes the page', async t =>
   await page.evaluate(() => answer());
   await page.waitForFunction(() => window.renders === 1);
   assert.equal(await page.getByRole('dialog').count(), 0);
+  // The answer can come after the dialog closes and before its close event. The page still refreshes once.
+  await page.evaluate(() => {
+    window.renders = 0;
+    reviewCommit(state.digest, 'abc123', [{ id: 1, text: 'Keep this rule.', source_lines: [] }]);
+  });
+  await page.getByRole('dialog').waitFor();
+  await page.evaluate(() => { document.querySelector('dialog').close(); answer(); });
+  await page.waitForFunction(() => !document.querySelector('dialog'));
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 50)));
+  assert.equal(await page.evaluate(() => window.renders), 1);
 });
 
 test('A saved recommendation cannot start a second review during approval', async t => {
@@ -1244,17 +1254,17 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
   await page.setViewportSize({ width: 320, height: 700 });
   for (const row of await page.locator('.tidy-more > summary').all()) { await row.click(); }
   // A removal and a merge name the terms of the domain that leaves the catalog.
-  assert.match(await page.locator('.tidy-row', { hasText: 'Merge Old calls' }).locator('.tidy-line').innerText(), /old dialer[^]*3 memories move/);
-  assert.match(await page.locator('.tidy-row', { hasText: 'Remove Legacy' }).locator('.tidy-line').innerText(), /old usage/);
+  assert.match(await page.locator('.tidy-row', { hasText: 'Merge the Old calls' }).locator('.tidy-line').innerText(), /old dialer[^]*3 memories move/);
+  assert.match(await page.locator('.tidy-row', { hasText: 'Remove the Legacy domain' }).locator('.tidy-line').innerText(), /old usage/);
   // The bar does not cover a control that gets the focus from the keyboard.
-  const last = page.getByRole('button', { name: 'Review the change: Merge Old calls into Calls' });
+  const last = page.getByRole('button', { name: 'Review the change: Merge the Old calls domain into Calls' });
   await page.evaluate(() => scrollTo(0, 0));
   await last.focus();
   const [focused, bar] = [await last.boundingBox(), await page.locator('.tidy-bar').boundingBox()];
   assert.ok(focused.y + focused.height <= bar.y);
-  // One row holds the pairs without an effect. Its box follows the boxes of the pairs.
-  const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 4 pairs of domains' });
-  const pair = page.getByRole('checkbox', { name: 'Calls and Usage' });
+  // One row holds the safe changes. Its box follows the boxes of the changes.
+  const all = page.getByRole('checkbox', { name: '5 safe changes' });
+  const pair = page.getByRole('checkbox', { name: 'Keep the shared terms of Calls and Usage' });
   assert.ok(await all.isChecked());
   await pair.uncheck();
   assert.equal(await all.evaluate(node => node.indeterminate), true);
@@ -1262,7 +1272,7 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
   await all.check();
   assert.ok(await pair.isChecked());
   await all.uncheck();
-  assert.equal(await apply.innerText(), 'Apply 1 change');
+  assert.ok(await apply.isDisabled());
 });
 
 test('Each column of the domain table describes itself on hover', async t => {

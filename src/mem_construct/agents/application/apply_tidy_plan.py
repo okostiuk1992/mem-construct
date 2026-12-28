@@ -3,6 +3,13 @@
 from collections.abc import Collection, Mapping
 from typing import TypedDict
 
+from mem_construct.agents.application.keep_tidy_plan import (
+    current_tidy_plan,
+    keep_plan_current,
+    plan_of_token,
+    save_tidy_plan,
+    stored_tidy_plan,
+)
 from mem_construct.agents.application.tidy_catalog import (
     ADVICE,
     DIALOG_KINDS,
@@ -12,11 +19,7 @@ from mem_construct.agents.application.tidy_catalog import (
     TidyPlan,
     changes_no_term,
     domain_change,
-    keep_plan_current,
     leave_out_refused_aliases,
-    plan_of_token,
-    save_tidy_plan,
-    stored_tidy_plan,
 )
 from mem_construct.classification.domain.changes import DomainChange
 from mem_construct.classification.infrastructure.catalog_files import (
@@ -25,7 +28,6 @@ from mem_construct.classification.infrastructure.catalog_files import (
     shared_modules,
 )
 from mem_construct.memory.application.store import Store
-from mem_construct.memory.application.store_catalog import CatalogChanged
 
 
 def apply_tidy_item(store: Store, item: TidyItem, may_place: Collection[str]) -> None:
@@ -116,15 +118,13 @@ def apply_tidy_items(
 ) -> TidyResult:
     """Save the selected changes of the plan, one after another, and keep the rest in the plan.
 
-    The plan must be for the catalog as it is now. A change that the store refuses stays
+    The token names the plan and the catalog that the page showed. A change that the store refuses stays
     in the plan with its reason, and the changes before it stay saved. The other
     changes are then checked against the new catalog. shown_modules has the
     modules that the user saw as an effect of each change, by the ID of the change. A
     change that places another module is refused. With by_itself, the plan lists the saved changes, because no user selected them.
     """
     plan = plan_of_token(store, token)
-    if plan["catalog_version"] != store.current_catalog_version():
-        raise CatalogChanged
     chosen = [
         item for item in plan["items"] if item["id"] in ids and item["risk"] != ADVICE
     ]
@@ -176,15 +176,13 @@ def reviewed_moves(
     """Return the next domain of each module that a change leaves without one.
 
     The user saves the change in the dialog of a domain as a change of the plan. Refuse
-    it unless the plan is for the catalog as it is now and holds a change of this domain.
+    it unless the page showed this plan for the catalog as it is now, with a change of this domain.
     The moves belong to the suggested kind of change, so another kind moves no module.
 
     The user can save another change than the plan suggested, such as an edit for a
     suggested merge. That is the decision of the user on the suggestion, so it leaves
     the plan too."""
     plan = plan_of_token(store, token)
-    if plan["catalog_version"] != store.current_catalog_version():
-        raise CatalogChanged
     for item in plan["items"]:
         if item["id"] == item_id:
             if item["kind"] not in DIALOG_KINDS or item["domain"] != change.id:
@@ -198,13 +196,17 @@ def reviewed_moves(
     raise ValueError("Select a change of the plan.")
 
 
-def drop_reviewed_item(store: Store, token: str, item_id: str) -> None:
+def drop_reviewed_item(store: Store, item_id: str, version: str) -> None:
     """Take a change out of the plan after the user saved it in the dialog of its domain.
 
-    reviewed_moves accepted the change before the catalog changed. The other
-    changes are checked against the new catalog, so the plan stays its plan.
+    reviewed_moves accepted the change for the catalog of this version, under the same store
+    lock. The other changes are checked against the new catalog, so the plan stays its plan.
     """
-    plan = plan_of_token(store, token)
+    plan = stored_tidy_plan(store)
+    if plan is None:
+        return
+    if plan["catalog_version"] != version:
+        plan["outdated"] = True
     left = [item for item in plan["items"] if item["id"] != item_id]
     keep_plan_current(store, plan, left)
     save_tidy_plan(store, plan)
@@ -213,10 +215,10 @@ def drop_reviewed_item(store: Store, token: str, item_id: str) -> None:
 def apply_safe_items(store: Store, token: str) -> None:
     """Save the changes of a plan that need no look, and list them in the plan as applied.
 
-    token names the plan that the server prepared. Another plan, or a plan that a
-    user changed meanwhile, stays as it is.
+    token names the plan that the server prepared. Another plan, a plan that a
+    user changed meanwhile, and a plan for an earlier catalog stay as they are.
     """
-    plan = stored_tidy_plan(store)
+    plan = current_tidy_plan(store)
     if plan is None or plan["token"] != token:
         return
     ids = [item["id"] for item in plan["items"] if item["risk"] == SAFE]

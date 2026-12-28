@@ -89,11 +89,13 @@ from mem_construct.agents.application.apply_tidy_plan import (
     drop_reviewed_item,
     reviewed_moves,
 )
-from mem_construct.agents.application.tidy_catalog import (
-    count_waiting_pairs,
+from mem_construct.agents.application.keep_tidy_plan import (
     follow_promotion,
     shown_tidy_plan,
     unanswered_part,
+)
+from mem_construct.agents.application.tidy_catalog import (
+    count_waiting_pairs,
 )
 from mem_construct.ui.interface.background_checks import (
     CHECK_STOPPED,
@@ -1137,7 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
                 # The counts are old from here, also when the plan cannot follow.
                 self.server.project_work_counts.pop(digest, None)
                 if reviewed:
-                    drop_reviewed_item(store, *reviewed)
+                    drop_reviewed_item(store, reviewed[1], version)
                 return {"version": store.current_catalog_version()}
             plan = store.plan_domain_change(change, version)
             nodes, lookups = store.nodes, store.recent_task_lookups(recent)

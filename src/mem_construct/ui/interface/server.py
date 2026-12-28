@@ -24,7 +24,9 @@ from mem_construct.memory.application.store import Store
 
 from mem_construct.memory.application.store_modules import maintenance_count
 from mem_construct.agents.application.suggest_task_domains import OpenStore
-from mem_construct.agents.application.tidy_catalog import count_tidy_changes
+from mem_construct.agents.application.keep_tidy_plan import (
+    count_tidy_changes,
+)
 from mem_construct.ui.infrastructure.projects import (
     Project,
     WorkCounts,

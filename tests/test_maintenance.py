@@ -18,7 +18,7 @@ from mem_construct.agents.application.suggest_task_domains import judge_module_d
 from mem_construct.agents.application.apply_tidy_plan import (
     apply_safe_items,
 )
-from mem_construct.agents.application.tidy_catalog import (
+from mem_construct.agents.application.keep_tidy_plan import (
     count_tidy_changes,
 )
 from mem_construct.classification.domain.catalog import classify

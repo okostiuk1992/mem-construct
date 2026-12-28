@@ -17,7 +17,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     revalidate_catalog_change,
 )
 from mem_construct.agents.application.apply_tidy_plan import apply_safe_items
-from mem_construct.agents.application.tidy_catalog import (
+from mem_construct.agents.application.keep_tidy_plan import (
     tidy_plan_due,
     unanswered_part,
 )

@@ -22,6 +22,9 @@ from commands import run_cli
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
+from mem_construct.agents.application.keep_tidy_plan import (
+    tidy_plan_due,
+)
 from mem_construct.workspace.infrastructure.settings import JudgeAgent
 from mem_construct.cli import main as cli_main
 from mem_construct.agents.application.review_sources import propose_source_review
@@ -981,12 +984,13 @@ class HandlerTests(ServerFixture):
         self.assertEqual(catalog["s"]["aliases"], ["parcel post"])
         found = self.api("POST", "catalog/domains/health", {}).json()
         self.assertEqual(len(found["kept_overlaps"]), 2)
-        # A plan for an earlier catalog applies nothing.
+        # The page showed the plan for an earlier catalog, so its token applies nothing.
+        shown = result["plan"]["token"]
         changed = json.loads(path.read_text())
         changed["domains"].append({"id": "y", "name": "Yards"})
         path.write_text(json.dumps(changed))
         merge = items["merge"]["id"]
-        self.assertEqual(apply([merge]).status, 400)
+        self.assertEqual(apply([merge], shown).status, 400)
         self.assertIn("x", {d["id"] for d in json.loads(path.read_text())["domains"]})
 
         # The user reviews a change in the dialog of its domain. The dialog saves it and names
@@ -1154,10 +1158,10 @@ class HandlerTests(ServerFixture):
         self.assertEqual(judge.call_count, 6)
         plan = self.api("GET", "catalog/tidy").json()["plan"]
         self.assertEqual((len(plan["items"]), plan["unread_pairs"]), (6, 1))
-        # A plan for an earlier catalog has no change to apply.
+        # A plan for an earlier catalog counts the changes that still fit.
         data["domains"].append({"id": "y", "name": "Yards"})
         path.write_text(json.dumps(data))
-        self.assertEqual(waiting(), 0)
+        self.assertEqual(waiting(), 5)
 
     def tidy_plan_of(self, aliases: dict[str, list[str]], health: list[dict]) -> dict:
         """Give the domains these aliases, and return the plan with these suggestions."""
@@ -1211,6 +1215,109 @@ class HandlerTests(ServerFixture):
         self.assertEqual((result["applied"], result["failed"]), (2, []))
         # The keep belongs to the merged domain now, so no pair waits.
         self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 0)
+
+    def test_a_plan_keeps_the_suggestions_that_fit_a_changed_catalog(self) -> None:
+        terms = {"r": ["money back"], "s": ["parcel post"], "x": ["export"]}
+        health = [
+            {"id": "r", "action": "aliases", "drop_aliases": ["money back"]},
+            {"id": "s", "action": "aliases", "drop_aliases": ["parcel post"]},
+            {"id": "x", "action": "merge", "merge_into": "b"},
+        ]
+        plan = self.tidy_plan_of(terms, health)
+        self.assertNotIn("outdated", plan)
+        path = self.s.catalog_path()
+
+        def change(edit: Callable[[list[dict]], None]) -> None:
+            data = json.loads(path.read_text())
+            edit(data["domains"])
+            path.write_text(json.dumps(data))
+
+        def saved() -> dict:
+            return self.api("GET", "catalog/tidy").json()["plan"]
+
+        def apply(token: str, item: str) -> Response:
+            body = {"token": token, "items": [item]}
+            return self.api("POST", "catalog/tidy/apply", body)
+
+        # Another person removes a domain. Its merge no longer fits, and the other changes stay.
+        change(lambda nodes: nodes.remove(next(n for n in nodes if n["id"] == "x")))
+        with self.summary_domains([]) as judge:
+            now = saved()
+        judge.assert_not_called()
+        first, second = now["items"]
+        self.assertEqual((first["domain"], second["domain"]), ("r", "s"))
+        self.assertTrue(now["outdated"])
+        self.assertEqual(now["refused"], ["x: The catalog no longer has this domain."])
+        # A look at the plan saves nothing, and shows the same plan each time.
+        self.assertEqual((saved(), self.s.tidy_plan()), (now, plan))
+        # The token names the catalog that the page showed.
+        self.assertEqual(apply(plan["token"], first["id"]).status, 400)
+        change(lambda nodes: nodes.append({"id": "y", "name": "Yards"}))
+        self.assertEqual(apply(now["token"], first["id"]).status, 400)
+        result = apply(saved()["token"], first["id"]).json()
+        self.assertEqual((result["applied"], result["failed"]), (1, []))
+        # The judge did not read the other change, so a new plan stays due.
+        self.assertTrue(saved()["outdated"])
+        self.assertTrue(tidy_plan_due(self.s, 1000))
+
+    def test_an_outdated_plan_applies_only_the_module_that_the_page_showed(
+        self,
+    ) -> None:
+        for name in ("aaa_tool.py", "zzz_tool.py"):
+            (self.root / name).write_text("X = 1\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "."], check=True)
+        self.tidy_plan_of({}, [])
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        data["domains"].append({"id": "y", "name": "Yards"})
+        path.write_text(json.dumps(data))
+
+        def suggested(*modules: str) -> Any:
+            share = {"domain": None, "new_domain": None, "reason": "R."}
+            answer = {module: share for module in modules}
+            return patch.object(Store, "module_suggestions", return_value=answer)
+
+        with suggested("zzz_tool.py"):
+            shown = self.api("GET", "catalog/tidy").json()["plan"]
+        [item] = shown["items"]
+        self.assertEqual(item["module"], "zzz_tool.py")
+        body = {"token": shown["token"], "items": [item["id"]]}
+        # Another suggestion takes the ID of the change that the page showed.
+        with suggested("aaa_tool.py", "zzz_tool.py"):
+            now = self.api("GET", "catalog/tidy").json()["plan"]
+            self.assertEqual(now["items"][0]["id"], item["id"])
+            self.assertEqual(now["items"][0]["module"], "aaa_tool.py")
+            reply = self.api("POST", "catalog/tidy/apply", body)
+            self.assertEqual(reply.status, 400, reply.body)
+        self.assertNotIn("shared_modules", json.loads(path.read_text()))
+        # The page can apply the change as long as the suggestions stay.
+        with suggested("zzz_tool.py"):
+            reply = self.api("POST", "catalog/tidy/apply", body)
+        self.assertEqual(reply.json()["applied"], 1)
+
+    def test_the_dialog_saves_a_change_of_an_outdated_plan(self) -> None:
+        drop = {"id": "s", "action": "aliases", "drop_aliases": ["parcel post"]}
+        self.tidy_plan_of({"s": ["parcel post"]}, [drop])
+        path = self.s.catalog_path()
+        data = json.loads(path.read_text())
+        data["domains"].append({"id": "y", "name": "Yards"})
+        path.write_text(json.dumps(data))
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        body = {
+            "operation": "apply",
+            "action": "edit",
+            "id": "s",
+            "name": "Shipping",
+            "description": "",
+            "aliases": [],
+            "shown": ["parcel post"],
+            "version": plan["catalog_version"],
+            "tidy": {"token": plan["token"], "item": plan["items"][0]["id"]},
+        }
+        reply = self.api("POST", "catalog/domains/change", body)
+        self.assertEqual(reply.status, 200, reply.body)
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        self.assertEqual((plan["items"], plan["outdated"]), ([], True))
 
     def test_the_tidy_plan_reviews_the_kept_overlaps_again(self) -> None:
         self.addCleanup(self.s.close)

@@ -15,6 +15,7 @@ import sys
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,9 @@ from mem_construct.classification.domain.catalog import (
     usable_domain_id,
 )
 from mem_construct.workspace.infrastructure.settings import catalog_setting
+
+# The file lists whose modules stay in memory: those of the projects in use.
+PROJECT_MODULES_CACHED = 8
 
 HISTORY_MAX_COMMITS = 200
 HISTORY_TIMEOUT_SECONDS = 2
@@ -270,14 +274,18 @@ def main_extension_first(files: list[str]) -> list[str]:
     return sorted(files, key=lambda f: (-counts[f.rpartition(".")[2]], f))
 
 
-def project_modules(files: list[str]) -> list[tuple[str, str, tuple[str, ...]]]:
+# One check of a plan compares the same files with the catalog for each change.
+@lru_cache(maxsize=PROJECT_MODULES_CACHED)
+def project_modules(
+    files: tuple[str, ...],
+) -> tuple[tuple[str, str, tuple[str, ...]], ...]:
     """Return each of the tracked source files that can hold project rules.
 
     Each item is the file, the module name, and the subpackage folders below the
     package. Tests, migrations, scripts, and private files are left out.
     """
     modules = []
-    for file in main_extension_first(files):
+    for file in main_extension_first(list(files)):
         parts = Path(file).parts
         if parts[0] == "src":
             parts = parts[1:]
@@ -290,7 +298,7 @@ def project_modules(files: list[str]) -> list[tuple[str, str, tuple[str, ...]]]:
             continue
         modules.append((file, module, tuple(parts[1:-1])))
 
-    return modules
+    return tuple(modules)
 
 
 def draft_catalog(root: Path) -> dict[str, Any]:
@@ -305,7 +313,7 @@ def draft_catalog(root: Path) -> dict[str, Any]:
     skipped: list[str] = []
     files = tracked_code_files(root)
 
-    for file, module, folders in project_modules(files):
+    for file, module, folders in project_modules(tuple(files)):
         if not usable_domain_id(module):
             skipped.append(file)
             continue
@@ -385,14 +393,17 @@ def module_domains(
 ) -> dict[str, set[str]]:
     """Return all domains that name each module or one of its package folders."""
     # Two domains can have the same term. module_names keeps only the last of them.
-    names = {key: set(module_names({key: node})) for key, node in nodes.items()}
+    domains: dict[str, set[str]] = {}
+    for key, node in nodes.items():
+        for name in module_names({key: node}):
+            domains.setdefault(name, set()).add(key)
     return {
         file: {
             key
-            for key, terms in names.items()
-            if any(name.casefold() in terms for name in (module, *folders))
+            for name in (module, *folders)
+            for key in domains.get(name.casefold(), ())
         }
-        for file, module, folders in project_modules(files)
+        for file, module, folders in project_modules(tuple(files))
     }
 
 
@@ -415,7 +426,7 @@ def module_coverage(
     return {
         "uncovered_modules": [
             file
-            for file, module, folders in project_modules(files)
+            for file, module, folders in project_modules(tuple(files))
             if not known.intersection(n.casefold() for n in (module, *folders))
         ],
         "stale_module_aliases": [

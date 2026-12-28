@@ -84,12 +84,14 @@ from mem_construct.classification.domain.catalog import (
     DOMAIN_FIELD_LIMITS,
     OVERLAP_FIELDS,
 )
-from mem_construct.agents.application.tidy_catalog import (
+from mem_construct.agents.application.apply_tidy_plan import (
     apply_tidy_items,
-    count_waiting_pairs,
     drop_reviewed_item,
-    follow_promotion,
     reviewed_moves,
+)
+from mem_construct.agents.application.tidy_catalog import (
+    count_waiting_pairs,
+    follow_promotion,
     shown_tidy_plan,
     unanswered_part,
 )

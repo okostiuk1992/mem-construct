@@ -18,15 +18,9 @@ from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from mem_construct.workspace.infrastructure.project import (
-    STORE_DIGEST,
-)
-from mem_construct.workspace.infrastructure.settings import (
-    apply_settings,
-)
-from mem_construct.memory.application.store import (
-    Store,
-)
+from mem_construct.workspace.infrastructure.project import STORE_DIGEST
+from mem_construct.workspace.infrastructure.settings import apply_settings
+from mem_construct.memory.application.store import Store
 
 from mem_construct.memory.application.store_modules import maintenance_count
 from mem_construct.agents.application.suggest_task_domains import OpenStore

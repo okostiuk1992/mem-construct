@@ -15,8 +15,10 @@ from test_ui import IDLE_CATALOG_RUN, ServerFixture
 
 from mem_construct.memory.application.store import Store
 from mem_construct.agents.application.suggest_task_domains import judge_module_domain
-from mem_construct.agents.application.tidy_catalog import (
+from mem_construct.agents.application.apply_tidy_plan import (
     apply_safe_items,
+)
+from mem_construct.agents.application.tidy_catalog import (
     count_tidy_changes,
 )
 from mem_construct.classification.domain.catalog import classify

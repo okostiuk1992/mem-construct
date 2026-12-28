@@ -8,15 +8,17 @@ from mem_construct.agents.application.suggest_task_domains import (
     Proceed,
     judge_waiting_modules,
 )
-from mem_construct.agents.application.tidy_catalog import (
+from mem_construct.agents.application.draft_tidy_plan import (
     MoveAnswers,
-    TidyPlan,
-    checked_tidy_items,
     draft_tidy_items,
     judge_lost_modules,
-    leave_out_refused_aliases,
     lost_modules,
     move_lost_modules,
+)
+from mem_construct.agents.application.tidy_catalog import (
+    TidyPlan,
+    checked_tidy_items,
+    leave_out_refused_aliases,
     plan_modules,
     save_tidy_plan,
 )

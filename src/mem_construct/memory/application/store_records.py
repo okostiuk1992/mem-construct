@@ -22,6 +22,7 @@ from mem_construct.classification.domain.catalog import (
     rule_labels,
     scope_ids,
     terms,
+    widened_domains,
 )
 from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
@@ -1219,27 +1220,8 @@ class RecordStore(SourceLineStore):
         ]
         if not outdated:
             return [], 0, True
-        earlier = self._earlier_catalogs({row["catalog_version"] for row in outdated})
-        changes = {
-            version: tuple(
-                changed_domains(nodes, self.nodes)
-                + [key for key in nodes if key not in self.nodes]
-            )
-            for version, nodes in earlier.items()
-        }
-        embedded = {row["id"] for row in outdated if row["vector"] is not None}
-        memories = [
-            OutdatedMemory(
-                id=row["id"],
-                scopes=frozenset(json.loads(row["scopes"])),
-                changed=changes.get(row["catalog_version"]),
-                embedded=row["id"] in embedded,
-            )
-            for row in outdated
-        ]
-        keys = sorted(
-            {key for keys in changes.values() for key in keys if key in self.nodes}
-        )
+        memories = self._outdated_memories(outdated)
+        keys = sorted({key for memory in memories for key in memory.widened})
         ranked, unaffected, complete = rank_affected_memories(
             memories, self._domain_similarity(keys), vector_min_similarity()
         )
@@ -1259,6 +1241,31 @@ class RecordStore(SourceLineStore):
         affected = [memory for memory in ranked if memory in unchanged]
         complete = complete and len(unchanged) == len(decided)
         return affected, len(current), complete
+
+    def _outdated_memories(self, rows: list[sqlite3.Row]) -> list[OutdatedMemory]:
+        """Compare the earlier catalog of each memory with the current catalog."""
+        earlier = self._earlier_catalogs({row["catalog_version"] for row in rows})
+        changed = {
+            version: tuple(
+                changed_domains(nodes, self.nodes)
+                + [key for key in nodes if key not in self.nodes]
+            )
+            for version, nodes in earlier.items()
+        }
+        widened = {
+            version: tuple(widened_domains(nodes, self.nodes))
+            for version, nodes in earlier.items()
+        }
+        return [
+            OutdatedMemory(
+                id=row["id"],
+                scopes=frozenset(json.loads(row["scopes"])),
+                changed=changed.get(row["catalog_version"]),
+                widened=widened.get(row["catalog_version"], ()),
+                embedded=row["vector"] is not None,
+            )
+            for row in rows
+        ]
 
     def _earlier_catalogs(self, versions: set[str]) -> dict[str, dict[str, Any]]:
         """Read the domains of earlier catalog versions from the store, then from Git."""

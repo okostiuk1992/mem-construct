@@ -530,6 +530,21 @@ def changed_domains(
     ]
 
 
+def widened_domains(
+    before: dict[str, dict[str, Any]], after: dict[str, dict[str, Any]]
+) -> list[str]:
+    """List the changed domains that can now fit a memory that does not have them.
+
+    The judge suggests a background domain only when no other domain fits. A domain that
+    only moved to the background thus fits no new memory.
+    """
+    moved = {
+        key: {**node, "background": True} if is_background(after, key) else node
+        for key, node in before.items()
+    }
+    return changed_domains(moved, after)
+
+
 def domain_text(node: dict[str, Any]) -> str:
     """Give the text that a vector of a domain encodes: its name and its description."""
     return f"{node.get('name') or node['id']}. {node.get('description') or ''}".strip()

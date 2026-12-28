@@ -893,6 +893,42 @@ class CatalogCheckTests(Repositories):
         self.worker.available = False
         self.assertEqual(self.store.settle_catalog_change(), ([self.bill], 0, False))
 
+    def test_a_move_to_the_background_affects_only_the_memories_of_the_domain(
+        self,
+    ) -> None:
+        # The new domain is near the shipment rule, so a change of it can fit that rule.
+        freight = {"id": "f", "name": "Freight", "description": "Shipment weighs"}
+        self.change_catalog(freight).settle_catalog_change()
+        with self.store.db:
+            for memory in (self.ship, self.bill):
+                self.store._stamp_record_scopes(memory)
+        # The judge suggests a background domain only when no other domain fits.
+        self.worker.available = False
+        store = self.change_catalog({**freight, "background": True})
+        self.assertEqual(store.settle_catalog_change(), ([], 2, True))
+        # The move back can fit a memory that does not have the domain.
+        self.worker.available = True
+        store = self.change_catalog(freight)
+        self.assertEqual(store.settle_catalog_change(), ([self.ship], 1, True))
+        with store.db:
+            store._stamp_record_scopes(self.ship)
+        # A new description beside the move is a change like any other.
+        moved = {**freight, "description": "Shipment weighs a lot", "background": True}
+        store = self.change_catalog(moved)
+        self.assertEqual(store.settle_catalog_change()[0], [self.ship])
+
+    def test_a_memory_of_a_domain_that_moves_to_the_background_is_checked(self) -> None:
+        billing, shipping = CATALOG["domains"]
+        catalog = {
+            "version": 1,
+            "domains": [{**billing, "background": True}, shipping],
+        }
+        (self.root / ".memory/domains.json").write_text(json.dumps(catalog))
+        self.store.close()
+        self.store = Store(self.root)
+        self.worker.available = False
+        self.assertEqual(self.store.settle_catalog_change(), ([self.bill], 1, True))
+
     def test_only_fields_that_the_judge_reads_change_a_domain(self) -> None:
         before = {"s": {"id": "s", "name": "Shipping", "aliases": ["post"]}}
         after = {

@@ -124,6 +124,12 @@ const local=(kept,tasks=[[task("t 1","Sync the calls"),task("t2")],[task("t2")],
 const calls=[];
 let shown=true, answer;
 context.projectApi=async(path,options)=>{
+  if(path==="catalog/domains/change"){
+    const {operation,id,aliases,modules}=options.body;
+    calls.push([operation,id,aliases,modules]);
+    if(context.refused?.[operation]){throw new Error(context.refused[operation]);}
+    return context.preview;
+  }
   calls.push([path,(options.body.overlaps||[]).map(row=>row.alias)]);
   if(path.endsWith("/suggest")){context.asked=options.body;return new Promise(resolve=>{answer=resolve;});}
   if(path.endsWith("/share")){return {shared:2,kept_overlaps:overlaps.slice(0,2).map(row=>({...row,shared:true}))};}
@@ -132,6 +138,8 @@ context.projectApi=async(path,options)=>{
 const open=data=>{
   const tab=context.overlapsTab(data,{digest:"p",judge:"Codex",
    editDomain:id=>calls.push(["edit",id]),reviewChange:suggestion=>calls.push(["review",suggestion.id]),
+   catalog:{version:"1",domains:[{id:"calls",name:"Calls",description:"",aliases:["dialer","nextiva"]}]},localAliases:context.localAliases||[],
+   changed:message=>{context.said.push(message);},
    repaint:()=>{tab.page=context.h("div",{},tab.nodes());},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
@@ -171,7 +179,7 @@ assert.deepEqual(lists(tab.page),["Overlaps with an effect","Overlaps without an
 assert.match(text(tab.page),/Had an effect\s+1[^]*No effect in the last 200 tasks\s+1/);
 // The rows are items of a list, and the buttons follow the details, as the row shows them.
 assert.equal(nodes(tab.page).find(n=>n.attrs?.class==="module-rows").tag,"ul");
-assert.equal(pair.children.at(-1).attrs.class,"actions");
+assert.equal(pair.children.filter(n=>!n.attrs?.hidden&&!n.hidden).at(-1).attrs.class,"actions");
 assert.ok(!keptList(tab.page));
 // Without an overlap, the page says so.
 vm.runInContext("emptyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
@@ -183,6 +191,8 @@ assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{dig
         self.run_frontend(
             self.OVERLAPS_TAB
             + r"""
+context.preview={impact:{tasks:20,changed:2,lost:0},uncovered_modules:[],placed_modules:["calls_sync.py"]};
+const settled=()=>new Promise(resolve=>setImmediate(resolve));
 const tab=open(local([]));
 let [pair,single]=rows(tab.page);
 // The judge suggests on request. The row shows that it reads, then its answer, without a repaint.
@@ -197,27 +207,79 @@ tab.page=context.h("div",{},tab.nodes());
 assert.deepEqual([button(pair,"Suggest a fix").disabled,button(single,"Suggest a fix").disabled],[true,false]);
 answer({suggestion:{action:"aliases",id:"calls",add_aliases:["nextiva calls"],drop_aliases:["nextiva"],reason:"It names the vendor."}});
 await asking;
-assert.match(text(pair),/Codex suggests for Calls: remove nextiva, and add nextiva calls\. Reason: It names the vendor\./);
+// The buttons come with the effect, so no repaint takes the focus from them.
+assert.match(text(pair),/Checking the recent tasks/);
+assert.ok(!button(pair,"Replace terms")&&!button(pair,"Adjust"));
+await settled();
+assert.match(text(pair),/Codex suggests:\s+Change the terms of the\s+Calls\s+domain[^]*−\s+nextiva[^]*\+\s+nextiva calls[^]*It names the vendor\./);
+assert.match(text(pair),/Effect:\s+2 of 20 recent tasks would change domains\. No task would lose all matches\. An added term also places calls_sync\.py in Calls\./);
 assert.doesNotMatch(text(pair),/is reading/);
 // The run ends on the rows that show: the button of the repainted row is on again.
-assert.equal(button(pair,"Suggest a fix").disabled,false);
+assert.equal(button(pair,"Ask again").disabled,false);
 assert.deepEqual(context.said.splice(0),["Codex is reading Calls and Usage…","Codex gave a suggestion for Calls and Usage."]);
-assert.equal(button(pair,"Review change").attrs["aria-label"],"Review the change of Calls");
-button(pair,"Review change").attrs.onclick();
-assert.deepEqual(calls.splice(0),[["catalog/overlaps/suggest",["nextiva","sync_nextiva"]],["review","calls"]]);
+button(pair,"Adjust").attrs.onclick();
+assert.deepEqual(calls.splice(0),[["catalog/overlaps/suggest",["nextiva","sync_nextiva"]],["preview","calls",["dialer","nextiva calls"],undefined],["review","calls"]]);
+// One click saves the change with the files that its effect names.
+const replace=button(pair,"Replace terms");
+assert.deepEqual([replace.attrs.class,replace.attrs["aria-label"]],["primary","Replace terms of Calls: nextiva, nextiva calls"]);
+await replace.attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["apply","calls",["dialer","nextiva calls"],["calls_sync.py"]]]);
+assert.equal(context.said.splice(0).at(-1),"Removed nextiva from Calls and added nextiva calls. Commit the catalog file to share the change.");
+// A refused save loads the effect again, because the catalog or the files changed after it.
+context.refused={apply:"The change also places new.py. Look at the change again."};
+await assert.rejects(button(pair,"Replace terms").attrs.onclick({currentTarget:{}}),/also places new\.py/);
+context.refused=null;
+await settled();
+assert.deepEqual(calls.splice(0).map(call=>call[0]),["apply","preview"]);
+assert.ok(button(pair,"Replace terms"));
+// A judge that answers an earlier view of the page changes the suggestion of the shown view. The effect of
+// the earlier suggestion must not stay with the new one.
+const shownView=open(local([]));
+await settled();
+const late=button(pair,"Ask again").attrs.onclick({currentTarget:{}});
+answer({suggestion:{action:"aliases",id:"calls",add_aliases:[],drop_aliases:["nextiva"],reason:"Too broad."}});
+await late;
+shownView.page=context.h("div",{},shownView.nodes());
+assert.match(text(shownView.page),/Too broad\.[^]*Checking the recent tasks/);
+assert.ok(!button(shownView.page,"Remove term"));
+await settled();
+assert.ok(button(shownView.page,"Remove term"));
+// A term that is only on this computer is not in the catalog file, so there is nothing to commit.
+context.localAliases=[{domain:"calls",alias:"nextiva"}];
+const own=open(local([]));
+await settled();
+assert.match(text(own.page),/Changes only this computer\./);
+context.said.splice(0);
+await button(own.page,"Remove term").attrs.onclick({currentTarget:{}});
+assert.deepEqual(context.said.splice(0),["Removed nextiva from Calls."]);
+context.localAliases=[];
+// A removal that leaves a task or a file without a domain says so, and its button has no highlight.
+vm.runInContext('overlapSuggestions.set(overlapGroupKey("p",{overlaps:[{domain:"calls",alias:"nextiva",also_labels:"usage"},{domain:"usage",alias:"sync_nextiva",also_labels:"calls"}]}),{judge:"Codex",action:"aliases",id:"calls",add_aliases:[],drop_aliases:["nextiva"],reason:"Vendor."})',context);
+context.preview={impact:{tasks:20,changed:2,lost:1},uncovered_modules:["nextiva.py"],placed_modules:[]};
+const losing=open(local([]));
+await settled();
+assert.match(text(rows(losing.page)[0]),/1 task would lose all matches\. nextiva\.py would have no domain\./);
+assert.equal(button(losing.page,"Remove term").attrs.class,"");
+// A change that the server refuses has no button to save it, and shows why.
+context.refused={preview:"The catalog changed. Reload the page."};
+const refused=open(local([]));
+await settled();
+assert.match(text(rows(refused.page)[0]),/Effect:\s+The catalog changed\. Reload the page\./);
+assert.ok(!button(refused.page,"Remove term")&&button(refused.page,"Adjust"));
+calls.splice(0);
 // A suggestion to keep needs no other button. An answer for a page that the user left is not announced.
 shown=false;
 const second=button(single,"Suggest a fix").attrs.onclick({currentTarget:{}});
 answer({suggestion:{action:"keep",id:null,add_aliases:[],drop_aliases:[],reason:"Both apply."}});
 await second;
-assert.match(text(single),/Codex suggests to keep this overlap\. Reason: Both apply\./);
-assert.ok(!button(single,"Review change"));
+assert.match(text(single),/Codex suggests:\s+Keep both domains\s+Both apply\./);
+assert.ok(!button(single,"Adjust"));
 assert.deepEqual(context.said.splice(0),["Codex is reading Sign in and Calls…"]);
 // A failed request leaves the earlier answer and turns the button on again.
 context.projectApi=async()=>{throw new Error("The judge did not answer.");};
-await button(single,"Suggest a fix").attrs.onclick({currentTarget:{}}).catch(error=>error);
-assert.equal(button(single,"Suggest a fix").disabled,false);
-assert.match(text(single),/Codex suggests to keep this overlap/);
+await button(single,"Ask again").attrs.onclick({currentTarget:{}}).catch(error=>error);
+assert.equal(button(single,"Ask again").disabled,false);
+assert.match(text(single),/Keep both domains/);
 assert.doesNotMatch(text(single),/is reading/);
 """
         )
@@ -473,7 +535,7 @@ assert.equal(lineOf(quiet.page),"Make Usage a background domain 2 recent tasks c
 assert.equal(lineOf(open({...plan,items:[item("t9","aliases","review",{domain:"calls",add_aliases:[],drop_aliases:["dialer"],moved_modules:{"src/dialer.py":"usage","src/ring.py":null}})]}).page),
   "Calls domain Terms: Remove: − dialer dialer.py moves to Usage and 1 more module moves");
 assert.match(text(effects[0]),/High confidence in fewer overlapping matches\s*\. The replay removed this domain from 2 of 4/);
-assert.match(text(effects[0]),/2 tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
+assert.match(text(effects[0]),/2 of 9 recent tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
 assert.ok(!nodes(quiet.page).some(n=>n.tag==="button"&&text(n).trim()==="Review change"));
 // The user selects the merge and leaves one safe change out.
 const [,keep,merge]=boxes(tab.page);
@@ -2230,6 +2292,8 @@ dialog.querySelector=()=>nodes(dialog).find(n=>n.attrs?.class==="dialog-body");
 const button=label=>nodes(dialog).find(n=>n.tag==="button"&&text(n).trim()===label);
 const aliases=nodes(dialog).filter(n=>n.tag==="textarea"||n.tag==="input").at(-1);
 assert.equal(aliases.value,"csv\nreport file");
+// The form names the terms that go, because the field shows only the terms that stay.
+assert.match(text(dialog),/Remove:\s+−\s+old name[^]*Add:\s+\+\s+report file/);
 assert.ok(button("Save changes").disabled);
 await button("Preview").onclick();
 assert.match(text(dialog),/it overlaps domain billing/);
@@ -2358,6 +2422,10 @@ const banner=wait=>{
 vm.runInContext('state.preferences={}',context);
 assert.doesNotMatch(banner(240),/starts in about/);
 assert.match(banner(240),/Revalidate 1 memory/);
+// Before the wait ends, no memory counts as affected, so the banner does not ask for a check of all.
+assert.match(banner(240),/In about 4 minutes, MemConstruct finds the memories that the change can affect\./);
+assert.doesNotMatch(banner(240),/after you saved/);
+assert.match(banner(0),/changed after you saved 1 memory\./);
 // With the automatic check, the manual start is a side way until that check stops early.
 vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
 assert.match(banner(240),/Check now/);

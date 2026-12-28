@@ -112,6 +112,7 @@ In versions after 0.8.0, **Apply** can also send the claim, the evidence and the
 The plan lists **Safe changes**, **Needs a look** and **Advice**. The user selects the changes and applies them, or selects **Review change** for one change.
 In 0.8.0 and earlier, a plan for an earlier catalog cannot be applied. Ask the user to prepare a new plan. In later versions, the plan keeps the suggestions that still fit the changed catalog, and the user can apply them.
 **Alias overlaps** lists each pair of domains that share a term. The user selects **Keep**, **Edit** or **Suggest a fix**. **Suggest a fix** sends the two domains and their shared terms to the judge. Obtain permission first.
+In versions after 0.8.0, **Remove term** and **Replace terms** in a suggestion save the change in the catalog file with one click. Ask the user to commit the file.
 In 0.8.0 and later, a plan can suggest other terms for a pair that the user kept, and the change says so. It stays under **Needs a look**.
 **Share in the catalog file** writes the kept pairs to `kept_overlaps`. Ask the user to commit the catalog file.
 

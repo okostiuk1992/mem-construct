@@ -386,7 +386,6 @@ ul.module-rows, .domain-health ul.module-rows { list-style: none; margin: 0; pad
 .overlap-row + .overlap-row { border-top: 1px solid var(--rule); }
 .overlap-terms { display: grid; gap: 4px; }
 .overlap-terms > * { margin: 0; }
-.overlap-terms > p:empty { display: none; }
 .overlap-terms > .tag { justify-self: start; }
 /* The link is in a line of text, so it adds no height to the line. */
 .overlap-terms .domain-edit { padding-block: 0; }
@@ -396,6 +395,12 @@ ul.module-rows, .domain-health ul.module-rows { list-style: none; margin: 0; pad
 .overlap-head, .overlap-domain { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2px 16px; align-items: baseline; }
 .overlap-head { padding-inline: 14px; color: var(--muted); font-size: var(--text-sm); }
 .overlap-term-list { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; min-width: 0; }
+/* The suggestion of the judge for a pair: the change, its reason and effect, and the buttons that settle it. */
+.overlap-suggestion { grid-column: 1 / -1; display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--rule); border-radius: var(--radius-md); background: var(--sheet); }
+.overlap-suggestion p { margin: 0; max-width: 90ch; }
+.overlap-suggestion p > strong { font-weight: 600; }
+.overlap-suggestion code.term { background: var(--paper); }
+.overlap-suggestion > .actions { margin-block-start: 4px; }
 /* A term is a word of a prompt, so it looks like one piece of text to match. */
 code.term { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(--radius-sm); background: var(--sheet); overflow-wrap: break-word; min-width: 0; max-width: 100%; }
 /* The headings name the parts on a wide screen. These labels do it for a screen reader. */

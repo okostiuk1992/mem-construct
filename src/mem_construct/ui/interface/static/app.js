@@ -4157,7 +4157,8 @@ function checkProgress(run, one, many, id, stop) {
   ];
 }
 
-const checkWaitText = run => `The automatic check starts in about ${counted(Math.ceil(run.wait / 60), "minute", "minutes")}.`;
+const waitMinutes = run => counted(Math.ceil(run.wait / 60), "minute", "minutes");
+const checkWaitText = run => `The automatic check starts in about ${waitMinutes(run)}.`;
 
 // The run ends after the memory that the judge reads now.
 async function stopCatalogCheck() {
@@ -4177,8 +4178,9 @@ function catalogRunStatus(run, targets) {
   if (!run?.running) {
     // The automatic check starts by itself, so the manual start is a side way until that check stops early.
     const automatic = state.preferences?.autoDomainCheck === "on" && !run?.error;
+    // Before the wait ends, the targets are all memories, also those that the change cannot affect.
     return [
-      h("button", { type: "button", class: automatic ? "quiet" : "primary", onclick: () => startRevalidation(targets) },
+      h("button", { type: "button", class: automatic || run?.wait > 0 ? "quiet" : "primary", onclick: () => startRevalidation(targets) },
         automatic ? "Check now" : `Revalidate ${counted(targets.length, "memory", "memories")}`),
       run?.wait > 0 && state.preferences?.autoDomainCheck === "on" ? h("span", { class: "row-meta", role: "status" },
         checkWaitText(run)) : null,
@@ -4193,12 +4195,15 @@ function domainIssueActions(shown) {
   if (!targets.length) { return []; }
   const missing = targets.filter(record => recordDomainIssue(record) === "missing").length;
   const changed = targets.length - missing;
+  const run = catalogRun();
   return [
     h("span", { class: "memory-count", role: "status" }, [
-      changed && `The domain catalog changed after you saved ${counted(changed, "memory", "memories")}.`,
+      changed && (run?.wait > 0
+        ? `The domain catalog changed. In about ${waitMinutes(run)}, MemConstruct finds the memories that the change can affect.`
+        : `The domain catalog changed after you saved ${counted(changed, "memory", "memories")}.`),
       missing && `Lookups for new domains cannot recall ${counted(missing, "memory", "memories")} with a removed domain.`,
     ].filter(Boolean).join(" ")),
-    ...catalogRunStatus(catalogRun(), targets),
+    ...catalogRunStatus(run, targets),
     h("span", { class: "row-meta" }, `The automatic check is ${state.preferences?.autoDomainCheck === "on" ? "on" : "off"}. `,
       h("a", { href: `#/${state.digest}/settings/automation` }, "Change it in Project settings")),
   ].filter(Boolean);
@@ -5200,19 +5205,24 @@ function chartCounts(events, keys) {
   return [...counts].sort((a,b) => b[1] - a[1]);
 }
 
-function domainImpact(name, { tasks, skipped, current, background, changed, lost }, target, combined = false) {
+// What a change of the catalog does to the recent tasks.
+function taskChanges({ tasks, changed, lost }) {
+  if (!tasks) { return "No recent task prompts are available for this comparison."; }
+  if (!changed) { return "Every task would keep its current domains."; }
+  return `${changed} of ${counted(tasks, "recent task", "recent tasks")} would change domains. `
+    + (lost ? `${counted(lost, "task", "tasks")} would lose all matches.` : "No task would lose all matches.");
+}
+
+function domainImpact(name, impact, target, combined = false) {
+  const { tasks, skipped, current, background } = impact;
   const skippedNote = skipped
     ? h("p", { class: "muted" }, `The replay skipped ${counted(skipped, "prompt", "prompts")} with invalid tags or potentially incomplete text.`)
     : null;
   if (!tasks) {
-    return skippedNote || h("p", { class: "muted" }, "No recent task prompts are available for this comparison.");
+    return skippedNote || h("p", { class: "muted" }, taskChanges(impact));
   }
   const row = (label, value) => h("tr", {}, h("th", { scope: "row" }, label),
     h("td", { class: "n" }, value(current)), h("td", { class: "n" }, value(background)));
-  const changes = changed
-    ? `${counted(changed, "task", "tasks")} would change domains. `
-      + (lost ? `${counted(lost, "task", "tasks")} would lose all matches.` : "No task would lose all matches.")
-    : "Every task would keep its current domains.";
   return h("div", { class: "domain-impact" },
     h("table", {},
       h("caption", { class: "visually-hidden" }, `Effect of changing ${name}`),
@@ -5221,7 +5231,7 @@ function domainImpact(name, { tasks, skipped, current, background, changed, lost
         row(combined ? "Tasks matching any selected domain" : "Tasks matching this domain", entry => `${entry.matching_tasks} / ${tasks}`),
         row("Average domains per task", entry => entry.average_domains.toFixed(2)),
         row("Tasks without a domain", entry => entry.unmatched_tasks))),
-    h("p", {}, changes), skippedNote);
+    h("p", {}, taskChanges(impact)), skippedNote);
 }
 
 // A report belongs to one project and one browser tab. Keep task text out of storage.
@@ -5277,16 +5287,18 @@ const domainChangeModes = {
 // A recommendation starts the dialog with its mode, its aliases or its merge target.
 // tidy names the change of a tidy-up plan that this dialog saves. The server then takes it out of the plan.
 function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, start = {}, tidy }) {
-  const drop = new Set(start.drop_aliases);
   const name = textField("Domain name", domain.name);
   const description = textField("Domain description", domain.description, { multiline: true });
   const aliases = textField("Aliases, one on each line",
-    [...domain.aliases.filter(alias => !drop.has(alias)), ...(start.add_aliases || [])].join("\n"), { multiline: true, rows: 7 });
+    changedAliases(domain.aliases, start).join("\n"), { multiline: true, rows: 7 });
+  const enteredAliases = () => aliases.input.value.split("\n").map(line => line.trim()).filter(Boolean);
+  // The field shows only the terms that stay, so this line names the terms that go.
+  const termChanges = h("div", { class: "tidy-line" });
   const others = catalog.domains.filter(other => other.id !== domain.id);
   const into = h("select", { onchange: reset }, h("option", { value: "" }, "Select a domain"),
     others.map(other => h("option", { value: other.id, selected: other.id === start.merge_into }, other.name)));
   const bodies = {
-    edit: [name.label, description.label, aliases.label,
+    edit: [name.label, description.label, aliases.label, termChanges,
       h("p", { class: "muted" }, "A prompt matches this domain when it has all words of the name or of one alias. The ID ",
         h("code", {}, domain.id), " stays the same, because memories use it.")],
     merge: [h("label", {}, h("span", {}, "Merge " + domain.name + " into"), into),
@@ -5319,6 +5331,11 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     save.disabled = true;
     preview.disabled = mode === "merge" && !into.value;
   }
+  function paintTermChanges() {
+    const entered = enteredAliases();
+    termChanges.replaceChildren(...tidyTerms([["Remove", domain.aliases.filter(alias => !entered.includes(alias))],
+      ["Add", entered.filter(alias => !domain.aliases.includes(alias))]]));
+  }
   function show(next) {
     mode = next;
     modes.replaceChildren(...Object.entries(domainChangeModes).map(([key, [label]]) =>
@@ -5327,13 +5344,14 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     save.textContent = domainChangeModes[mode][1];
     reset();
   }
-  for (const { input } of [name, description, aliases]) { input.oninput = reset; }
+  for (const { input } of [name, description]) { input.oninput = reset; }
+  aliases.input.oninput = () => { reset(); paintTermChanges(); };
 
   function change() {
     if (mode === "merge") { return { into: into.value }; }
     if (mode === "remove") { return {}; }
     return { name: name.input.value, description: description.input.value, shown: domain.aliases,
-      aliases: aliases.input.value.split("\n").map(line => line.trim()).filter(Boolean) };
+      aliases: enteredAliases() };
   }
   async function run(operation, message, done) {
     running = true;
@@ -5392,10 +5410,10 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
   });
   save.onclick = () => run("apply", "Saving the catalog…", async () => {
     dialog.close();
-    if (state.digest === digest) { state.catalog = null; }
     await onSaved(mode === "merge" ? `Merged ${domain.name} into ${into.selectedOptions[0].textContent}.`
       : mode === "remove" ? `Removed ${domain.name} from the project catalog.` : `Saved ${name.input.value.trim()}.`);
   });
+  paintTermChanges();
   show(start.mode || "edit");
   document.body.append(dialog);
   dialog.showModal();
@@ -5468,11 +5486,11 @@ function overlapGroups(overlaps) {
 
 // A row for each pair of domains: a line for each domain with its terms that also label the other
 // domain, the recent tasks, a note, and the actions at the side. groups come from overlapTaskGroups.
-// With edit, each domain has a link to its dialog.
-function overlapRows(label, groups, { actions, note = () => null, edit = null }) {
+// With edit, each domain has a link to its dialog. A suggestion is below the row, with its own actions.
+function overlapRows(label, groups, { actions, note = () => null, suggestion = () => null, edit = null }) {
   // The headings name the two parts of each line. A screen reader and a narrow screen get the labels in the lines.
   const head = h("div", { class: "overlap-head", "aria-hidden": "true" }, h("span", {}, "Domain"), h("span", {}, "Terms that also match the other domain"));
-  // The actions are last, so the keyboard reaches them in the order that the row shows.
+  // The actions follow the terms, so the keyboard reaches them in the order that the row shows.
   return [head, h("ul", { class: "module-rows", role: "list", "aria-label": label }, groups.map(group => {
     const pair = group.domains.map(domainName).join(" and ");
     const count = counted(group.tasks.length, "recent task", "recent tasks");
@@ -5491,27 +5509,56 @@ function overlapRows(label, groups, { actions, note = () => null, edit = null })
         group.tasks.length ? h("details", {}, h("summary", { "aria-label": `${count} of ${pair}` }, count),
           group.tasks.map(link => h("div", {}, link))) : null,
         note(group)),
-      h("div", { class: "actions" }, actions(group)));
+      h("div", { class: "actions" }, actions(group)), suggestion(group));
   }))];
 }
 
-// What the judge suggests for a pair. The user reviews a change of aliases in the dialog of the domain.
-// The status line of the page announces a new suggestion, so this note is no live region.
-function overlapSuggestionNote(suggestion, review) {
-  if (suggestion.action === "keep") { return [`${suggestion.judge} suggests to keep this overlap. Reason: ${suggestion.reason}`]; }
-  const added = suggestion.add_aliases.length ? `, and add ${suggestion.add_aliases.join(", ")}` : "";
-  return [`${suggestion.judge} suggests for ${domainName(suggestion.id)}: remove ${suggestion.drop_aliases.join(", ")}${added}. Reason: ${suggestion.reason} `,
-    h("button", { type: "button", "aria-label": "Review the change of " + domainName(suggestion.id), onclick: () => review(suggestion) }, "Review change")];
+const changedAliases = (aliases, { drop_aliases: dropped = [], add_aliases: added = [] }) =>
+  [...aliases.filter(alias => !dropped.includes(alias)), ...added];
+
+// What a suggested change of terms does to the recent tasks and to the files, from the preview of the server.
+function overlapEffect({ id }, { impact, uncovered_modules: uncovered, placed_modules: placed }) {
+  return [taskChanges(impact),
+    uncovered.length > 0 && `${placedNames(uncovered)} would have no domain.`,
+    placed.length > 0 && `An added term also places ${placedNames(placed)} in ${domainName(id)}.`].filter(Boolean).join(" ");
+}
+
+// What the judge suggests for a pair: the change with its terms, the reason, the effect, and the button that saves it.
+// The buttons come with the effect, so the user sees it first, and no repaint takes the focus from them.
+// local says that each term of the change is only on this computer.
+// The status line of the page announces a new suggestion, so this part is no live region.
+function overlapSuggestion(suggestion, { preview, error } = {}, { local, apply, adjust }) {
+  const { judge, id, reason, add_aliases: added, drop_aliases: dropped } = suggestion;
+  const lead = h("span", { class: "muted" }, `${judge} suggests: `);
+  if (suggestion.action === "keep") { return [h("p", {}, lead, h("strong", {}, "Keep both domains")), h("p", { class: "muted" }, reason)]; }
+  // A change that takes a domain from a task or a file needs a closer look, so its button has no highlight.
+  const loses = preview?.impact.lost > 0 || preview?.uncovered_modules.length > 0;
+  const label = added.length ? "Replace terms" : dropped.length === 1 ? "Remove term" : `Remove ${dropped.length} terms`;
+  return [
+    h("div", { class: "tidy-line" }, h("p", {}, lead, h("strong", {}, titleNodes(aliasesTitle(named(id), added, dropped)))),
+      tidyTerms([["Remove", dropped], ["Add", added]])),
+    h("p", { class: "muted" }, reason),
+    h("p", {}, h("strong", {}, "Effect: "), preview ? overlapEffect(suggestion, preview) : error || [spinner(), " Checking the recent tasks…"]),
+    (preview || error) && h("div", { class: "actions" },
+      preview && h("button", { type: "button", class: loses ? "" : "primary",
+        "aria-label": `${label} of ${domainName(id)}: ${[...dropped, ...added].join(", ")}`, onclick: apply }, label),
+      h("button", { type: "button", "aria-label": `Adjust the change of ${domainName(id)}`, onclick: adjust }, "Adjust"),
+      preview && h("span", { class: "muted" }, `${local ? "Changes only this computer." : "Saves to the catalog file."} This page cannot add back a term that another domain has.`)),
+  ].filter(Boolean);
 }
 
 // The Alias overlaps tab of one project. It holds what the user did on the tab while the page stays:
 // the kept pairs, the open list of them, and the pairs that the judge reads now.
-// editDomain and reviewChange open the dialog of a domain. repaint paints the tab again when it shows.
-function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, stillShown }) {
+// editDomain and reviewChange open the dialog of a domain. changed loads the page again after a save.
+// repaint paints the tab again when it shows. localAliases are the terms that the catalog file does not have.
+function overlapsTab(local, { digest, judge, catalog, localAliases, editDomain, reviewChange, changed, repaint, stillShown }) {
   let kept = local.kept_overlaps;
   let keptOpen = false;
   const asked = new Set();
-  // The note and the Suggest a fix button of each pair in the shown rows. A new answer changes them
+  // The effect of each suggestion on this version of the catalog, or why the server gave none. The key is the
+  // suggestion and not its pair, because an answer for an earlier view of the page can replace the suggestion.
+  const effects = new Map();
+  // The suggestion and the buttons of each pair in the shown rows. A new answer changes them
   // in place, so the focus stays on the button.
   let rows = new Map();
   const tasksOf = new Map(local.overlap_tasks.map(item => [overlapKey(item), item.tasks]));
@@ -5529,19 +5576,59 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
   }
   // A repaint during a run makes new rows. The run then ends on the rows that show.
   function paintSuggestion(group) {
-    const row = rows.get(keyOf(group));
+    const key = keyOf(group), row = rows.get(key);
     if (!row) { return; }
-    const suggestion = overlapSuggestions.get(keyOf(group));
-    row.ask.disabled = asked.has(keyOf(group));
-    row.note.replaceChildren(...row.ask.disabled ? [spinner(), ` ${judge} is reading the two domains…`]
-      : suggestion ? overlapSuggestionNote(suggestion, reviewChange) : []);
+    const suggestion = overlapSuggestions.get(key), reading = asked.has(key), effect = effects.get(suggestion);
+    row.ask.disabled = reading;
+    row.ask.textContent = suggestion ? "Ask again" : "Suggest a fix";
+    row.ask.setAttribute("aria-label", `${row.ask.textContent}: ${pairName(group)}`);
+    row.keep.classList.toggle("primary", !reading && suggestion?.action === "keep");
+    row.panel.hidden = !reading && !suggestion;
+    row.panel.replaceChildren(...reading ? [h("p", { class: "muted" }, spinner(), ` ${judge} is reading the two domains…`)]
+      : suggestion ? overlapSuggestion(suggestion, effect, { local: onlyLocal(suggestion), adjust: () => reviewChange(suggestion),
+        apply: event => act(event.currentTarget, () => applySuggestion(group, suggestion, effect.preview)) }) : []);
   }
-  function suggestionRow(group) {
-    const ask = h("button", { type: "button", "aria-label": `Suggest a fix: ${pairName(group)}`,
-      onclick: event => act(event.currentTarget, () => suggest(group)) }, "Suggest a fix");
-    rows.set(keyOf(group), { ask, note: h("p", { class: "muted" }) });
+  function showSuggestion(group) {
     paintSuggestion(group);
-    return rows.get(keyOf(group));
+    loadEffect(group);
+  }
+  const onlyLocal = ({ id, add_aliases: added = [], drop_aliases: dropped = [] }) => !added.length
+    && dropped.every(term => localAliases.some(row => row.domain === id && row.alias === term));
+  // Preview or save a suggested change. modules are the files that the preview places in the domain.
+  function changeTerms(operation, suggestion, modules) {
+    const { id, name, description, aliases } = catalog.domains.find(domain => domain.id === suggestion.id);
+    return projectApi("catalog/domains/change", { body: { operation, action: "edit", id, version: catalog.version, recent: local.overlap_window,
+      name, description, shown: aliases, aliases: changedAliases(aliases, suggestion), modules } }, digest);
+  }
+  // The effect is a local replay of the recent tasks. It asks no judge and saves nothing.
+  async function loadEffect(group) {
+    const suggestion = overlapSuggestions.get(keyOf(group));
+    if (suggestion?.action !== "aliases" || effects.has(suggestion)) { return; }
+    const effect = {};
+    effects.set(suggestion, effect);
+    try { effect.preview = await changeTerms("preview", suggestion); }
+    catch (error) { effect.error = error.message; }
+    // The suggestion can be a newer one, which needs its own effect.
+    showSuggestion(group);
+  }
+  async function applySuggestion(group, suggestion, preview) {
+    // The server refuses to place a file that the effect did not name. The effect is then old.
+    try { await changeTerms("apply", suggestion, preview.placed_modules); }
+    catch (error) {
+      effects.delete(suggestion);
+      showSuggestion(group);
+      throw error;
+    }
+    const { add_aliases: added, drop_aliases: dropped } = suggestion;
+    await changed(`Removed ${dropped.join(", ")} from ${domainName(suggestion.id)}${added.length ? ` and added ${added.join(", ")}` : ""}.`
+      + (onlyLocal(suggestion) ? "" : " Commit the catalog file to share the change."));
+  }
+  function buildRow(group) {
+    const ask = h("button", { type: "button", onclick: event => act(event.currentTarget, () => suggest(group)) });
+    const row = { ask, keep: decisionButton("keep", "Keep", group), panel: h("div", { class: "overlap-suggestion" }) };
+    rows.set(keyOf(group), row);
+    showSuggestion(group);
+    return row;
   }
   // The judge gets the two domains, their shared terms and the number of recent tasks. It changes nothing.
   async function suggest(group) {
@@ -5553,7 +5640,7 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
       overlapSuggestions.set(keyOf(group), { ...reply.suggestion, judge });
     } finally {
       asked.delete(keyOf(group));
-      paintSuggestion(group);
+      showSuggestion(group);
     }
     // The user can open another page while the judge reads. The answer then waits on this tab.
     if (stillShown()) { say(`${judge} gave a suggestion for ${pairName(group)}.`); }
@@ -5589,8 +5676,9 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
   }
 
   function waitingRows(label, groups) {
-    return overlapRows(label, groups, { edit: editDomain, note: group => suggestionRow(group).note,
-      actions: group => [rows.get(keyOf(group)).ask, decisionButton("keep", "Keep", group)] });
+    const built = new Map(groups.map(group => [group, buildRow(group)]));
+    return overlapRows(label, groups, { edit: editDomain, suggestion: group => built.get(group).panel,
+      actions: group => [built.get(group).ask, built.get(group).keep] });
   }
   // The pairs that changed the domains of a recent task come first. The other pairs need less thought.
   function waitingList(overlaps) {
@@ -6216,29 +6304,33 @@ async function domainsView() {
   const isCurrent = () => state.digest === digest && state.view === "aliases";
   const page = { digest, hash, linked,
     stillShown: () => section.isConnected && parseHash().view === "aliases" && parseHash().digest === digest };
+  const findDomain = id => catalog.domains.find(domain => domain.id === id);
+  async function reloadAfterChange(tab, message) {
+    if (!isCurrent()) {
+      // Another page of the project shows. It keeps the earlier catalog until the new one is here.
+      if (state.digest === digest) { await loadCatalog(true); }
+      return;
+    }
+    choosePageTab("aliases", domainViews, digest, tab, entry);
+    // + New domain is on All domains only. Another tab gets the focus on its tab button.
+    await render(tab === "All domains" ? "#new-domain" : `.page-tabs ${PRESSED_TAB}`);
+    if (isCurrent()) { say(message); }
+  }
   function changeDomain(domain, tab, start, tidy) {
-    domainChangeDialog({ digest, domain, catalog, recent, tasks, start, tidy, onSaved: async message => {
-      if (!isCurrent()) { return; }
-      choosePageTab("aliases", domainViews, digest, tab, entry);
-      // + New domain is on All domains only. Another tab gets the focus on its tab button.
-      await render(tab === "All domains" ? "#new-domain" : `.page-tabs ${PRESSED_TAB}`);
-      if (isCurrent()) { say(message); }
-    } });
+    // Alias overlaps has its own number of tasks, so its dialog shows the effect that the row shows.
+    const window = tab === "Alias overlaps" ? local.overlap_window : recent;
+    domainChangeDialog({ digest, domain, catalog, recent: window, tasks, start, tidy, onSaved: message => reloadAfterChange(tab, message) });
   }
   // An alias also matches prompts, so the dialog shows the effect before the user saves.
   function reviewRemovedAlias({ domain, alias }) {
-    const entry = catalog.domains.find(d => d.id === domain);
+    const entry = findDomain(domain);
     // The page reads the catalog and the modules in two requests, so the domain can be newer.
     if (!entry) { return say("The catalog changed. Reload the page.", true); }
     changeDomain(entry, "Modules",
       { mode: "edit", drop_aliases: [alias], reason: `No tracked module has the name ${alias}. The form no longer lists it.` });
   }
-  const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest, async created => {
-    if (!isCurrent()) { return; }
-    choosePageTab("aliases", domainViews, digest, "All domains", entry);
-    await render("#new-domain");
-    if (isCurrent()) { say(`Added ${created.name} to the project catalog.`); }
-  }) }, "+ New domain");
+  const newDomain = h("button", { id: "new-domain", type: "button", onclick: () => newDomainDialog(digest,
+    created => reloadAfterChange("All domains", `Added ${created.name} to the project catalog.`)) }, "+ New domain");
 
   // The tab is built once, so a judge run keeps its rows when the user comes back.
   let moduleNodes, fillModules;
@@ -6262,7 +6354,7 @@ async function domainsView() {
   const tidy = tidyTab(tidyPlan, { digest, judge, catalogVersion: catalog.version, tasks,
     // The dialog of the domain shows the effect of the change, and the user can adjust it. The server saves
     // it and takes it out of the plan in one request, and checks the other changes against the new catalog.
-    reviewChange: (item, token) => changeDomain(catalog.domains.find(domain => domain.id === item.domain), "Tidy up",
+    reviewChange: (item, token) => changeDomain(findDomain(item.domain), "Tidy up",
       { ...item, mode: domainActionModes[item.kind] }, { token, item: item.id }),
     stillShown: () => isCurrent() && section.isConnected,
     repaint: () => {
@@ -6287,9 +6379,10 @@ async function domainsView() {
       Object.assign(modules, await projectApi("catalog/modules", undefined, digest));
     },
   });
-  const overlaps = overlapsTab(local, { digest, judge,
-    editDomain: id => changeDomain(catalog.domains.find(domain => domain.id === id), "Alias overlaps"),
-    reviewChange: suggestion => changeDomain(catalog.domains.find(domain => domain.id === suggestion.id), "Alias overlaps", { ...suggestion, mode: "edit" }),
+  const overlaps = overlapsTab(local, { digest, judge, catalog, localAliases,
+    editDomain: id => changeDomain(findDomain(id), "Alias overlaps"),
+    reviewChange: suggestion => changeDomain(findDomain(suggestion.id), "Alias overlaps", { ...suggestion, mode: "edit" }),
+    changed: message => reloadAfterChange("Alias overlaps", message),
     stillShown: () => isCurrent() && section.isConnected,
     // The pressed tab gets the focus of a button that the repaint removes.
     repaint: () => {

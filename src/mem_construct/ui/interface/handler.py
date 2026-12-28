@@ -66,6 +66,8 @@ from mem_construct.agents.application.summarize_task import (
 from mem_construct.agents.infrastructure.open_chat import OpenedChat, open_chat
 from mem_construct.agents.infrastructure.summary import run_summary_generation
 from mem_construct.agents.application.suggest_task_domains import (
+    OpenStore,
+    Proceed,
     domain_usage,
     judge_module_domain,
     overlap_tasks,
@@ -75,6 +77,7 @@ from mem_construct.agents.application.suggest_task_domains import (
     replay_tasks,
     propose_new_domain,
     revalidate_record_domains,
+    settle_memory_domains,
     suggest_task_domains,
 )
 from mem_construct.classification.domain.catalog import (
@@ -83,10 +86,16 @@ from mem_construct.classification.domain.catalog import (
 )
 from mem_construct.agents.application.tidy_catalog import (
     apply_tidy_items,
-    check_reviewed_item,
+    count_waiting_pairs,
     drop_reviewed_item,
+    follow_promotion,
+    reviewed_moves,
     shown_tidy_plan,
     unanswered_part,
+)
+from mem_construct.ui.interface.background_checks import (
+    CHECK_STOPPED,
+    CHECK_STOPPED_BY_REQUEST,
 )
 from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
 from mem_construct.agents.infrastructure.record_improvement import (
@@ -183,7 +192,6 @@ PROOF_MAX_CHARS = EVIDENCE_MAX_CHARS + 100
 SUBMITTED_EVIDENCE_PROOF = "Approved after review of the submitted evidence: "
 ALIAS_DECISIONS_MAX = 200
 OVERLAP_DECISIONS_MAX = 200
-TIDY_ITEMS_MAX = 500
 OVERLAP_ROUTES = [
     ["catalog", "overlaps", name] for name in ("keep", "restore", "share")
 ]
@@ -538,11 +546,29 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["catalog", "tidy"] and get:
             with self.server.open_store(digest, vectors=False) as store:
                 plan = shown_tidy_plan(store)
+                left = {
+                    "modules": maintenance_count(store.module_gaps()),
+                    "overlaps": count_waiting_pairs(store),
+                    "memories": store.count_unsettled_domains(),
+                    "judged": store.count_active_domain_changes(),
+                }
             run = self.server.tidy_checks.describe(digest)
-            return self.send_json(HTTPStatus.OK, {"plan": plan, "run": run})
+            check = self.server.catalog_checks.describe(digest)
+            return self.send_json(
+                HTTPStatus.OK,
+                {"plan": plan, "run": run, "left": left, "memory_run": check},
+            )
         if parts == ["catalog", "tidy", "prepare"] and method == "POST":
             return self.send_json(
                 HTTPStatus.OK, self.prepare_tidy_plan(digest, self.body())
+            )
+        if parts == ["catalog", "tidy", "stop"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, dict(self.server.tidy_checks.stop(digest))
+            )
+        if parts == ["catalog", "tidy", "memories"] and method == "POST":
+            return self.send_json(
+                HTTPStatus.OK, self.settle_memory_domains(digest, self.body())
             )
         if parts == ["catalog", "tidy", "apply"] and method == "POST":
             return self.send_json(
@@ -925,15 +951,28 @@ class Handler(BaseHTTPRequestHandler):
         # The settings of the project name the judge, and they apply only in its open store.
         with self.server.open_store(digest, vectors=False):
             judge = self.domain_judge(body)
-        with self.server.tidy_checks.run_now(digest) as ended_early:
+        with self.server.tidy_checks.run_now(digest) as run:
             # The page says that the button sends the start of each module.
             plan = prepare_tidy_plan(
-                self.server.store_opener(digest), judge, read_modules=True
+                self.server.store_opener(digest), judge, read_modules=run.proceed
             )
-            unanswered = unanswered_part(plan)
-            if unanswered:
-                ended_early(unanswered)
+            run.error = unanswered_part(plan)
         return {"plan": plan, "run": self.server.tidy_checks.describe(digest)}
+
+    def settle_memory_domains(self, digest: str, body: dict) -> dict[str, object]:
+        """Start the check of the memories that wait for their domains, and return its run."""
+        with self.server.open_store(digest, vectors=False) as store:
+            judge = self.domain_judge(body)
+            preferences = view_preferences(store.folder, None)
+        # The check of the project reads the other memories later, and the page says so.
+        repeats = preferences["autoDomainCheck"] == "on"
+        stopped = CHECK_STOPPED if repeats else CHECK_STOPPED_BY_REQUEST
+        checks = self.server.catalog_checks
+
+        def settle(open_store: OpenStore, proceed: Proceed) -> str | None:
+            return settle_memory_domains(open_store, judge, proceed)
+
+        return dict(checks.start_requested(digest, settle, stopped))
 
     def apply_tidy_plan(self, digest: str, body: dict) -> dict[str, object]:
         token = text_value(body, "token", 64)
@@ -941,7 +980,7 @@ class Handler(BaseHTTPRequestHandler):
         if (
             not token
             or not isinstance(ids, list)
-            or not 0 < len(ids) <= TIDY_ITEMS_MAX
+            or not ids
             or not all(isinstance(item, str) for item in ids)
         ):
             raise ValueError("Select changes of the plan.")
@@ -1089,9 +1128,10 @@ class Handler(BaseHTTPRequestHandler):
         with self.server.open_store(digest, vectors=False) as store:
             if operation == "apply":
                 # The catalog and the plan change under one store lock.
-                if reviewed:
-                    check_reviewed_item(store, *reviewed, change.id)
-                store.change_domain(change, version, may_place=shown)
+                moved = reviewed_moves(store, *reviewed, change) if reviewed else {}
+                store.change_domain(
+                    change, version, may_place=shown, moved_modules=moved
+                )
                 # The counts are old from here, also when the plan cannot follow.
                 self.server.project_work_counts.pop(digest, None)
                 if reviewed:
@@ -1293,10 +1333,12 @@ class Handler(BaseHTTPRequestHandler):
                 f"Supply ids (1 to {ALIAS_DECISIONS_MAX} alias proposal IDs) or all: true.",
             )
         with self.server.changed_catalog(digest) as store:
+            version = store.current_catalog_version()
             try:
                 promoted = dict(store.promote_aliases(selected))
             except ValueError as exc:
                 raise HTTPProblem(HTTPStatus.BAD_REQUEST, str(exc)) from exc
+            follow_promotion(store, version)
         return promoted
 
     def decide_aliases(self, digest: str, body: dict) -> list[dict]:

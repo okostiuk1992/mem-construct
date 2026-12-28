@@ -360,14 +360,20 @@ def code_names(files: list[str]) -> set[str]:
 
 
 def catalog_coverage(
-    root: Path, nodes: dict[str, dict[str, Any]], shared: list[str]
+    root: Path,
+    nodes: dict[str, dict[str, Any]],
+    shared: list[str],
+    files: list[str] | None = None,
 ) -> dict[str, list[Any]]:
     """Compare the catalog with the code files that Git tracks.
 
     The catalog can already name a new file that Git does not track yet, so a name is
-    stale only when no new file has it either.
+    stale only when no new file has it either. files are the tracked code files, for a
+    caller that has them already.
     """
-    coverage = module_coverage(tracked_code_files(root), nodes, shared)
+    if files is None:
+        files = tracked_code_files(root)
+    coverage = module_coverage(files, nodes, shared)
     if coverage["stale_module_aliases"] or coverage["stale_shared_modules"]:
         present = module_coverage(worktree_code_files(root), nodes, shared)
         coverage = present | {"uncovered_modules": coverage["uncovered_modules"]}

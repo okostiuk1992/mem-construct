@@ -4,6 +4,7 @@ import json
 from collections import Counter
 from collections.abc import Callable, Collection, Mapping
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from typing import Any, NamedTuple, NotRequired, TypedDict
 
 from mem_construct.agents.application.task_prompt import (
@@ -43,6 +44,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
 )
 from mem_construct.memory.application.store import SAVED_QUERY_MAX_CHARS, Store
 from mem_construct.memory.application.store_catalog import TaskLookup
+from mem_construct.memory.application.store_records import RecordChanged
 from mem_construct.memory.application.store_tasks import query_title
 from mem_construct.memory.domain.tasks import DomainReview
 from mem_construct.workspace.infrastructure.settings import (
@@ -68,10 +70,41 @@ REMOVAL_MIN_TASKS = 50
 PARTNERS_MAX = 3
 # A catalog revalidation stops after this many judge failures in a row.
 CATALOG_JUDGE_FAILURES = 3
+MOVE_INSTRUCTIONS = (
+    " Set new_domain to null. A change of the catalog leaves this file without a domain. "
+    "Select one of these domains, or set domain to null if the file serves many domains."
+)
+MEMORIES_UNDECIDED = (
+    "MemConstruct could not compare each memory with the catalog. The catalog changed "
+    "during the check, or the embedding worker does not run. Check the memories again."
+)
 
 # Opens the store of one project, with or without its vectors. The caller holds one store
 # at a time, so a judge call runs between two opens.
 OpenStore = Callable[[bool], AbstractContextManager[Store]]
+# Gets the finished items and their total before each item. False ends the run.
+Proceed = Callable[[int, int], bool]
+
+
+@dataclass
+class JudgeFailures:
+    """The requests in a row that the judge failed.
+
+    The parts of one run share them, so a judge that is down gets few requests.
+    """
+
+    count: int = 0
+
+    def add(self) -> None:
+        self.count += 1
+
+    def clear(self) -> None:
+        self.count = 0
+
+    @property
+    def stop(self) -> bool:
+        """Whether the run asks the judge nothing more."""
+        return self.count >= CATALOG_JUDGE_FAILURES
 
 
 class TaskMatches(TypedDict):
@@ -641,11 +674,12 @@ def suggest_record_domains(
 
 
 def revalidate_record_domains(
-    open_store: OpenStore, memory: int
+    open_store: OpenStore, memory: int, judge: JudgeAgent | None = None
 ) -> DomainReview | None:
     """Ask the judge for the domains of a record, and keep the result for review.
 
-    Return None when the record does not exist.
+    Without a judge, the settings name it. Return None when the record does not exist.
+    Raise RecordChanged when its domains change while the judge reads it.
     """
     with open_store(False) as store:
         record = next((r for r in store.records() if r["id"] == memory), None)
@@ -653,7 +687,7 @@ def revalidate_record_domains(
             return None
         nodes = store.nodes
         version = store.current_catalog_version()
-        judge = judge_agent_setting()
+        judge = judge or judge_agent_setting()
 
     suggestions, error = None, None
     try:
@@ -662,14 +696,16 @@ def revalidate_record_domains(
         error = str(exc)
 
     with open_store(False) as store:
-        return store.save_record_domain_review(memory, version, suggestions, error)
+        return store.save_record_domain_review(
+            memory, version, suggestions, error, read_scopes=record["scopes"]
+        )
 
 
 def revalidate_catalog_change(
     open_store: OpenStore,
     judge: bool,
     apply: bool,
-    proceed: Callable[[int, int], bool],
+    proceed: Proceed,
 ) -> str | None:
     """Settle a catalog change, and return why the judge run stopped early, or None.
 
@@ -681,20 +717,72 @@ def revalidate_catalog_change(
     """
     with open_store(True) as store:
         ids = store.check_catalog_change(judge)["ids"]
+    return judge_memory_domains(open_store, ids, apply, proceed)
 
-    failures = 0
+
+def settle_memory_domains(
+    open_store: OpenStore, judge: JudgeAgent, proceed: Proceed
+) -> str | None:
+    """Check each memory that waits for its domains now, and save the suggested domains.
+
+    The judge also reads the memories whose last check failed. A suggestion that already
+    waits is saved without the judge. The user selected this judge, so a later change of
+    the settings sends no memory to another one. Each saved change keeps its Undo. Return
+    why the run left a memory without an answer, or None. proceed works as in
+    revalidate_catalog_change.
+    """
+    stopped = False
+
+    def watch(done: int, total: int) -> bool:
+        nonlocal stopped
+        stopped = not proceed(done, total)
+        return not stopped
+
+    with open_store(True) as store:
+        ids = store.check_catalog_change(True, at_once=True)["ids"]
+        ids += store.open_domain_reviews("failed")
+        for memory in store.open_domain_reviews("differs"):
+            store.apply_domain_suggestion(memory)
+
+    error = judge_memory_domains(open_store, ids, True, watch, judge)
+    if error or stopped:
+        return error
+    with open_store(False) as store:
+        return MEMORIES_UNDECIDED if store.outdated_memories() else None
+
+
+def judge_memory_domains(
+    open_store: OpenStore,
+    ids: list[int],
+    apply: bool,
+    proceed: Proceed,
+    judge: JudgeAgent | None = None,
+) -> str | None:
+    """Ask the judge for the domains of these memories, as revalidate_catalog_change says.
+
+    Without a judge, the settings name it for each memory.
+    """
+    failures = JudgeFailures()
     for done, memory in enumerate(ids):
         if not proceed(done, len(ids)):
             return None
-        review = revalidate_record_domains(open_store, memory)
+        with open_store(False) as store:
+            # The user can decide on a memory while the judge reads an earlier one.
+            if not store.awaits_domain_check(memory):
+                continue
+        try:
+            review = revalidate_record_domains(open_store, memory, judge)
+        except RecordChanged:
+            # The decision of the user is newer than the answer of the judge.
+            continue
         if review is None:
             continue
         if review["status"] == "failed":
-            failures += 1
-            if failures == CATALOG_JUDGE_FAILURES:
+            failures.add()
+            if failures.stop:
                 return review["error"]
             continue
-        failures = 0
+        failures.clear()
         if apply and review["status"] == "differs":
             with open_store(False) as store:
                 store.apply_domain_suggestion(memory)
@@ -734,12 +822,7 @@ def judge_module_domain(
         instructions = MODULE_INSTRUCTIONS
         if problem:
             instructions += f" Set new_domain to null. {problem}"
-        prompt = (
-            catalog_prompt(instructions, nodes)
-            + "\n\nSource file:\n"
-            + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
-        )
-        suggestion = place_module(judge, prompt)
+        suggestion = place_module(judge, module_prompt(instructions, nodes, source))
         with open_store(False) as store:
             store.keep_module_suggestion(path, suggestion)
     except (RuntimeError, ValueError) as exc:
@@ -755,9 +838,28 @@ def judge_module_domain(
     return suggestion
 
 
+def judge_module_move(
+    open_store: OpenStore,
+    path: str,
+    nodes: dict[str, dict[str, Any]],
+    judge: JudgeAgent,
+) -> ModuleSuggestion:
+    """Ask the judge for the domain of a module that a change leaves without one.
+
+    nodes is the catalog after that change. The store keeps no answer, because the
+    module still has its domain.
+    """
+    with open_store(False) as store:
+        root, commit = store.root, store.head()
+    source = read_commit_file(root, commit, path, 1)
+    instructions = MODULE_INSTRUCTIONS + MOVE_INSTRUCTIONS
+    return place_module(judge, module_prompt(instructions, nodes, source))
+
+
 def judge_waiting_modules(
     open_store: OpenStore,
-    proceed: Callable[[int, int], bool],
+    proceed: Proceed,
+    failures: JudgeFailures,
     judge: JudgeAgent | None = None,
 ) -> str | None:
     """Keep a suggestion or an error for each module that waits, and change no catalog.
@@ -776,18 +878,30 @@ def judge_waiting_modules(
         try:
             if judge_module_domain(open_store, path, judge=judge, only_waiting=True):
                 failed = []
+                failures.clear()
         except ValueError:
             # The user or an agent placed the module, the file is unreadable, or the catalog
             # refused the suggestion. The judge can work.
             continue
         except RuntimeError as exc:
             failed.append(path)
-            if len(failed) == CATALOG_JUDGE_FAILURES:
+            failures.add()
+            if failures.stop:
                 with open_store(False) as store:
                     store.retry_modules(failed)
                 return str(exc)
     proceed(len(paths), len(paths))
     return None
+
+
+def module_prompt(
+    instructions: str, nodes: dict[str, dict[str, Any]], source: str
+) -> str:
+    return (
+        catalog_prompt(instructions, nodes)
+        + "\n\nSource file:\n"
+        + bounded_text(source, MODULE_SOURCE_MAX_CHARS)
+    )
 
 
 def record_prompt(record: dict[str, Any], instructions: str) -> str:

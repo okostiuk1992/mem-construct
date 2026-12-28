@@ -140,13 +140,18 @@ class EvidenceStore(SummaryStore):
 
     def count_domain_decisions(self) -> int:
         """Count the active memories with a domain decision, whatever other review they have."""
-        return len(
-            {
-                *self.open_domain_reviews("differs"),
-                *self.open_domain_reviews("failed"),
-                *self.records_with_removed_domains(),
-            }
-        )
+        return len(self._domain_decisions())
+
+    def _domain_decisions(self) -> set[int]:
+        return {
+            *self.open_domain_reviews("differs"),
+            *self.open_domain_reviews("failed"),
+            *self.records_with_removed_domains(),
+        }
+
+    def count_unsettled_domains(self) -> int:
+        """Count the active memories that wait for a domain check or a domain decision."""
+        return len(self._domain_decisions().union(self.outdated_memories()))
 
     def overview_reviews(self) -> list[OverviewReview]:
         """List open reviews without loading proofs, notes or review histories.

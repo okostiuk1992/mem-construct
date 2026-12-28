@@ -3,6 +3,7 @@
 import json
 import subprocess
 import time
+from collections.abc import Collection
 from typing import Any
 
 from mem_construct.classification.domain.catalog import (
@@ -17,6 +18,7 @@ from mem_construct.classification.domain.modules import (
     ConsideredDomain,
     ModuleAnswer,
     ModuleSuggestion,
+    NewDomain,
     PlacedModule,
     SavedSuggestion,
 )
@@ -26,6 +28,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     is_code_file,
     judged_catalog_version,
     module_coverage,
+    module_domains,
     module_name,
     shared_modules,
     tracked_code_files,
@@ -63,8 +66,11 @@ def pending_module(path_of_module: str, reason: str) -> ModuleAnswer:
 
 
 class ModuleStore(TaskStore):
-    def module_gaps(self) -> dict[str, list[Any]]:
-        """Compare the module names of the catalog with the tracked files."""
+    def module_gaps(self, files: list[str] | None = None) -> dict[str, list[Any]]:
+        """Compare the module names of the catalog with the tracked files.
+
+        files are the tracked code files, for a caller that has them already.
+        """
         if not self.nodes:
             # Without a catalog, each module has no domain. The reminder skips this case too.
             return {
@@ -73,7 +79,7 @@ class ModuleStore(TaskStore):
                 "stale_shared_modules": [],
             }
         shared = shared_modules(self.catalog_path())
-        return catalog_coverage(self.root, self.nodes, shared)
+        return catalog_coverage(self.root, self.nodes, shared, files)
 
     def assign_module(self, path_of_module: str, domain: str | None) -> list[str]:
         """Name a module in the aliases of a domain, or in the shared modules without a domain.
@@ -89,6 +95,62 @@ class ModuleStore(TaskStore):
         if not self._save_catalog(path, previous, data):
             raise ValueError(CHANGED_DURING_SAVE)
         # The save also read the new catalog into the store.
+        return self._forget_settled_reviews(files, data)
+
+    def new_domain_placements(
+        self, new: NewDomain, modules: list[str], files: list[str]
+    ) -> list[str]:
+        """Return the other files that the ID, the name or a term of a new domain names.
+
+        files are the tracked code files. A caller with many domains reads them once.
+        """
+        node = {**new, "aliases": [module_name(module) for module in modules]}
+        domains = module_domains(files, {new["id"]: node})
+        return [path for path in files if domains[path] and path not in modules]
+
+    def create_module_domain(
+        self, new: NewDomain, modules: list[str], *, may_place: Collection[str] = ()
+    ) -> None:
+        """Add a domain and name its modules in the same save of the catalog.
+
+        may_place has the other files that the user saw as an effect of the new domain.
+        """
+        path = self.catalog_path()
+        previous = catalog_text(path)
+        if previous is None:
+            raise ValueError(f"The catalog {path} does not exist.")
+        data = json.loads(previous)
+        if new["id"] in checked_catalog(data):
+            raise ValueError(f"The domain ID {new['id']} already exists.")
+        files = tracked_code_files(self.root)
+        # The ID or the name of the new domain can name a module, so look before it is there.
+        waiting = self.module_gaps(files)["uncovered_modules"]
+        if not set(modules) & set(waiting):
+            raise ValueError("No module waits for this domain now.")
+        for other in self.new_domain_placements(new, modules, files):
+            if other not in may_place:
+                raise ValueError(
+                    f"The new domain also places {other}. Reload the page."
+                )
+        data["domains"].append(dict(new))
+        for module in modules:
+            nodes = self._merge_local_aliases(checked_catalog(data))
+            shared = data.get("shared_modules", [])
+            if module in module_coverage(files, nodes, shared)["uncovered_modules"]:
+                data = self._catalog_with_module(
+                    json.dumps(data), module, new["id"], files
+                )
+        if not self._save_catalog(path, previous, data):
+            raise ValueError(CHANGED_DURING_SAVE)
+        self._forget_settled_reviews(files, data)
+
+    def _forget_settled_reviews(
+        self, files: list[str], data: dict[str, Any]
+    ) -> list[str]:
+        """Drop the answers of the judge for the modules that the saved catalog covers.
+
+        Return the modules that still have no domain.
+        """
         coverage = module_coverage(files, self.nodes, data.get("shared_modules", []))
         left = coverage["uncovered_modules"]
         with self.db:
@@ -133,6 +195,9 @@ class ModuleStore(TaskStore):
             return f"{module} cannot name {domain}: {reason}."
         for local in self.local_aliases():
             other, alias = local["domain"], frozenset(local["alias"].split())
+            if other not in nodes:
+                # The change that nodes shows takes this domain out of the catalog.
+                continue
             # A promotion uses the strict rule. This name must not make it refuse the alias.
             pair = {domain: nodes[domain], other: nodes[other]}
             if overlapping_domain(pair, {domain: [words]}, other, alias):
@@ -140,6 +205,33 @@ class ModuleStore(TaskStore):
                     f"{module} holds the local alias {local['alias']} of domain "
                     f"{local['domain']}. Promote that alias first."
                 )
+        return None
+
+    def module_move_problem(
+        self,
+        nodes: dict[str, dict[str, Any]],
+        path_of_module: str,
+        domain: str | None,
+        files: list[str],
+    ) -> str | None:
+        """Return why a module cannot move to a domain of a changed catalog, or None.
+
+        nodes is the catalog after the change that leaves the module without a domain.
+        Without a domain, the module becomes a shared one. A module name places each file
+        that has it, so it cannot be the name of a file of another domain. files are the
+        tracked code files. A caller with many modules reads them once.
+        """
+        if domain is None:
+            return None
+        name = module_name(path_of_module)
+        if problem := self._module_alias_problem(nodes, domain, name):
+            return problem
+        named = {**nodes[domain], "aliases": [*nodes[domain].get("aliases", []), name]}
+        before = module_domains(files, nodes)
+        after = module_domains(files, {**nodes, domain: named})
+        for path, domains in after.items():
+            if before[path] and domains != before[path]:
+                return f"{name} also places {path} in {domain}."
         return None
 
     def new_domain_problem(self, path_of_module: str) -> str | None:

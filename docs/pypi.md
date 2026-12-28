@@ -40,7 +40,7 @@ A passing test does not prove that the test checks the claim, so turn automatic 
 Run `memc ui`. **To review** holds new memories, and **Needs attention** holds memories whose sources or checks changed.
 **Get a second opinion** asks Codex or Claude about a memory. You see the request before you send it.
 **Settings** selects the agent, its model and its reasoning level.
-**Tidy up** in **Domains** gathers the suggested changes of the domain catalog in one plan. Its button sends the catalog, counts, and the path and the first 200 lines of up to 10 modules without a domain to the agent.
+**Tidy up** in **Domains** gathers the suggested changes of the domain catalog in one plan. Its button sends the catalog, counts, and the path and the first 200 lines of each module without a domain, and of each module that a suggested change would leave without one, to the agent. After you apply changes, the agent can also check the affected memories. It gets their claims, evidence and examples.
 If the review needs verification, [give the test to your coding agent](https://github.com/okostiuk1992/mem-construct/blob/main/docs/usage.md#give-the-test-to-your-coding-agent).
 Local notes can reach agents during recall. Team exports exclude notes. Keep secrets out of notes.
 

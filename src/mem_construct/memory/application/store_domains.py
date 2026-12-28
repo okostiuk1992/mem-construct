@@ -26,6 +26,7 @@ from mem_construct.classification.infrastructure.catalog_files import (
     catalog_version,
     module_coverage,
     module_domains,
+    module_name,
     shared_modules,
     tracked_code_files,
 )
@@ -98,11 +99,14 @@ class DomainStore(RecordStore):
         version: str,
         *,
         may_place: Collection[str] | None = None,
+        moved_modules: Mapping[str, str | None] | None = None,
     ) -> None:
         """Save a change in the catalog file, and move the stored data in the same step.
 
         may_place names the modules that the change can place in a domain. A change
         that places another one is refused. Without may_place, there is no limit.
+        moved_modules gives modules that the change leaves without a domain another one,
+        or None for a shared module. The same save names them there.
         """
         self._check_domain_change(change, version)
         requested = change
@@ -130,6 +134,8 @@ class DomainStore(RecordStore):
             in_file = tuple(alias for alias in change.aliases if alias not in local)
             change = DomainEdit(change.id, change.name, change.description, in_file)
         changed = changed_catalog(nodes, change)
+        if moved_modules:
+            self._move_modules(requested, changed, data, moved_modules)
         data["domains"] = list(changed.values())
         if "kept_overlaps" in data and not isinstance(change, DomainEdit):
             data["kept_overlaps"] = changed_kept_overlaps(data["kept_overlaps"], change)
@@ -158,6 +164,32 @@ class DomainStore(RecordStore):
 
         if not self._save_catalog(path, previous, data, move_data=move_data):
             raise ValueError(CATALOG_CHANGED)
+
+    def _move_modules(
+        self,
+        change: DomainChange,
+        changed: dict[str, dict[str, Any]],
+        data: dict[str, Any],
+        moved: Mapping[str, str | None],
+    ) -> None:
+        """Name each moved module in its new domain, or in the shared modules."""
+        effective = changed_catalog(self.nodes, change)
+        files = tracked_code_files(self.root)
+        named: set[str] = set()
+        for path, domain in moved.items():
+            name = module_name(path)
+            if name in named:
+                # One name covers each module that has it.
+                continue
+            named.add(name)
+            if problem := self.module_move_problem(effective, path, domain, files):
+                raise ValueError(problem)
+            if domain is None:
+                data.setdefault("shared_modules", []).append(name)
+                continue
+            for nodes in (changed, effective):
+                node = nodes[domain]
+                node["aliases"] = [*node.get("aliases", []), name]
 
     def _require_known_placements(
         self,

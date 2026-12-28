@@ -3,14 +3,20 @@
 from datetime import UTC, datetime
 
 from mem_construct.agents.application.suggest_task_domains import (
+    JudgeFailures,
     OpenStore,
+    Proceed,
     judge_waiting_modules,
 )
 from mem_construct.agents.application.tidy_catalog import (
-    PLAN_MODULES_MAX,
+    MoveAnswers,
     TidyPlan,
     checked_tidy_items,
     draft_tidy_items,
+    judge_lost_modules,
+    leave_out_refused_aliases,
+    lost_modules,
+    move_lost_modules,
     plan_modules,
     save_tidy_plan,
 )
@@ -28,21 +34,27 @@ from mem_construct.workspace.infrastructure.settings import JudgeAgent
 
 
 def prepare_tidy_plan(
-    open_store: OpenStore, judge: JudgeAgent, *, read_modules: bool
+    open_store: OpenStore,
+    judge: JudgeAgent,
+    *,
+    read_modules: Proceed | None = None,
 ) -> TidyPlan:
     """Ask the judge for the changes of the catalog, and keep them as the plan of the store.
 
     The judge runs outside the store lock. A catalog that changes meanwhile gets no plan.
-    With read_modules, the judge first gets the source code of up to PLAN_MODULES_MAX
-    modules without a suggestion. The store keeps each answer, also without a plan.
+    With read_modules, the plan covers all work of the catalog. The judge first gets the
+    source code of each module without a suggestion, and the store keeps each answer, also
+    without a plan. Before each module, read_modules gets the number of finished modules
+    and their total, and False skips the other modules. The judge then also reads each pair
+    of domains that waits, and each module that a change leaves without a domain. The
+    modules of the changes are a second count for read_modules, and after a stop the
+    judge gets none of them.
     """
     with open_store(False) as store:
         version = store.current_catalog_version()
-    stopped = None
+    failures, stopped = JudgeFailures(), None
     if read_modules:
-        stopped = judge_waiting_modules(
-            open_store, lambda done, _: done < PLAN_MODULES_MAX, judge
-        )
+        stopped = judge_waiting_modules(open_store, read_modules, failures, judge)
 
     with open_store(False) as store:
         if store.current_catalog_version() != version:
@@ -64,7 +76,9 @@ def prepare_tidy_plan(
         used=used_domains(sample),
         overlaps=catalog_overlaps(nodes),
         kept=kept,
-        modules=modules["suggestions"],
+        modules=modules,
+        read_all=read_modules is not None,
+        failures=failures,
     )
     if stopped:
         draft["unanswered"].insert(0, stopped)
@@ -72,7 +86,23 @@ def prepare_tidy_plan(
     with open_store(False) as store:
         if store.current_catalog_version() != version:
             raise CatalogChanged
-        refused: list[str] = []
+        refused = leave_out_refused_aliases(store, draft["items"])
+        lost = lost_modules(store, draft["items"])
+    answers: dict[str, MoveAnswers] = {}
+    # A catalog without enough domains needs those first, so the judge reads no module.
+    if read_modules and not modules["needs_more_domains"]:
+        answers = judge_lost_modules(
+            open_store, lost, judge, read_modules, draft["unanswered"], failures
+        )
+
+    with open_store(False) as store:
+        if store.current_catalog_version() != version:
+            raise CatalogChanged
+        for item in draft["items"]:
+            if found := lost.get(item["id"]):
+                refused += move_lost_modules(
+                    store, item, found, answers.get(item["id"], {})
+                )
         plan = TidyPlan(
             created=datetime.now(UTC).isoformat(timespec="seconds"),
             judge=judge.name,
@@ -87,7 +117,10 @@ def prepare_tidy_plan(
             unread_pairs=draft["unread_pairs"],
             unread_modules=modules["unread"],
             needs_more_domains=modules["needs_more_domains"],
-            other_modules=draft["other_modules"],
+            unread_moves=sum(
+                len(answers.get(item, {})) < len(found["modules"])
+                for item, found in lost.items()
+            ),
         )
         save_tidy_plan(store, plan)
     return plan

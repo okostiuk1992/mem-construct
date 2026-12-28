@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, NotRequired, TypedDict, cast
 
 from mem_construct.classification.domain.catalog import (
+    FALLBACK_SCOPES,
     BackgroundScopedRecord,
     background_scoped_records,
     changed_domains,
@@ -162,6 +163,10 @@ WHERE m.status='active'"""
 def _settled_state(row: sqlite3.Row) -> tuple[object, ...]:
     """The parts of a memory that a catalog decision depends on."""
     return row["scopes"], row["catalog_version"], row["reviewed"], row["vector"]
+
+
+class RecordChanged(ValueError):
+    """The record changed while the judge read it, so the answer is for an older record."""
 
 
 class CatalogCheck(TypedDict):
@@ -969,7 +974,9 @@ class RecordStore(SourceLineStore):
             (memory, version or self.current_catalog_version()),
         )
 
-    def check_catalog_change(self, judge: bool) -> CatalogCheck:
+    def check_catalog_change(
+        self, judge: bool, *, at_once: bool = False
+    ) -> CatalogCheck:
         """Settle a catalog change once the catalog file stays unchanged.
 
         Each judged catalog version is settled once. With judge, the result also names the
@@ -977,16 +984,20 @@ class RecordStore(SourceLineStore):
         stops early, for example when the page closes, is claimed again after
         CATALOG_CLAIM_SECONDS with the memories that the judge did not finish.
         A missing worker leaves the version open for a later call.
+        With at_once, the user asks for the check now. It then does not wait for a quiet
+        file, and it takes each affected memory, also one of an earlier claim.
         """
         wait = self.catalog_quiet_wait()
         if wait is None:
             return CatalogCheck(ids=[], cleared=0, wait=0)
-        if wait > 0:
+        if wait > 0 and not at_once:
             return CatalogCheck(ids=[], cleared=0, wait=wait)
         version = judged_catalog_version(self.nodes)
-        row = self.db.execute(
-            "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
-        ).fetchone()
+        row = None
+        if not at_once:
+            row = self.db.execute(
+                "SELECT judged FROM catalog_checks WHERE judged_version=?", (version,)
+            ).fetchone()
         if row and row[0]:
             return CatalogCheck(
                 ids=self._reclaim_catalog_check(version) if judge else [],
@@ -1008,7 +1019,7 @@ class RecordStore(SourceLineStore):
             # A memory that left the queue after the settle is not claimed.
             ids = (
                 []
-                if row and row[0]
+                if row and row[0] and not at_once
                 else self._still_outdated(ids, self.equivalent_catalog_versions())
             )
             self.db.execute(
@@ -1024,13 +1035,23 @@ class RecordStore(SourceLineStore):
 
     def catalog_check_wait(self) -> float | None:
         """Return the seconds until a catalog check can run, or None when no memory waits."""
+        return self.catalog_quiet_wait() if self.outdated_memories() else None
+
+    def outdated_memories(self) -> list[int]:
+        """List the active memories that wait for a check of the current catalog."""
         equivalent = self.equivalent_catalog_versions()
-        outdated = any(
-            row["catalog_version"] not in equivalent
-            and row["reviewed"] not in equivalent
+        return [
+            row["id"]
             for row in self.db.execute(OUTDATED_CANDIDATES)
+            if row["catalog_version"] not in equivalent
+            and row["reviewed"] not in equivalent
+        ]
+
+    def awaits_domain_check(self, memory: int) -> bool:
+        """Whether an active memory waits for a check, or its last check gave no answer."""
+        return memory in self.outdated_memories() or memory in (
+            self.open_domain_reviews("failed")
         )
-        return self.catalog_quiet_wait() if outdated else None
 
     def apply_domain_suggestion(self, memory: int) -> bool:
         """Save the domains that the judge suggests, and keep the earlier ones for one Undo.
@@ -1096,15 +1117,21 @@ class RecordStore(SourceLineStore):
         ).fetchone()[0]
 
     def undo_domain_change(self, memory: int) -> None:
-        """Restore the domains that an automatic judge check replaced."""
+        """Restore the domains that an automatic judge check replaced.
+
+        A domain that left the catalog cannot return, so the memory gets the other ones.
+        """
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             change = self.automatic_domain_changes().get(memory)
             if change is None:
                 raise ValueError("The domains of this memory changed again.")
-            self._edit_record(
-                memory, "scope", "", scopes=change["previous"] or ["unknown"]
-            )
+            previous = [
+                key
+                for key in change["previous"]
+                if key in self.nodes or key in FALLBACK_SCOPES
+            ]
+            self._edit_record(memory, "scope", "", scopes=previous or ["unknown"])
             self.db.execute(
                 "DELETE FROM automatic_domain_changes WHERE memory=?", (memory,)
             )
@@ -1273,12 +1300,15 @@ class RecordStore(SourceLineStore):
         checked_version: str,
         suggestions: list[DomainSuggestion] | None,
         error: str | None = None,
+        *,
+        read_scopes: str | None = None,
     ) -> DomainReview:
         """Keep a judge domain check of a record until the user decides on it.
 
         A failure or a difference stays. When the judge agrees, nothing waits for
         the user, and the scopes count as set for the current catalog, if the judge
-        would read it like the checked catalog.
+        would read it like the checked catalog. read_scopes has the scopes that the judge
+        read. Raise RecordChanged when the record has others now.
         """
         if (suggestions is None) == (error is None):
             raise ValueError("Supply domain suggestions or the judge error.")
@@ -1290,6 +1320,10 @@ class RecordStore(SourceLineStore):
             ).fetchone()
             if row is None:
                 raise ValueError(f"Record {memory} does not exist.")
+            if read_scopes is not None and row["scopes"] != read_scopes:
+                raise RecordChanged(
+                    "The domains of this memory changed during the check. Check it again."
+                )
             review = DomainReview(
                 status="failed", suggestions=suggestions or [], error=error, checked=now
             )

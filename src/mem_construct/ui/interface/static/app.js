@@ -573,12 +573,14 @@ async function refreshAttention(project, force = false) {
   }
 }
 
+// The decisions on the Domains page. A plan holds the modules too, so its changes replace their count.
+const domainWork = (aliases, changes, modules) => aliases + (changes || modules || 0);
+
 function updateNavigationCounts(project) {
   const counts = {
     attention: attentionCount,
     review: project.records.candidate,
-    // The Domains page holds the alias decisions and the Modules tab.
-    aliases: project.pending_aliases + (project.unshared_aliases || 0) + (project.maintenance || 0),
+    aliases: domainWork(project.pending_aliases + (project.unshared_aliases || 0), project.tidy_changes, project.maintenance),
     sharing: teamCounts.get(project.digest),
   };
   for (const badge of document.querySelectorAll("[data-count]")) {
@@ -3593,16 +3595,14 @@ function verifyAgain(record, post, changed) {
 
 // Alias proposals.
 
-// The tab of alias proposals on the Domains page. A link to one proposal marks its row.
-function aliasProposalsTab(proposals, page) {
+// The alias proposals on the Tidy up tab. A link to one proposal marks its row.
+function aliasProposals(proposals, page) {
   const { digest, hash, linked, stillShown } = page;
   const parts = [];
   if (linked && !proposals.some(p => String(p.id) === linked)) {
     parts.push(h("p", { class: "muted" }, "This alias no longer needs a decision."));
   }
-  if (!proposals.length) {
-    return [...parts, empty("No alias proposals. Agents can propose an alias when a prompt names a domain in other words.")];
-  }
+  if (!proposals.length) { return parts; }
   let busy = false;
   const decide = (accept) => async (event) => {
     const ids = table.selected();
@@ -3629,18 +3629,19 @@ function aliasProposalsTab(proposals, page) {
     table.update();
   };
   const table = aliasTable(proposals, "alias", "Select all alias proposals", linked, () => busy,
-    "Select proposals to accept or reject.", [
+    "An agent proposed these phrases for a domain. Accept a phrase only when it reliably identifies that domain.", [
       h("button", { type: "button", class: "primary", onclick: decide(true) }, "Accept selected"),
       h("button", { type: "button", class: "danger", onclick: decide(false) }, "Reject selected")]);
-  return [...parts, table.node];
+  return [...parts, aliasCard("Alias proposals", proposals.length, table.node)];
 }
 
-// The tab of accepted aliases that only this machine applies.
-function aliasPromotionTab(localAliases, catalogFile, page) {
+const aliasCard = (title, count, list) => h("section", { class: "card" },
+  h("h2", {}, title + " ", tag(String(count))), list);
+
+// The accepted aliases that only this machine applies.
+function aliasPromotion(localAliases, catalogFile, page) {
   const { digest, stillShown } = page;
-  if (!localAliases.length) {
-    return [empty("Every accepted alias is in the shared catalog.")];
-  }
+  if (!localAliases.length) { return []; }
   let busy = false;
   const promote = async (event) => {
     const ids = table.selected();
@@ -3659,10 +3660,10 @@ function aliasPromotionTab(localAliases, catalogFile, page) {
     table.update();
   };
   const table = aliasTable(localAliases, "local-alias", "Select all local aliases", null, () => busy,
-    h("span", {}, "These accepted aliases apply only on this machine. Promote them to write them to ",
+    h("span", {}, "You accepted these on this machine only. Promote them to ",
       h("code", {}, catalogFile), ", then commit the file to share them."),
     [h("button", { type: "button", class: "primary", onclick: promote }, "Promote to catalog")]);
-  return [table.node];
+  return [aliasCard("Aliases to promote", localAliases.length, table.node)];
 }
 
 // The memories with a domain decision are on the Memories page.
@@ -4091,6 +4092,7 @@ let catalogCheckRunning = null;
 let catalogCheckTimer;
 // The seconds between two questions about a background check that runs.
 const CATALOG_RUN_POLL_SECONDS = 5;
+const nextPoll = (seconds = CATALOG_RUN_POLL_SECONDS) => new Promise(resolve => { setTimeout(resolve, seconds * 1000); });
 // What the banner shows of a background check.
 function catalogRunShown(run) {
   return [Boolean(run?.running), run?.error || "", run?.wait > 0, run?.done || 0, run?.total || 0, Boolean(run?.stopping)].join("|");
@@ -5364,6 +5366,10 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
   preview.onclick = () => run("preview", "Checking the effect…", ({ memories, uncovered_modules: modules, placed_modules, impact }) => {
     placed = placed_modules;
     const { active, waiting, shared } = memories;
+    // The suggested change gives these modules another domain. The server moves them only for the same kind of change.
+    const moves = mode === start.mode && start.moved_modules || {};
+    const moved = Object.fromEntries(modules.filter(path => path in moves).map(path => [path, moves[path]]));
+    const left = modules.filter(path => !(path in moves));
     const target = into.selectedOptions[0]?.textContent;
     effect.replaceChildren(...[
       mode === "merge" && h("p", {}, counted(active, "active memory", "active memories") + " and "
@@ -5372,8 +5378,9 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
         + " is a background domain. A memory that also has a foreground domain keeps only the foreground domain."),
       mode === "merge" && shared > 0 && h("p", {}, "The team file holds " + counted(shared, "of these memories", "of these memories")
         + ". Export them again to share the new domain."),
-      modules.length > 0 && h("div", {}, h("p", {}, "Modules will list " + counted(modules.length, "file", "files") + " without a domain:"),
-        h("ul", {}, modules.map(path => h("li", {}, h("code", {}, path))))),
+      movedText({ moved_modules: moved }) && h("p", {}, movedText({ moved_modules: moved })),
+      left.length > 0 && h("div", {}, h("p", {}, "Modules will list " + counted(left.length, "file", "files") + " without a domain:"),
+        h("ul", {}, left.map(path => h("li", {}, h("code", {}, path))))),
       placed.length > 0 && h("div", {}, h("p", {}, "The name or a term is also the name of a file or folder. It places " + counted(placed.length, "module", "modules") + " in " + domain.name + ":"),
         h("ul", {}, placed.map(path => h("li", {}, h("code", {}, path))))),
       domainImpact(domain.name, impact, "Proposed", mode === "merge"),
@@ -5397,27 +5404,42 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
 // The descriptions that the headers of the domain table show on hover.
 const DOMAIN_COLUMN_HELP = {
   "Domain": "A part of the project that groups its memories. Select the name to see its active memories.",
-  "Priority": "A foreground domain can match any task. A background domain matches automatically only when no foreground domain matches.",
+  "Terms": "The names of the domain in a prompt. A prompt with one of these terms can get the memories of the domain.",
   "Active memories": "The confirmed memories in this domain that a lookup can return.",
   "First lookups": "The recent tasks whose first prompt lookup included this domain.",
   "With delivery": "The first lookups that returned at least one memory, of this domain or another.",
   "Hidden matches": "The extra recent tasks that would match this background domain if you changed only its priority to foreground.",
 };
 
+// The terms of a domain that its row shows. The user can open the row for the others.
+const DOMAIN_TERMS_SHOWN = 8;
+const termChips = terms => terms.map(term => h("code", { class: "term" }, term));
+
+function domainTerms({ name, aliases = [] }) {
+  if (!aliases.length) { return h("span", { class: "muted" }, "Only its name"); }
+  const others = aliases.slice(DOMAIN_TERMS_SHOWN);
+  return [h("div", { class: "tidy-terms" }, termChips(aliases.slice(0, DOMAIN_TERMS_SHOWN))),
+    others.length ? h("details", {}, h("summary", { "aria-label": `${others.length} more terms of ${name}` }, `${others.length} more`),
+      h("div", { class: "tidy-terms" }, termChips(others))) : null];
+}
+
 function domainHistory(usage, catalog, digest, actions, edit) {
   const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
   return h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", {}, "Domain activity"), actions),
+    h("div", { class: "card-head" }, h("h2", {}, "Domains and their terms"), actions),
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
-      h("thead", {}, h("tr", {}, ["Domain", "Priority", ...measures].map(label => h("th", { scope: "col", title: DOMAIN_COLUMN_HELP[label] }, label)))),
+      h("thead", {}, h("tr", {}, ["Domain", "Terms", ...measures].map(label => h("th", { scope: "col", title: DOMAIN_COLUMN_HELP[label] }, label)))),
       h("tbody", {}, catalog.domains.map(domain => {
         const { id, name, background } = domain;
+        const backgroundTag = tag("Background", "pinned");
+        backgroundTag.title = "This domain matches automatically only when no foreground domain matches.";
         const row = usage[id];
         return h("tr", {},
           h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name), " ",
-            h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit")),
-          h("td", {}, background ? tag("Background", "pinned") : "Foreground"),
-          [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: "n", "data-label": measures[i] }, n)));
+            h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit"),
+            background && [" ", backgroundTag]),
+          h("td", { class: "domain-terms", "data-label": "Terms" }, domainTerms(domain)),
+          [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: i ? "n muted" : "n", "data-label": measures[i] }, n)));
       })))));
 }
 
@@ -5616,7 +5638,6 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
           actions: group => [decisionButton("restore", "List again", group)] })));
   }
   return {
-    count: () => overlapGroups(waiting()).length,
     nodes() {
       const overlaps = waiting();
       rows = new Map();
@@ -5628,17 +5649,21 @@ function overlapsTab(local, { digest, judge, editDomain, reviewChange, repaint, 
 
 // The projects whose tidy-up plan the judge prepares now. A repaint of the page keeps the run.
 const tidyRuns = new Set();
-// The modules that one plan sends to the judge, as PLAN_MODULES_MAX on the server.
-const PLAN_MODULES_MAX = 10;
+// Whether Apply also checks the memories, for each project where the user changed the box. A new page keeps the choice.
+const tidyMemoryChoices = new Map();
+// The changes that the user selected in the plan of each project. A decision beside the plan loads the page again.
+const tidyChoices = new Map();
 // The groups of a tidy-up plan by the risk of a change: its heading and what the group means.
 const TIDY_GROUPS = [
-  ["safe", "Safe changes", "Selected at the start. They add terms, or keep shared terms that changed no recent task. They take nothing away, and they place no module."],
-  ["review", "Needs a look", "You select these. Read the effect of each change first."],
+  ["safe", "Safe changes", "Selected at the start. They take nothing away, and they place no module."],
+  ["review", "Needs a look", "You select these. Open Details to read the effect first."],
   ["advice", "Advice", "The plan cannot apply these. Change the domains yourself."],
 ];
 const pairNames = item => overlapGroups(item.overlaps)[0].domains.map(domainName).join(" and ");
 const domainAliases = id => state.catalog.domains.find(domain => domain.id === id)?.aliases || [];
 const KEPT_EFFECT = "The matching stays as it is. Alias overlaps lists these terms under Kept. A later plan lists them again only to suggest a change of terms.";
+const memoryCheckText = judge => `For the memories, ${judge} receives the catalog, and the claim, the evidence and the example of each memory that a change affects or whose last check failed. `
+  + "MemConstruct saves the domains that it suggests, and the suggestions that already wait. You can undo each change in Memories.";
 const PRIORITY_EFFECT = "An active or waiting memory with foreground and background domains keeps only the foreground domains.";
 function aliasesTitle(name, added, dropped) {
   if (added.length && dropped.length) { return `Change the terms of ${name}`; }
@@ -5646,6 +5671,9 @@ function aliasesTitle(name, added, dropped) {
   return `Remove ${counted(dropped.length, "term", "terms")} from ${name}`;
 }
 const placedNames = ([first, ...others]) => others.length ? `${first} and ${counted(others.length, "more module", "more modules")}` : first;
+// Where the modules go that a change leaves without a domain.
+const movedText = item => Object.entries(item.moved_modules || {}).map(([module, domain]) =>
+  domain ? `${module} moves to ${domainName(domain)}.` : `${module} becomes a shared module.`).join(" ");
 // What each kind of change does: the title of its row, its terms with a label for each list,
 // and what is different after the user applies it.
 const TIDY_CHANGES = {
@@ -5657,16 +5685,18 @@ const TIDY_CHANGES = {
       effect: [added.length && `A prompt with an added term can get the memories of ${name}.`,
         item.placed_modules?.length && `An added term is also the name of a file or folder. It places ${placedNames(item.placed_modules)} in ${name}.`,
         dropped.length && `${name} no longer uses a removed term. Its other terms can still match the prompt.`,
+        movedText(item),
         item.drops_kept && "You or your team decided earlier to keep a removed term."].filter(Boolean).join(" "),
     };
   },
   merge: item => ({ title: `Merge ${domainName(item.domain)} into ${domainName(item.merge_into)}`,
     terms: [["Move", domainAliases(item.domain)]],
     effect: `${domainName(item.domain)} leaves the catalog. ${domainName(item.merge_into)} takes its name and terms.`
-      + (item.memories ? ` Its memories move too: ${counted(item.memories, "active or waiting memory", "active or waiting memories")} at the time of the plan. ${PRIORITY_EFFECT}` : "") }),
+      + (item.memories ? ` Its memories move too: ${counted(item.memories, "active or waiting memory", "active or waiting memories")} at the time of the plan. ${PRIORITY_EFFECT}` : "")
+      + ` ${movedText(item)}`.trimEnd() }),
   remove: item => ({ title: `Remove ${domainName(item.domain)}`,
     terms: [["Remove", domainAliases(item.domain)]],
-    effect: `${domainName(item.domain)} leaves the catalog. The removal fails if an active or waiting memory uses the domain.` }),
+    effect: `${domainName(item.domain)} leaves the catalog. The removal fails if an active or waiting memory uses the domain. ${movedText(item)}`.trim() }),
   background: item => ({ title: `Make ${domainName(item.domain)} a background domain`,
     effect: `Automatic matching gives ${domainName(item.domain)} to a prompt only when no foreground domain matches. ${PRIORITY_EFFECT}` }),
   foreground: item => ({ title: `Make ${domainName(item.domain)} a foreground domain`,
@@ -5675,30 +5705,59 @@ const TIDY_CHANGES = {
     terms: [["Shared terms", [...new Set(item.overlaps.map(overlap => overlap.alias))]]], effect: KEPT_EFFECT }),
   place_module: item => ({ title: `Place ${item.module} in ${domainName(item.domain)}`,
     effect: `The module name becomes a term of ${domainName(item.domain)}, and the files with that name belong to it.` }),
+  share_module: item => ({ title: `Mark ${item.module} as shared`,
+    effect: "The module holds the rules of many domains, so it needs no domain of its own. Its name becomes no term." }),
+  new_domain: item => ({ title: `Create ${item.new_domain.name} for ${placedNames(item.modules)}`,
+    terms: [["Modules", item.modules]],
+    effect: `The catalog gets this domain: ${item.new_domain.description} The names of its modules become its terms.`
+      + (item.placed_modules?.length ? ` Its ID or one of its terms is also the name of another file or folder, so it places ${placedNames(item.placed_modules)} too.` : "") }),
+  unshare_module: item => ({ title: `Remove ${item.module} from the shared modules`,
+    effect: "The other shared modules stay as they are." }),
   split: item => ({ title: `Split ${domainName(item.domain)}`,
     steps: "Create each new domain in All domains. Then change the domains of the memories." }),
 };
 
-function tidyTerms(lists) {
+// The terms of each list that the line of a change shows. Its details then hold all of them.
+const TIDY_TERMS_SHOWN = 6;
+const hidesTerms = lists => (lists || []).some(([, terms]) => terms.length > TIDY_TERMS_SHOWN);
+
+function tidyTerms(lists, shown = Infinity) {
   return (lists || []).filter(([, terms]) => terms.length).map(([label, terms]) =>
-    h("div", { class: "tidy-terms" }, h("span", { class: "muted" }, label + ": "), terms.map(term => h("code", { class: "term" }, term))));
+    h("span", { class: "tidy-terms" }, h("span", { class: "muted" }, label + ": "), termChips(terms.slice(0, shown)),
+      terms.length > shown && h("span", { class: "muted" }, `and ${terms.length - shown} more`)));
 }
 
-// The terms of a change, its effect, and why the judge suggests it. Each part has a label.
+// What a change also moves. The line of the change shows it, because the user can apply it without its details.
+function tidyFacts(item) {
+  const moved = Object.keys(item.moved_modules || {}).length, placed = item.placed_modules?.length;
+  const facts = [item.memories && counted(item.memories, "memory moves", "memories move"),
+    moved && counted(moved, "module moves", "modules move"),
+    placed && `places ${counted(placed, "module", "modules")}`,
+    item.drops_kept && "you kept a removed term earlier"].filter(Boolean);
+  return facts.length ? h("span", { class: "muted" }, "Also: " + facts.join(", ")) : null;
+}
+
+// What the user agreed to with the box of a change. A change with another effect needs a new look.
+const tidyConsent = item => JSON.stringify([item.risk, item.modules, item.placed_modules, item.moved_modules]);
+
+// The effect of a change, and why the judge suggests it. Each part has a label.
 function tidyDetails({ terms, effect, steps }, reason) {
-  return [tidyTerms(terms), [["Effect", effect], ["What to do", steps], ["Why", reason]].map(([label, value]) =>
+  return [hidesTerms(terms) && tidyTerms(terms), [["Effect", effect], ["What to do", steps], ["Why", reason]].map(([label, value]) =>
     value && h("p", {}, h("strong", {}, label + ": "), value))];
 }
 
 // The Tidy up tab of one project: one plan of the changes that the judge suggests for the catalog.
 // The user selects changes and applies them together. reload loads the page again after a change of the catalog.
-function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, repaint, reload, refreshModules, stillShown }) {
-  let { plan, run } = saved;
+function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, repaint, reload, memoriesChecked, refreshModules, stillShown }) {
+  let { plan, run, left, memory_run: memoryRun } = saved;
+  // These parts change while the judge works. The page around them stays, with its focus and its selected boxes.
+  const planProgress = h("span", { class: "actions" });
+  const settling = h("div", { class: "tidy-details" });
   // The server prepares a plan now. The tab asks until that run ends, and then shows its plan.
   // The page stays as it is meanwhile, with the boxes that the user selected.
   async function followRun() {
     while (run.running) {
-      await new Promise(resolve => { setTimeout(resolve, CATALOG_RUN_POLL_SECONDS * 1000); });
+      await nextPoll();
       if (!stillShown() || tidyRuns.has(digest)) { return; }
       const next = await projectApi("catalog/tidy", undefined, digest);
       if (!stillShown() || tidyRuns.has(digest)) { return; }
@@ -5711,35 +5770,138 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       repaint();
     }
   }
+  // The progress of the plan that this page asked for. The judge reads the modules one by one, and then the catalog.
+  function paintPlanProgress(progress) {
+    const reading = progress && progress.done < progress.total;
+    planProgress.replaceChildren(...(reading ? checkProgress(checkRun(progress), "module", "modules", "stop-tidy-modules", stopModules).filter(Boolean)
+      : [h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`)]));
+  }
+  async function followPlan() {
+    // The page adds the tab after it builds it, so the first look comes after the first wait.
+    while (tidyRuns.has(digest)) {
+      await nextPoll();
+      if (!tidyRuns.has(digest) || !stillShown()) { return; }
+      const next = await projectApi("catalog/tidy", undefined, digest);
+      if (next.run.running) { paintPlanProgress(next.run); }
+    }
+  }
+  // The plan then goes on with the modules that have an answer.
+  const stopModules = event => act(event.currentTarget, async () => {
+    paintPlanProgress(await projectApi("catalog/tidy/stop", { body: {} }, digest));
+  });
+  // The judge reads the memories after a change of the catalog. The store keeps the earlier domains for Undo.
+  async function checkMemories() {
+    memoryRun = await projectApi("catalog/tidy/memories", { body: { agent: judge } }, digest);
+  }
+  async function followMemories() {
+    while (memoryRun?.running) {
+      paintSettling();
+      await nextPoll();
+      if (!stillShown()) { return; }
+      const next = await projectApi("catalog/tidy", undefined, digest);
+      if (!stillShown()) { return; }
+      ({ left, memory_run: memoryRun } = next);
+    }
+    paintSettling();
+    // The other parts of the page are old now. A page with changes to select stays as it is.
+    if (!applicable().length) { await memoriesChecked(); }
+  }
+  const reportFailure = error => { if (stillShown()) { say(error.message, true); } };
+  const stopMemories = event => act(event.currentTarget, async () => {
+    memoryRun = await projectApi("catalog/auto-check/stop", { body: {} }, digest);
+    paintSettling();
+  });
+  const startMemories = event => act(event.currentTarget, async () => {
+    await checkMemories();
+    followMemories().catch(reportFailure);
+  });
+  // A problem, a part without an answer, or a module that waits can still need a change.
+  const planSettled = () => Boolean(plan) && !stale() && !plan.items.length && ![...plan.problems, ...plan.unanswered].length
+    && !plan.unread_modules && !plan.unread_pairs && !plan.unread_moves;
+  // The plan has no change that the user can apply, so the page names what is left. A new plan can still bring changes.
+  const nothingToApply = () => (!plan || stale() || !applicable().length) && !tidyRuns.has(digest) && !run.running;
+  // What waits after the changes of the catalog: the memories, and names of modules that no plan can settle.
+  function paintSettling() {
+    if (!left) { return; }
+    if (memoryRun?.running) {
+      return settling.replaceChildren(...checkProgress(checkRun(memoryRun), "memory", "memories", "stop-tidy-memories", stopMemories).filter(Boolean));
+    }
+    const link = (path, text) => h("a", { href: `#/${digest}/${path}` }, text);
+    settling.replaceChildren(...[
+      left.memories && memoryRun?.error ? h("p", { class: "callout" }, `The memory check stopped. ${memoryRun.error}`) : null,
+      left.memories ? h("p", {}, `${counted(left.memories, "memory waits", "memories wait")} for a check of its domains or for your decision. `,
+        link("records?attention=1", "Open Needs attention")) : null,
+      left.memories ? h("p", { id: "tidy-check-text", class: "muted" }, memoryCheckText(judge)) : null,
+      left.memories ? h("div", { class: "actions" }, h("button", { type: "button", id: "tidy-memories", "aria-describedby": "tidy-check-text", disabled: applying, onclick: startMemories },
+        "Check the memories and save their domains")) : null,
+      nothingToApply() && left.modules ? h("p", {}, modulesText(left.modules) + ". ", link(MODULES_PATH, "Open Modules")) : null,
+      nothingToApply() && left.overlaps ? h("p", {}, `${counted(left.overlaps, "pair of domains shares", "pairs of domains share")} terms and ${left.overlaps === 1 ? "waits" : "wait"} for your decision. `,
+        link("aliases?tab=overlaps", "Open Alias overlaps")) : null,
+      left.judged ? h("p", { class: "muted" }, link(JUDGED_PATH, judgedText(left.judged))) : null,
+      nothingToApply() && planSettled() && !left.modules && !left.overlaps && !left.memories
+        ? h("p", { role: "status" }, h("strong", {}, "All settled. "), "The catalog, its modules and the memories need no change now.") : null,
+    ].filter(Boolean));
+  }
   const safe = () => plan ? plan.items.filter(item => item.risk === "safe").map(item => item.id) : [];
   // The safe changes are selected at the start. The user selects each other change.
-  let chosen = new Set(safe());
-  if (run.running) { followRun().catch(error => { if (stillShown()) { say(error.message, true); } }); }
+  function selection() {
+    const earlier = tidyChoices.get(digest);
+    return new Set(plan && earlier?.plan === plan.created
+      ? plan.items.filter(item => earlier.items.get(item.id) === tidyConsent(item)).map(item => item.id) : safe());
+  }
+  let chosen = selection();
+  // The plan that an earlier page asked for goes on. That page ends the run and loads this one again.
+  if (tidyRuns.has(digest)) {
+    paintPlanProgress(run.running ? run : null);
+    followPlan().catch(() => {});
+  } else if (run.running) { followRun().catch(reportFailure); }
+  if (memoryRun?.running) { followMemories().catch(reportFailure); }
   const applicable = () => plan ? plan.items.filter(item => item.risk !== "advice") : [];
   // A plan for an earlier catalog can name a domain or a term that is gone.
   const stale = () => Boolean(plan) && plan.catalog_version !== catalogVersion;
   // A request that applies changes runs. The plan then takes no other action.
   let applying = false;
+  // The user can leave the memories to the domain check of the project. A project without that check starts without this one.
+  let withMemories = tidyMemoryChoices.get(digest) ?? state.preferences?.autoDomainCheck === "on";
+  // Each box shows the selection again after one button changed all of it.
+  let boxPainters = [];
   const locked = () => stale() || applying;
   const applyButton = h("button", { type: "button", class: "primary", onclick: event => act(event.currentTarget, apply) });
+  const selectAll = h("button", { type: "button", class: "quiet", onclick: () => {
+    choose(applicable(), chosen.size < applicable().length);
+    for (const paint of boxPainters) { paint(); }
+  } });
+  const memoryBox = h("input", { type: "checkbox", id: "tidy-with-memories", checked: withMemories, "aria-describedby": "tidy-memories-text tidy-check-text",
+    onchange: () => { withMemories = memoryBox.checked; tidyMemoryChoices.set(digest, withMemories); paintApply(); } });
   const selected = h("span", { role: "status" });
   function paintApply() {
-    selected.textContent = `${chosen.size} of ${counted(applicable().length, "change", "changes")} selected`;
-    applyButton.textContent = `Apply ${counted(chosen.size, "selected change", "selected changes")}`;
+    selected.textContent = `${chosen.size} of ${applicable().length} selected`;
+    // The button says that the judge then gets the memories, because its box can be out of view.
+    applyButton.textContent = withMemories ? `Apply ${chosen.size} and check memories` : `Apply ${counted(chosen.size, "change", "changes")}`;
     applyButton.disabled = !chosen.size || locked() || tidyRuns.has(digest);
+    selectAll.textContent = chosen.size < applicable().length ? "Select all" : "Select none";
+    selectAll.disabled = memoryBox.disabled = locked();
   }
-  // The judge gets the catalog and counts, as the analysis does, and the start of new modules. It changes nothing.
+  // The judge gets the catalog and counts, as the analysis does, and the start of each module without a domain. It changes nothing.
   async function prepare() {
     tidyRuns.add(digest);
+    paintPlanProgress(null);
     repaint();
+    // The answer of the plan reports a failure of the server, so the progress reports none.
+    followPlan().catch(() => {});
+    let lost = false;
     try {
       ({ plan, run } = await projectApi("catalog/tidy/prepare", { body: { agent: judge } }, digest));
       chosen = new Set(safe());
+    } catch (error) {
+      // Without a status, the connection ended. The server can still prepare the plan, and the new page follows that run.
+      lost = error.status === undefined;
+      throw error;
     } finally {
       tidyRuns.delete(digest);
       // Another repaint of the page made a new tab. It reads the plan from the server.
       // The store keeps the suggestions for the Modules tab also when the plan fails.
-      if (stillShown()) { repaint(); await refreshModules(); } else { await reload(); }
+      if (stillShown() && !lost) { repaint(); await refreshModules(); } else { await reload(); }
     }
     // The catalog can be newer than this page.
     if (stillShown() && stale()) { await reload(); }
@@ -5753,30 +5915,45 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     // The server refuses a term that places a module that this page does not name.
     const modules = Object.fromEntries(plan.items.filter(item => chosen.has(item.id) && item.placed_modules?.length)
       .map(item => [item.id, item.placed_modules]));
-    let reply;
+    let reply, problem = "";
     try {
       reply = await projectApi("catalog/tidy/apply", { body: { token: plan.token, items: [...chosen], modules } }, digest);
+      if (withMemories && reply.applied) {
+        // The changes are saved, so a failure here does not hide them.
+        try { await checkMemories(); } catch (error) { problem = ` The memory check did not start. ${error.message}`; }
+      }
     } finally {
       applying = false;
       if (stillShown()) { repaint(); }
     }
+    tidyChoices.delete(digest);
     await reload();
     const failed = reply.failed.length ? ` ${counted(reply.failed.length, "change", "changes")} failed: ${reply.failed[0].error}` : "";
-    say(`Applied ${counted(reply.applied, "change", "changes")}.${failed}`, Boolean(failed));
+    const checking = withMemories && reply.applied && !problem ? ` ${judge} checks the affected memories now.` : "";
+    say(`Applied ${counted(reply.applied, "change", "changes")}.${failed}${problem}${checking}`, Boolean(failed || problem));
   }
   function choose(items, selected) {
     for (const item of items) {
       if (selected) { chosen.add(item.id); } else { chosen.delete(item.id); }
     }
+    tidyChoices.set(digest, { plan: plan.created,
+      items: new Map(plan.items.filter(item => chosen.has(item.id)).map(item => [item.id, tidyConsent(item)])) });
     paintApply();
   }
   const detailsId = item => "tidy-details-" + item.id;
+  // One line for a change. The user opens the details for its effect, its reason and its other actions.
+  function changeRow(title, line, details) {
+    return h("li", { class: "tidy-row" }, h("div", { class: "tidy-line" }, line),
+      h("details", { class: "tidy-more" }, h("summary", { "aria-label": "Details: " + title }, "Details"),
+        h("div", { class: "tidy-details" }, details)));
+  }
   // The box of one change. A screen reader reads the details of the change with it.
   function changeBox(item, onchange) {
     const box = h("input", { type: "checkbox", checked: chosen.has(item.id), disabled: locked(), "aria-describedby": detailsId(item), onchange: () => {
       choose([item], box.checked);
       onchange?.();
     } });
+    boxPainters.push(() => { box.checked = chosen.has(item.id); });
     return box;
   }
   // The pairs that changed no recent task have one effect and one reason, so one row holds them.
@@ -5794,14 +5971,13 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
       all.indeterminate = count > 0 && count < boxes.length;
     }
     paintAll();
-    return h("li", { class: "tidy-row" },
-      h("label", { class: "check-option" }, all, h("strong", {}, `Keep the shared terms of ${items.length} pairs of domains`)),
-      h("div", { class: "tidy-details" },
-        h("div", { class: "tidy-details", id: details }, tidyDetails({ effect: KEPT_EFFECT }, items[0].reason)),
-        h("details", {}, h("summary", {}, `Show the ${items.length} pairs`),
-          h("ul", { class: "tidy-pairs", "aria-label": "Pairs of domains that share terms" }, items.map((item, index) => h("li", {},
-            h("label", { class: "check-option" }, boxes[index], h("span", {}, pairNames(item))),
-            h("div", { class: "tidy-details", id: detailsId(item) }, tidyTerms(TIDY_CHANGES.keep_overlap(item).terms))))))));
+    boxPainters.push(paintAll);
+    const title = `Keep the shared terms of ${items.length} pairs of domains`;
+    return changeRow(title, h("label", { class: "check-option" }, all, h("strong", {}, title)), [
+      h("div", { class: "tidy-details", id: details }, tidyDetails({ effect: KEPT_EFFECT }, items[0].reason)),
+      h("ul", { class: "tidy-pairs", "aria-label": "Pairs of domains that share terms" }, items.map((item, index) => h("li", { class: "tidy-line" },
+        h("label", { class: "check-option" }, boxes[index], h("span", {}, pairNames(item))),
+        h("span", { id: detailsId(item) }, tidyTerms(TIDY_CHANGES.keep_overlap(item).terms)))))]);
   }
   function rows(items) {
     const quiet = item => item.risk === "safe" && item.kind === "keep_overlap";
@@ -5812,7 +5988,7 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
   // A change without a box: advice, or a change that the server saved by itself.
   function plainRow(item) {
     const change = TIDY_CHANGES[item.kind](item);
-    return h("li", { class: "tidy-row" }, h("strong", {}, change.title), h("div", { class: "tidy-details" }, tidyDetails(change, item.reason)));
+    return changeRow(change.title, [h("strong", {}, change.title), tidyTerms(change.terms, TIDY_TERMS_SHOWN)], tidyDetails(change, item.reason));
   }
   function row(item) {
     if (item.risk === "advice") { return plainRow(item); }
@@ -5831,29 +6007,27 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     const effect = item.impact && h("details", { class: "section-disclosure" }, h("summary", {}, "Effect on recent tasks"), confidence,
       domainImpact(domainName(item.domain), item.impact, item.kind === "background" ? "Background" : "Foreground"),
       affectedTasks(item.impact.examples, tasks, digest));
-    return h("li", { class: "tidy-row" }, h("label", { class: "check-option" }, changeBox(item), h("strong", {}, change.title)),
-      h("div", { class: "tidy-details" }, h("div", { class: "tidy-details", id: detailsId(item) }, tidyDetails(change, item.reason)),
-        effect, review && h("div", { class: "actions" }, review)));
+    return changeRow(name, [h("label", { class: "check-option" }, changeBox(item), h("strong", {}, change.title)),
+      tidyTerms(change.terms, TIDY_TERMS_SHOWN), tidyFacts(item)],
+    [h("div", { class: "tidy-details", id: detailsId(item) }, tidyDetails(change, item.reason)),
+      effect, review && h("div", { class: "actions" }, review)]);
   }
   function planNodes() {
     const groups = TIDY_GROUPS.map(([risk, heading, text]) => [heading, text, plan.items.filter(item => item.risk === risk)])
       .filter(([, , items]) => items.length);
     const openModules = () => h("a", { href: `#/${digest}/${MODULES_PATH}` }, "Open Modules");
-    // A problem, a part without an answer, or a module that waits can still need a change.
-    const settled = ![...plan.problems, ...plan.unanswered].length && !plan.unread_modules && !plan.other_modules && !plan.unread_pairs;
     return [
-      h("p", { class: "muted" }, `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks.`),
       stale() && h("p", { class: "domain-warning" }, "The catalog changed after this plan. Prepare a new plan before you apply a change."),
       plan.unanswered.map(problem => h("p", { class: "callout" }, problem)),
       plan.problems.map(problem => h("p", { class: "callout" }, problem)),
       plan.unread_pairs ? h("p", { class: "muted" }, `${counted(plan.unread_pairs, "more pair", "more pairs")} of overlapping domains changed recent tasks. `
         + `${plan.judge} reads the pairs that wait before the kept pairs, and the pairs with the most tasks first. ${plan.items.length ? "Apply these changes, then prepare" : "Prepare"} a new plan.`) : null,
-      plan.unread_modules ? h("p", { class: "muted" }, `At the time of the plan, ${counted(plan.unread_modules, "module", "modules")} had no domain and no suggestion. `
+      plan.unread_modules ? h("p", { class: "muted" }, `${counted(plan.unread_modules, "module has", "modules have")} no domain and no suggestion. `
         + (plan.needs_more_domains ? "The catalog needs new domains before the judge can place them. "
-          : `Prepare a new plan to ask about up to ${PLAN_MODULES_MAX} of them. `),
+          : "Prepare a new plan to ask about them. "),
         openModules()) : null,
-      plan.other_modules ? h("p", { class: "muted" }, `At the time of the plan, ${counted(plan.other_modules, "module", "modules")} needed a new domain, or a place in the shared modules. The plan cannot apply that. `,
-        openModules()) : null,
+      plan.unread_moves ? h("p", { class: "muted" }, `${counted(plan.unread_moves, "suggested change is", "suggested changes are")} not complete, because a module needs another domain first and ${plan.judge} did not read it. `
+        + "Prepare a new plan to ask about it.") : null,
       // The project let the server save these. They are in the catalog file now.
       plan.applied?.length ? [h("h3", {}, "Applied by itself ", tag(String(plan.applied.length))),
         h("p", { class: "muted" }, "MemConstruct saved these changes after it prepared the plan. New terms are in the catalog file, so commit it to share them. A kept overlap stays on this computer until you select Share in the catalog file in Alias overlaps. To take one back, change the domain in All domains, or list the overlap again in Alias overlaps."),
@@ -5862,8 +6036,8 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
         h("ul", { class: "module-rows", role: "list", "aria-label": heading }, rows(items))]),
       // A part without an answer can hold a change, so the plan is not complete then.
       !groups.length && plan.unanswered.length ? h("p", {}, "The plan is not complete. Prepare a new plan.") : null,
-      !groups.length && settled && !plan.applied?.length
-        ? h("p", {}, "The plan has no change. The catalog needs no tidy-up for these tasks.") : null,
+      planSettled() && !plan.applied?.length
+        ? h("p", {}, "The plan has no change." + (left?.modules || left?.overlaps ? "" : " The catalog needs no tidy-up for these tasks.")) : null,
       // The checks of the catalog refused these, so the user has nothing to do.
       plan.refused.length ? h("details", { class: "section-disclosure muted" },
         h("summary", {}, `Left out of the plan: ${counted(plan.refused.length, "suggestion", "suggestions")}`),
@@ -5872,31 +6046,45 @@ function tidyTab(saved, { digest, judge, catalogVersion, tasks, reviewChange, re
     ];
   }
   return {
-    count: () => plan ? applicable().length : undefined,
+    // The changes that the user can apply now.
+    count: () => stale() ? 0 : applicable().length,
+    // A decision on another tab can settle a change of the plan.
+    async refresh() {
+      const next = await projectApi("catalog/tidy", undefined, digest);
+      if (!stillShown() || applying || tidyRuns.has(digest)) { return; }
+      ({ plan, left } = next);
+      chosen = selection();
+      repaint();
+    },
     nodes() {
       const running = tidyRuns.has(digest);
       const background = state.preferences?.autoTidyPlan === "on";
       const bySelf = background && state.preferences?.autoTidyApply === "on";
+      boxPainters = [];
+      paintSettling();
+      const parts = plan && !running ? planNodes() : null;
       paintApply();
       return [h("section", { class: "card row-groups" },
-        h("div", { class: "card-head" }, h("h2", {}, "Tidy up the catalog")),
-        h("p", { class: "muted" }, "Memories are grouped by domain, and the terms of a domain decide which prompts get its memories. "
-          + judge + " suggests changes that make these matches better. It gets the catalog and counts, without a prompt or a memory. "
-          + `For up to ${PLAN_MODULES_MAX} modules without a domain, ${judge} also receives the path and the first 200 lines of the committed file. `
-          + (bySelf ? "After a plan in the background, MemConstruct saves the safe changes by itself. Each other change waits for you."
+        h("div", { class: "card-head" }, h("h2", {}, "Suggested catalog changes ", applicable().length ? tag(String(applicable().length)) : null),
+          h("div", { class: "actions" }, running && planProgress,
+            !running && run.running && h("span", { class: "row-meta muted", role: "status" }, spinner(), " MemConstruct prepares a plan in the background…"),
+            h("button", { type: "button", class: plan ? "" : "primary", "aria-describedby": "tidy-sent", disabled: running || applying || run.running,
+              onclick: event => act(event.currentTarget, prepare) }, plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`))),
+        h("p", { id: "tidy-sent", class: "muted" }, `To prepare a plan, ${judge} gets the catalog and counts, and the path and first 200 lines of each committed module that has no domain or would lose it. It gets no prompt and no memory. `
+          + (bySelf ? "MemConstruct saves the safe changes of a plan in the background by itself. Each other change waits for you."
             : "Nothing changes before you apply a change.")),
-        h("div", { class: "actions" },
-          h("button", { type: "button", class: plan ? "" : "primary", disabled: running || applying || run.running, onclick: event => act(event.currentTarget, prepare) },
-            plan ? "Prepare a new plan" : `Prepare a plan with ${judge}`),
-          running && h("span", { class: "row-meta muted", role: "status" }, spinner(), ` ${judge} is reading the catalog…`),
-          !running && run.running && h("span", { class: "row-meta muted", role: "status" }, spinner(), " MemConstruct prepares a plan in the background…")),
         background && run.error && !run.running ? h("p", { class: "callout" }, `The plan in the background stopped. ${run.error} MemConstruct tries again in an hour, or after a change of the catalog.`) : null,
-        h("p", { class: "row-meta muted" }, `The plan in the background is ${background ? "on" : "off"}${bySelf ? ", and it saves the safe changes" : ""}. `,
+        h("p", { class: "row-meta muted" }, plan && `Plan of ${showDate(new Date(plan.created))} by ${plan.judge}, for the last ${plan.recent} tasks. `,
+          `The plan in the background is ${background ? "on" : "off"}${bySelf ? ", and it saves the safe changes" : ""}. `,
           h("a", { href: `#/${digest}/settings/automation` }, "Change it in Project settings")),
-        plan && !running ? planNodes() : null),
+        parts, settling,
+        applicable().length && !running ? h("div", { class: "tidy-memories" },
+          h("label", { class: "check-option" }, memoryBox, "Then check the memories and save their domains"),
+          // The button for the memories that wait shows the same text above.
+          left?.memories && !memoryRun?.running ? null : h("p", { id: "tidy-memories-text", class: "muted" }, memoryCheckText(judge))) : null),
       // The bar stays in view, so the user sees the next step from each part of a long plan.
       // It is no domain-bar, because canRepaint holds the live updates while a domain-bar shows.
-      applicable().length && !running ? h("div", { class: "tidy-bar actions" }, selected, applyButton) : null].filter(Boolean);
+      applicable().length && !running ? h("div", { class: "tidy-bar actions" }, selected, selectAll, applyButton) : null].filter(Boolean);
     },
   };
 }
@@ -5920,9 +6108,8 @@ function affectedTasks(examples, tasks, digest) {
 // The dialog mode for each kind of change that the user can review in the dialog of its domain.
 const domainActionModes = { aliases: "edit", merge: "merge", remove: "remove" };
 
-// The tabs of the Domains page that decide on aliases. The other tabs change or show the catalog.
-const ALIAS_TABS = ["Proposals", "To promote"];
-const DOMAIN_ACTION_TABS = [...ALIAS_TABS, "Modules"];
+// The tab of the Domains page that holds each decision. The other tabs show the catalog and change it by hand.
+const DECISION_TAB = "Tidy up";
 const PRESSED_TAB = '[aria-pressed="true"]';
 
 // The Domains page: alias decisions and the health of the domain catalog.
@@ -5960,9 +6147,9 @@ async function domainsView() {
   } }, TASK_WINDOWS.map(n => h("option", { value: n, selected: n === recent }, n + " tasks")));
   const tabs = h("div", { class: "page-tabs", role: "group", "aria-label": "Domains views" });
   const content = h("section", { class: "domain-content" });
-  const aliasNote = h("p", { class: "muted" },
-    "An alias connects a phrase in a prompt to a domain. Accept a phrase only when it reliably identifies that domain.");
-  const controls = h("section", {}, h("h1", {}, "Domains"), aliasNote, domainDecisions(feed, digest), tabs);
+  const memoryNote = domainDecisions(feed, digest);
+  const controls = h("section", {}, h("h1", {}, "Domains"),
+    h("p", { class: "muted" }, "A domain groups memories. Its terms decide which prompts get them."), memoryNote, tabs);
   // The task window sets the lookup columns of All domains.
   // A project with fewer tasks than the window names its count.
   const windowControl = lead => h("label", { class: "domain-window" }, lead, " ", windowSize,
@@ -5998,16 +6185,22 @@ async function domainsView() {
 
   // The tab is built once, so a judge run keeps its rows when the user comes back.
   let moduleNodes, fillModules;
+  // The lists are built once too, so a repaint of the plan keeps the selected aliases.
+  const project = state.projects.find(project => project.digest === digest);
+  const root = project?.root;
+  // Without a memory, a domain has nothing to select, so the modules are no work yet. The sidebar counts the same.
+  const moduleWork = () => project?.records?.active === 0 ? 0 : modules.count;
+  const catalogFile = root && catalog.catalog.startsWith(root + "/") ? catalog.catalog.slice(root.length + 1) : catalog.catalog;
+  const aliasNodes = [...aliasProposals(proposals, page), ...aliasPromotion(localAliases, catalogFile, page)];
   // The counts are read for each paint, because a decision on one tab changes its count.
   const domainsTabs = () => [
-    ["Tidy up", tidy.count(), () => tidy.nodes()],
-    ["Proposals", proposals.length, () => aliasProposalsTab(proposals, page)],
-    ["To promote", localAliases.length, () => aliasPromotionTab(localAliases, catalog.catalog, page)],
-    ["Modules", modules.count, () => moduleNodes ||= modulesTab(modules, catalog, digest, fillIn => { fillModules = fillIn; },
-      reviewRemovedAlias)],
+    [DECISION_TAB, domainWork(proposals.length + localAliases.length, tidy.count(), moduleWork()), () => [...aliasNodes, ...tidy.nodes()]],
     ["All domains", catalog.domains.length, () => [domainHistory(local.usage, catalog, digest, h("div", { class: "actions" }, windowControl("Lookups in the last"), newDomain),
       domain => changeDomain(domain, "All domains"))]],
-    ["Alias overlaps", overlaps.count(), () => overlaps.nodes()],
+    // Tidy up holds the decisions, so these two tabs show no count.
+    ["Modules", undefined, () => moduleNodes ||= modulesTab(modules, catalog, digest, fillIn => { fillModules = fillIn; },
+      reviewRemovedAlias)],
+    ["Alias overlaps", undefined, () => overlaps.nodes()],
   ];
   const tidy = tidyTab(tidyPlan, { digest, judge, catalogVersion: catalog.version, tasks,
     // The dialog of the domain shows the effect of the change, and the user can adjust it. The server saves
@@ -6027,6 +6220,10 @@ async function domainsView() {
       choosePageTab("aliases", domainViews, digest, "Tidy up", entry);
       await render(false);
     },
+    // The check can end while the user reads another tab or selects aliases. The page then stays as it is.
+    memoriesChecked: async () => {
+      if (isCurrent() && shown === DECISION_TAB && canRepaint()) { await render(false); }
+    },
     // A tab that is built keeps its rows and a run of the judge, so only its choices change.
     refreshModules: async () => {
       if (moduleNodes) { return fillModules?.(); }
@@ -6039,8 +6236,8 @@ async function domainsView() {
     stillShown: () => isCurrent() && section.isConnected,
     // The pressed tab gets the focus of a button that the repaint removes.
     repaint: () => {
-      // On another tab, only the count of this tab changes.
-      if (shown !== "Alias overlaps") { return paintTabs(domainsTabs(), shown); }
+      tidy.refresh().catch(error => say(error.message, true));
+      if (shown !== "Alias overlaps") { return; }
       show("Alias overlaps");
       tabs.querySelector(PRESSED_TAB)?.focus();
     },
@@ -6048,7 +6245,7 @@ async function domainsView() {
   let shown;
   // The tab buttons with their counts. A decision on one tab can change its count while another tab shows.
   function paintTabs(views, view) {
-    tabs.replaceChildren(...tabButtons(views, view, DOMAIN_ACTION_TABS, label => {
+    tabs.replaceChildren(...tabButtons(views, view, [DECISION_TAB], label => {
       choosePageTab("aliases", domainViews, digest, label, entry);
       show(label);
       tabs.querySelector(PRESSED_TAB)?.focus();
@@ -6056,7 +6253,8 @@ async function domainsView() {
   }
   function show(view) {
     const views = domainsTabs();
-    aliasNote.hidden = !ALIAS_TABS.includes(view);
+    // Tidy up names the memories that wait itself.
+    if (memoryNote) { memoryNote.hidden = view === DECISION_TAB && Boolean(tidyPlan.left?.memories); }
     paintTabs(views, view);
     shown = view;
     content.replaceChildren(...views.find(([label]) => label === view)[2]());
@@ -6069,20 +6267,18 @@ async function domainsView() {
   return section;
 }
 
-// A link to a proposal opens the proposals, tab=promote opens the aliases to promote, tab=modules opens the modules,
-// and tab=tidy opens the tidy-up plan.
-// A link with tab=health opens the catalog tabs.
-// Otherwise the page opens the tab the user chose last, then the first tab with a decision.
+// A link to a proposal, tab=promote and tab=tidy open Tidy up, tab=modules opens the modules, and tab=overlaps
+// opens the alias overlaps. A link with tab=health opens a tab that shows the catalog.
+// Otherwise the page opens the tab the user chose last, then Tidy up when it has a decision.
 function firstDomainsTab(views, params, linked, remembered) {
   const catalogTab = "All domains";
   // The page of an earlier version can remember a tab that is gone.
   remembered = views.some(([label]) => label === remembered) ? remembered : undefined;
-  if (linked) { return "Proposals"; }
-  if (params.get("tab") === "promote") { return "To promote"; }
+  if (linked || ["promote", "tidy"].includes(params.get("tab"))) { return DECISION_TAB; }
   if (params.get("tab") === "modules") { return "Modules"; }
-  if (params.get("tab") === "tidy") { return "Tidy up"; }
-  if (params.get("tab") === "health") { return remembered && !DOMAIN_ACTION_TABS.includes(remembered) ? remembered : catalogTab; }
-  return remembered || views.find(([label, count]) => DOMAIN_ACTION_TABS.includes(label) && count)?.[0] || catalogTab;
+  if (params.get("tab") === "overlaps") { return "Alias overlaps"; }
+  if (params.get("tab") === "health") { return remembered && ![DECISION_TAB, "Modules"].includes(remembered) ? remembered : catalogTab; }
+  return remembered || (views.find(([label]) => label === DECISION_TAB)[1] ? DECISION_TAB : catalogTab);
 }
 
 function metricCharts(events, memories, days, catalog) {
@@ -6724,7 +6920,7 @@ async function followModuleCheck(digest, shown, paint, fillIn) {
       done = run.done;
       paint(run);
       if (!run.running && !run.wait) { return; }
-      await new Promise(resolve => { setTimeout(resolve, (run.running ? CATALOG_RUN_POLL_SECONDS : Math.ceil(run.wait)) * 1000); });
+      await nextPoll(run.running ? CATALOG_RUN_POLL_SECONDS : Math.ceil(run.wait));
     }
   } catch (error) {
     if (shown()) { paint({ error: error.message }); }
@@ -6804,10 +7000,11 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
   const other = h("p", { class: "muted", role: "status" });
   const add = h("button", { type: "button", "aria-label": "Save the domain of " + path,
     onclick: event => act(event.currentTarget, () => save([path])) }, "Save");
+  const unplaced = h("option", { value: "" }, "Select a domain");
   const select = h("select", { "aria-label": "Domain of " + path, onchange: () => {
     moduleChoices.set(key, { value: select.value, reason: "" });
     paint();
-  } }, h("option", { value: "" }, "Select a domain"),
+  } }, unplaced,
     h("option", { value: SHARED_MODULE }, "Shared by many domains"),
     domains.map(d => h("option", { value: d.id }, d.name)));
   const review = h("button", { type: "button", class: "quiet", hidden: true, "aria-label": "Review the new domain for " + path,
@@ -6816,6 +7013,8 @@ function moduleRow(path, { digest, domains, choiceOf, save, updateActions }) {
   function paint() {
     const choice = moduleChoices.get(key);
     select.value = choiceOf(path);
+    // A suggested new domain is no option before the user creates it, so the empty option names it.
+    unplaced.textContent = choice?.draft ? `New: ${choice.draft.name}` : "Select a domain";
     reason.textContent = choice?.reason || "";
     other.replaceChildren(...(choice?.considered ? consideredNote(choice.considered, domains) : []));
     review.hidden = !choice?.draft;

@@ -22,6 +22,7 @@ from commands import run_cli
 from test_judge import FAKE_CODEX
 from test_store import ProjectFixture
 
+from mem_construct.workspace.infrastructure.settings import JudgeAgent
 from mem_construct.cli import main as cli_main
 from mem_construct.agents.application.review_sources import propose_source_review
 from mem_construct.agents.application.suggest_task_domains import (
@@ -42,7 +43,11 @@ from mem_construct.ui.infrastructure.projects import (
     list_projects,
 )
 from mem_construct.ui.interface import server as server_module
-from mem_construct.ui.interface.background_checks import CHECK_STOPPED
+from mem_construct.ui.interface.background_checks import (
+    CHECK_STOPPED,
+    CHECK_STOPPED_BY_REQUEST,
+    prepare_plan,
+)
 from mem_construct.ui.interface.server import UIServer, stop_at_end_of_stdin
 from mem_construct.workspace.infrastructure import project as project_module
 from mem_construct.workspace.infrastructure.project import (
@@ -917,8 +922,9 @@ class HandlerTests(ServerFixture):
             suggestion("x", "merge", merge_into="b", reason="Exports are bills."),
             suggestion("r", "split", reason="Two kinds of refunds."),
         ]
-        idle = {"plan": None, "run": IDLE_CATALOG_RUN}
-        self.assertEqual(self.api("GET", "catalog/tidy").json(), idle)
+        idle = self.api("GET", "catalog/tidy").json()
+        self.assertEqual((idle["plan"], idle["run"]), (None, IDLE_CATALOG_RUN))
+        self.assertEqual(idle["memory_run"], IDLE_CATALOG_RUN)
         with self.summary_domains(health) as judge:
             reply = self.api("POST", "catalog/tidy/prepare", {})
         self.assertEqual(reply.status, 200, reply.body)
@@ -1128,12 +1134,12 @@ class HandlerTests(ServerFixture):
         target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
         with patch(target, side_effect=answer) as judge:
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
-        # The judge reads the catalog once and five pairs. The plan counts the sixth.
-        self.assertEqual((judge.call_count, plan["unread_pairs"]), (6, 1))
+        # The plan of the user reads the catalog once and each pair that waits.
+        self.assertEqual((judge.call_count, plan["unread_pairs"]), (7, 0))
         kinds = [(item["kind"], item["risk"]) for item in plan["items"]]
         # An overlap that changed a task and that the judge keeps needs a look.
         self.assertEqual(
-            kinds, [("split", "advice")] + [("keep_overlap", "review")] * 5
+            kinds, [("split", "advice")] + [("keep_overlap", "review")] * 6
         )
 
         def waiting() -> int:
@@ -1141,7 +1147,13 @@ class HandlerTests(ServerFixture):
             return self.request("GET", "api/projects").json()[0]["tidy_changes"]
 
         # The project list counts the changes that the user can apply, without advice.
-        self.assertEqual(waiting(), 5)
+        self.assertEqual(waiting(), 6)
+        # The plan in the background reads five pairs, and it counts the sixth.
+        with patch(target, side_effect=answer) as judge:
+            prepare_plan(self.server.store_opener(self.digest), lambda *_: True)
+        self.assertEqual(judge.call_count, 6)
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        self.assertEqual((len(plan["items"]), plan["unread_pairs"]), (6, 1))
         # A plan for an earlier catalog has no change to apply.
         data["domains"].append({"id": "y", "name": "Yards"})
         path.write_text(json.dumps(data))
@@ -2609,6 +2621,172 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         self.assertEqual(self.api("POST", undo, {}).status, 400)
         self.assertEqual(self.api("POST", keep, {}).status, 200)
 
+    def settle_memories(self) -> dict:
+        """Start the memory check of Tidy up, and wait for its end."""
+        reply = self.api("POST", "catalog/tidy/memories", {})
+        self.assertEqual(reply.status, 200, reply.body)
+        checks = self.server.catalog_checks.checks[self.digest]
+        while (run := checks.running) is not None:
+            run.join(30)
+        return self.api("GET", "catalog/tidy").json()
+
+    def test_tidy_up_settles_the_memories_at_once_and_keeps_their_undo(self) -> None:
+        memories = [self.candidate(f"Rule {number}.") for number in range(3)]
+        for memory in memories:
+            scopes = {"scopes": ["s"], "expect": "candidate"}
+            self.api("POST", f"records/{memory}/scope", scopes)
+            self.s.edit(memory, "verify", "Read it.")
+        # The checks of the project stay as the user set them.
+        self.api("POST", "preferences", {"autoDomainCheck": "off"})
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        left = self.api("GET", "catalog/tidy").json()["left"]
+        self.assertEqual((left["memories"], left["judged"]), (3, 0))
+        billing = json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        answers = [billing, RuntimeError("Codex timed out."), billing]
+        with patch(target, side_effect=answers) as judge:
+            found = self.settle_memories()
+        # The catalog changed a moment ago, and the check did not wait.
+        self.assertEqual(judge.call_count, 3)
+        self.assertEqual((found["left"]["memories"], found["left"]["judged"]), (1, 2))
+        # The next run reads only the memory without an answer.
+        with patch(target, return_value=billing) as judge:
+            found = self.settle_memories()
+        judge.assert_called_once()
+        self.assertEqual((found["left"]["memories"], found["left"]["judged"]), (0, 3))
+        self.assertEqual(found["memory_run"], IDLE_CATALOG_RUN)
+        undo = f"records/{memories[0]}/domains/undo"
+        restored = self.api("POST", undo, {}).json()
+        self.assertEqual(json.loads(restored["scopes"]), ["s"])
+        # The user decided, so another run leaves the memory alone.
+        with patch(target, return_value=billing) as judge:
+            self.settle_memories()
+        judge.assert_not_called()
+        self.assertEqual(json.loads(self.stored_record(memories[0])["scopes"]), ["s"])
+
+    def test_tidy_up_saves_the_suggestions_that_already_wait(self) -> None:
+        memory = self.candidate()
+        self.s.edit(memory, "verify", "Read it.")
+        before = json.loads(self.stored_record(memory)["scopes"])
+        other = next(key for key in ("b", "s") if [key] != before)
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.quiet_catalog()
+        answer = json.dumps({"suggestions": [{"id": other, "reason": "It fits."}]})
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, return_value=answer) as judge:
+            self.finish_catalog_check()
+            self.assertEqual(json.loads(self.stored_record(memory)["scopes"]), before)
+            found = self.settle_memories()
+        judge.assert_called_once()
+        self.assertEqual(json.loads(self.stored_record(memory)["scopes"]), [other])
+        self.assertEqual((found["left"]["memories"], found["left"]["judged"]), (0, 1))
+
+    def test_one_judge_reads_the_memories_and_a_newer_decision_stays(self) -> None:
+        memories = [self.candidate(f"Rule {number}.") for number in range(2)]
+        for memory in memories:
+            self.s.edit(memory, "verify", "Read it.")
+            self.s.edit(memory, "scope", "", scopes=["s"])
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        billing = json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+        names = []
+
+        def answer(judge: JudgeAgent, *args: object) -> str:
+            names.append(judge.name)
+            if len(names) == 1:
+                # The user selects another judge and corrects the memory meanwhile.
+                os.environ["MEMORY_JUDGE_PROVIDER"] = "claude"
+                for memory in memories:
+                    if "Rule 0." in str(args) and memory == memories[0]:
+                        body = {"scopes": ["r"], "expect": "active"}
+                        self.api("POST", f"records/{memory}/scope", body)
+            return billing
+
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with (
+            patch.dict(os.environ, {"MEMORY_JUDGE_PROVIDER": "codex"}),
+            patch(target, side_effect=answer),
+        ):
+            found = self.settle_memories()
+        self.assertEqual(names, ["Codex", "Codex"])
+        saved = [
+            json.loads(self.stored_record(memory)["scopes"]) for memory in memories
+        ]
+        self.assertEqual(saved, [["r"], ["b"]])
+        self.assertEqual((found["left"]["memories"], found["left"]["judged"]), (0, 1))
+
+    def test_a_decision_on_a_queued_memory_stays(self) -> None:
+        memories = [self.candidate(f"Rule {number}.") for number in range(2)]
+        for memory in memories:
+            self.s.edit(memory, "verify", "Read it.")
+            self.s.edit(memory, "scope", "", scopes=["project"])
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        read = []
+
+        def answer(judge: object, prompt: str, *args: object) -> str:
+            read.append(next(n for n in range(2) if f"Rule {n}." in prompt))
+            other = memories[1 - read[0]]
+            body = {"scopes": ["r"], "expect": "active"}
+            self.api("POST", f"records/{other}/scope", body)
+            return json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, side_effect=answer):
+            self.settle_memories()
+        self.assertEqual(len(read), 1)
+        first, other = memories[read[0]], memories[1 - read[0]]
+        self.assertEqual(json.loads(self.stored_record(other)["scopes"]), ["r"])
+        # Undo restores the scope of the whole project, which is no domain of the catalog.
+        self.assertEqual(json.loads(self.stored_record(first)["scopes"]), ["b"])
+        self.api("POST", f"records/{first}/domains/undo", {})
+        self.assertEqual(json.loads(self.stored_record(first)["scopes"]), ["project"])
+
+    def test_undo_leaves_out_a_domain_that_left_the_catalog(self) -> None:
+        memory = self.candidate()
+        self.s.edit(memory, "verify", "Read it.")
+        self.s.edit(memory, "scope", "", scopes=["r", "s"])
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        data["domains"] = [node for node in data["domains"] if node["id"] != "r"]
+        path.write_text(json.dumps(data))
+        billing = json.dumps({"suggestions": [{"id": "b", "reason": "Billing."}]})
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, return_value=billing):
+            self.settle_memories()
+        self.assertEqual(json.loads(self.stored_record(memory)["scopes"]), ["b"])
+        reply = self.api("POST", f"records/{memory}/domains/undo", {})
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertEqual(json.loads(self.stored_record(memory)["scopes"]), ["s"])
+
+    def test_a_requested_memory_check_follows_the_check_that_runs(self) -> None:
+        for number in range(2):
+            self.s.edit(self.candidate(f"Rule {number}."), "verify", "Read it.")
+        self.api("POST", "catalog/domains", {"id": "inventory", "name": "Inventory"})
+        self.quiet_catalog()
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        checks = self.server.catalog_checks
+        ran = []
+
+        def requested(open_store: object, proceed: Callable[[int, int], bool]) -> None:
+            ran.append(checks.checks[self.digest].running)
+            proceed(0, 2)
+            checks.stop(self.digest)
+            proceed(0, 2)
+
+        def judge(*args: object, **kwargs: object) -> str:
+            checks.start_requested(self.digest, requested, CHECK_STOPPED_BY_REQUEST)
+            self.assertEqual(ran, [])
+            return json.dumps({"suggestions": []})
+
+        with patch(target, side_effect=judge):
+            self.api("POST", "catalog/auto-check", {})
+            while (run := checks.checks[self.digest].running) is not None:
+                run.join(30)
+        self.assertEqual(len(ran), 1)
+        # A stop of a requested run names no later start.
+        self.assertEqual(
+            checks.describe(self.digest)["error"], CHECK_STOPPED_BY_REQUEST
+        )
+
     def test_a_background_check_stops_after_three_judge_failures(self) -> None:
         for number in range(4):
             self.s.edit(self.candidate(f"Rule {number}."), "verify", "Read it.")
@@ -3314,7 +3492,11 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         (project,) = self.request("GET", "api/projects").json()
         self.assertEqual(project["unshared_aliases"], 2)
 
-        # Promoting writes selected local aliases to the catalog file.
+        # Promoting writes selected local aliases to the catalog file. The plan of Tidy up
+        # stays the plan of the catalog, because this computer used the aliases already.
+        target = "mem_construct.agents.infrastructure.domain_suggestions.run_agent"
+        with patch(target, return_value=json.dumps({"suggestions": []})):
+            self.api("POST", "catalog/tidy/prepare", {})
         promoted = self.api("POST", "aliases/promote", {"ids": [ids[0]]})
         self.assertEqual(promoted.status, 200)
         self.assertEqual(
@@ -3323,6 +3505,9 @@ assert.doesNotMatch(text(evidence), /Last checked/);
         catalog = json.loads((self.root / ".memory/domains.json").read_text())
         shipping = next(d for d in catalog["domains"] if d["id"] == "s")
         self.assertEqual(shipping["aliases"], ["parcel post"])
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        health = self.api("POST", "catalog/domains/health", {"recent": 10}).json()
+        self.assertEqual(plan["catalog_version"], health["version"])
         self.assertEqual(
             [p["alias"] for p in self.api("GET", "aliases/local").json()], ["freight"]
         )

@@ -200,7 +200,7 @@ Ask [MemConstruct Maintain](skills/mem-construct-maintain/SKILL.md) to “review
 The skill asks for explicit approval before each catalog, alias, or memory change.
 Separately, agents add the names of their new modules to the catalog file by default. Set [`MEMORY_PLACE_MODULES`](docs/usage.md#settings) to `off` to stop these additions.
 Run [`memc domain-health`](docs/usage.md#review-domains-in-the-cli) to inspect all domains and preview priority changes locally.
-In the UI, open **Domains** and select [**Tidy up**](docs/usage.md#review-domains-in-the-ui). One plan gathers the catalog changes that the judge suggests, with the effect of each change. You select the changes and apply them. The button sends the catalog, counts, and the path and the first 200 lines of up to 10 modules without a domain to the judge.
+In the UI, open **Domains** and select [**Tidy up**](docs/usage.md#review-domains-in-the-ui). One plan gathers the catalog changes that the judge suggests, with the effect of each change. You select the changes and apply them. If you keep the memory check selected, the judge then checks the affected memories, and MemConstruct saves the domains that it suggests, with **Undo**. The button that prepares a plan sends the catalog, counts, and the path and the first 200 lines of each module without a domain, and of each module that a suggested change would leave without one, to the judge. The memory check sends the claim, evidence and example of each affected memory.
 
 For a manual review, use the following steps when you change modules or receive a reminder.
 
@@ -404,7 +404,7 @@ memc ui --benchmark-report ~/memory-harness/runs/report/index.html
 |---|---|
 | Overview | Review pending memories, alias proposals and recent tasks across visible projects or in one repository. |
 | Memories | Open **To review** to compare candidates, inspect evidence and verify, reject or postpone a memory. Open **Needs attention** to decide on active memories with a problem, and to [review source changes by commit](docs/usage.md#review-changes-by-commit). Select an active memory to inspect its proof, add a local note or propose a revision. |
-| [Domains](docs/usage.md#maintain-the-catalog) | Prepare one plan of catalog changes in **Tidy up**, and apply the changes that you select. Accept or reject alias proposals, and promote accepted aliases to the catalog. Choose the domains of modules. Review domain activity. Keep or fix alias overlaps. |
+| [Domains](docs/usage.md#maintain-the-catalog) | Decide on alias proposals, promote accepted aliases, and apply one plan of catalog changes in **Tidy up**. Read the terms and the activity of each domain. Choose the domains of modules, and keep or fix alias overlaps by hand. |
 | Team sharing | Preview team memories from Git or a JSONL file. Choose the memories to export. |
 | Tasks | Open **Summary**, **Proposed memories** or **History** to review work, verify candidates or inspect milestones and commits. |
 | Recall explorer | Try a prompt on a temporary copy of the store, and see which memories it would deliver. |

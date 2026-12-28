@@ -148,7 +148,7 @@ const keptList=root=>nodes(root).find(n=>n.attrs?.class==="section-disclosure");
             + r"""
 // The two sides of one pair are one row, with the terms of each domain. The pair with the most tasks is first.
 const tab=open(local([]));
-assert.equal(tab.count(),2);
+assert.equal(rows(tab.page).length,2);
 const [pair,single]=rows(tab.page);
 assert.match(text(pair),/Calls[^]*nextiva[^]*Usage[^]*sync_nextiva/);
 // A domain without a term of its own is named too. Each domain has the link to its dialog after its name.
@@ -227,10 +227,10 @@ assert.doesNotMatch(text(single),/is reading/);
             self.OVERLAPS_TAB
             + r"""
 const tab=open(local([]));
-// Keep moves the pair to its own list, and the tab counts only the pairs that wait.
+// Keep moves the pair to its own list, and the tab lists only the other pairs as waiting.
 await button(rows(tab.page)[0],"Keep").attrs.onclick({currentTarget:{}});
 assert.deepEqual(calls.splice(0),[["catalog/overlaps/keep",["nextiva","sync_nextiva"]]]);
-assert.equal(tab.count(),1);
+assert.match(text(tab.page),/No effect in the last 200 tasks\s+1/);
 assert.equal(context.said.at(-1),"Kept the overlap of Calls and Usage.");
 const details=keptList(tab.page);
 assert.match(text(details),/Kept\s+1[^]*Calls[^]*nextiva[^]*2 recent tasks/);
@@ -251,7 +251,7 @@ assert.equal(shared.attrs.open,true);
 assert.match(text(shared),/In the catalog file/);
 assert.ok(!button(shared,"Share in the catalog file"));
 await button(shared,"List again").attrs.onclick({currentTarget:{}});
-assert.equal(tab.count(),2);
+assert.match(text(tab.page),/Had an effect\s+1/);
 assert.equal(context.said.at(-1),"Listed the overlap of Calls and Usage again. Commit the catalog file to share the change.");
 // A pair with one shared term is partly in the file. Without a term to share, the list stays as it is.
 const partly=open(local([{...overlaps[0],shared:true},overlaps[1]]));
@@ -264,7 +264,6 @@ assert.match(context.said.at(-1),/Nothing to share yet\./);
 // Without an open overlap, the page says so and still shows the kept ones with the task window.
 const allKept=open(local(overlaps));
 assert.match(text(allKept.page),/No overlap waits for your decision\.[^]*Kept\s+2/);
-assert.equal(allKept.count(),0);
 """
         )
 
@@ -284,7 +283,7 @@ assert.doesNotMatch(text(all.page),/Had an effect/);
 await keepAll(all.page).attrs.onclick({currentTarget:{}});
 const [[path,aliases]]=calls.splice(0);
 assert.deepEqual([path,aliases.sort()],["catalog/overlaps/keep",["nextiva","record","sync_nextiva"]]);
-assert.equal(all.count(),0);
+assert.match(text(all.page),/No overlap waits for your decision\./);
 assert.equal(context.said.at(-1),"Kept 2 overlaps without an effect.");
 // The server takes a limited number of overlaps in one request, so many overlaps go in several requests.
 vm.runInContext("manyLocal={tasks:0,overlap_window:200,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
@@ -365,19 +364,21 @@ context.projectApi=async(path,options)=>{
 };
 let applyReply={applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 const reviewed=[];
-const open=(saved,version="v1",run=idle)=>{
-  const tab=context.tidyTab({plan:saved,run},{digest:"p",judge:"Codex",catalogVersion:version,
+const open=(saved,version="v1",run=idle,rest={})=>{
+  // A page that loads again keeps the selection. Each case starts without one.
+  if(!rest.keep){vm.runInContext("tidyChoices.clear()",context);}
+  const tab=context.tidyTab({plan:saved,run,...rest},{digest:"p",judge:"Codex",catalogVersion:version,
    tasks:new Map([["k1",{id:"k1",title:"Fix the meter"}]]),reviewChange:(item,token)=>reviewed.push([item.id,token]),
-   repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},refreshModules:async()=>{refreshed+=1;},stillShown:()=>shown});
+   repaint:()=>{tab.page=context.h("div",{},tab.nodes());},reload:async()=>{reloads+=1;},memoriesChecked:async()=>{reloads+=1;},refreshModules:async()=>{refreshed+=1;},stillShown:()=>shown});
   tab.page=context.h("div",{},tab.nodes());
   return tab;
 };
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim().startsWith(label));
-const boxes=page=>nodes(page).filter(n=>n.attrs?.type==="checkbox");
+const boxes=page=>nodes(page).filter(n=>n.attrs?.type==="checkbox"&&n.attrs.id!=="tidy-with-memories");
 
 // Without a plan, the tab has one action and no count.
 const first=open(null);
-assert.equal(first.count(),undefined);
+assert.equal(first.count(),0);
 assert.ok(button(first.page,"Prepare a plan with Codex"));
 assert.ok(!button(first.page,"Apply"));
 // Each plan reads the same tasks, so the tab has no choice of a task window.
@@ -389,13 +390,39 @@ vm.runInContext('state.preferences={autoTidyPlan:"on"}',context);
 assert.match(text(context.h("div",{},first.nodes())),/The plan in the background is on\./);
 assert.equal(context.catalogChangeRows().flatMap(nodes).find(n=>n.attrs?.name==="autoTidyPlan"&&n.checked).attrs.value,"on");
 vm.runInContext('state.preferences={}',context);
+// A page that comes back during the run asks for the progress, although the document does not hold it yet.
+vm.runInContext('tidyRuns.add("p");state.judge="Codex"',context);
+shown=false;
+const early=open(null,"v1",{...idle,running:true,done:2,total:9});
+shown=true;
+tidyReply={plan:null,run:{...idle,running:true,done:3,total:9}};
+await tick();
+assert.match(text(early.page),/Codex checked 3 of 9 modules in the background\./);
+vm.runInContext('tidyRuns.clear()',context);
+await tick();
+assert.equal(timers.length,0);
 // While the judge reads, the tab says so and the action is off.
 const run=button(first.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
 assert.match(text(first.page),/Codex is reading the catalog/);
 assert.equal(button(first.page,"Prepare a plan with Codex").disabled,true);
 assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/prepare",{agent:"Codex"}]]);
+// The tab asks for the progress until the plan is ready.
+tidyReply={plan:null,run:{...idle,running:true,done:2,total:9}};
+vm.runInContext('state.judge="Codex"',context);
+await tick();
+assert.match(text(first.page),/Codex checked 2 of 9 modules in the background\./);
+// The user leaves the page and comes back. The new tab shows the same progress.
+assert.ok(button(open(null,"v1",{...idle,running:true,done:2,total:9}).page,"Stop"));
+applyReply={...idle,running:true,done:2,total:9,stopping:true};
+await button(first.page,"Stop").attrs.onclick({currentTarget:{}});
+assert.deepEqual(calls.splice(0).map(([path])=>path),["catalog/tidy/stop"]);
+assert.match(text(first.page),/Stops after this module/);
+applyReply={applied:2,failed:[{id:"t5",error:"The module has a domain."}],plan};
 answer({plan,run:idle});
 await run;
+await tick();
+await tick();
+assert.equal(timers.length,0);
 // The Modules tab gets the suggestions of the plan. The page does not load again for them.
 assert.deepEqual([refreshed,reloads],[1,0]);
 // A part without an answer is said with the count.
@@ -416,7 +443,12 @@ assert.deepEqual(boxes(tab.page).map(box=>box.checked),[true,true,false,false,fa
 // A screen reader reads the effect and the reason of a change with its box.
 assert.equal(boxes(tab.page)[0].attrs["aria-describedby"],"tidy-details-t4");
 assert.ok(nodes(tab.page).some(n=>n.attrs?.id==="tidy-details-t4"&&/Reason of t4/.test(text(n))));
-assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
+assert.match(text(button(tab.page,"Apply")),/Apply 2 changes/);
+// Each row is one line. Its terms and what else it moves show without the details.
+const lines=nodes(tab.page).filter(n=>n.attrs?.class==="tidy-line").map(n=>text(n).trim().replace(/\s+/g," "));
+assert.deepEqual(lines,["Keep the shared terms of Calls and Usage Shared terms: nextiva","Add 1 term to Usage Add: meter",
+  "Change the terms of Calls Remove: nextiva Add: phone call","Merge Old calls into Calls Also: 3 memories move","Place src/sync.py in Usage","Split Usage"]);
+assert.ok(nodes(tab.page).filter(n=>n.attrs?.class==="tidy-more").every(n=>n.tag==="details"&&!n.attrs.open));
 // A change of terms, a merge or a removal opens in the dialog of its domain. The other kinds have no dialog.
 const reviews=nodes(tab.page).filter(n=>n.tag==="button"&&text(n).trim()==="Review change");
 assert.deepEqual(reviews.map(n=>n.attrs["aria-label"]),["Review the change: Add 1 term to Usage, meter",
@@ -428,7 +460,7 @@ assert.deepEqual(reviewed.splice(0),[["t2","k1"]]);
 const impact={tasks:9,skipped:0,current:{matching_tasks:4,average_domains:1.5,unmatched_tasks:0},background:{matching_tasks:2,average_domains:1,unmatched_tasks:0},changed:2,lost:0,
   examples:[{task:"k1",current:["usage","calls"],proposed:["calls"],historical:["usage"],delivered:[]}]};
 const quiet=open({...plan,items:[item("t7","background","review",{domain:"usage",impact,confidence:{level:"High",reason:"The replay removed this domain from 2 of 4 matching tasks."}}),item("t8","foreground","review",{domain:"calls"})]});
-const effects=nodes(quiet.page).filter(n=>n.tag==="details"&&/Effect on recent tasks/.test(text(n)));
+const effects=nodes(quiet.page).filter(n=>n.attrs?.class==="section-disclosure"&&/Effect on recent tasks/.test(text(n)));
 assert.equal(effects.length,1);
 assert.match(text(effects[0]),/High confidence in fewer overlapping matches\s*\. The replay removed this domain from 2 of 4/);
 assert.match(text(effects[0]),/2 tasks would change domains\.[^]*Affected tasks \(1\)[^]*Usage, Calls\s+→\s+Calls/);
@@ -437,7 +469,13 @@ assert.ok(!nodes(quiet.page).some(n=>n.tag==="button"&&text(n).trim()==="Review 
 const [keep,,,merge]=boxes(tab.page);
 merge.checked=true;merge.attrs.onchange();
 keep.checked=false;keep.attrs.onchange();
-assert.match(text(button(tab.page,"Apply")),/Apply 2 selected changes/);
+assert.match(text(button(tab.page,"Apply")),/Apply 2 changes/);
+// A decision beside the plan loads the page again, and the selection stays.
+assert.deepEqual(boxes(open(plan,"v1",idle,{keep:true}).page).map(box=>box.checked),[false,true,false,true,false]);
+// A change with a new effect needs a new look, so its selection ends.
+const placing2={...plan,items:plan.items.map(i=>i.id==="t6"?{...i,risk:"review",placed_modules:["meter.py"]}:i)};
+assert.deepEqual(boxes(open(placing2,"v1",idle,{keep:true}).page).filter(box=>box.checked).map(box=>box.attrs["aria-describedby"]),["tidy-details-t2"]);
+assert.deepEqual(boxes(open({...plan,created:"2026-01-03T00:00:00+00:00"},"v1",idle,{keep:true}).page).map(box=>box.checked),[true,true,false,false,false]);
 await button(tab.page,"Apply").attrs.onclick({currentTarget:{}});
 assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/apply",{token:"k1",items:["t6","t2"],modules:{}}]]);
 // The catalog changed, so the page loads again. A refused change is named.
@@ -456,6 +494,11 @@ assert.match(effect("aliases",{...placing,placed_modules:["dialer.py"]}),/It pla
 assert.match(effect("aliases",{...placing,placed_modules:["dialer/a.py","dialer/b.py","dialer/c.py"]}),/It places dialer\/a\.py and 2 more modules in Calls\./);
 assert.doesNotMatch(effect("aliases",{...placing,placed_modules:[]}),/It places/);
 const dropped={domain:"calls",add_aliases:[],drop_aliases:["dialer"]};
+assert.match(effect("aliases",{...dropped,moved_modules:{"dialer.py":"usage","ring.py":null}}),/dialer\.py moves to Usage\. ring\.py becomes a shared module\./);
+assert.match(effect("share_module",{module:"src/util.py"}),/Mark src\/util\.py as shared[^]*Its name becomes no term\./);
+assert.match(effect("unshare_module",{module:"old_tools"}),/Remove old_tools from the shared modules/);
+assert.match(effect("new_domain",{new_domain:{id:"staff",name:"Staff pay",description:"Pay of the staff."},modules:["payroll.py","wages.py"]}),
+  /Create Staff pay for payroll\.py and 1 more module[^]*wages\.py[^]*Pay of the staff\./);
 assert.match(effect("aliases",{...dropped,drops_kept:true}),/You or your team decided earlier to keep a removed term\./);
 assert.doesNotMatch(effect("aliases",dropped),/decided earlier/);
 // A background domain can lose each shared term to the other domain, so the row does not promise both.
@@ -480,6 +523,69 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/app
 context.said.splice(1);
 assert.deepEqual(context.said.splice(0),[["Applied 2 changes.",false]]);
 
+// One button selects each change, and the boxes follow. Apply then starts the memory check when its box is on.
+vm.runInContext('state.preferences={autoDomainCheck:"on"}',context);
+const whole=open(plan);
+button(whole.page,"Select all").attrs.onclick();
+assert.ok(boxes(whole.page).every(box=>box.checked));
+applyReply={applied:5,failed:[],plan};
+assert.match(text(button(whole.page,"Apply")),/Apply 5 and check memories/);
+await button(whole.page,"Apply 5").attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0).map(([path])=>path))),["catalog/tidy/apply","catalog/tidy/memories"]);
+assert.deepEqual(context.said.splice(0),[["Applied 5 changes. Codex checks the affected memories now.",false]]);
+button(whole.page,"Select none").attrs.onclick();
+assert.ok(boxes(whole.page).every(box=>!box.checked));
+// The choice of the box stays after the page loads again.
+const box=()=>nodes(open(plan).page).find(n=>n.attrs?.id==="tidy-with-memories");
+const cleared=box();
+cleared.checked=false;
+cleared.attrs.onchange();
+assert.equal(box().attrs.checked,false);
+vm.runInContext('tidyMemoryChoices.clear()',context);
+assert.equal(box().attrs.checked,true);
+// A project without the domain check starts with the box off.
+vm.runInContext('state.preferences={}',context);
+assert.equal(nodes(open(plan).page).find(n=>n.attrs?.id==="tidy-with-memories").attrs.checked,false);
+applyReply={applied:2,failed:[],plan};
+// The tab says what is left, or that nothing is.
+const done={...plan,items:[],problems:[],unanswered:[],unread_pairs:0};
+const nothing={modules:0,overlaps:0,memories:0,judged:2};
+const settled=open(done,"v1",idle,{left:nothing,memory_run:idle});
+assert.match(text(settled.page),/2 memories have domains from the judge\.[^]*All settled\.\s+The catalog, its modules and the memories need no change now\./);
+// A stop leaves nothing open when no memory waits.
+assert.match(text(open(done,"v1",idle,{left:nothing,memory_run:{...idle,error:"You stopped it."}}).page),/All settled/);
+const pair=open(done,"v1",idle,{left:{...nothing,overlaps:1,modules:1},memory_run:idle});
+assert.match(text(pair.page),/1 update to make in the domain catalog[^]*Open Modules[^]*1 pair of domains shares terms and waits for your decision\./);
+assert.doesNotMatch(text(pair.page),/needs no tidy-up/);
+assert.match(text(open({...done,unread_moves:1},"v1",idle,{left:nothing,memory_run:idle}).page),/1 suggested change is not complete, because a module needs another domain first and Codex did not read it\./);
+for (const [state,saved,version] of [[{left:{...nothing,memories:1},memory_run:idle},done,"v1"],[{left:{...nothing,overlaps:1},memory_run:idle},done,"v1"],
+  [{left:nothing,memory_run:idle},{...done,unread_moves:1},"v1"],[{left:{...nothing,modules:1},memory_run:idle},done,"v1"],
+  [{left:{...nothing,memories:1},memory_run:{...idle,error:"You stopped it."}},done,"v1"],[{left:nothing,memory_run:idle},done,"v2"],
+  [{left:nothing,memory_run:idle},{...done,items:[plan.items[2]]},"v1"],[{left:nothing,memory_run:idle},null,"v1"]]) {
+  assert.doesNotMatch(text(open(saved,version,idle,state).page),/All settled/);
+}
+const waiting=open(done,"v1",idle,{left:{...nothing,memories:1},memory_run:idle});
+// The button that sends the memories always has its text, also while a new plan replaces one with changes.
+for(const busyRun of [idle,{...idle,running:true}]){
+  const both=open(plan,"v1",busyRun,{left:{...nothing,memories:1},memory_run:idle}).page;
+  assert.equal(button(both,"Check the memories").attrs["aria-describedby"],"tidy-check-text");
+  assert.equal(nodes(both).filter(n=>/Codex receives the catalog, and the claim/.test(text(n))&&n.tag==="p").length,1);
+}
+timers.length=0;
+assert.match(text(waiting.page),/1 memory waits for a check of its domains or for your decision\./);
+// The button starts the check. The tab shows its progress, and it loads the page again after the end.
+applyReply={...idle,running:true,done:1,total:4};
+vm.runInContext('state.judge="Codex"',context);
+await button(waiting.page,"Check the memories").attrs.onclick({currentTarget:{}});
+assert.deepEqual(JSON.parse(JSON.stringify(calls.splice(0))),[["catalog/tidy/memories",{agent:"Codex"}]]);
+assert.match(text(waiting.page),/Codex checked 1 of 4 memories in the background\./);
+const loads=reloads;
+tidyReply={plan:done,run:idle,left:nothing,memory_run:idle};
+await tick();
+assert.equal(reloads,loads+1);
+reloads-=1;
+applyReply={applied:2,failed:[],plan};
+
 // The changes that the server saved by itself are listed apart, without a box.
 const auto=open({...plan,items:[],problems:[],unanswered:[],applied:[plan.items[5]]});
 assert.match(text(auto.page),/Applied by itself\s+1[^]*Add 1 term to Usage[^]*meter[^]*Reason of t6\./);
@@ -502,20 +608,23 @@ assert.match(text(leftOut),/You do not need to do anything\.[^]*"calls" cannot b
 assert.ok(!leftOut.attrs.open);
 assert.ok(!nodes(refusing).some(n=>n.attrs?.class==="callout"));
 assert.match(text(refusing),/The plan has no change\./);
-// The modules that the judge did not read, or that the plan cannot place, are work that is left.
+// The modules that the judge did not read are work that is left.
 assert.doesNotMatch(text(open({...plan,items:[],unanswered:[]}).page),/The plan has no change/);
-const modules=open({...plan,items:[],problems:[],unanswered:[],unread_modules:2,other_modules:1});
-assert.match(text(modules.page),/2 modules had no domain and no suggestion\. Prepare a new plan to ask about up to 10 of them\.[^]*1 module needed a new domain, or a place in the shared modules\./);
+const modules=open({...plan,items:[],problems:[],unanswered:[],unread_modules:2});
+assert.match(text(modules.page),/2 modules have no domain and no suggestion\. Prepare a new plan to ask about them\./);
 assert.ok(nodes(modules.page).some(n=>n.tag==="a"&&n.attrs.href==="#/p/aliases?tab=modules"));
 assert.doesNotMatch(text(modules.page),/The plan has no change/);
-assert.match(text(open({...plan,items:[],unread_modules:60,needs_more_domains:true}).page),/60 modules had no domain and no suggestion\. The catalog needs new domains/);
+assert.match(text(open({...plan,items:[],unread_modules:60,needs_more_domains:true}).page),/60 modules have no domain and no suggestion\. The catalog needs new domains/);
 // The text names the source code that the button sends.
-assert.match(text(modules.page),/For up to 10 modules without a domain, Codex also receives the path and the first 200 lines of the committed file\./);
+assert.match(text(modules.page),/To prepare a plan, Codex gets the catalog and counts, and the path and first 200 lines of each committed module that has no domain or would lose it\. It gets no prompt and no memory\./);
+assert.equal(button(modules.page,"Prepare a new plan").attrs["aria-describedby"],"tidy-sent");
+// Without changes to apply, the tab names the work that its count holds, also before the first plan.
+assert.match(text(open(null,"v1",idle,{left:{...nothing,modules:2},memory_run:idle}).page),/2 updates to make in the domain catalog[^]*Open Modules/);
 assert.match(text(open({...plan,items:[]}).page),/The plan is not complete\. Prepare a new plan\./);
 // The text says what changes by itself, as the two settings of the project allow.
 assert.match(text(open(plan).page),/Nothing changes before you apply a change\./);
 vm.runInContext('state.preferences={autoTidyPlan:"on",autoTidyApply:"on"}',context);
-assert.match(text(open(plan).page),/MemConstruct saves the safe changes by itself\. Each other change waits for you\.[^]*The plan in the background is on, and it saves the safe changes\./);
+assert.match(text(open(plan).page),/MemConstruct saves the safe changes of a plan in the background by itself\. Each other change waits for you\.[^]*The plan in the background is on, and it saves the safe changes\./);
 vm.runInContext('state.preferences={autoTidyApply:"on"}',context);
 assert.match(text(open(plan).page),/Nothing changes before you apply a change\.[^]*The plan in the background is off\./);
 vm.runInContext('state.preferences={}',context);
@@ -535,7 +644,7 @@ assert.equal(timers.length,1);
 tidyReply={plan,run:idle};
 await tick();
 assert.doesNotMatch(text(busy.page),/MemConstruct prepares a plan in the background/);
-assert.match(text(button(busy.page,"Apply")),/Apply 3 selected changes/);
+assert.match(text(button(busy.page,"Apply")),/Apply 3 changes/);
 assert.equal(timers.length,0);
 // A new plan for the same catalog shows in the tab, without a new page.
 const fresh=open(plan,"v1",{...idle,running:true});
@@ -565,9 +674,15 @@ assert.equal(reloads,pages+1);
 const failing=open(null);
 const refreshes=refreshed;
 const failed=button(failing.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
-answer(Promise.reject(new Error("The catalog changed.")));
+answer(Promise.reject(Object.assign(new Error("The catalog changed."),{status:400})));
 await assert.rejects(failed,/The catalog changed/);
 assert.equal(refreshed,refreshes+1);
+// A connection that ends leaves the run of the server, so the page loads again and follows it.
+const cut=button(failing.page,"Prepare a plan with Codex").attrs.onclick({currentTarget:{}});
+const loadsBefore=reloads;
+answer(Promise.reject(new TypeError("Failed to fetch")));
+await assert.rejects(cut,/Failed to fetch/);
+assert.deepEqual([reloads,refreshed],[loadsBefore+1,refreshes+1]);
 // A run in the background that stopped names its reason. Without the setting, nothing tries again.
 assert.doesNotMatch(text(open(plan,"v1",{...idle,error:"The judge has no quota."}).page),/tries again/);
 vm.runInContext('state.preferences={autoTidyPlan:"on"}',context);
@@ -605,7 +720,8 @@ projectApi=async(path,options)=>{
 const page=await context.domainsView();
 page.isConnected=true;
 const tab=()=>nodes(page).find(n=>n.tag==="button"&&text(n).includes("Alias overlaps"));
-assert.match(text(tab()),/Alias overlaps\s+1/);
+// Tidy up counts the work, so this tab shows no count.
+assert.equal(text(tab()).trim(),"Alias overlaps");
 tab().attrs.onclick();
 assert.match(text(page),/calls[^]*nextiva[^]*1 recent task[^]*Sync the calls/);
 // The page needs no list of all tasks for the titles.
@@ -613,11 +729,11 @@ assert.ok(!context.requests.includes("tasks"));
 // The tab reads the whole evidence window, so it has no choice of tasks.
 const taskWindow=()=>nodes(page).filter(n=>n.attrs["aria-label"]==="Recent tasks").length;
 assert.equal(taskWindow(),0);
-// A decision paints only this tab again, and the count of the tab follows.
+// A decision paints this tab again, and it asks for the plan, which can hold the same decision.
 vm.runInContext("act=(_,work)=>work();",context);
 await nodes(page).find(n=>n.tag==="button"&&text(n).trim()==="Keep").attrs.onclick({currentTarget:{}});
-assert.match(text(tab()),/Alias overlaps\s+0/);
 assert.match(text(page),/No overlap waits for your decision\.[^]*Kept\s+1/);
+assert.equal(context.requests.filter(path=>path==="catalog/tidy").length,2);
 """)
 
     def run_frontend(self, assertions: str) -> None:
@@ -917,7 +1033,7 @@ assert.doesNotMatch(row,/Unknown|recalled|created|Started/);
 
     def test_candidates_that_revise_one_memory_name_each_other(self) -> None:
         self.run_frontend(r"""
-context.loadCatalog=async()=>({domains:[]});
+context.loadCatalog=async()=>({catalog:"domains.json",domains:[]});
 context.projectApi=async path=>path==="approvals"?{commands:[],suggestions:[]}:path==="candidates"
   ?[{id:4,status:"candidate",scopes:"[]",text:"A",revision_of:1},{id:5,status:"candidate",scopes:"[]",text:"B",revision_of:1}]:{id:1,scopes:"[]",text:"Old"};
 const page=await context.reviewView();
@@ -933,9 +1049,9 @@ context.projectApi=async (path,options)=>{
   if (options?.body&&path!=="catalog/domains/health") { calls.push([path,options.body]); }
   if (path==="catalog/modules") { return maintenance; }
   if (path==="aliases"||path==="aliases/local") { return []; }
-  if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{},kept_overlaps:[],overlap_tasks:[]}; }
+  if (path==="catalog/domains/health") { return {agent:"Codex",tasks:0,usage:{calls:{active:0,lookups:0,hits:0,hidden:0,overlaps:[]}},kept_overlaps:[],overlap_tasks:[]}; }
   if (path==="catalog/tidy") { return {plan:null,run:{wait:0,running:false,error:null,done:0,total:0,stopping:false}}; }
-  if (path==="catalog") { return {domains:[{id:"calls",name:"Calls"}]}; }
+  if (path==="catalog") { return {catalog:"/repo/domains.json",domains:[{id:"calls",name:"Calls"}]}; }
   if (path==="catalog/modules/suggest") { return {suggestion:{domain:"calls",new_domain:null,reason:"It syncs calls."}}; }
   if (path==="catalog/modules/assign"&&options.body.module===context.refused) { throw new Error("Refused."); }
   if (path==="catalog/modules/assign") { return {uncovered_modules:context.left||maintenance.uncovered_modules}; }
@@ -944,10 +1060,12 @@ context.projectApi=async (path,options)=>{
 const sent=()=>JSON.parse(JSON.stringify(calls.splice(0)));
 const page=await context.domainsView();
 const button=(root,label)=>nodes(root).find(n=>n.tag==="button"&&text(n).trim()===label);
-const tab=nodes(page).find(n=>n.tag==="button"&&/^\s*Modules\b/.test(text(n)));
-// A gap in the catalog is work, so its tab opens first.
-assert.equal(tab.attrs["aria-pressed"],"true");
-assert.match(text(tab),/2/);
+const tabNamed=label=>nodes(page).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]&&text(n).trim().startsWith(label));
+// A gap in the catalog is work, so Tidy up counts it and opens first.
+assert.equal(tabNamed("Tidy up").attrs["aria-pressed"],"true");
+assert.match(text(tabNamed("Tidy up")),/2/);
+assert.equal(text(tabNamed("Modules")).trim(),"Modules");
+tabNamed("Modules").attrs.onclick();
 // The tab keeps its rows while the user reads another tab.
 const row=nodes(page).find(n=>n.attrs?.class==="module-row");
 nodes(page).find(n=>n.tag==="button"&&text(n).includes("Alias overlaps")).attrs.onclick();
@@ -1075,12 +1193,15 @@ assert.deepEqual(nodes(early).filter(n=>n.tag==="select").map(n=>n.value),["call
 // New work in another tab does not move the page away from the tab that it opened.
 context.history.state=null;
 vm.runInContext("domainViews.clear()",context);
-await context.domainsView();
 const quiet=context.projectApi;
+context.projectApi=(path,options)=>path==="catalog/modules"?{...NO_MAINTENANCE,count:0}:quiet(path,options);
+await context.domainsView();
 context.projectApi=(path,options)=>path==="aliases"?[{id:1,alias:"prod logs",domain:"calls"}]:quiet(path,options);
 const stays=await context.domainsView();
-assert.match(text(nodes(stays).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true")),/Modules/);
+assert.match(text(nodes(stays).find(n=>n.tag==="button"&&n.attrs["aria-pressed"]==="true")),/All domains/);
 context.projectApi=quiet;
+context.history.state=null;
+vm.runInContext('domainViews.set(state.digest,"Modules")',context);
 // An earlier load that ends last does not take the hooks of the shown page.
 const answer=context.projectApi;
 context.projectApi=(path,options)=>path==="catalog/modules"?new Promise(done=>{context.finishHealth=()=>done(maintenance);}):answer(path,options);
@@ -1170,16 +1291,19 @@ const badge={dataset:{count:"aliases"}};
 context.document.querySelectorAll=()=>[badge];
 vm.runInContext('state.view="overview";updateNavigationCounts(project)',context);
 assert.equal(badge.textContent,"3");
+// A plan holds the modules too, so its changes replace their count.
+project.tidy_changes=5;
+vm.runInContext('updateNavigationCounts(project)',context);
+assert.equal(badge.textContent,"6");
+project.tidy_changes=0;
 // The link opens the tab, also when the user chose another tab last.
-const views=[["Proposals",1],["To promote",0],["Modules",2],["All domains",4]];
+const views=[["Tidy up",1],["All domains",4],["Modules",undefined]];
 context.views=views;
 const first=(query,remembered)=>vm.runInContext(`firstDomainsTab(views,new URLSearchParams("${query}"),null,${JSON.stringify(remembered)},false)`,context);
 assert.equal(first("tab=modules","All domains"),"Modules");
 assert.equal(first("tab=health","Modules"),"All domains");
-assert.equal(first("",undefined),"Proposals");
+assert.equal(first("",undefined),"Tidy up");
 views[0][1]=0;
-assert.equal(first("",undefined),"Modules");
-views[2][1]=0;
 assert.equal(first("",undefined),"All domains");
 """)
 
@@ -2313,7 +2437,8 @@ assert.equal(sources.length,2);
 vm.runInContext(`
 state.digest="p";
 state.view="aliases";
-loadCatalog=async()=>({catalog:"domains.json",domains:[]});
+state.projects=[{digest:"p",root:"/p"}];
+loadCatalog=async()=>({catalog:"/p/.memory/domains.json",domains:[]});
 projectApi=async(path)=>({
   aliases:[{id:1,alias:"prod logs",domain:"observability"}],
   "aliases/local":[{id:2,alias:"chairs",domain:"rooms"},{id:3,alias:"desk",domain:"rooms"}],
@@ -2325,16 +2450,15 @@ projectApi=async(path)=>({
 `,context);
 const page=await context.domainsView();
 const tabs=nodes(page).find(n=>n.attrs.class==="page-tabs");
-assert.match(text(tabs),/Proposals\s*1[^]*To promote\s*2[^]*Modules\s*0[^]*All domains\s*0[^]*Alias overlaps\s*0/);
+assert.match(text(tabs),/^\s*Tidy up\s*3\s*All domains\s*0\s*Modules\s*Alias overlaps\s*$/);
 // The memory decisions are on the Memories page.
-assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1"]);
+assert.deepEqual(nodes(page).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/p/records?attention=1","#/p/settings/automation"]);
 assert.match(text(page),/2 domain decisions in Needs attention/);
-// The page opens the first alias tab with work. Its action bar shows only while rows are selected.
-assert.match(text(page),/Select proposals to accept or reject/);
-// The alias tabs explain aliases. The catalog tabs show the analysis instead.
-const note=pattern=>nodes(page).find(n=>n.tag==="p"&&pattern.test(text(n)));
+// Tidy up holds each decision: the proposals, the aliases to promote, and the plan. The path is short.
+assert.match(text(page),/Alias proposals\s+1[^]*prod logs[^]*Aliases to promote\s+2[^]*on this machine only[^]*\s\.memory\/domains\.json[^]*chairs[^]*desk[^]*Suggested catalog changes/);
 const taskWindow=()=>nodes(page).some(n=>n.attrs["aria-label"]==="Recent tasks");
-assert.deepEqual([note(/An alias connects/).hidden,taskWindow()],[false,false]);
+assert.equal(taskWindow(),false);
+// An action bar shows only while rows are selected.
 const bar=()=>nodes(page).find(n=>n.attrs.class==="domain-bar actions");
 assert.equal(bar().hidden,true);
 const box=nodes(page).find(n=>n.attrs.id==="alias-1");
@@ -2342,14 +2466,16 @@ box.checked=true;
 box.attrs.onchange();
 assert.equal(bar().hidden,false);
 assert.match(text(bar()),/1 alias selected[^]*Accept selected[^]*Reject selected/);
-// The other tabs list the aliases to promote and the catalog domains.
 const tab=label=>nodes(tabs).find(n=>n.tag==="button"&&text(n).includes(label));
-tab("To promote").attrs.onclick();
-assert.match(text(page),/apply only on this machine[^]*domains\.json[^]*chairs[^]*desk[^]*Promote to catalog/);
 tab("All domains").attrs.onclick();
 assert.match(text(page),/New domain/);
+assert.ok(!box.isConnected||!nodes(page).includes(box));
+// Tidy up keeps the selected alias while the user reads another tab.
+tab("Tidy up").attrs.onclick();
+assert.equal(nodes(page).find(n=>n.attrs.id==="alias-1"),box);
+tab("All domains").attrs.onclick();
 // All domains sets its lookup columns with the task window.
-assert.deepEqual([note(/An alias connects/).hidden,taskWindow()],[true,true]);
+assert.equal(taskWindow(),true);
 assert.match(text(page),/Lookups in the last[^]*10 tasks[^]*0 tasks, all of this project/);
 // The plan of Tidy up holds the suggestions of the judge, so the page has no tab for an analysis.
 assert.ok(!nodes(page).some(n=>n.tag==="button"&&/Analyze with|Recommendations/.test(text(n))));
@@ -2368,17 +2494,17 @@ vm.runInContext('domainViews.set("p","All domains")',context);
 context.history.state=null;
 assert.match(text(await context.domainsView()),/New domain/);
 vm.runInContext("domainViews.clear()",context);
-const views=[["Tidy up",undefined],["Proposals",1],["To promote",0],["All domains",3],["Alias overlaps",0]];
+const views=[["Tidy up",1],["All domains",3],["Modules",undefined],["Alias overlaps",undefined]];
 const first=(query,remembered)=>context.firstDomainsTab(views,new URLSearchParams(query),
   new URLSearchParams(query).get("alias"),remembered);
-assert.equal(first("",undefined),"Proposals");
-assert.equal(first("tab=health","Proposals"),"All domains");
+assert.equal(first("",undefined),"Tidy up");
+assert.equal(first("tab=health","Tidy up"),"All domains");
 assert.equal(first("tab=health","Alias overlaps"),"Alias overlaps");
-assert.equal(first("alias=4","All domains"),"Proposals");
-assert.equal(first("tab=promote","All domains"),"To promote");
+assert.equal(first("alias=4","All domains"),"Tidy up");
+assert.equal(first("tab=promote","All domains"),"Tidy up");
 assert.equal(first("tab=tidy","All domains"),"Tidy up");
 // A tab of an earlier version of the page is gone. The page then chooses as on a first visit.
-assert.equal(first("","Recommendations"),"Proposals");
+assert.equal(first("","Proposals"),"Tidy up");
 vm.runInContext('history.state={entry:"e",aliasesTab:"Recommendations"};domainViews.set("p","Recommendations")',context);
 assert.match(text(await context.domainsView()),/Domains/);
 // A choice that ends after the user opened another entry changes only the next visit.
@@ -2407,7 +2533,7 @@ assert.match(text(nodes(failed).find(n=>n.attrs.id==="filter-aliases")),/some pr
 // A summary that did not load keeps the alias controls.
 vm.runInContext(`const listing=projectApi;projectApi=async(path)=>{if(path==="dashboard"){throw new Error("Git failed.");}return listing(path);};`,context);
 const partial=await context.domainsView();
-assert.match(text(partial),/could not be counted\. Git failed\.[^]*To promote\s*2/);
+assert.match(text(partial),/could not be counted\. Git failed\.[^]*Aliases to promote\s*2/);
 """)
 
     def test_an_alias_link_lists_every_proposal_and_skips_decided_ones(self) -> None:

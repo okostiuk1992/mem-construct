@@ -13,10 +13,11 @@ from unittest.mock import patch
 from test_judge import FAKE_CODEX
 from test_ui import IDLE_CATALOG_RUN, ServerFixture
 
+from mem_construct.memory.application.store import Store
 from mem_construct.agents.application.suggest_task_domains import judge_module_domain
 from mem_construct.agents.application.tidy_catalog import (
-    PLAN_MODULES_MAX,
     apply_safe_items,
+    count_tidy_changes,
 )
 from mem_construct.classification.domain.catalog import classify
 from mem_construct.classification.domain.changes import DomainMerge
@@ -433,7 +434,11 @@ class MaintenanceTests(ServerFixture):
             # Each module has an answer or an error, so the second plan reads none again.
             self.assertEqual(judge.call_count, calls + 1)
         for found in (plan, again):
-            (item,) = found["items"]
+            item, other = found["items"]
+            self.assertEqual(
+                (other["kind"], other["module"], other["risk"]),
+                ("share_module", "shared.py", "review"),
+            )
             self.assertEqual(
                 (item["kind"], item["module"], item["domain"], item["risk"]),
                 ("place_module", "ledger.py", "r", "review"),
@@ -445,12 +450,486 @@ class MaintenanceTests(ServerFixture):
                     "Suggest domains in Modules reads it again."
                 ],
             )
-            counts = (found["unread_modules"], found["other_modules"])
-            self.assertEqual((counts, found["unanswered"]), ((0, 1), []))
-        body = {"token": again["token"], "items": [again["items"][0]["id"]]}
+            self.assertEqual((found["unread_modules"], found["unanswered"]), (0, []))
+        reply = self.apply_plan(again)
+        self.assertEqual((reply["applied"], reply["failed"]), (2, []))
+        self.assertEqual(self.maintenance()["uncovered_modules"], ["broken.py"])
+        catalog = json.loads((self.root / ".memory/domains.json").read_text())
+        self.assertEqual(catalog["shared_modules"], ["shared"])
+
+    def apply_plan(self, plan: dict) -> dict:
+        """Apply each change of a plan, as Select all does."""
+        items = [item for item in plan["items"] if item["risk"] != "advice"]
+        body = {
+            "token": plan["token"],
+            "items": [item["id"] for item in items],
+            "modules": {item["id"]: item.get("placed_modules", []) for item in items},
+        }
+        return self.api("POST", "catalog/tidy/apply", body).json()
+
+    def change_catalog(self, change: Callable[[dict], None]) -> None:
+        path = self.root / ".memory/domains.json"
+        data = json.loads(path.read_text())
+        change(data)
+        path.write_text(json.dumps(data))
+
+    def catalog_domains(self) -> dict[str, dict]:
+        data = json.loads((self.root / ".memory/domains.json").read_text())
+        return {node["id"]: node for node in data["domains"]}
+
+    def test_a_tidy_plan_creates_a_domain_for_its_modules(self) -> None:
+        self.add_modules("payroll.py", "wages.py", "taxes.py")
+        for name in ("payroll", "wages", "taxes"):
+            (self.root / f"{name}.py").write_text(f"KIND = '{name}'\n")
+        git(self.root, "commit", "-aqm", "kinds")
+        new = NewDomain(id="staff", name="Staff pay", description="Pay of the staff.")
+        draft = ModuleSuggestion(domain=None, new_domain=new, reason="It pays staff.")
+        answers = {
+            "RATE = 1": RATE_ANSWER,
+            "'payroll'": draft,
+            "'wages'": {**draft, "new_domain": {**new, "name": "Wages"}},
+            "'taxes'": ModuleSuggestion(domain="s", new_domain=None, reason="Taxes."),
+        }
+        # The merge comes first, so the module of the merged domain follows it.
+        merge = {**alias_suggestion("s"), "action": "merge", "merge_into": "b"}
+        with patch(JUDGE, side_effect=self.module_judge(answers, [merge])):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        created = next(item for item in plan["items"] if item["kind"] == "new_domain")
+        # Two modules with one new domain are one change.
+        self.assertEqual(created["new_domain"], new)
+        self.assertEqual(created["modules"], ["payroll.py", "wages.py"])
+        reply = self.apply_plan(plan)
+        self.assertEqual((reply["failed"], reply["plan"]["items"]), ([], []))
+        domains = self.catalog_domains()
+        self.assertEqual(domains["staff"]["name"], "Staff pay")
+        self.assertEqual(domains["staff"]["aliases"], ["payroll", "wages"])
+        self.assertIn("taxes", domains["b"]["aliases"])
+        self.assertEqual(self.maintenance()["count"], 0)
+
+    def test_one_name_covers_two_modules_of_a_plan(self) -> None:
+        (self.root / "desk").mkdir()
+        (self.root / "desk/ledger.py").write_text("RATE = 1\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "more")
+        answer = self.module_judge({"RATE = 1": RATE_ANSWER})
+        with patch(JUDGE, side_effect=answer):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(len(plan["items"]), 2)
+        reply = self.apply_plan(plan)
+        self.assertEqual((reply["applied"], reply["failed"]), (2, []))
+        self.assertEqual(self.maintenance()["count"], 0)
+
+    def test_a_tidy_plan_removes_the_names_of_removed_modules(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+
+        def add_names(data: dict) -> None:
+            data["shared_modules"] = ["old_tools"]
+            data["domains"][0].setdefault("aliases", []).append("old_module")
+
+        self.change_catalog(add_names)
+        self.assertEqual(self.maintenance()["count"], 2)
+        with patch(JUDGE, side_effect=self.module_judge({})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(
+            [(item["kind"], item["risk"]) for item in plan["items"]],
+            [("aliases", "review"), ("unshare_module", "review")],
+        )
+        self.assertEqual(plan["items"][0]["drop_aliases"], ["old_module"])
+        reply = self.apply_plan(plan)
+        self.assertEqual((reply["applied"], reply["failed"]), (2, []))
+        self.assertEqual(self.maintenance()["count"], 0)
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["modules"], 0)
+
+    def test_a_removed_term_moves_its_module_or_stays(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        self.add_modules("rates.py")
+        self.s.assign_module("rates.py", "r")
+        catalog = (self.root / ".memory/domains.json").read_text()
+        drop = {**alias_suggestion("r"), "drop_aliases": ["ledger", "rates"]}
+        shared = ModuleSuggestion(domain=None, new_domain=None, reason="Many use it.")
+        moved = ModuleSuggestion(domain="b", new_domain=None, reason="It bills.")
+        cases = (
+            (moved, {"ledger.py": "b", "rates.py": "b"}, []),
+            (shared, {"ledger.py": None, "rates.py": None}, []),
+            # The judge selects the same domain, so the terms stay and no change is left.
+            (RATE_ANSWER, None, ["ledger", "rates"]),
+            # Without an answer, the plan does not say that the module has no other domain.
+            (RuntimeError("Codex timed out."), None, ["ledger", "rates"]),
+        )
+        for answer, places, stay in cases:
+            (self.root / ".memory/domains.json").write_text(catalog)
+            judge = self.module_judge({"RATE = 1": answer}, [drop])
+            with self.subTest(answer=answer), patch(JUDGE, side_effect=judge):
+                plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+                self.assertEqual(
+                    plan["refused"],
+                    [
+                        f'r: "{term}" stays, because {term}.py has no other domain.'
+                        if answer is RATE_ANSWER
+                        else f'r: "{term}" stays, because the judge did not read {term}.py.'
+                        for term in stay
+                    ],
+                )
+                if places is None:
+                    self.assertEqual(plan["items"], [])
+                    continue
+                (item,) = plan["items"]
+                self.assertEqual(item["moved_modules"], places)
+                reply = self.apply_plan(plan)
+                self.assertEqual((reply["applied"], reply["failed"]), (1, []))
+                self.assertEqual(self.maintenance()["count"], 0)
+                self.assertNotIn("ledger", self.catalog_domains()["r"]["aliases"])
+        # The plan in the background sends no source code, so each such term stays.
+        self.tidy_plan_in_background()
+        (self.root / ".memory/domains.json").write_text(catalog)
+        self.quiet_catalog()
+        self.server.tidy_checks.end_pause(self.digest)
+        judge = self.module_judge({}, [drop])
+        with patch(JUDGE, side_effect=judge) as asked:
+            plan = self.poll_tidy_plan()
+        self.assertEqual((plan["items"], len(plan["refused"])), ([], 2))
+        # A plan of the user can still settle these.
+        self.assertEqual(plan["unread_moves"], 1)
+        self.assertFalse(
+            any("Source file:" in call.args[1] for call in asked.call_args_list)
+        )
+
+    def test_a_module_that_comes_after_the_plan_stops_the_removal_of_its_term(
+        self,
+    ) -> None:
+        self.change_catalog(lambda data: data["domains"][0].update(aliases=["tariffs"]))
+        first = json.loads((self.root / ".memory/domains.json").read_text())
+        domain = first["domains"][0]["id"]
+        drop = {**alias_suggestion(domain), "drop_aliases": ["tariffs"]}
+        judge = self.module_judge({"RATE = 1": RATE_ANSWER}, [drop])
+        with patch(JUDGE, side_effect=judge):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        item = next(item for item in plan["items"] if item["kind"] == "aliases")
+        self.add_modules("tariffs.py")
+        body = {"token": plan["token"], "items": [item["id"]]}
+        reply = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual(reply["applied"], 0)
+        self.assertIn("leaves tariffs.py without a domain", reply["failed"][0]["error"])
+        self.assertEqual(self.catalog_domains()[domain]["aliases"], ["tariffs"])
+
+    def test_a_plan_of_version_0_8_with_open_modules_keeps_its_changes(self) -> None:
+        with patch(JUDGE, side_effect=self.module_judge({"RATE = 1": RATE_ANSWER})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.s.save_tidy_plan({**plan, "other_modules": 1})
+        found = self.api("GET", "catalog/tidy").json()
+        self.assertEqual(len(found["plan"]["items"]), len(plan["items"]))
+        self.assertGreater(found["left"]["modules"], 0)
+
+    def reopen_store(self) -> None:
+        """Open the store of the test again, because the server changed the catalog."""
+        self.s.close()
+        self.s = Store(self.root, self.base / "state", vectors=False)
+
+    def lost_module_plan(self, change: dict, answer: object, **answers: object) -> dict:
+        """Prepare a plan whose change leaves ledger.py of Refunds without a domain."""
+        self.s.assign_module("ledger.py", "r")
+        judge = self.module_judge({"RATE = 1": answer, **answers}, [change])
+        with patch(JUDGE, side_effect=judge):
+            reply = self.api("POST", "catalog/tidy/prepare", {})
+        self.assertEqual(reply.status, 200, reply.body)
+        return reply.json()["plan"]
+
+    def test_a_merge_moves_a_module_beside_a_local_alias(self) -> None:
+        # The ID names returns.py, and a merge moves only the name and the terms.
+        domain = {"id": "returns", "name": "Goods sent back"}
+        self.api("POST", "catalog/domains", domain)
+        self.add_modules("returns.py")
+        self.s.db.execute(
+            "INSERT INTO alias_proposals(domain,alias,status) VALUES('returns','dump file','accepted')"
+        )
+        self.s.db.commit()
+        merge = {**alias_suggestion("returns"), "action": "merge", "merge_into": "b"}
+        moved = ModuleSuggestion(domain="b", new_domain=None, reason="It bills.")
+        judge = self.module_judge({"RATE = 1": moved}, [merge])
+        with patch(JUDGE, side_effect=judge):
+            reply = self.api("POST", "catalog/tidy/prepare", {})
+        self.assertEqual(reply.status, 200, reply.body)
+        plan = reply.json()["plan"]
+        item = next(item for item in plan["items"] if item["kind"] == "merge")
+        self.assertEqual(item["moved_modules"], {"returns.py": "b"})
+        body = {"token": plan["token"], "items": [item["id"]]}
+        result = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual((result["applied"], result["failed"]), (1, []))
+        self.assertNotIn("returns", self.catalog_domains())
+        self.assertIn("returns", self.catalog_domains()["b"]["aliases"])
+
+    def test_a_stop_sends_no_module_of_a_change_to_the_judge(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        self.add_modules("rates.py")
+        (self.root / "rates.py").write_text("KIND = 'rates'\n")
+        git(self.root, "commit", "-aqm", "kind")
+        drop = {**alias_suggestion("r"), "drop_aliases": ["ledger"]}
+        answer = self.module_judge(
+            {"'rates'": RATE_ANSWER, "RATE = 1": RATE_ANSWER}, [drop]
+        )
+        sent = []
+
+        def stop_at_the_first(judge: object, prompt: str, *args: object) -> str:
+            if "Source file:" in prompt:
+                sent.append(prompt)
+                self.api("POST", "catalog/tidy/stop", {})
+            return answer(judge, prompt, *args)
+
+        with patch(JUDGE, side_effect=stop_at_the_first):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual((len(sent), plan["unread_moves"]), (1, 1))
+        self.assertIn("the judge did not read ledger.py", plan["refused"][0])
+
+    def test_a_plan_stops_after_three_failures_for_the_modules_of_changes(self) -> None:
+        names = [f"rate{number}" for number in range(5)]
+        self.s.assign_module("ledger.py", "r")
+        self.add_modules(*(f"{name}.py" for name in names))
+        for name in names:
+            self.s.assign_module(f"{name}.py", "r")
+        drop = {**alias_suggestion("r"), "drop_aliases": names}
+        failure = RuntimeError("Codex timed out.")
+        judge = self.module_judge({"RATE = 1": failure}, [drop])
+        with patch(JUDGE, side_effect=judge) as asked:
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        read = [call for call in asked.call_args_list if "Source file:" in call.args[1]]
+        self.assertEqual((len(read), plan["unanswered"]), (3, ["Codex timed out."]))
+        self.assertEqual((plan["unread_moves"], plan["items"]), (1, []))
+
+    def test_the_dialog_of_a_domain_moves_the_modules_of_the_reviewed_change(
+        self,
+    ) -> None:
+        drop = {**alias_suggestion("r"), "drop_aliases": ["ledger"]}
+        moved = ModuleSuggestion(domain="b", new_domain=None, reason="It bills.")
+        plan = self.lost_module_plan(drop, moved)
+        (item,) = [item for item in plan["items"] if item["kind"] == "aliases"]
+        self.reopen_store()
+        node = self.s.nodes["r"]
+        body = {
+            "operation": "apply",
+            "action": "edit",
+            "id": "r",
+            "version": self.s.current_catalog_version(),
+            "recent": 50,
+            "name": node["name"],
+            "description": node.get("description", ""),
+            "shown": node["aliases"],
+            "aliases": [term for term in node["aliases"] if term != "ledger"],
+            "modules": [],
+            "tidy": {"token": plan["token"], "item": item["id"]},
+        }
+        reply = self.api("POST", "catalog/domains/change", body)
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertIn("ledger", self.catalog_domains()["b"]["aliases"])
+        self.assertEqual(self.maintenance()["count"], 0)
+
+    def test_a_module_that_leaves_the_project_after_the_plan_moves_nowhere(
+        self,
+    ) -> None:
+        drop = {**alias_suggestion("r"), "drop_aliases": ["ledger"]}
+        moved = ModuleSuggestion(domain="b", new_domain=None, reason="It bills.")
+        plan = self.lost_module_plan(drop, moved)
+        git(self.root, "rm", "-q", "ledger.py")
+        (item,) = [item for item in plan["items"] if item["kind"] == "aliases"]
+        body = {"token": plan["token"], "items": [item["id"]]}
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual((reply["applied"], reply["failed"]), (1, []))
-        self.assertNotIn("ledger.py", self.maintenance()["uncovered_modules"])
+        self.assertNotIn("ledger", self.catalog_domains()["b"].get("aliases", []))
+
+    def test_no_new_domain_comes_without_a_module(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        new = NewDomain(id="staff", name="Staff pay", description="Pay of the staff.")
+        with self.assertRaisesRegex(ValueError, "No module waits for this domain"):
+            self.s.create_module_domain(new, ["ledger.py"])
+        self.assertNotIn("staff", self.catalog_domains())
+
+    def test_the_id_of_a_new_domain_can_name_its_module(self) -> None:
+        new = NewDomain(id="ledger", name="Books", description="The books.")
+        self.s.create_module_domain(new, ["ledger.py"])
+        self.assertIn("ledger", self.catalog_domains())
+        self.assertEqual(self.maintenance()["count"], 0)
+
+    def test_two_failed_modules_and_a_failed_analysis_stop_the_plan(self) -> None:
+        self.add_modules("rates.py")
+        with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as asked:
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(asked.call_count, 3)
+        self.assertEqual(plan["unanswered"], ["Codex timed out."])
+
+    def test_a_new_domain_names_each_other_file_that_it_places(self) -> None:
+        self.add_modules("payroll.py")
+        (self.root / "payroll.py").write_text("KIND = 'payroll'\n")
+        git(self.root, "commit", "-aqm", "kind")
+        new = NewDomain(id="staff", name="Staff pay", description="Pay of the staff.")
+        draft = ModuleSuggestion(domain=None, new_domain=new, reason="It pays staff.")
+        judge = self.module_judge({"'payroll'": draft, "RATE = 1": RATE_ANSWER})
+        with patch(JUDGE, side_effect=judge):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        (item,) = [item for item in plan["items"] if item["kind"] == "new_domain"]
+        self.assertEqual(item["placed_modules"], [])
+        # A file that comes later has the ID of the domain.
+        self.add_modules("staff.py")
+        body = {"token": plan["token"], "items": [item["id"]]}
+        reply = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual(reply["applied"], 0)
+        self.assertIn("also places staff.py", reply["failed"][0]["error"])
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        (item,) = [item for item in plan["items"] if item["kind"] == "new_domain"]
+        self.assertEqual(item["placed_modules"], ["staff.py"])
+        body["modules"] = {item["id"]: ["staff.py"]}
+        reply = self.api("POST", "catalog/tidy/apply", body).json()
+        self.assertEqual((reply["applied"], reply["failed"]), (1, []))
+
+    def test_the_count_of_a_plan_lists_the_files_once(self) -> None:
+        answers: dict[str, object] = {"RATE = 1": RATE_ANSWER}
+        for name in ("payroll", "parcels", "exports"):
+            (self.root / f"{name}.py").write_text(f"KIND = '{name}'\n")
+            new = NewDomain(id=f"{name}_area", name=f"All {name}", description="x")
+            answers[f"'{name}'"] = ModuleSuggestion(
+                domain=None, new_domain=new, reason="It has its own rules."
+            )
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-qm", "areas")
+        with patch(JUDGE, side_effect=self.module_judge(answers)):
+            self.api("POST", "catalog/tidy/prepare", {})
+        real = subprocess.check_output
+        with patch.object(subprocess, "check_output", side_effect=real) as run:
+            self.assertEqual(count_tidy_changes(self.s), 4)
+        listings = [call for call in run.call_args_list if "ls-files" in call.args[0]]
+        self.assertEqual(len(listings), 1)
+
+    def test_a_crowded_catalog_sends_no_module_of_a_change(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        self.add_modules(*(f"rate{n}.py" for n in range(UNPLACED_MODULES_MAX + 1)))
+        drop = {**alias_suggestion("r"), "drop_aliases": ["ledger"]}
+        judge = self.module_judge({"RATE = 1": RATE_ANSWER}, [drop])
+        with patch(JUDGE, side_effect=judge) as asked:
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertFalse(
+            any("Source file:" in call.args[1] for call in asked.call_args_list)
+        )
+        self.assertEqual(plan["unread_moves"], 1)
+
+    def test_a_promotion_keeps_the_ids_and_a_kept_pair_leaves_the_plan(self) -> None:
+        def share_a_term(data: dict) -> None:
+            first, second = data["domains"][:2]
+            first.setdefault("aliases", []).append("sync " + second["name"].lower())
+
+        self.change_catalog(share_a_term)
+        with patch(JUDGE, side_effect=self.module_judge({"RATE = 1": RATE_ANSWER})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        ids = {item["kind"]: item["id"] for item in plan["items"]}
+        self.assertEqual(set(ids), {"keep_overlap", "place_module"})
+        self.s.db.execute(
+            "INSERT INTO alias_proposals(domain,alias,status) VALUES('s','dump file','accepted')"
+        )
+        self.s.db.commit()
+        reply = self.api("POST", "aliases/promote", {"all": True})
+        self.assertEqual(reply.status, 200, reply.body)
+        after = self.api("GET", "catalog/tidy").json()["plan"]
+        self.assertEqual({i["kind"]: i["id"] for i in after["items"]}, ids)
+
+        def waiting() -> int:
+            self.server.project_work_counts.clear()
+            return self.request("GET", "api/projects").json()[0]["tidy_changes"]
+
+        self.assertEqual(waiting(), 2)
+        # The user keeps the pair in Alias overlaps, so the plan has no decision for it.
+        (pair,) = [i for i in after["items"] if i["kind"] == "keep_overlap"]
+        body = {"overlaps": pair["overlaps"]}
+        self.assertEqual(self.api("POST", "catalog/overlaps/keep", body).status, 200)
+        plan = self.api("GET", "catalog/tidy").json()["plan"]
+        self.assertEqual([i["kind"] for i in plan["items"]], ["place_module"])
+        self.assertEqual((waiting(), plan["refused"]), (1, after["refused"]))
+
+    def test_a_module_move_changes_no_file_of_another_domain(self) -> None:
+        # The folder places the first file, so the term of Refunds places only the other one.
+        for folder in ("shop/reports", "shop/desk"):
+            (self.root / folder).mkdir(parents=True)
+            (self.root / folder / "tariffs.py").write_text("KIND = 'tariff'\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "more")
+
+        def name_the_files(data: dict) -> None:
+            nodes = {node["id"]: node for node in data["domains"]}
+            nodes["s"].setdefault("aliases", []).append("reports")
+            nodes["r"].setdefault("aliases", []).append("desk")
+
+        self.change_catalog(name_the_files)
+        drop = {**alias_suggestion("r"), "drop_aliases": ["desk"]}
+        moved = ModuleSuggestion(domain="b", new_domain=None, reason="It bills.")
+        plan = self.lost_module_plan(drop, RATE_ANSWER, **{"'tariff'": moved})
+        self.assertNotIn("aliases", [item["kind"] for item in plan["items"]])
+        self.assertIn(
+            "also places shop/reports/tariffs.py in b", " ".join(plan["refused"])
+        )
+
+    def test_a_module_without_a_commit_is_named_and_stays_open(self) -> None:
+        (self.root / "tariffs.py").write_text("KIND = 'tariff'\n")
+        git(self.root, "add", "tariffs.py")
+        self.s.assign_module("tariffs.py", "r")
+        drop = {**alias_suggestion("r"), "drop_aliases": ["tariffs"]}
+        plan = self.lost_module_plan(drop, RATE_ANSWER)
+        self.assertEqual(plan["unread_moves"], 1)
+        self.assertIn("tariffs.py", plan["unanswered"][0])
+
+    def test_a_judge_that_is_down_gets_few_requests(self) -> None:
+        self.add_modules(*(f"rate{number}.py" for number in range(5)))
+
+        term = "amber tag"
+        self.change_catalog(
+            lambda data: data["domains"].extend(
+                [
+                    {"id": "p", "name": "Amber"},
+                    {"id": "q", "name": "Q", "aliases": [term]},
+                ]
+            )
+        )
+        self.reopen_store()
+        self.s.start(term, f"Print the {term}")
+        self.s.record_host_turn(term, term, term, None)
+        self.s.recall(term, f"Print the {term}", term)
+        with patch(JUDGE, side_effect=RuntimeError("Codex timed out.")) as asked:
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(asked.call_count, 3)
+        self.assertEqual((plan["items"], plan["unread_pairs"]), ([], 1))
+
+    def test_one_name_with_two_places_names_the_conflict(self) -> None:
+        (self.root / "desk").mkdir()
+        (self.root / "desk/ledger.py").write_text("KIND = 'desk'\n")
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-q", "-m", "more")
+        shared = ModuleSuggestion(domain=None, new_domain=None, reason="Many use it.")
+        judge = self.module_judge({"RATE = 1": RATE_ANSWER, "'desk'": shared})
+        with patch(JUDGE, side_effect=judge):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        reply = self.apply_plan(plan)
+        self.assertEqual(reply["applied"], 1)
+        self.assertIn("a different place", reply["failed"][0]["error"])
+
+    def test_the_user_can_apply_a_plan_with_more_than_500_changes(self) -> None:
+        self.s.assign_module("ledger.py", "r")
+        names = [f"old_{number}" for number in range(501)]
+        self.change_catalog(lambda data: data.update(shared_modules=names))
+        with patch(JUDGE, side_effect=self.module_judge({})):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        self.assertEqual(len(plan["items"]), 501)
+        body = {"token": plan["token"], "items": [item["id"] for item in plan["items"]]}
+        # Each change writes the catalog, so the test only looks at the request.
+        target = "mem_construct.ui.interface.handler.apply_tidy_items"
+        with patch(target, return_value={}) as applied:
+            reply = self.api("POST", "catalog/tidy/apply", body)
+        self.assertEqual(reply.status, 200, reply.body)
+        self.assertEqual(len(applied.call_args.args[2]), 501)
+
+    def test_a_pair_that_a_placement_creates_is_left_for_the_user(self) -> None:
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 0)
+
+        def share_a_term(data: dict) -> None:
+            first, second = data["domains"][:2]
+            first.setdefault("aliases", []).append("sync " + second["name"].lower())
+
+        self.change_catalog(share_a_term)
+        self.assertEqual(self.api("GET", "catalog/tidy").json()["left"]["overlaps"], 1)
 
     def test_the_tidy_plan_says_why_it_left_out_a_suggested_alias(self) -> None:
         name = self.s.nodes["s"]["name"].lower()
@@ -491,16 +970,29 @@ class MaintenanceTests(ServerFixture):
         self.assertNotIn("cash return", aliases)
         self.assertNotIn(name, aliases)
 
-    def test_one_tidy_plan_reads_a_limited_number_of_modules(self) -> None:
-        self.add_modules(*(f"rate{number}.py" for number in range(PLAN_MODULES_MAX)))
+    def test_one_tidy_plan_reads_each_module_until_the_user_stops_it(self) -> None:
+        self.add_modules(*(f"rate{number}.py" for number in range(11)))
         answer = self.module_judge({"RATE = 1": RATE_ANSWER})
+        runs = []
+
+        def stop_at_the_second(judge: object, prompt: str, *args: object) -> str:
+            if "Source file:" in prompt:
+                runs.append(self.api("GET", "catalog/tidy").json()["run"])
+                if len(runs) == 2:
+                    self.api("POST", "catalog/tidy/stop", {})
+            return answer(judge, prompt, *args)
+
+        with patch(JUDGE, side_effect=stop_at_the_second):
+            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
+        # The page shows the progress, and the plan keeps the modules with an answer.
+        self.assertEqual(
+            [(run["done"], run["total"]) for run in runs], [(0, 12), (1, 12)]
+        )
+        self.assertEqual((len(plan["items"]), plan["unread_modules"]), (2, 10))
+        self.assertEqual(plan["unanswered"], [])
         with patch(JUDGE, side_effect=answer):
             plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
-            self.assertEqual(len(plan["items"]), PLAN_MODULES_MAX)
-            self.assertEqual(plan["unread_modules"], 1)
-            plan = self.api("POST", "catalog/tidy/prepare", {}).json()["plan"]
-        self.assertEqual(len(plan["items"]), PLAN_MODULES_MAX + 1)
-        self.assertEqual(plan["unread_modules"], 0)
+        self.assertEqual((len(plan["items"]), plan["unread_modules"]), (12, 0))
 
     def test_a_broken_module_judge_leaves_a_part_without_an_answer(self) -> None:
         self.add_modules("rates.py", "taxes.py", "tips.py")
@@ -746,7 +1238,8 @@ class MaintenanceTests(ServerFixture):
         }
         reply = self.api("POST", "catalog/tidy/apply", body).json()
         self.assertEqual((reply["applied"], reply["plan"]["items"]), (1, []))
-        self.assertIn("ledger.py has a domain now", reply["plan"]["refused"][0])
+        # Nothing is left to decide, so the plan names no refused change either.
+        self.assertEqual(reply["plan"]["refused"], [])
 
     def test_a_file_that_came_after_the_plan_stops_the_automatic_save(self) -> None:
         health = [

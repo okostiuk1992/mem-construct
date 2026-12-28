@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from typing import TypedDict
 
 from mem_construct.agents.application.suggest_task_domains import (
+    JudgeFailures,
     OpenStore,
+    Proceed,
     judge_waiting_modules,
     revalidate_catalog_change,
 )
@@ -39,6 +41,8 @@ CHECK_STOPPED = (
     "You stopped it. It starts again after "
     f"{CHECK_ERROR_RETRY_SECONDS // 60} minutes, or after the next catalog change."
 )
+# The same for a run of the user when no check in the background can follow it.
+CHECK_STOPPED_BY_REQUEST = "You stopped it."
 # The background plan of the catalog is old after this many new tasks. Each plan asks the
 # judge, so one new task is no reason for a plan.
 TIDY_NEW_TASKS = 20
@@ -52,8 +56,6 @@ STORE_ERRORS = (
     RuntimeError,
 )
 
-# Gets the finished items and their total before each item. False ends the run.
-Proceed = Callable[[int, int], bool]
 # Runs the judge for one project, and returns why it stopped early, or None.
 JudgeRun = Callable[[OpenStore, Proceed], str | None]
 # Returns the seconds until a check can run, or None when nothing waits for one.
@@ -86,6 +88,9 @@ class BackgroundCheck:
     total: int = 0
     # The user asked the run to stop. It ends after the item that the judge reads now.
     stopping: bool = False
+    # The run that the user asked for while another one ran, and why it ends after a stop.
+    # It starts when the other run ends.
+    following: tuple[JudgeRun, str] | None = None
 
     def describe_run(self, wait: float | None = None) -> BackgroundRun:
         """Describe the check for the page.
@@ -109,6 +114,15 @@ class BackgroundCheck:
             total=self.total,
             stopping=self.stopping,
         )
+
+
+class RequestedRun:
+    """The run that a request of the user makes while it holds the check of a project."""
+
+    def __init__(self, proceed: Proceed) -> None:
+        self.proceed = proceed
+        # Why the run ended early, or None.
+        self.error: str | None = None
 
 
 class BackgroundChecks:
@@ -165,12 +179,33 @@ class BackgroundChecks:
             recent = check.ended is not None and now - check.ended < pause
             if wait is None or recent:
                 return check.describe_run()
-            check.done, check.total, check.stopping = 0, 0, False
-            check.running = threading.Thread(
-                target=self._run, args=(digest, check), daemon=True
-            )
-            check.running.start()
+            self._start_run(digest, check, self.judge, CHECK_STOPPED)
             return check.describe_run()
+
+    def start_requested(
+        self, digest: str, judge: JudgeRun, stopped: str
+    ) -> BackgroundRun:
+        """Start a run that the user asks for, without a wait. It follows a run that goes on.
+
+        stopped is the error of a run that the user stops.
+        """
+        with self.lock:
+            check = self.checks.setdefault(digest, BackgroundCheck())
+            if check.running is None:
+                self._start_run(digest, check, judge, stopped)
+            else:
+                check.following = judge, stopped
+            return check.describe_run()
+
+    def _start_run(
+        self, digest: str, check: BackgroundCheck, judge: JudgeRun, stopped: str
+    ) -> None:
+        """Start the thread of a run. The caller holds the lock."""
+        check.done, check.total, check.stopping = 0, 0, False
+        check.running = threading.Thread(
+            target=self._run, args=(digest, check, judge, stopped), daemon=True
+        )
+        check.running.start()
 
     def describe(self, digest: str) -> BackgroundRun:
         """Describe the check of a project without starting one."""
@@ -178,14 +213,14 @@ class BackgroundChecks:
             return self.checks.get(digest, BackgroundCheck()).describe_run()
 
     @contextmanager
-    def run_now(self, digest: str) -> Iterator[Callable[[str], None]]:
+    def run_now(self, digest: str) -> Iterator[RequestedRun]:
         """Hold the check of a project for a run that a request of the user makes.
 
         A check in the background cannot start meanwhile. Two runs would ask the judge
         twice, and the later one would replace the result of the other.
-        The run calls the returned function with the reason when it ends early. A run
-        that ends is the latest check, so the next one waits as after a check in the
-        background. A run that raises leaves the earlier end and error.
+        The run calls proceed as a check in the background does, and it sets error when
+        it ends early. A run that ends is the latest check, so the next one waits as after
+        a check in the background. A run that raises leaves the earlier end and error.
         """
         with self.lock:
             check = self.checks.setdefault(digest, BackgroundCheck())
@@ -193,21 +228,16 @@ class BackgroundChecks:
                 raise ValueError(CHECK_RUNS)
             check.done, check.total, check.stopping = 0, 0, False
             check.running = threading.current_thread()
-        error: str | None = None
-
-        def end_early(reason: str) -> None:
-            nonlocal error
-            error = reason
-
+        run = RequestedRun(self._count_progress(check))
         try:
-            yield end_early
+            yield run
         except BaseException:
             with self.lock:
                 check.running, check.stopping = None, False
             raise
         with self.lock:
             check.running, check.stopping = None, False
-            check.ended, check.error = time.monotonic(), error
+            check.ended, check.error = time.monotonic(), run.error
 
     def stop(self, digest: str) -> BackgroundRun:
         """Ask the running check of a project to stop after its current item."""
@@ -217,6 +247,7 @@ class BackgroundChecks:
             if check is None:
                 return BackgroundCheck().describe_run()
             check.stopping = check.running is not None
+            check.following = None
             return check.describe_run()
 
     def end_pause(self, digest: str) -> None:
@@ -226,15 +257,20 @@ class BackgroundChecks:
             if check is not None and check.running is None:
                 del self.checks[digest]
 
-    def _run(self, digest: str, check: BackgroundCheck) -> None:
+    def _count_progress(self, check: BackgroundCheck) -> Proceed:
         def proceed(done: int, total: int) -> bool:
             with self.lock:
                 check.done, check.total = done, total
                 return not check.stopping
 
+        return proceed
+
+    def _run(
+        self, digest: str, check: BackgroundCheck, judge: JudgeRun, stopped: str
+    ) -> None:
         error = None
         try:
-            error = self.judge(self.store_opener(digest), proceed)
+            error = judge(self.store_opener(digest), self._count_progress(check))
         except HTTPProblem as exc:
             error = exc.message
         except STORE_ERRORS as exc:
@@ -243,9 +279,12 @@ class BackgroundChecks:
             with self.lock:
                 # A stop during the last item left nothing to check.
                 if check.stopping and error is None and check.done < check.total:
-                    error = CHECK_STOPPED
+                    error = stopped
                 check.running, check.ended, check.error = None, time.monotonic(), error
                 check.stopping = False
+                following, check.following = check.following, None
+                if following:
+                    self._start_run(digest, check, *following)
 
 
 def judge_memories(open_store: OpenStore, proceed: Proceed) -> str | None:
@@ -286,7 +325,7 @@ def judge_modules(open_store: OpenStore, proceed: Proceed) -> str | None:
                 return False
         return proceed(done, total)
 
-    return judge_waiting_modules(open_store, allowed, judge)
+    return judge_waiting_modules(open_store, allowed, JudgeFailures(), judge)
 
 
 def allows_tidy_plan(store: Store) -> bool:
@@ -328,7 +367,7 @@ def prepare_plan(open_store: OpenStore, proceed: Proceed) -> str | None:
         # The settings of the repository name the judge while its store is open.
         judge = judge_agent_setting()
     try:
-        plan = prepare_tidy_plan(open_store, judge, read_modules=False)
+        plan = prepare_tidy_plan(open_store, judge)
         with open_store(False) as store:
             # The user can turn a setting off while the judge reads.
             if allows_tidy_apply(store):

@@ -9,6 +9,19 @@ Versions after 0.8.0 can sort **Memories** by **Newest first**. Version 0.8.0 an
 
 Before you install the earlier version, select another choice in **Sort by** in each project that uses **Newest first**. If you already installed it, stop the UI and the menu bar app, remove the key `memorySort` from `REPOSITORY-ID/ui-preferences.json` in the state directory, and start them again.
 
+## Tidy up after 0.8.0
+
+**Domains** now has four tabs: **Tidy up**, **All domains**, **Modules** and **Alias overlaps**. The **Proposals** and **To promote** tabs are now lists at the top of **Tidy up**. Earlier links still open them.
+
+Versions after 0.8.0 settle the modules and the memories in one run of [**Tidy up**](usage.md#review-domains-in-the-ui). This sends more data for two buttons:
+
+- **Prepare a plan** sends the path and the first 200 lines of each committed module without a domain, not only of 10. It sends the same data of each module that a suggested change would leave without a domain. It also sends the data of each pair of overlapping domains that waits, not only of 5.
+- **Apply** can start a check of the memories. The judge gets the claim, the evidence and the example of each affected memory, and MemConstruct saves the domains that it suggests. Clear the box below the changes to leave this check out. The button says when it also checks the memories. With **Domain check after a catalog change** on, the judge still reads the affected memories 5 minutes after the last change. The box starts clear in a project where **Domain check after a catalog change** is off.
+
+The plan in the background sends the same data as before.
+
+**To return to 0.8.0**, stop the UI and the menu bar app first. Version 0.8.0 cannot show a plan with the new kinds of change, and **Domains** then does not open. Remove the plan from each store: run `sqlite3 REPOSITORY-ID/store.sqlite3 "DELETE FROM tidy_plans"` in the state directory. This deletes only the suggestions of the latest plan.
+
 ## Upgrade to 0.8.0
 
 The upgrade changes no store, no hook, no MCP tool and no default. It adds three optional settings and sends more data for one button.

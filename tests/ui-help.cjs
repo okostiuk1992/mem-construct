@@ -1227,10 +1227,18 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
     const box = await apply.boundingBox();
     assert.ok(box.y + box.height <= 700, 'The action is in view at the top of the plan');
   }
-  assert.equal(await page.getByRole('status').innerText(), '3 of 6 changes selected');
+  assert.equal(await page.getByRole('status').textContent(), '3 of 6 selected');
+  // The bar has one row, and the status line of the page does not cover it.
+  assert.ok((await page.locator('.tidy-bar').boundingBox()).height < 700 * 0.12);
+  // A row is one line until the user opens its details.
+  await page.setViewportSize({ width: 1280, height: 700 });
+  const heights = await page.locator('.tidy-row').evaluateAll(rows => rows.map(row => row.getBoundingClientRect().height));
+  assert.ok(heights.every(height => height < 50), String(heights));
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const row of await page.locator('.tidy-more > summary').all()) { await row.click(); }
   // A removal and a merge name the terms of the domain that leaves the catalog.
-  assert.match(await page.locator('#tidy-details-t6').innerText(), /old dialer/);
-  assert.match(await page.locator('#tidy-details-t4').innerText(), /old usage/);
+  assert.match(await page.locator('.tidy-row', { hasText: 'Merge Old calls' }).locator('.tidy-line').innerText(), /old dialer[^]*3 memories move/);
+  assert.match(await page.locator('.tidy-row', { hasText: 'Remove Legacy' }).locator('.tidy-line').innerText(), /old usage/);
   // The bar does not cover a control that gets the focus from the keyboard.
   const last = page.getByRole('button', { name: 'Review the change: Merge Old calls into Calls' });
   await page.evaluate(() => scrollTo(0, 0));
@@ -1241,26 +1249,30 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
   const all = page.getByRole('checkbox', { name: 'Keep the shared terms of 2 pairs of domains' });
   const pair = page.getByRole('checkbox', { name: 'Calls and Usage' });
   assert.ok(await all.isChecked());
-  await page.getByText('Show the 2 pairs').click();
   await pair.uncheck();
   assert.equal(await all.evaluate(node => node.indeterminate), true);
-  assert.equal(await apply.innerText(), 'Apply 2 selected changes');
+  assert.equal(await apply.innerText(), 'Apply 2 changes');
   await all.check();
   assert.ok(await pair.isChecked());
   await all.uncheck();
-  assert.equal(await apply.innerText(), 'Apply 1 selected change');
+  assert.equal(await apply.innerText(), 'Apply 1 change');
 });
 
 test('Each column of the domain table describes itself on hover', async t => {
   const page = await appPage(t);
   await page.evaluate(() => document.body.append(domainHistory(
     { api: { active: 3, lookups: 2, hits: 1, hidden: 4 } },
-    { domains: [{ id: 'api', name: 'API', background: true }] }, 'project', null, () => {})));
+    { domains: [{ id: 'api', name: 'API', background: true, aliases: Array.from({ length: 10 }, (_, n) => 'term ' + n) }] }, 'project', null, () => {})));
   const headers = await page.locator('thead th').evaluateAll(nodes => nodes.map(node => [node.textContent, node.title]));
-  const phrases = { 'Domain': /groups its memories/, 'Priority': /matches automatically only when/, 'Active memories': /confirmed memories/,
+  const phrases = { 'Domain': /groups its memories/, 'Terms': /names of the domain in a prompt/, 'Active memories': /confirmed memories/,
     'First lookups': /first prompt lookup/, 'With delivery': /returned at least one memory/, 'Hidden matches': /only its priority to foreground/ };
   assert.deepEqual(headers.map(([label]) => label), Object.keys(phrases));
   for (const [label, title] of headers) { assert.match(title, phrases[label]); }
   assert.deepEqual(await page.locator('td.n').evaluateAll(nodes => nodes.map(node => [node.dataset.label, node.textContent])),
     [['Active memories', '3'], ['First lookups', '2'], ['With delivery', '1'], ['Hidden matches', '4']]);
+  // The row shows the first terms, and the user can open the others.
+  assert.equal(await page.locator('.domain-terms code:visible').count(), 8);
+  await page.getByText('2 more').click();
+  assert.equal(await page.locator('.domain-terms code:visible').count(), 10);
+  assert.match(await page.getByText('Background').getAttribute('title'), /only when no foreground domain matches/);
 });

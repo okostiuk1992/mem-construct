@@ -160,8 +160,9 @@ A frequent domain can be useful. A background domain matches automatically only 
 
 If available, show the user **Domains** > **Tidy up** in `memc ui`. In 0.6.0 and 0.6.1, this tab is **Recommendations**. Before 0.6.0, the page is **Domain Health**.
 Obtain permission before the user selects **Prepare a plan with Codex** or **Prepare a plan with Claude**.
-It sends the catalog with all its terms and overlaps, and aggregate counts, to the judge. It also sends one request with the shared terms of each of up to 5 pairs of domains.
-In 0.8.0 and later, this button also sends the path and the first 200 lines of up to 10 committed modules without a domain, and the user sees no preview.
+It sends the catalog with all its terms and overlaps, and aggregate counts, to the judge. It also sends one request with the shared terms of each pair of domains that it reads, up to 5 pairs in 0.8.0 and earlier.
+In 0.8.0, this button also sends the path and the first 200 lines of up to 10 committed modules without a domain, and the user sees no preview. Later versions send each such module, each module that a suggested change would leave without a domain, and each pair of overlapping domains that waits.
+In versions after 0.8.0, **Apply** can also send the claim, the evidence and the example of each memory that the catalog changes affect, and of each memory whose last check failed. It saves the suggested domains with **Undo**, also the suggestions that already wait. The box **Then check the memories and save their domains** controls this. Obtain permission before the user applies changes with this box selected.
 For a priority change, expand **Effect on recent tasks**.
 Compare **Current** and **Background** for tasks matching the domain and tasks without a domain.
 Fewer matches alone cannot establish better recall. Leave the catalog unchanged if the sample is insufficient.

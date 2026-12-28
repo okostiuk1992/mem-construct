@@ -28,7 +28,7 @@ from mem_construct.memory.application.store_catalog import (
 )
 from mem_construct.ui.infrastructure.projects import view_preferences
 from mem_construct.ui.interface.requests import HTTPProblem
-from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
+from mem_construct.agents.application.prepare_tidy_plan import prepare_tidy_plan
 from mem_construct.workspace.infrastructure.settings import judge_agent_setting
 
 # A background check of a project starts at most once in this time.

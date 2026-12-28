@@ -23,7 +23,7 @@ from mem_construct.agents.infrastructure.install_common import AGENTS
 from mem_construct.workspace.infrastructure.project import git
 from mem_construct.ui.interface.sharing import sharing_request
 from mem_construct.memory.infrastructure.team_git import MAX_TEAM_BYTES
-from mem_construct.memory.interface.review import (
+from mem_construct.memory.application.catalog_sample import (
     CATALOG_EVIDENCE_TASKS,
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
@@ -99,7 +99,7 @@ from mem_construct.ui.interface.background_checks import (
     CHECK_STOPPED,
     CHECK_STOPPED_BY_REQUEST,
 )
-from mem_construct.ui.interface.tidy_plans import prepare_tidy_plan
+from mem_construct.agents.application.prepare_tidy_plan import prepare_tidy_plan
 from mem_construct.agents.infrastructure.record_improvement import (
     run_record_assessment,
     run_record_improvement,

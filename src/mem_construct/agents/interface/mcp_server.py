@@ -34,7 +34,7 @@ from mem_construct.memory.application.store import (
     SAVED_QUERY_MAX_CHARS,
 )
 from mem_construct.memory.interface.exchange import parse_exchange
-from mem_construct.memory.interface.review import catalog_scope_problems
+from mem_construct.memory.application.catalog_sample import catalog_scope_problems
 from mem_construct.workspace.infrastructure.project import store_exists
 
 MAX_PREVIEW_CHARS = 1_000_000

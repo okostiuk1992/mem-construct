@@ -27,7 +27,7 @@ from mem_construct.memory.application.store_catalog import (
     CatalogChanged,
     overlap_key,
 )
-from mem_construct.memory.interface.review import (
+from mem_construct.memory.application.catalog_sample import (
     CATALOG_EVIDENCE_TASKS,
     catalog_sample,
     used_domains,

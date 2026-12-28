@@ -89,15 +89,17 @@ from mem_construct.memory.infrastructure.team_git import (
     snapshot,
 )
 from mem_construct.memory.interface.team import send_export, team_file
-from mem_construct.memory.interface.review import (
+from mem_construct.memory.application.catalog_sample import (
     DOMAIN_HEALTH_WINDOWS,
     RECENT_TASKS,
     catalog_sample,
     used_domains,
     catalog_scope_problems,
+    sample_fingerprint,
+)
+from mem_construct.memory.interface.review import (
     reminder,
     review,
-    sample_fingerprint,
     visible,
 )
 from mem_construct.workspace.infrastructure.settings import (

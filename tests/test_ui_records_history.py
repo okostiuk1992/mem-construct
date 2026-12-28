@@ -1298,10 +1298,15 @@ assert.equal(note.hidden,false);
 vm.runInContext("state.projects[0].automatic_domains=1",context);
 paint();
 assert.match(text(note),/1 memory has/);
+// The tabs keep their names without a count of the memories that the page could not read.
+const tabs=nodes(view).find(n=>n.attrs["aria-label"]==="Memory views").children;
+const tab=name=>tabs.find(n=>text(n).trim().startsWith(name));
+for(const name of ["Active","Needs attention","Archived","All"]){assert.equal(text(tab(name)).trim(),name);}
+assert.match(text(tab("To review")),/To review\s+0/);
+assert.equal(tab("Needs attention").attrs["aria-pressed"],"true");
 // The note also leaves with its tab.
-const tabs=nodes(view).find(n=>n.attrs["aria-label"]==="Memory views");
-tabs.children[0].attrs.onclick();
-assert.equal(vm.runInContext("state.recordTab",context),"active");
+tab("Active").attrs.onclick();
+assert.equal(tab("Active").attrs["aria-pressed"],"true");
 assert.equal(note.hidden,true);
 """)
 
@@ -1362,6 +1367,26 @@ context.calls.length=0;
 const suggested={id:2,status:"active",scopes:'["s"]',record_version:"v",domain_review:{status:"differs",suggestions:[{id:"b",reason:"Billing."}]}};
 await context.applySuggestions([suggested],()=>context.calls.push("records"));
 assert.deepEqual(Array.from(context.calls),["records/2/domains/apply","count","records"]);
+""")
+
+    def test_apply_all_reports_what_it_saved_and_why_it_stopped(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+globalThis.calls=[];globalThis.messages=[];
+say=(message,error=false)=>messages.push([message,error]);
+projectApi=async path=>{calls.push(path);if(path===refused){throw new Error("The memory changed.");}};
+`,context);
+const rows=[1,2,3].map(id=>({id,status:"active",scopes:'["s"]',record_version:"v",
+  domain_review:{status:"differs",suggestions:[{id:"b",reason:"Billing."}]}}));
+const run=async refused=>{
+  context.refused=refused;context.calls.length=0;context.messages.length=0;
+  await context.applySuggestions(rows,()=>{});
+  return JSON.parse(JSON.stringify([context.calls.length,context.messages]));
+};
+const saved=count=>`MemConstruct saved the suggested domains of ${count}. The Active tab can undo them.`;
+assert.deepEqual(await run("records/2/domains/apply"),[2,[[saved("1 memory")+" Memory #2: The memory changed.",true]]]);
+assert.deepEqual(await run("records/1/domains/apply"),[1,[["Memory #1: The memory changed.",true]]]);
+assert.deepEqual(await run(null),[3,[[saved("3 memories"),false]]]);
 """)
 
     def test_a_contradicted_row_names_the_domain_reason_that_lists_it(self) -> None:

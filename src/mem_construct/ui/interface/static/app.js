@@ -2890,10 +2890,10 @@ async function recordsView(linkedRecord) {
   // The table tabs count the filtered memories. The review queue has no filters, so its tab counts all candidates.
   function paintTabs() {
     paintJudgedNote();
-    if (!records) { return; }
-    endJudgedList();
+    if (records) { endJudgedList(); }
+    // After a failed read, the tabs keep their names without a count.
     tabs.paint(state.recordTab, (tab) => tab === "review" ? projectMemoryCount(tab)
-      : records.filter(record => tab === "attention" ? needsAttention(record) : inMemoryTab(record.status, tab)).length);
+      : records?.filter(record => tab === "attention" ? needsAttention(record) : inMemoryTab(record.status, tab)).length);
   }
   state.repaintMemoryTabs = paintTabs;
 
@@ -4255,6 +4255,7 @@ function canReviewDomains(record) {
 async function applySuggestions(records, reload) {
   const digest = state.digest;
   let saved = 0;
+  let problem = "";
   for (const record of records.filter(canReviewDomains)) {
     const { suggested } = suggestedDomains(record);
     if (!suggested.length) { continue; }
@@ -4268,14 +4269,13 @@ async function applySuggestions(records, reload) {
       }
       saved++;
     } catch (error) {
-      say(`Memory #${record.id}: ${error.message}`, true);
+      problem = `Memory #${record.id}: ${error.message}`;
       break;
     }
   }
-  if (saved) {
-    say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}. The Active tab can undo them.`);
-    refreshChrome();
-  }
+  const result = saved && `MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}. The Active tab can undo them.`;
+  if (result || problem) { say([result, problem].filter(Boolean).join(" "), Boolean(problem)); }
+  if (saved) { refreshChrome(); }
   return reload();
 }
 

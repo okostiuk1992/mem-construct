@@ -110,7 +110,7 @@ class WorkCounts(TypedDict):
     unshared_aliases: int | None
     # Updates to make in the domain catalog.
     maintenance: int | None
-    # The memories whose domains came from the judge, while Undo can restore them.
+    # The active memories whose domains came from the judge, while Undo can restore them.
     automatic_domains: int | None
     # The changes of the tidy-up plan that the user can apply.
     tidy_changes: int | None

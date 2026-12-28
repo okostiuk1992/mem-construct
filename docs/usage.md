@@ -279,6 +279,7 @@ The memory then marks each domain that the judge added (+) or removed (−). Sel
 Select **Undo** to restore the earlier domains.
 Select **Keep** to accept the new domains, which removes these marks.
 While such memories exist, the **Active** tab counts them. **Show them** lists only these memories, and **Undo all** or **Keep all** decides them together after you confirm.
+**Needs attention** shows a note that links to this list. The note does not change the count of that tab.
 The Overview names these memories, and a background domain check or module check that stopped early. They are notes, and they do not count as items that wait for you.
 **Undo** is refused after the domains change again. A suggestion without a catalog domain still waits for you.
 

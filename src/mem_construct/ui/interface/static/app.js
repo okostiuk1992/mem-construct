@@ -614,7 +614,7 @@ function restoreView(route) {
     state.taskFilter = saved.taskFilter === "dismissed" ? "dismissed" : "all";
   }
   if (route.view === "memories" || route.view === "records") {
-    // Only its own link opens the list of the domains from the judge.
+    // Only its own links open the list of the domains from the judge.
     state.automaticOnly = null;
     if (new URLSearchParams(location.hash.split("?")[1]).has("attention")) {
       state.recordTab = "attention";
@@ -623,7 +623,7 @@ function restoreView(route) {
       return;
     }
     if (new URLSearchParams(location.hash.split("?")[1]).has("judged")) {
-      // The link of the Overview lists the memories whose domains the judge changed.
+      // The links of the Overview and Needs attention list the memories whose domains the judge changed.
       state.recordTab = "active";
       state.filters = { ...NO_FILTERS };
       state.automaticOnly = state.digest;
@@ -878,6 +878,8 @@ function paintView(content, live, projects) {
   const view = $("#view");
   const focus = live ? focusedPlace(view) : null;
   view.replaceChildren(content);
+  // Only a shown page can end the list of the judge, so its tabs repaint here and not first at the next poll.
+  state.repaintMemoryTabs?.();
   view.querySelectorAll(".page-tabs").forEach(revealTab);
   state.touched.clear();
   state.painted = liveSignature(projects);
@@ -996,6 +998,11 @@ function projectIcon(d) {
 
 const MODULES_PATH = "aliases?tab=modules";
 const TIDY_PATH = "aliases?tab=tidy";
+const JUDGED_PATH = "records?judged=1";
+
+function judgedText(n) {
+  return counted(n, "memory has", "memories have") + " domains from the judge. Undo or keep them.";
+}
 
 function modulesText(n) {
   return counted(n, "update", "updates") + " to make in the domain catalog";
@@ -1172,7 +1179,7 @@ function overviewPanels(projects, feeds, scoped, filter) {
     const note = (path, text) => notes.push(h("p", { class: "callout" }, h("a", { href: root + path }, text),
       !scoped && h("small", { title: project.root }, " · " + projectLabel(project))));
     if (project.automatic_domains) {
-      note("records?judged=1", `${counted(project.automatic_domains, "memory has", "memories have")} domains from the judge. Undo or keep them.`);
+      note(JUDGED_PATH, judgedText(project.automatic_domains));
     }
     if (project.catalog_check_error) { note("records", `The background domain check stopped. ${project.catalog_check_error}`); }
     if (project.tidy_changes) { note(TIDY_PATH, `The tidy-up plan of the catalog has ${counted(project.tidy_changes, "change", "changes")}. Select and apply them.`); }
@@ -1666,9 +1673,12 @@ function automaticCheckNotice(check) {
 }
 
 async function reviewView(linkedRecord) {
+  const run = state.renderCount;
   const linkedHash = location.hash;
   let advancing = false;
   let [candidates, approvals] = await Promise.all([projectApi("candidates"), projectApi("approvals"), loadCatalog()]);
+  // The next page has its own tabs.
+  if (run !== state.renderCount) { return h("section"); }
   // A newer draft replaces these drafts. A direct link still opens one.
   candidates = candidates.filter(record => !record.held_by || record.id === linkedRecord);
   for (const record of candidates) {
@@ -2710,6 +2720,7 @@ const memorySorts = [["id", "Oldest first"], ["id_desc", "Newest first"], ["last
   ["last_verified", "Last verified"], ["last_recall", "Last recalled"], ["deliveries", "Most recalled"]];
 
 async function recordsView(linkedRecord) {
+  const run = state.renderCount;
   if (linkedRecord) {
     state.recordTab = "all";
     state.filters = { ...NO_FILTERS };
@@ -2718,11 +2729,16 @@ async function recordsView(linkedRecord) {
   }
   const health = linkedHealth();
   const catalog = await loadCatalog();
+  // The next page has its own tabs.
+  if (run !== state.renderCount) { return h("section"); }
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
   const sort = h("select", {}, memorySorts.map(([value, name]) => h("option", { value }, name)));
   sort.value = state.preferences?.memorySort || "id";
   sort.addEventListener("change", () => { rememberView({ memorySort: sort.value }); paintRows(); });
+  // The judge changed these domains. The memories do not need attention, so that tab only links to them.
+  const judgedLink = h("a", { href: `#/${state.digest}/${JUDGED_PATH}` });
+  const judgedNote = h("p", { class: "callout", hidden: true }, judgedLink);
   const table = h("div", {});
   const statusSelect = h("select", {});
   const statusFilter = h("label", {}, h("span", {}, "Status"), statusSelect);
@@ -2743,6 +2759,7 @@ async function recordsView(linkedRecord) {
   const reasons = h("div", { class: "record-views", role: "group", "aria-label": "Attention reasons", hidden: true });
   const tabs = memoryTabs((tab) => {
     state.attentionReason = "";
+    state.automaticOnly = null;
     if (tab === "review") {
       location.hash = `#/${state.digest}/review`;
       return;
@@ -2803,7 +2820,7 @@ async function recordsView(linkedRecord) {
       select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])),
       statusFilter,
       h("label", {}, h("span", {}, "Sort by"), sort)),
-    table);
+    judgedNote, table);
 
   let records = null;
   // The table and the suggestion queue share these records and their order.
@@ -2833,7 +2850,7 @@ async function recordsView(linkedRecord) {
       if (load !== loadNumber) { return latestLoad; }
       records = null;
       visible = [];
-      updateStatusOptions();
+      paint();
       table.replaceChildren(h("div", { class: "callout load-error" }, h("p", {}, error.message)));
       return;
     }
@@ -2852,14 +2869,29 @@ async function recordsView(linkedRecord) {
 
   function paint() {
     updateStatusOptions();
-    if (!records) { return; }
     paintTabs();
     paintRows();
   }
 
+  // The note counts the memories of the project, so it needs no records and ignores the table filters.
+  function paintJudgedNote() {
+    const judged = state.recordTab === "attention" ? currentProject()?.automatic_domains : 0;
+    judgedNote.hidden = !judged;
+    if (judged) { judgedLink.textContent = judgedText(judged); }
+  }
+
+  // The last Undo or Keep ends the list of the judge. Only the shown page can end it,
+  // not a page that the user left or a live render that render() can still reject.
+  function endJudgedList() {
+    const shown = run === state.renderCount && section.isConnected;
+    if (shown && !records.some(record => record.status === "active" && record.automatic_domains)) { state.automaticOnly = null; }
+  }
+
   // The table tabs count the filtered memories. The review queue has no filters, so its tab counts all candidates.
   function paintTabs() {
+    paintJudgedNote();
     if (!records) { return; }
+    endJudgedList();
     tabs.paint(state.recordTab, (tab) => tab === "review" ? projectMemoryCount(tab)
       : records.filter(record => tab === "attention" ? needsAttention(record) : inMemoryTab(record.status, tab)).length);
   }
@@ -2902,9 +2934,7 @@ async function recordsView(linkedRecord) {
     visible = rows.filter(record => inMemoryTab(record.status, state.recordTab)
       && (!state.filters.status || record.status === state.filters.status));
     const automatic = state.recordTab === "active" ? visible.filter(record => record.automatic_domains) : [];
-    // The last Undo or Keep ends the filter, and so does another tab.
-    if (!automatic.length) { state.automaticOnly = null; }
-    if (state.automaticOnly && state.automaticOnly === state.digest) { visible = automatic; }
+    if (automatic.length && state.automaticOnly === state.digest) { visible = automatic; }
     // The server returns the oldest memory first. No record has an id_desc field, so that sort uses only the ID.
     if (sort.value !== "id") {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
@@ -4188,6 +4218,7 @@ async function settleDomainChanges(records, action, reload) {
   const result = action === "undo" ? `MemConstruct restored the earlier domains of ${counted(done, "memory", "memories")}.`
     : `${counted(done, "memory", "memories")} ${done === 1 ? "keeps" : "keep"} the domains of the judge.`;
   say(problem ? `${result} ${counted(records.length - done, "memory", "memories")} failed. ${problem}` : result, Boolean(problem));
+  refreshChrome();
   return reload();
 }
 
@@ -4241,7 +4272,10 @@ async function applySuggestions(records, reload) {
       break;
     }
   }
-  if (saved) { say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}. The Active tab can undo them.`); }
+  if (saved) {
+    say(`MemConstruct saved the suggested domains of ${counted(saved, "memory", "memories")}. The Active tab can undo them.`);
+    refreshChrome();
+  }
   return reload();
 }
 

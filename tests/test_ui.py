@@ -2658,9 +2658,21 @@ process.stdout.write(JSON.stringify({review, reviewHistory}));
         project = self.request("GET", "api/projects").json()[0]
         self.assertEqual(project["automatic_domains"], 1)
         self.assertIsNone(project["catalog_check_error"])
+        # The Active tab cannot list an archived memory, so the count leaves it out until a restore.
+        for operation, count in (("forget", 0), ("restore", 1)):
+            self.s.edit(memory, operation, "")
+            project = self.request("GET", "api/projects").json()[0]
+            self.assertEqual(project["automatic_domains"], count, operation)
         self.assertEqual(self.api("POST", apply, {}).status, 409)
+        # New domains from the user end the change, and the earlier choice brings it back.
+        for scopes, count in ((["s", "b"], 0), (["b"], 1)):
+            self.s.edit(memory, "scope", "", scopes=scopes)
+            project = self.request("GET", "api/projects").json()[0]
+            self.assertEqual(project["automatic_domains"], count, scopes)
         restored = self.api("POST", f"records/{memory}/domains/undo", {}).json()
         self.assertEqual(json.loads(restored["scopes"]), ["s"])
+        project = self.request("GET", "api/projects").json()[0]
+        self.assertEqual(project["automatic_domains"], 0)
 
     def test_the_user_stops_a_background_check_after_its_current_memory(self) -> None:
         for number in range(4):

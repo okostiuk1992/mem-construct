@@ -80,7 +80,7 @@ def count_work(store: Store, project: Project) -> WorkCounts:
         "maintenance": maintenance_count(store.module_gaps())
         if project["records"]["active"]
         else 0,
-        "automatic_domains": len(store.automatic_domain_changes()),
+        "automatic_domains": store.count_active_domain_changes(),
         "tidy_changes": count_tidy_changes(store),
     }
 

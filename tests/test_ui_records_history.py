@@ -1214,6 +1214,156 @@ await new Promise(resolve=>setImmediate(resolve));
 assert.equal(reasons.hidden,true);
 """)
 
+    def test_needs_attention_links_to_the_domains_from_the_judge(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async()=>[{id:1,text:"Claim.",kind:"fact",status:"active",scopes:'["b"]',automatic_domains:{previous:["s"],reasons:{}}}];
+state.projects=[{digest:state.digest,records:{active:2},automatic_domains:2}];
+state.recordTab="attention";
+`,context);
+const page=()=>vm.runInContext("recordsView()",context);
+const link=view=>nodes(view).find(n=>n.attrs.class==="callout"&&!n.hidden)?.children[0];
+let view=await page();
+// The note counts the memories of the project, also when a filter hides some of them.
+assert.match(text(link(view)),/^\s*2 memories have domains from the judge\. Undo or keep them\.\s*$/);
+assert.equal(link(view).attrs.href,`#/${vm.runInContext("state.digest",context)}/records?judged=1`);
+// The memories themselves do not need attention, so the tab does not list or count them.
+assert.match(text(view),/No memory needs attention/);
+assert.match(text(nodes(view).find(n=>n.attrs["aria-label"]==="Memory views")),/Needs attention\s+0\s/);
+assert.ok(!nodes(view).some(n=>n.attrs.id==="undo-automatic-domains"));
+// The Active tab has the decision itself in place of the note.
+vm.runInContext('state.recordTab="active"',context);
+view=await page();
+assert.ok(!link(view));
+assert.ok(nodes(view).some(n=>n.attrs.id==="undo-automatic-domains"));
+vm.runInContext('state.recordTab="attention"',context);
+view=await page();
+// A poll repaints only the tabs while a memory is open, so the note follows the project count there.
+const count=n=>vm.runInContext(`state.projects[0].automatic_domains=${n};state.repaintMemoryTabs()`,context);
+const shown=link(view);
+count(1);
+assert.equal(link(view),shown);
+assert.match(text(shown),/1 memory has domains from the judge\./);
+count(0);
+assert.ok(!link(view));
+count(2);
+assert.match(text(link(view)),/2 memories have/);
+""")
+
+    def test_a_late_filter_request_keeps_the_list_of_the_judge_link(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+loadCatalog=async()=>({domains:[],kinds:["fact"]});
+globalThis.replies=[];
+projectApi=()=>new Promise(resolve=>replies.push(resolve));
+const row={text:"Claim.",kind:"fact",status:"active",scopes:'["b"]'};
+globalThis.all=[{...row,id:1,automatic_domains:{previous:["s"],reasons:{}}},{...row,id:2}];
+recordTable=rows=>{globalThis.rows=rows;return h("div");};
+state.recordTab="attention";
+`,context);
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+const open=async()=>{const view=vm.runInContext("recordsView()",context);await settle();return view;};
+const first=open();
+await settle();
+context.replies.shift()(context.all);
+const kind=nodes(await first).find(n=>n.tag==="label"&&text(n).trim().startsWith("Kind")).children[1];
+// The user changes a filter, and opens the link of the note before the reply.
+kind.listeners.change();
+vm.runInContext('state.renderCount++;location.hash="#/project/records?judged=1";restoreView({view:"records"})',context);
+const second=open();
+await settle();
+context.replies.shift()([context.all[1]]);
+await settle();
+context.replies.shift()(context.all);
+await second;
+assert.deepEqual(Array.from(context.rows,r=>r.id),[1]);
+""")
+
+    def test_a_failed_read_keeps_the_judge_note_on_its_tab(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+loadCatalog=async()=>({domains:[],kinds:[]});
+projectApi=async()=>{throw new Error("The read failed.");};
+state.projects=[{digest:state.digest,records:{active:2},automatic_domains:2}];
+state.recordTab="attention";
+`,context);
+const view=await vm.runInContext("recordsView()",context);
+const note=nodes(view).find(n=>n.attrs.class==="callout");
+const paint=()=>vm.runInContext("state.repaintMemoryTabs()",context);
+assert.equal(note.hidden,false);
+vm.runInContext("state.projects[0].automatic_domains=1",context);
+paint();
+assert.match(text(note),/1 memory has/);
+// The note also leaves with its tab.
+const tabs=nodes(view).find(n=>n.attrs["aria-label"]==="Memory views");
+tabs.children[0].attrs.onclick();
+assert.equal(vm.runInContext("state.recordTab",context),"active");
+assert.equal(note.hidden,true);
+""")
+
+    def test_a_page_that_loads_late_leaves_the_tabs_of_the_next_page(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+globalThis.replies=[];
+loadCatalog=()=>new Promise(resolve=>replies.push(()=>resolve({domains:[],kinds:[]})));
+projectApi=()=>new Promise(resolve=>replies.push(()=>resolve([])));
+`,context);
+for(const page of ["recordsView()","reviewView()"]){
+  context.replies.length=0;
+  vm.runInContext("state.repaintMemoryTabs=null",context);
+  const late=vm.runInContext(page,context);
+  // The next page registers its tabs while the first one still loads.
+  vm.runInContext('state.renderCount++;state.repaintMemoryTabs="next"',context);
+  let done=false;
+  late.then(()=>{done=true;});
+  for(let i=0;i<20&&!done;i++){
+    context.replies.splice(0).forEach(reply=>reply());
+    await new Promise(resolve=>setImmediate(resolve));
+  }
+  assert.ok(done,page);
+  assert.equal(vm.runInContext("state.repaintMemoryTabs",context),"next",page);
+}
+""")
+
+    def test_only_the_shown_page_ends_the_list_of_the_judge(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+document.getElementById=()=>null;
+loadCatalog=async()=>({domains:[],kinds:[]});
+globalThis.stored=[{id:2,text:"Claim.",kind:"fact",status:"active",scopes:'["b"]'}];
+projectApi=async()=>stored;
+recordTable=rows=>{globalThis.rows=rows;return h("div");};
+state.recordTab="active";state.automaticOnly=state.digest;
+`,context);
+const only=()=>vm.runInContext("state.automaticOnly",context);
+// A live render builds its page apart, and render() can still reject it.
+const view=await vm.runInContext("recordsView()",context);
+assert.equal(only(),"project");
+// Without such a memory, the page lists all memories and not an empty table.
+assert.deepEqual(Array.from(context.rows,r=>r.id),[2]);
+// The page ends the list when render() accepts it. A later change of the judge then hides no memory.
+context.view=view;
+vm.runInContext(`document.querySelector=()=>({replaceChildren(node){node.isConnected=true;},querySelectorAll(){return [];}});
+paintView(view,false,[]);`,context);
+assert.equal(only(),null);
+""")
+
+    def test_a_domain_decision_refreshes_the_project_count(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext('globalThis.calls=[];projectApi=async path=>{calls.push(path);};refreshChrome=()=>calls.push("count")',context);
+await context.settleDomainChanges([{id:1}],"keep",()=>context.calls.push("records"));
+assert.deepEqual(Array.from(context.calls),["records/1/domains/automatic/keep","count","records"]);
+context.calls.length=0;
+const suggested={id:2,status:"active",scopes:'["s"]',record_version:"v",domain_review:{status:"differs",suggestions:[{id:"b",reason:"Billing."}]}};
+await context.applySuggestions([suggested],()=>context.calls.push("records"));
+assert.deepEqual(Array.from(context.calls),["records/2/domains/apply","count","records"]);
+""")
+
     def test_a_contradicted_row_names_the_domain_reason_that_lists_it(self) -> None:
         self.run_frontend(r"""
 vm.runInContext('state.recordTab="attention";state.catalog={domains:[]};',context);

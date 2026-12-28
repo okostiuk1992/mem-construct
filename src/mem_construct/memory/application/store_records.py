@@ -1084,6 +1084,17 @@ class RecordStore(SourceLineStore):
             )
         }
 
+    def count_active_domain_changes(self) -> int:
+        """Count the active memories that still have their automatic domains.
+
+        An archived memory keeps its change, because a restore can make it active again.
+        """
+        return self.db.execute(
+            """SELECT count(*) FROM automatic_domain_changes c
+            JOIN memories m ON m.id=c.memory AND m.scopes=c.applied
+            WHERE m.status='active'"""
+        ).fetchone()[0]
+
     def undo_domain_change(self, memory: int) -> None:
         """Restore the domains that an automatic judge check replaced."""
         with self.db:

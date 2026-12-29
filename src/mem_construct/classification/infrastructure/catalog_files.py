@@ -31,6 +31,8 @@ from mem_construct.workspace.infrastructure.settings import catalog_setting
 
 # The file lists whose modules stay in memory: those of the projects in use.
 PROJECT_MODULES_CACHED = 8
+# The Git indexes whose list of code files stays in memory. The UI reads the projects in turn.
+INDEXES_CACHED = 32
 
 HISTORY_MAX_COMMITS = 200
 HISTORY_TIMEOUT_SECONDS = 2
@@ -226,7 +228,31 @@ def tracked_code_files(root: Path) -> list[str]:
 
     Git leaves out ignored files, such as build output and dependencies.
     """
-    return list_code_files(root)
+    return list(indexed_code_files(root, index_version(root)))
+
+
+def index_version(root: Path) -> tuple[int, int, int] | None:
+    """Identify the Git index of the project. Git replaces the file on each change.
+
+    A new repository has no index until the first git add.
+    """
+    path = subprocess.check_output(
+        ["git", "-C", str(root), "rev-parse", "--git-path", "index"], text=True
+    )
+    try:
+        found = (root / path.removesuffix("\n")).stat()
+    except FileNotFoundError:
+        return None
+    return found.st_ino, found.st_mtime_ns, found.st_size
+
+
+# Git reads the content of each file for this list, so one version of the index gives one list.
+@lru_cache(maxsize=INDEXES_CACHED)
+def indexed_code_files(
+    root: Path, version: tuple[int, int, int] | None
+) -> tuple[str, ...]:
+    """Return the tracked code files of one version of the Git index."""
+    return tuple(list_code_files(root))
 
 
 def worktree_code_files(root: Path) -> list[str]:

@@ -4,6 +4,7 @@ import re
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from functools import lru_cache
 from typing import Any, TypedDict
 
 # The frozen classifier: keywords first, then module names as weak evidence when the
@@ -15,6 +16,8 @@ JUDGED_FIELDS = (*JUDGED_LABELS, "description")
 DOMAIN_FIELD_LIMITS = {"id": 100, "name": 140, "description": 600}
 # The fields of an overlap: a term, its domain, and the other domain that the term labels.
 OVERLAP_FIELDS = ("domain", "alias", "also_labels")
+# The aliases whose words stay in memory. A catalog holds some hundreds of them.
+ALIAS_WORDS_CACHED = 8192
 # An alias that an agent proposes is a short phrase that a task uses for a domain.
 ALIAS_MAX_WORDS, ALIAS_MAX_CHARS = 3, 40
 # An issue key of Jira and similar trackers, for example APS-504. Each project has its own
@@ -48,6 +51,14 @@ KINDS = {
 
 def terms(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.casefold())
+
+
+@lru_cache(maxsize=ALIAS_WORDS_CACHED)
+def alias_words(alias: str) -> frozenset[str]:
+    """Return the words of a label, such as a name, an alias or a module.
+
+    The rules read the same labels again for each text."""
+    return frozenset(terms(alias))
 
 
 def valid_overlap(row: object) -> bool:
@@ -119,7 +130,7 @@ def domain_name(module: str) -> str:
 def rule_words(node: dict[str, Any]) -> list[frozenset[str]]:
     """The word sets of the name and the aliases, which the keyword rules read."""
     names = [node["name"], *node.get("aliases", [])]
-    return [frozenset(terms(name)) for name in names if terms(name)]
+    return [words for name in names if (words := alias_words(name))]
 
 
 def catalog_words(nodes: dict[str, dict[str, Any]]) -> dict[str, list[frozenset[str]]]:
@@ -129,7 +140,7 @@ def catalog_words(nodes: dict[str, dict[str, Any]]) -> dict[str, list[frozenset[
 
 def label_words(node: dict[str, Any]) -> list[frozenset[str]]:
     """The word sets that label the domain. The module classifier also reads the ID."""
-    return [frozenset(terms(node["id"])), *rule_words(node)]
+    return [alias_words(node["id"]), *rule_words(node)]
 
 
 # Words that occur in tasks of every domain. An alias of only these words labels any task.
@@ -167,7 +178,7 @@ def overlapping_domain(
     for key, node in nodes.items():
         if key == domain:
             continue
-        if words == frozenset(terms(key)):
+        if words == alias_words(key):
             return key
         parent_of_words = nodes[domain].get("parent") == key
         child_of_words = node.get("parent") == domain
@@ -200,7 +211,7 @@ def catalog_overlaps(nodes: dict[str, dict[str, Any]]) -> list[dict[str, str]]:
     rows = []
     for key, node in nodes.items():
         for alias in [node["name"], *node.get("aliases", [])]:
-            words = frozenset(terms(alias))
+            words = alias_words(alias)
             other = overlapping_domain(nodes, labels, key, words) if words else None
             if other:
                 rows.append({"domain": key, "alias": alias, "also_labels": other})
@@ -349,17 +360,16 @@ def background_scoped_records(
 
 def rule_labels(prompt: str, nodes: dict[str, dict[str, Any]]) -> tuple[str, list[str]]:
     words = set(terms(prompt))
-    scores = {k: len(words.intersection(terms(v))) for k, v in KINDS.items()}
+    scores = {k: len(words & alias_words(v)) for k, v in KINDS.items()}
     kind = max(scores, key=scores.__getitem__) if any(scores.values()) else "other"
 
     # A filename alone does not establish the business scope of a task.
     scope_words = set(terms(scope_text(prompt)))
     matched: dict[str, set[str]] = {}
     for key, node in nodes.items():
-        for alias in [node["name"], *node.get("aliases", [])]:
-            words = set(terms(alias))
-            if words and words <= scope_words:
-                matched.setdefault(key, set()).update(words)
+        for label in rule_words(node):
+            if label <= scope_words:
+                matched.setdefault(key, set()).update(label)
 
     # Drop background matches first, so a background child cannot hide its parent.
     if any(not is_background(nodes, k) for k in matched):
@@ -371,13 +381,7 @@ def rule_labels(prompt: str, nodes: dict[str, dict[str, Any]]) -> tuple[str, lis
         # A child name can contain its parent name. Keep the parent only when the task
         # also names it with other words: then the task concerns both domains.
         rest = scope_words - set().union(*(matched[k] for k in children))
-        if not children or any(
-            words and words <= rest
-            for words in (
-                set(terms(alias))
-                for alias in [nodes[key]["name"], *nodes[key].get("aliases", [])]
-            )
-        ):
+        if not children or any(label <= rest for label in rule_words(nodes[key])):
             labels.append(key)
     return kind, labels or ["unknown"]
 
@@ -393,8 +397,10 @@ def module_names(nodes: dict[str, dict[str, Any]]) -> dict[str, str]:
 
 def module_scopes(prompt: str, nodes: dict[str, dict[str, Any]]) -> list[str]:
     """Return the domains whose ID, name, or alias names a Python module in the prompt."""
-    names = module_names(nodes)
     modules = re.findall(r"([\w-]+)\.py\b", prompt)
+    if not modules:
+        return []
+    names = module_names(nodes)
     return sorted({names[m.casefold()] for m in modules if m.casefold() in names})
 
 

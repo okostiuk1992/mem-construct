@@ -4,8 +4,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import unittest
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +26,10 @@ from mem_construct.agents.application.keep_tidy_plan import (
 from mem_construct.classification.domain.catalog import classify
 from mem_construct.classification.domain.changes import DomainMerge
 from mem_construct.classification.domain.modules import ModuleSuggestion, NewDomain
-from mem_construct.classification.infrastructure.catalog_files import tracked_code_files
+from mem_construct.classification.infrastructure.catalog_files import (
+    indexed_code_files,
+    tracked_code_files,
+)
 from mem_construct.memory.application.store_modules import (
     UNPLACED_MODULES_MAX,
     ModuleStore,
@@ -55,6 +60,29 @@ def alias_suggestion(domain: str, *terms: str) -> dict[str, object]:
         "merge_into": None,
         "reason": "Tasks say it.",
     }
+
+
+class TrackedFileListTests(unittest.TestCase):
+    def test_the_list_follows_each_change_of_the_index_and_runs_git_once(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            git(root, "init", "-q")
+            # A new repository has no index file.
+            self.assertEqual(tracked_code_files(root), [])
+            (root / "a.py").write_text("A = 1\n")
+            (root / "b.py").write_text("B = 1\n")
+            git(root, "add", "a.py")
+            self.assertEqual(tracked_code_files(root), ["a.py"])
+
+            module = "mem_construct.classification.infrastructure.catalog_files"
+            with patch(f"{module}.list_code_files") as listing:
+                self.assertEqual(tracked_code_files(root), ["a.py"])
+            listing.assert_not_called()
+
+            git(root, "add", "b.py")
+            self.assertEqual(tracked_code_files(root), ["a.py", "b.py"])
+            git(root, "rm", "-q", "--cached", "a.py")
+            self.assertEqual(tracked_code_files(root), ["b.py"])
 
 
 class MaintenanceTests(ServerFixture):
@@ -793,6 +821,7 @@ class MaintenanceTests(ServerFixture):
         git(self.root, "commit", "-qm", "areas")
         with patch(JUDGE, side_effect=self.module_judge(answers)):
             self.api("POST", "catalog/tidy/prepare", {})
+        indexed_code_files.cache_clear()
         real = subprocess.check_output
         with patch.object(subprocess, "check_output", side_effect=real) as run:
             self.assertEqual(count_tidy_changes(self.s), 4)

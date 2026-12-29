@@ -26,6 +26,7 @@ PURE_IMPORTS = {
     "collections",
     "dataclasses",
     "enum",
+    "functools",
     "hashlib",
     "itertools",
     "json",

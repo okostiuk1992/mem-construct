@@ -30,6 +30,7 @@ from mem_construct.agents.infrastructure.repository_evidence import read_commit_
 from mem_construct.classification.domain.modules import ModuleSuggestion
 from mem_construct.classification.domain.changes import DomainChange, DomainMerge
 from mem_construct.classification.domain.catalog import (
+    alias_words,
     BROAD_DOMAIN_MIN_TEXTS,
     DOMAIN_FIELD_LIMITS,
     JUDGED_LABELS,
@@ -409,7 +410,7 @@ def overlap_tasks(
     ]
     found = []
     for overlap in overlaps:
-        words = frozenset(terms(overlap["alias"]))
+        words = alias_words(overlap["alias"])
         both = {overlap["domain"], overlap["also_labels"]}
         tasks = [
             task for task, said, domains in prompts if words <= said and both <= domains

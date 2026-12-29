@@ -7,6 +7,7 @@ from typing import Any, NotRequired, TypedDict
 
 from mem_construct.agents.infrastructure.judge import run_agent
 from mem_construct.classification.domain.catalog import (
+    alias_words,
     ALIAS_MAX_CHARS,
     ALIAS_MAX_WORDS,
     DOMAIN_FIELD_LIMITS,
@@ -365,7 +366,7 @@ def suggest_overlap_fix(
     usable = [
         alias
         for alias in added
-        if overlapping_domain(nodes, labels, key, frozenset(terms(alias))) is None
+        if overlapping_domain(nodes, labels, key, alias_words(alias)) is None
     ]
     if added and not usable:
         # The reason names a replacement that the page cannot offer.

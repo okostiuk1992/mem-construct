@@ -5,12 +5,12 @@ from collections.abc import Collection, Mapping
 from typing import Any, TypedDict
 
 from mem_construct.classification.domain.catalog import (
+    alias_words,
     DOMAIN_FIELD_LIMITS,
     checked_catalog,
     foreground,
     path_domains,
     module_names,
-    terms,
 )
 from mem_construct.classification.domain.changes import (
     DomainChange,
@@ -260,9 +260,7 @@ class DomainStore(RecordStore):
                 continue
             if len(alias) > limit:
                 refused[alias] = f"An alias can have at most {limit} characters."
-            elif reason := self.alias_conflict(
-                nodes, change.id, frozenset(terms(alias))
-            ):
+            elif reason := self.alias_conflict(nodes, change.id, alias_words(alias)):
                 refused[alias] = f'"{alias}" cannot be a new alias because {reason}.'
             else:
                 kept.append(alias)

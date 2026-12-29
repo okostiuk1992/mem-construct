@@ -7,10 +7,10 @@ from collections.abc import Collection
 from typing import Any
 
 from mem_construct.classification.domain.catalog import (
+    alias_words,
     checked_catalog,
     label_words,
     overlapping_domain,
-    terms,
 )
 from mem_construct.classification.domain.changes import alias_key
 from mem_construct.classification.domain.modules import (
@@ -186,7 +186,7 @@ class ModuleStore(TaskStore):
     ) -> str | None:
         if domain not in nodes:
             return "Select an existing catalog domain."
-        words = frozenset(terms(module))
+        words = alias_words(module)
         # The coverage compares the exact module name. An alias with the same words is not enough.
         if words in label_words(nodes[domain]):
             return None
@@ -240,7 +240,7 @@ class ModuleStore(TaskStore):
         # An empty domain stands for the new one, so only the other domains can conflict.
         new = {"id": "", "name": ""}
         reason = self.alias_conflict(
-            {**self.nodes, "": new}, "", frozenset(terms(module)), module=True
+            {**self.nodes, "": new}, "", alias_words(module), module=True
         )
         if reason is None:
             return None

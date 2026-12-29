@@ -1475,6 +1475,18 @@ function linkedHealth() {
   return memoryHealth.find(([id]) => id === key);
 }
 
+// The link to the active memories opens the Active tab. The other health links show their own list.
+const linksActiveTab = () => linkedHealth()?.[0] === "active";
+
+// The first choice of the user ends that link. A repaint then keeps the choice, and the filter of the link.
+function leaveActiveLink() {
+  // An inbox link stays for Next item.
+  if (!linksActiveTab() || location.hash.includes("from=inbox")) { return; }
+  dropRecordLink(state.digest);
+  const { status, kind, domain } = state.filters;
+  rememberView({ memoryTab: "active", status, kind, domain });
+}
+
 function validityLabel(record) {
   if (record.status === "contradicted") { return tag("Contradicted · Recall suspended", "forgotten"); }
   if (record.status !== "active") { return recordStatusLabel(record.status); }
@@ -2726,6 +2738,7 @@ function recordReference(id, label = `Memory #${id}`) {
 
 const memorySorts = [["id", "Oldest first"], ["id_desc", "Newest first"], ["last_update", "Recently updated"],
   ["last_verified", "Last verified"], ["last_recall", "Last recalled"], ["deliveries", "Most recalled"]];
+const DEFAULT_MEMORY_SORT = "last_update";
 
 async function recordsView(linkedRecord) {
   const run = state.renderCount;
@@ -2735,14 +2748,14 @@ async function recordsView(linkedRecord) {
     const tab = new URLSearchParams(location.hash.split("?")[1]).get("tab");
     state.openRecord = { id: linkedRecord, tab: tab === "verification" ? 1 : 0 };
   }
-  const health = linkedHealth();
+  const health = linksActiveTab() ? null : linkedHealth();
   const catalog = await loadCatalog();
   // The next page has its own tabs.
   if (run !== state.renderCount) { return h("section"); }
   const section = h("section", { class: "memories" },
     memoriesIntro(memoriesHeading()));
   const sort = h("select", {}, memorySorts.map(([value, name]) => h("option", { value }, name)));
-  sort.value = state.preferences?.memorySort || "id";
+  sort.value = state.preferences?.memorySort || DEFAULT_MEMORY_SORT;
   sort.addEventListener("change", () => { rememberView({ memorySort: sort.value }); paintRows(); });
   // The judge changed these domains. The memories do not need attention, so that tab only links to them.
   const judgedLink = h("a", { href: `#/${state.digest}/${JUDGED_PATH}` });
@@ -2772,6 +2785,7 @@ async function recordsView(linkedRecord) {
       location.hash = `#/${state.digest}/review`;
       return;
     }
+    leaveActiveLink();
     // An old record link would open again after a refresh. An inbox link stays for Next item.
     if (!location.hash.includes("from=inbox")) {
       dropRecordLink(state.digest);
@@ -2822,7 +2836,7 @@ async function recordsView(linkedRecord) {
   const domainOptions = domainChoices(catalog.domains);
   section.append(health ? h("div", { class: "actions" }, tag(health[1]),
     h("a", { href: `#/${state.digest}/records` }, "Clear health filter")) : tabs.node, reasons,
-    h("search", { class: "filters", "aria-label": "Filter memories" },
+    h("search", { class: "filters", "aria-label": "Filter memories", oninput: leaveActiveLink },
       h("label", {}, h("span", {}, "Search memories"), search),
       select("Domain", "domain", domainOptions),
       select("Kind", "kind", catalog.kinds.map((kind) => [kind, kind])),
@@ -2948,7 +2962,8 @@ async function recordsView(linkedRecord) {
       visible.sort((a, b) => (b[sort.value] || 0) - (a[sort.value] || 0) || b.id - a.id);
     }
     if (state.recordTab === "archived") {
-      table.replaceChildren(recordTable(visible, loadTable, paintRows));
+      table.replaceChildren(memoryBar(matchCount(visible)),
+        recordTable(visible, loadTable, paintRows));
       return;
     }
     const selectable = visible.filter(record => isCurrentRecord(record) && !codexFailed(record));
@@ -3109,7 +3124,7 @@ function recordTable(records, reload, paint = reload, selection = null, selectab
       onclick: (event) => event.stopPropagation(),
       onchange: (event) => {
         if (event.currentTarget.checked) { selection.add(record.id); } else { selection.delete(record.id); }
-        paintKeepingFocus(paint, boxId);
+        paintKeepingPlace(paint, boxId);
       } }) : null;
     const nextStep = !verify ? "Review domains" : record.investigation_open ? "Resume investigation"
       : record.proposal_ready ? "Review recommendation" : record.earlier_investigation ? "Investigate again"
@@ -4048,6 +4063,16 @@ function taskDomainTags(ids) {
   return ids.length ? ids.map((id) => tag(domainName(id))) : [tag("Unclassified")];
 }
 
+// The toolbar above the rows can change its height with the selection. The selected row stays under the pointer.
+function paintKeepingPlace(paint, id) {
+  const top = document.getElementById(id)?.getBoundingClientRect().top;
+  paint();
+  const node = document.getElementById(id);
+  if (!node) { return; }
+  node.focus({ preventScroll: true });
+  window.scrollBy(0, node.getBoundingClientRect().top - top);
+}
+
 function selectionHeading(label, items, selection, limit, paint) {
   return h("th", { scope: "col", class: "selection-heading" }, label,
     selection && items.length > 0 && selectAllButton(items, selection, limit, paint));
@@ -4240,7 +4265,7 @@ function automaticDomainActions(changed, reload, repaint) {
   if (!changed.length) { return null; }
   const only = state.automaticOnly === state.digest;
   const count = changed.length;
-  return h("div", { class: "actions catalog-change memory-toolbar" },
+  return memoryBar(
     h("span", { class: "memory-count", role: "status" },
       `${counted(count, "memory has", "memories have")} domains from the judge.`),
     h("div", { class: "actions" },
@@ -4300,11 +4325,18 @@ function reviewButton(shown, review, primary, applyAll) {
     count > 1 && applyAll && h("button", { type: "button", id: "apply-suggestions", onclick: applyAll }, `Apply all ${count}`)].filter(Boolean);
 }
 
+const memoryBar = (...content) => h("div", { class: "actions catalog-change memory-toolbar" }, content);
+
+// The number of memories that match the filters. An empty table says itself that nothing matches.
+function matchCount(visible) {
+  return visible.length ? h("span", { class: "memory-count", role: "status" }, counted(visible.length, "memory", "memories")) : null;
+}
+
 function memoryToolbar(visible, selection, attention, review, applyAll) {
   const job = revalidationJob();
   const shown = visible.filter(isCurrentRecord);
   const selected = shown.filter(record => selection.has(record.id));
-  const toolbar = h("div", { class: "actions catalog-change memory-toolbar" });
+  const toolbar = memoryBar();
   if (job && !job.finished) {
     toolbar.append(h("span", { class: "row-meta", role: "status" }, spinner(),
       ` ${job.judge} checked ${job.done} of ${job.total}: ${runResults(job)}`),
@@ -4320,11 +4352,11 @@ function memoryToolbar(visible, selection, attention, review, applyAll) {
   }
   if (selected.length) {
     toolbar.append(...selectionCheck(selected, selection), ...selectionExport(selected));
-  } else if (attention || (state.recordTab === "active" && shown.some(needsDomainCheck))) {
+  } else {
+    const count = matchCount(visible);
+    if (count && !job) { toolbar.append(count); }
     // A catalog change stays out of Needs attention, so the Active tab offers its judge check.
-    toolbar.append(...domainIssueActions(shown));
-  } else if (state.filters.status) {
-    toolbar.append(h("span", { class: "memory-count", role: "status" }, counted(visible.length, "memory", "memories")));
+    if (attention || (state.recordTab === "active" && shown.some(needsDomainCheck))) { toolbar.append(...domainIssueActions(shown)); }
   }
   if (attention || job) { toolbar.append(...reviewButton(shown, review, !toolbar.querySelector(".primary"), applyAll)); }
   const failures = shown.filter(codexFailed);
@@ -5289,7 +5321,7 @@ const domainChangeModes = {
 function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, start = {}, tidy }) {
   const name = textField("Domain name", domain.name);
   const description = textField("Domain description", domain.description, { multiline: true });
-  const aliases = textField("Aliases, one on each line",
+  const aliases = textField("Terms, one on each line",
     changedAliases(domain.aliases, start).join("\n"), { multiline: true, rows: 7 });
   const enteredAliases = () => aliases.input.value.split("\n").map(line => line.trim()).filter(Boolean);
   // The field shows only the terms that stay, so this line names the terms that go.
@@ -5299,11 +5331,11 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
     others.map(other => h("option", { value: other.id, selected: other.id === start.merge_into }, other.name)));
   const bodies = {
     edit: [name.label, description.label, aliases.label, termChanges,
-      h("p", { class: "muted" }, "A prompt matches this domain when it has all words of the name or of one alias. The ID ",
+      h("p", { class: "muted" }, "A prompt matches this domain when it has all words of the name or of one term. The ID ",
         h("code", {}, domain.id), " stays the same, because memories use it.")],
     merge: [h("label", {}, h("span", {}, "Merge " + domain.name + " into"), into),
-      h("p", { class: "muted" }, "The memories move to the selected domain. It also takes the name and the aliases of "
-        + domain.name + " as aliases. Then " + domain.name + " leaves the catalog.")],
+      h("p", { class: "muted" }, "The memories move to the selected domain. It also takes the name and the terms of "
+        + domain.name + " as terms. Then " + domain.name + " leaves the catalog.")],
     remove: [h("p", {}, "Remove " + domain.name + " from the catalog. You can remove only a domain that no active or waiting memory uses.")],
   };
   const modes = h("div", { class: "page-tabs", role: "group", "aria-label": "Change" });
@@ -5422,43 +5454,97 @@ function domainChangeDialog({ digest, domain, catalog, recent, tasks, onSaved, s
 // The descriptions that the headers of the domain table show on hover.
 const DOMAIN_COLUMN_HELP = {
   "Domain": "A part of the project that groups its memories. Select the name to see its active memories.",
-  "Terms": "The names of the domain in a prompt. A prompt with one of these terms can get the memories of the domain.",
+  "Description and terms": "What the domain covers, and its names in a prompt. A prompt with one of these terms can get the memories of the domain.",
   "Active memories": "The confirmed memories in this domain that a lookup can return.",
-  "First lookups": "The recent tasks whose first prompt lookup included this domain.",
-  "With delivery": "The first lookups that returned at least one memory, of this domain or another.",
+  "Lookups": "The recent tasks whose first prompt lookup included this domain. A second number counts the lookups that returned a memory, of this domain or another. It shows only when it is lower.",
   "Hidden matches": "The extra recent tasks that would match this background domain if you changed only its priority to foreground.",
 };
 
 // The terms of a domain that its row shows. The user can open the row for the others.
-const DOMAIN_TERMS_SHOWN = 8;
+const DOMAIN_TERMS_SHOWN = 3;
 const termChips = terms => terms.map(term => h("code", { class: "term" }, term));
 
 function domainTerms({ name, aliases = [] }) {
   if (!aliases.length) { return h("span", { class: "muted" }, "Only its name"); }
   const others = aliases.slice(DOMAIN_TERMS_SHOWN);
-  return [h("div", { class: "tidy-terms" }, termChips(aliases.slice(0, DOMAIN_TERMS_SHOWN))),
+  return h("div", { class: "tidy-terms" }, termChips(aliases.slice(0, DOMAIN_TERMS_SHOWN)),
     others.length ? h("details", {}, h("summary", { "aria-label": `${others.length} more terms of ${name}` }, `${others.length} more`),
-      h("div", { class: "tidy-terms" }, termChips(others))) : null];
+      h("div", { class: "tidy-terms" }, termChips(others))) : null);
+}
+
+// The orders of the domain table. Each one compares two rows, and equal rows stay in the order of their names.
+const DOMAIN_SORTS = [
+  ["name", "Name", () => 0],
+  ["active", "Most active memories", (a, b) => b.usage.active - a.usage.active],
+  ["inactive", "Fewest active memories", (a, b) => a.usage.active - b.usage.active],
+  ["lookups", "Most lookups", (a, b) => b.usage.lookups - a.usage.lookups],
+  ["unused", "Fewest lookups", (a, b) => a.usage.lookups - b.usage.lookups],
+];
+// The search and the order of the domain table of each project. They stay after a change of a domain.
+const domainLists = new Map();
+
+function domainRow(domain, usage, digest, edit, hasBackground) {
+  const { id, name, description, background } = domain;
+  const cell = (label, ...content) => h("td", { class: "n", "data-label": label }, content);
+  const backgroundTag = tag("Background", "pinned");
+  backgroundTag.title = "This domain matches automatically only when no foreground domain matches.";
+  return h("tr", {},
+    h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name), " ",
+      h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit"),
+      (background || !usage.active) && h("div", { class: "tags" }, background && backgroundTag,
+        !usage.active && tag("No active memories", "candidate"))),
+    h("td", { class: "domain-terms", "data-label": "Description and terms" },
+      description && h("p", { class: "domain-description", title: description }, description), domainTerms(domain)),
+    cell("Active memories", usage.active),
+    cell("Lookups", usage.lookups, usage.hits < usage.lookups && h("div", { class: "muted" }, `${usage.hits} with memories`)),
+    hasBackground && cell("Hidden matches", background ? usage.hidden : "—"));
+}
+
+// Order the rows and hide those that do not match. The rows move in place, so an open row and the focus stay.
+function arrangeDomainRows(rows, { q, sort }) {
+  const compare = DOMAIN_SORTS.find(([key]) => key === sort)[2];
+  const query = q.toLowerCase();
+  rows.sort((a, b) => compare(a, b) || a.name.localeCompare(b.name));
+  for (const row of rows) { row.node.hidden = !row.text.includes(query); }
+}
+
+function domainCount(rows, { q }) {
+  const total = counted(rows.length, "domain", "domains");
+  if (q) { return `${rows.filter(row => !row.node.hidden).length} of ${total}`; }
+  const inactive = rows.filter(row => !row.usage.active).length;
+  return inactive ? `${total} · ${inactive} without active memories` : total;
 }
 
 function domainHistory(usage, catalog, digest, actions, edit) {
-  const measures = ["Active memories", "First lookups", "With delivery", "Hidden matches"];
+  const list = domainLists.get(digest) ?? { q: "", sort: "name" };
+  domainLists.set(digest, list);
+  const hasBackground = catalog.domains.some(domain => domain.background);
+  const columns = Object.keys(DOMAIN_COLUMN_HELP).filter(label => hasBackground || label !== "Hidden matches");
+  const rows = catalog.domains.map(domain => {
+    const { id, name, description = "", aliases = [] } = domain;
+    return { name, usage: usage[id], text: [id, name, description, ...aliases].join("\n").toLowerCase(),
+      node: domainRow(domain, usage[id], digest, edit, hasBackground) };
+  });
+  const body = h("tbody", {});
+  const status = h("p", { class: "muted", role: "status" });
+  const paint = () => {
+    arrangeDomainRows(rows, list);
+    body.append(...rows.map(row => row.node));
+    status.textContent = domainCount(rows, list);
+  };
+  const search = h("input", { type: "search", maxlength: 200, placeholder: "Name, description, or term",
+    oninput: () => { list.q = search.value.trim(); paint(); } });
+  search.value = list.q;
+  paint();
+
   return h("section", { class: "card" },
     h("div", { class: "card-head" }, h("h2", {}, "Domains and their terms"), actions),
+    h("search", { class: "filters domain-filters", "aria-label": "Filter domains" },
+      h("label", {}, h("span", {}, "Search domains"), search),
+      h("label", {}, h("span", {}, "Sort by"), optionList(DOMAIN_SORTS, list.sort, value => { list.sort = value; paint(); }))),
+    status,
     h("div", { class: "table-wrap" }, h("table", { class: "stack domain-history" },
-      h("thead", {}, h("tr", {}, ["Domain", "Terms", ...measures].map(label => h("th", { scope: "col", title: DOMAIN_COLUMN_HELP[label] }, label)))),
-      h("tbody", {}, catalog.domains.map(domain => {
-        const { id, name, background } = domain;
-        const backgroundTag = tag("Background", "pinned");
-        backgroundTag.title = "This domain matches automatically only when no foreground domain matches.";
-        const row = usage[id];
-        return h("tr", {},
-          h("th", { scope: "row" }, h("a", { href: "#/" + digest + "/records?health=active&domain=" + encodeURIComponent(id) }, name), " ",
-            h("button", { type: "button", class: "domain-edit", "aria-label": "Edit " + name, onclick: () => edit(domain) }, "Edit"),
-            background && [" ", backgroundTag]),
-          h("td", { class: "domain-terms", "data-label": "Terms" }, domainTerms(domain)),
-          [row.active, row.lookups, row.hits, background ? row.hidden : "—"].map((n, i) => h("td", { class: i ? "n muted" : "n", "data-label": measures[i] }, n)));
-      })))));
+      h("thead", {}, h("tr", {}, columns.map(label => h("th", { scope: "col", title: DOMAIN_COLUMN_HELP[label] }, label)))), body)));
 }
 
 // The numbers of recent tasks that the Domains page can read.
@@ -5729,7 +5815,7 @@ function overlapsTab(local, { digest, judge, catalog, localAliases, editDomain, 
     nodes() {
       const overlaps = waiting();
       rows = new Map();
-      if (!overlaps.length && !kept.length) { return [empty("No names or aliases match unrelated domains.")]; }
+      if (!overlaps.length && !kept.length) { return [empty("No names or terms match unrelated domains.")]; }
       return [waitingList(overlaps), kept.length ? keptList() : null].filter(Boolean);
     },
   };
@@ -6886,7 +6972,7 @@ const moduleKey = (digest, path) => digest + ":" + path;
 // reviewAlias opens the dialog that removes an alias from its domain.
 function modulesTab(modules, catalog, digest, keepFillIn = () => {}, reviewAlias = () => {}) {
   const placed = placedModules(modules.placed, catalog, digest);
-  if (!modules.count) { return [empty("Nothing to review here."), placed].filter(Boolean); }
+  if (!modules.count) { return [empty("Each module has a domain or is shared. A new module without a domain shows here."), placed].filter(Boolean); }
   const unplaced = modules.needs_more_domains ? catalogGroup(modules.uncovered_modules.length) : moduleGroup(modules, catalog, digest, keepFillIn);
   return [unplaced, removedModules(modules, catalog, digest, reviewAlias), placed].filter(Boolean);
 }
@@ -7236,9 +7322,9 @@ function removedModules({ stale_module_aliases: aliases, stale_shared_modules: s
   if (!aliases.length && !shared.length) { return null; }
   return h("section", { class: "health-group" },
     h("h2", {}, "Removed modules in the catalog ", tag(String(aliases.length + shared.length))),
-    h("p", { class: "muted" }, "No tracked module has these names. An alias also matches prompts, so keep one that prompts still use."),
+    h("p", { class: "muted" }, "No tracked module has these names. A term also matches prompts, so keep one that prompts still use."),
     h("ul", { class: "module-rows", role: "list", "aria-label": "Removed modules" },
-      aliases.map(item => row(item.alias, "Alias of " + nameOf(item.domain),
+      aliases.map(item => row(item.alias, "Term of " + nameOf(item.domain),
         h("button", { type: "button", "aria-label": `Review removal of ${item.alias} from ${nameOf(item.domain)}`,
           onclick: () => reviewAlias(item) }, "Review removal"))),
       shared.map(name => row(name, "Shared by many domains",
@@ -7307,7 +7393,7 @@ async function settingsView() {
     view: h("section", {},
       h("div", { class: "choices" },
         h("div", { class: "choice-row" }, h("label", {}, h("strong", {}, "Memory sort order"),
-          optionList(memorySorts, state.preferences?.memorySort, value => rememberView({ memorySort: value }))),
+          optionList(memorySorts, state.preferences?.memorySort || DEFAULT_MEMORY_SORT, value => rememberView({ memorySort: value }))),
         h("p", { class: "muted" }, "The order of the list on Memories.")),
         settingRow("Task view", "The tab that Tasks opens first.",
           segments("task-view", "Task view", [["all", "Current"], ["dismissed", "Dismissed"]],

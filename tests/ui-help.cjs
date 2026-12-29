@@ -167,7 +167,7 @@ test('Memories show evidence below the selected row without narrowing the list',
   await page.evaluate(async () => {
     state.catalog = { domains: [{ id: 'billing', name: 'Billing' }], kinds: ['rule'] };
     state.recordTab = 'all';
-    state.preferences = {};
+    state.preferences = { memorySort: 'id' };
     const records = Array.from({ length: 22 }, (_, i) => ({
       id: 1000 + i, status: 'active', kind: 'rule', scopes: i === 21 ? '["unknown"]' : '["billing"]', scopes_catalog_changed: i !== 20,
       source_removed: i === 21, source_lines: [{ path: 'README.md', line: 'Retry once.', state: 'removed', commit: 'abc123' }],
@@ -513,6 +513,7 @@ test('A domain check shows results live and opens each suggestion for review', a
   const page = await appPage(t);
   await page.evaluate(async () => {
     state.digest = 'example';
+    state.preferences = { memorySort: 'id' };
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
     state.recordTab = 'active';
@@ -608,6 +609,7 @@ test('The suggestion queue offers only open decisions of the shown project', asy
   const page = await appPage(t);
   await page.evaluate(async () => {
     state.digest = 'example';
+    state.preferences = { memorySort: 'id' };
     state.catalog = { domains: [], kinds: ['rule'] };
     state.judge = 'Codex';
     state.recordTab = 'attention';
@@ -842,6 +844,7 @@ test('A commit review applies only the decisions the user selected', async t => 
   const page = await appPage(t);
   await page.evaluate(async () => {
     state.digest = 'example';
+    state.preferences = { memorySort: 'id' };
     const commit = 'a'.repeat(40);
     const line = { path: 'rules.md', line: 'Round down.', state: 'removed', commit };
     const records = [1, 2, 3].map(id => ({
@@ -1278,18 +1281,101 @@ test('A tidy-up plan says the effect of each change and keeps its action in view
 test('Each column of the domain table describes itself on hover', async t => {
   const page = await appPage(t);
   await page.evaluate(() => document.body.append(domainHistory(
-    { api: { active: 3, lookups: 2, hits: 1, hidden: 4 } },
-    { domains: [{ id: 'api', name: 'API', background: true, aliases: Array.from({ length: 10 }, (_, n) => 'term ' + n) }] }, 'project', null, () => {})));
+    { api: { active: 3, lookups: 2, hits: 1, hidden: 4 }, web: { active: 0, lookups: 2, hits: 2, hidden: 0 } },
+    { domains: [{ id: 'api', name: 'API', background: true, aliases: Array.from({ length: 10 }, (_, n) => 'term ' + n) },
+      { id: 'web', name: 'Web', description: 'The pages.' }] }, 'project', null, () => {})));
   const headers = await page.locator('thead th').evaluateAll(nodes => nodes.map(node => [node.textContent, node.title]));
-  const phrases = { 'Domain': /groups its memories/, 'Terms': /names of the domain in a prompt/, 'Active memories': /confirmed memories/,
-    'First lookups': /first prompt lookup/, 'With delivery': /returned at least one memory/, 'Hidden matches': /only its priority to foreground/ };
+  const phrases = { 'Domain': /groups its memories/, 'Description and terms': /names in a prompt/, 'Active memories': /confirmed memories/,
+    'Lookups': /first prompt lookup.*returned a memory/, 'Hidden matches': /only its priority to foreground/ };
   assert.deepEqual(headers.map(([label]) => label), Object.keys(phrases));
   for (const [label, title] of headers) { assert.match(title, phrases[label]); }
+  // The lookups with memories show only when they differ.
   assert.deepEqual(await page.locator('td.n').evaluateAll(nodes => nodes.map(node => [node.dataset.label, node.textContent])),
-    [['Active memories', '3'], ['First lookups', '2'], ['With delivery', '1'], ['Hidden matches', '4']]);
+    [['Active memories', '3'], ['Lookups', '21 with memories'], ['Hidden matches', '4'],
+      ['Active memories', '0'], ['Lookups', '2'], ['Hidden matches', '—']]);
+  const rows = page.locator('tbody tr');
+  assert.match(await rows.nth(1).innerText(), /No active memories[^]*The pages\./);
+  assert.ok(await rows.nth(0).getByText('No active memories').isHidden());
   // The row shows the first terms, and the user can open the others.
-  assert.equal(await page.locator('.domain-terms code:visible').count(), 8);
-  await page.getByText('2 more').click();
+  assert.equal(await page.locator('.domain-terms code:visible').count(), 3);
+  await page.getByText('7 more').click();
   assert.equal(await page.locator('.domain-terms code:visible').count(), 10);
   assert.match(await page.getByText('Background').getAttribute('title'), /only when no foreground domain matches/);
+});
+
+test('The domain table sorts and filters its rows in place', async t => {
+  const page = await appPage(t);
+  const draw = () => page.evaluate(() => document.body.replaceChildren(domainHistory(
+    { b: { active: 1, lookups: 9, hits: 9, hidden: 0 }, a: { active: 5, lookups: 0, hits: 0, hidden: 0 }, c: { active: 0, lookups: 3, hits: 3, hidden: 0 } },
+    { domains: [{ id: 'b', name: 'Billing', aliases: ['invoice', 'refund', 'tax', 'receipt'] }, { id: 'a', name: 'Agenda', description: 'Visits and refunds.' }, { id: 'c', name: 'calls' }] },
+    'project', null, () => {})));
+  await draw();
+  const names = () => page.locator('tbody tr:visible th a').allTextContents();
+  const sort = page.getByLabel('Sort by');
+  const search = page.getByLabel('Search domains');
+  const status = page.getByRole('status').filter({ hasText: 'domains' });
+  assert.deepEqual(await names(), ['Agenda', 'Billing', 'calls']);
+  assert.equal(await status.innerText(), '3 domains · 1 without active memories');
+  // No background domain is in the catalog, so the table has no column for hidden matches.
+  assert.ok(await page.getByText('Hidden matches').isHidden());
+  await page.getByText('1 more').click();
+  await sort.selectOption({ label: 'Most lookups' });
+  assert.deepEqual(await names(), ['Billing', 'calls', 'Agenda']);
+  assert.ok(await page.getByText('receipt').isVisible());
+  await sort.selectOption({ label: 'Fewest active memories' });
+  assert.deepEqual(await names(), ['calls', 'Billing', 'Agenda']);
+  await search.fill('REFUND');
+  assert.deepEqual(await names(), ['Billing', 'Agenda']);
+  assert.equal(await status.innerText(), '2 of 3 domains');
+  // The page draws the table again after a change of a domain.
+  await draw();
+  assert.equal(await search.inputValue(), 'REFUND');
+  assert.deepEqual(await names(), ['Billing', 'Agenda']);
+});
+
+test('The first filter after a domain link ends the link and keeps its domain', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'a'.repeat(64);
+    state.catalog = { domains: [{ id: 'api', name: 'API' }], kinds: ['rule', 'fact'] };
+    state.preferences = {};
+    window.links = [];
+    dropRecordLink = () => { links.push(location.hash); location.hash = `#/${state.digest}/records`; };
+    projectApi = async () => [];
+    location.hash = `#/${state.digest}/records?health=active&domain=api`;
+    restoreView({ view: 'records' });
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  await page.getByLabel('Kind').selectOption('fact');
+  await page.getByLabel('Search memories').fill('refund');
+  const saved = await page.evaluate(() => {
+    restoreView({ view: 'records' });
+    return [links.length, state.recordTab, state.filters];
+  });
+  assert.deepEqual(saved, [1, 'active', { status: '', kind: 'fact', domain: 'api', q: 'refund' }]);
+});
+
+test('A selected memory stays in place when the toolbar changes its height', async t => {
+  const page = await appPage(t);
+  await page.evaluate(async () => {
+    state.digest = 'example';
+    state.catalog = { domains: [], kinds: ['rule'] };
+    state.recordTab = 'active';
+    projectApi = async () => Array.from({ length: 40 }, (_, n) => (
+      { id: n + 1, status: 'active', kind: 'rule', scopes: '["project"]', text: 'Keep reference ' + n + '.' }));
+    document.body.append(h('main', {}, await recordsView()));
+  });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const box = page.getByLabel('Select memory 20');
+    await box.scrollIntoViewIfNeeded();
+    const top = () => box.evaluate(node => Math.round(node.getBoundingClientRect().top));
+    const before = await top();
+    await box.press('Space');
+    assert.ok(await page.getByText('1 memory selected').count());
+    assert.equal(await top(), before);
+    assert.ok(await box.evaluate(node => node === document.activeElement));
+    await box.press('Space');
+    assert.equal(await top(), before);
+  }
 });

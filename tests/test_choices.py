@@ -345,7 +345,7 @@ vm.runInContext(`globalThis.focused=[];render=focus=>focused.push(focus);state.d
 const reviewed=[];
 const removed={...NO_MAINTENANCE,count:2,stale_module_aliases:[{domain:"r",alias:"tab_rates"}],stale_shared_modules:["gone"]};
 const tab={children:context.modulesTab(removed,{domains:[{id:"r",name:"Rates"}]},"d",undefined,item=>reviewed.push(item))};
-assert.match(text(tab),/tab_rates\s+Alias of Rates[^]*gone\s+Shared by many domains/);
+assert.match(text(tab),/tab_rates\s+Term of Rates[^]*gone\s+Shared by many domains/);
 const press=label=>nodes(tab).find(n=>n.attrs?.["aria-label"]===label).attrs.onclick({});
 // An alias opens its review and saves nothing. A shared module has no effect to review.
 await press("Review removal of tab_rates from Rates");

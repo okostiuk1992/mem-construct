@@ -183,7 +183,7 @@ assert.equal(pair.children.filter(n=>!n.attrs?.hidden&&!n.hidden).at(-1).attrs.c
 assert.ok(!keptList(tab.page));
 // Without an overlap, the page says so.
 vm.runInContext("emptyLocal={tasks:0,kept_overlaps:[],usage:{},overlap_tasks:[]}",context);
-assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",judge:"Codex"}).nodes())),/No names or aliases match unrelated domains\./);
+assert.match(text(context.h("div",{},context.overlapsTab(context.emptyLocal,{digest:"p",judge:"Codex"}).nodes())),/No names or terms match unrelated domains\./);
 """
         )
 
@@ -1425,6 +1425,7 @@ assert.deepEqual(nodes(changed).filter(n=>n.tag==="a").map(n=>n.attrs.href),["#/
     def test_attention_reasons_filter_domain_issues_without_empty_reasons(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
+state.preferences={memorySort:"id"};
 loadCatalog=async()=>({domains:[],kinds:[]});
 state.recordTab="attention";
 projectApi=async()=>[
@@ -1702,13 +1703,47 @@ const active=await vm.runInContext("recordsView()",context);
 assert.ok(nodes(active).some(n=>n.tag==="button"&&text(n).trim()==="Revalidate 77 memories"));
 """)
 
-    def test_a_status_filter_shows_the_number_of_matching_memories(self) -> None:
+    def test_the_toolbar_shows_the_number_of_matching_memories(self) -> None:
         self.run_frontend(r"""
-const bar=()=>text(context.memoryToolbar(
-  [{id:1,status:"contradicted"},{id:2,status:"contradicted"}],new Set(),false));
-assert.doesNotMatch(bar(),/memories/);
-vm.runInContext('state.filters.status="contradicted"',context);
-assert.match(bar(),/2 memories/);
+const bar=(rows,ids=[])=>context.memoryToolbar(rows,new Set(ids),false);
+const rows=[{id:1,status:"active"},{id:2,status:"active"}];
+assert.match(text(bar(rows)),/^\s*2 memories\s*$/);
+assert.match(text(bar(rows,[1])),/1 memory selected/);
+assert.doesNotMatch(text(bar(rows,[1])),/2 memories/);
+// The empty table says that nothing matches, so the bar hides.
+assert.equal(bar([]).children.length,0);
+""")
+
+    def test_a_link_to_the_active_memories_opens_the_active_tab(self) -> None:
+        self.run_frontend(r"""
+vm.runInContext(`
+globalThis.saves=[];
+state.preferences={memoryTab:"all",kind:"rule"};
+rememberView=changes=>{saves.push(changes);Object.assign(state.preferences,changes);};
+history.replaceState=(entry,title,hash)=>{location.hash=hash;};
+loadCatalog=async()=>({domains:[{id:"api",name:"API"}],kinds:["rule","fact"]});
+projectApi=async()=>[{id:1,status:"active",last_update:5},{id:2,status:"active",last_update:9},{id:3,status:"forgotten"}];
+recordTable=rows=>{globalThis.shown=rows;return h("div");};
+location.hash="#/project/records?health=active&domain=api";
+restoreView({view:"records"});
+`,context);
+const view=await context.recordsView();
+const tabs=nodes(view).find(n=>n.attrs?.["aria-label"]==="Memory views").children;
+assert.equal(tabs[0].attrs["aria-pressed"],"true");
+assert.doesNotMatch(text(view),/Clear health filter/);
+// The memory with the latest update is first.
+assert.deepEqual(Array.from(context.shown,r=>r.id),[2,1]);
+assert.equal(vm.runInContext("saves.length",context),0);
+// The first choice of the user ends the link and keeps its domain.
+const kind=nodes(view).find(n=>n.tag==="label"&&n.children[0].children[0]==="Kind").children[1];
+nodes(view).find(n=>n.tag==="search").attrs.oninput();
+kind.value="fact";kind.listeners.change();
+assert.equal(context.location.hash,"#/project/records");
+vm.runInContext('restoreView({view:"records"})',context);
+assert.deepEqual(vm.runInContext("[state.recordTab,state.filters.domain,state.filters.kind].join()",context),"active,api,fact");
+// The other health links keep their own list.
+vm.runInContext('location.hash="#/project/records?health=unused";restoreView({view:"records"})',context);
+assert.match(text(await context.recordsView()),/Never recalled\s+Clear health filter/);
 """)
 
     def test_selected_active_memories_can_be_exported_during_a_run(self) -> None:
@@ -1750,6 +1785,7 @@ assert.deepEqual(calls,["project/records/1","other/records/1","other/records/2"]
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
+state.preferences={memorySort:"id"};
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 const rows=Array.from({length:8},(_,id)=>({
@@ -1776,6 +1812,7 @@ assert.deepEqual(calls,[0,1,3,4,5]);
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
+state.preferences={memorySort:"id"};
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 const failure={status:"failed",error:"Codex exited with status 127: env: node: No such file or directory"};
@@ -1832,6 +1869,7 @@ assert.equal(check(record).attrs.disabled,true);
         self.run_frontend(r"""
 const calls=[];context.calls=calls;
 vm.runInContext(`
+state.preferences={memorySort:"id"};
 document.getElementById=()=>null;
 state.digest="d";
 loadCatalog=async()=>({domains:[{id:"food",name:"Food"},{id:"training",name:"Training"}],kinds:[]});
@@ -1928,6 +1966,7 @@ assert.equal(primary(open()),"Apply changes");
     def test_stopping_revalidation_finishes_only_the_current_memory(self) -> None:
         self.run_frontend(r"""
 vm.runInContext(`
+state.preferences={memorySort:"id"};
 state.recordTab="attention";
 loadCatalog=async()=>({domains:[],kinds:[]});
 globalThis.rows=[1,2].map(id=>({id,status:"active",scopes:'["a"]',record_version:"v1",missing_domains:["a"]}));
@@ -3304,7 +3343,7 @@ assert.match(text(tabs[2]),/To review\s+3/);
 assert.deepEqual(Array.from(context.requests),["records?visibility=all"]);
 const history=tabs[3];
 history.attrs.onclick();await new Promise(resolve=>setImmediate(resolve));
-assert.deepEqual(Array.from(context.shown,r=>r.status),["forgotten","superseded"]);
+assert.deepEqual(Array.from(context.shown,r=>r.status),["superseded","forgotten"]);
 assert.equal(history.attrs["aria-pressed"],"true");
 const status=nodes(view).find(n=>n.tag==="label"&&n.children[0].children[0]==="Status").children[1];
 status.value="forgotten";status.listeners.change();

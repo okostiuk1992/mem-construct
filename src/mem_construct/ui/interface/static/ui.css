@@ -665,6 +665,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.45); }
 .page-tabs button[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 2px solid var(--ours); }
 .page-tabs button[aria-pressed="true"] .tag { color: var(--ours); background: var(--ours-soft); border-color: transparent; }
 .memories .filters input::placeholder { color: var(--muted); opacity: 1; }
+/* The count takes the height of the buttons of a selection, so the rows stay in place. */
+.memory-toolbar { min-block-size: 58px; }
 .memory-toolbar:empty { display: none; }
 .memory-toolbar > .row-meta:has(.spinner) { flex-wrap: nowrap; }
 .memory-toolbar progress { flex: 1 1 8rem; min-width: 0; accent-color: var(--ours); }
@@ -1230,15 +1232,25 @@ section[data-sessions][data-usage]:not([hidden]) { display:block; margin-top:16p
 body:has(.tidy-bar, .domain-bar:not([hidden])) .status { inset-block: 16px auto; }
 .domain-terms { white-space: normal; }
 .domain-history .domain-terms { min-width: 16rem; }
-.domain-terms > details { margin-block-start: 4px; }
+.domain-history tbody th { min-width: 11rem; white-space: normal; }
+.domain-history .tags { margin-block-start: 4px; }
+.domain-filters { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.domain-description {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  max-width: 74ch; margin-block-end: 4px; font-size: var(--text-sm); color: var(--muted);
+}
+/* The other terms take a line of their own when the user opens them. */
+.domain-terms details[open] { flex-basis: 100%; }
 .domain-health .domain-impact table { font-variant-numeric: tabular-nums; }
 .domain-health .domain-impact td:last-child { color: var(--ours); font-weight: 600; }
 .domain-health .domain-impact p { font-size: var(--text-sm); }
 .domain-health .domain-impact { align-self: start; }
 @media (max-width: 700px) {
-  table.domain-history tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .domain-filters { grid-template-columns: minmax(0, 1fr); }
+  table.domain-history tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 0; }
   table.domain-history .domain-terms { grid-column: 1 / -1; min-width: 0; }
-  table.domain-history tbody th { grid-column: 1 / -1; align-self: center; white-space: normal; overflow-wrap: anywhere; border: 0; padding: 3px 12px; }
+  table.domain-history td.domain-terms[data-label]::before { display: none; }
+  table.domain-history tbody th { grid-column: 1 / -1; align-self: center; overflow-wrap: anywhere; border: 0; padding: 3px 12px; }
 }
 @media (max-width: 580px) {
   .domain-bar, .tidy-bar { padding: 10px; bottom: 4px; }

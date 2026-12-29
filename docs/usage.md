@@ -161,7 +161,7 @@ Use **Project settings** to choose the memory sort order and task view for this 
 
 The UI calls a record a memory. The CLI and the store use the word record.
 The app stores view preferences in each project’s local `ui-preferences.json` file.
-On **Memories**, the app remembers the filters and sort order for each project.
+On **Memories**, the app remembers the filters and sort order for each project. The first order is **Recently updated**. The bar above the table shows how many memories match the filters.
 The app keeps new search text only until you reload or close the page.
 Direct links open their targets without replacing your preferences.
 Select active memories and choose **Export selected** to review them in **Team sharing**.
@@ -651,7 +651,9 @@ To let MemConstruct prepare the plan automatically, open **Project settings** an
 To let it also save the safe changes of such a plan, turn on **Apply the safe tidy-up changes**. MemConstruct then saves the changes that take nothing away: it adds terms that place no module, and keeps overlaps without an effect on the recent tasks. A kept overlap leaves the list of **Alias overlaps**, also when it changes a later task. A later plan can then suggest other terms for it, but MemConstruct does not save that change by itself. This includes an overlap of a term that you added recently. To get it back, select **List again** in the **Kept** list of **Alias overlaps**. It never removes a term, places a module, merges or removes a domain, or changes a priority. **Tidy up** lists what it saved under **Applied by itself**. These are the changes that the plan lists as **Safe changes**, which the page also selects at the start.
 New terms are edits of the catalog file in the worktree. Commit the file to share them. A kept overlap stays in the store of this computer until you select **Share in the catalog file** in **Alias overlaps**. While the file has uncommitted changes, an agent does not add the name of its new module to the catalog.
 The **All domains** and **Alias overlaps** tabs show the domain health.
-**All domains** shows the first 8 terms of each domain. Select the link below them to see the others.
+**All domains** shows the description and the first 3 terms of each domain. Select the link beside them to see the others.
+Search for a domain by its name, description or term. **Sort by** changes the order, for example to **Fewest lookups**. The tag **No active memories** marks a domain that has no memory to recall. Select the name of a domain to see its active memories.
+**Lookups** shows how many recent tasks had this domain in their first lookup. If some of these lookups returned no memory, a second number counts the lookups **with memories**.
 Select 10, 50, or 200 recent tasks for the lookup counts. The task window is independent of the Metrics date filter.
 **Hidden matches** shows how many more tasks would match a background domain if only that domain had foreground priority.
 Check **All domains** and **Alias overlaps** locally. These views do not call the judge automatically.
@@ -777,10 +779,10 @@ flowchart LR
    If that name is not in a commit, agents add no other module until you commit the catalog.
    With more than 50 modules without a domain, MemConstruct adds no module, the stop hook and the background check ask nothing, and the tab asks you to extend the catalog with an agent first. This counts as one update.
    **Removed modules in the catalog** lists names in the catalog that no tracked module or folder has.
-   For an alias, select **Review removal**. The dialog of the domain opens without the alias. Select **Preview** to see the effect on recent tasks, then save.
-   An alias also matches prompts. Keep it if prompts still use the name. It then stays in the list.
+   For a term of a domain, select **Review removal**. The dialog of the domain opens without the term. Select **Preview** to see the effect on recent tasks, then save.
+   A term also matches prompts. Keep it if prompts still use the name. It then stays in the list.
    For a shared module, select **Remove**. MemConstruct refuses the change if a module or folder has the name again.
-   Commit the catalog file to share the change. Agents cannot propose a removed alias again.
+   Commit the catalog file to share the change. Agents cannot propose a removed term again.
    Investigate `broad_domains` with representative tasks. A frequent domain can still be useful.
    Review each claim in `background_scoped_records`. Run `memc catalog-check --fix-scopes` to strip background scopes from records that also have a foreground domain, or adjust individual records with `memc scope MEMORY DOMAIN...`.
 4. Test the catalog with typical task words: `memc catalog-check --prompt "..."`. Read `overlaps` and the domains of each prompt.
